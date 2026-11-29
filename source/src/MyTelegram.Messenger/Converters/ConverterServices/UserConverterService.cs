@@ -244,7 +244,7 @@ public class UserConverterService(
             var user = ToUserCore(request, userReadModel, photos, myContactReadModel,
                 targetUserContactReadModel, currentUserPrivacyReadModels, layer);
 
-            if (user is TUser tUser)
+            if (user is TUser { Deleted: false } tUser)
             {
                 if (storyMaxIdsWithLive.TryGetValue(userReadModel.UserId, out var storyInfo))
                 {
@@ -375,10 +375,7 @@ public class UserConverterService(
 
         if (userReadModel.IsDeleted == true)
         {
-            user.Deleted = true;
-            user.Photo = null;
-
-            return user;
+            return ToDeletedUser(user);
         }
 
         if (request.UserId == userReadModel.UserId)
@@ -412,6 +409,53 @@ public class UserConverterService(
         SetContactPersonalProfilePhoto(user, photos, myContactReadModel, layer);
         SetMutualContact(user, contactType);
         ApplyPrivacyToUser(request.UserId, userReadModel, user, photos, contactType, privacyReadModels, layer);
+
+        return user;
+    }
+
+    /// <summary>
+    /// A deleted account, user or bot, is only <c>user{deleted, id, access_hash}</c> on prod: no name,
+    /// username, phone or bot flags, which is what makes clients render it as <c>Deleted Account</c>.
+    /// Bots are deleted through BotFather without an aggregate, so their read model may still hold a
+    /// name; it must not leak here either. See https://corefork.telegram.org/constructor/user
+    /// </summary>
+    internal static ILayeredUser ToDeletedUser(ILayeredUser user)
+    {
+        user.Deleted = true;
+        user.Self = false;
+        user.Contact = false;
+        user.Phone = null;
+        user.FirstName = null;
+        user.LastName = null;
+        user.Photo = null;
+        user.Status = null;
+        user.EmojiStatus = null;
+        user.Usernames = null;
+        user.BotInfoVersion = null;
+        user.BotChatHistory = false;
+        user.BotNochats = false;
+        user.BotInlinePlaceholder = null;
+        if (user is TUser tUser)
+        {
+            tUser.Bot = false;
+            tUser.Username = null;
+            tUser.BotCanEdit = false;
+            tUser.BotBusiness = false;
+            tUser.BotHasMainApp = false;
+            tUser.BotActiveUsers = null;
+            tUser.BotVerificationIcon = null;
+            tUser.Verified = false;
+            tUser.Premium = false;
+            tUser.Support = false;
+            tUser.Fake = false;
+            tUser.Scam = false;
+            tUser.MutualContact = false;
+            tUser.ContactRequirePremium = false;
+            tUser.SendPaidMessagesStars = null;
+            tUser.Color = null;
+            tUser.ProfileColor = null;
+            tUser.StoriesMaxId = null;
+        }
 
         return user;
     }

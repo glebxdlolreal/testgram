@@ -322,7 +322,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     private async Task SetBotInfoAsync(long botUserId, IUserFull userFull)
     {
         var botUser = await userAppService.GetAsync(botUserId);
-        if (botUser == null || !botUser.Bot)
+        if (botUser == null || !botUser.Bot || botUser.IsDeleted == true)
             return;
 
         var botInfo = new TBotInfo

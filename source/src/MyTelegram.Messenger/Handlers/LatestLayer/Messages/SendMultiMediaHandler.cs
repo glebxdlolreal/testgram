@@ -72,6 +72,7 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         }
 
         var toPeerForPaid = peerHelper.GetPeer(obj.Peer, input.UserId);
+        await messageAppService.CheckRecipientNotDeletedAsync(input.UserId, toPeerForPaid);
         // Item 22: enforce blocklist for album/multimedia sends too. Without this guard
         // a blocked user could spam media albums while their text messages 403'd.
         if (toPeerForPaid.PeerType == PeerType.User && toPeerForPaid.PeerId != input.UserId)

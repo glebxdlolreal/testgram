@@ -43,6 +43,26 @@ public class MessageAppService(
         }
     }
 
+    /// <summary>
+    /// A deleted account, a bot deleted through BotFather included, receives nothing:
+    /// <c>400 INPUT_USER_DEACTIVATED</c>, as messages.sendMessage documents.
+    /// See https://corefork.telegram.org/method/messages.sendMessage
+    /// </summary>
+    public async Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer)
+    {
+        if (toPeer.PeerType != PeerType.User || toPeer.PeerId == requestUserId ||
+            PeerKindHelper.IsSystemUserId(toPeer.PeerId))
+        {
+            return;
+        }
+
+        var recipient = await userAppService.GetAsync(toPeer.PeerId);
+        if (recipient?.IsDeleted == true)
+        {
+            RpcErrors.RpcErrors400.InputUserDeactivated.ThrowRpcError();
+        }
+    }
+
     public async Task<bool> CanSendAsPeerAsync(long channelId, long userId)
     {
         var channelReadModel = await channelAppService.GetAsync(channelId);
@@ -319,6 +339,7 @@ public class MessageAppService(
         foreach (var input in inputs)
         {
             CheckBotPermission(input.RequestInfo.UserId, input.ToPeer);
+            await CheckRecipientNotDeletedAsync(input.RequestInfo.UserId, input.ToPeer);
 
             // A video posted to a big channel is converted server side before it is delivered, so it
             // goes through the schedule queue even though the client never asked for a schedule date.

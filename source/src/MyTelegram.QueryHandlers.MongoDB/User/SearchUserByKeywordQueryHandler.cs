@@ -40,6 +40,8 @@ public class SearchUserByKeywordQueryHandler(IQueryOnlyReadModelStore<UserReadMo
             (p.FirstName.StartsWith(q) || p.FirstName.StartsWith(qLower) || p.FirstName.StartsWith(qUpper) || p.FirstName.Contains(q) || p.FirstName.Contains(qLower)) ||
             // Last name matches
             (p.LastName != null && (p.LastName.StartsWith(q) || p.LastName.StartsWith(qLower) || p.LastName.StartsWith(qUpper) || p.LastName.Contains(q) || p.LastName.Contains(qLower)));
+        // A deleted account (a bot deleted through BotFather keeps its row) is never a search result.
+        predicate = predicate.And(p => p.IsDeleted != true);
         predicate = predicate.WhereIf(query.OnlyPublicUsers, p =>
                 (p.UserName != null && p.UserName != "") ||
                 (p.Usernames != null && p.Usernames.Any(u => u.Active)));
@@ -51,10 +53,10 @@ public class SearchUserByKeywordQueryHandler(IQueryOnlyReadModelStore<UserReadMo
 
         // Re-sort by relevance in memory with proper case-insensitive comparison
         return results
-            .Where(u =>
+            .Where(u => u.IsDeleted != true && (
                 (u.UserName != null && u.UserName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
                 u.FirstName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                (u.LastName != null && u.LastName.Contains(q, StringComparison.OrdinalIgnoreCase)))
+                (u.LastName != null && u.LastName.Contains(q, StringComparison.OrdinalIgnoreCase))))
             .OrderByDescending(u => u.UserName?.Equals(qLower, StringComparison.OrdinalIgnoreCase) == true ? 3 : 0)
             .ThenByDescending(u => u.UserName?.StartsWith(qLower, StringComparison.OrdinalIgnoreCase) == true ? 2 : 0)
             .ThenByDescending(u => u.FirstName.StartsWith(qLower, StringComparison.OrdinalIgnoreCase) ? 1 : 0)

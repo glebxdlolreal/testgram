@@ -725,6 +725,8 @@ public sealed class FakeMessageAppService : IMessageAppService
 
     public void CheckBotPermission(long requestUserId, Peer toPeer) { }
 
+    public Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer) => Task.CompletedTask;
+
     public Task CheckSendAsAsync(long requestUserId, Peer toPeer, Peer? sendAs) => Task.CompletedTask;
 
     public Task<Peer?> GetAnonymousSendAsPeerAsync(long channelId, long userId) => Task.FromResult<Peer?>(null);

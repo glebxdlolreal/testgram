@@ -160,6 +160,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         }
 
         var toPeer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        await messageAppService.CheckRecipientNotDeletedAsync(input.UserId, toPeer);
         // Item 22: same blocklist guard as SendMessageHandler. Without this, media
         // (photos / docs / voice / paid media) bypassed the block and still reached
         // the recipient. Throw matches the documented errors above (403 / 400).

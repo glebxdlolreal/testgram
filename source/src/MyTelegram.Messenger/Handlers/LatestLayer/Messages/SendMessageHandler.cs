@@ -115,6 +115,8 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         if (toPeer == null)
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
 
+        await messageAppService.CheckRecipientNotDeletedAsync(input.UserId, toPeer);
+
         // Item 22: enforce the persisted blocklist before doing any further work. We
         // intentionally check both directions: the recipient may have blocked us
         // (USER_IS_BLOCKED) or we may have blocked them and forgotten about it

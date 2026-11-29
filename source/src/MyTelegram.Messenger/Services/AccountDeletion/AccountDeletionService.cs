@@ -1,3 +1,4 @@
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Device;
 using MyTelegram.Messenger.Services.Passport;
@@ -25,6 +26,7 @@ public class AccountDeletionService(
     : IAccountDeletionService, ISingletonDependency
 {
     private const string CollectionName = "account_deletions";
+    private const string AuthKeyCollectionName = "eventflow-authkeyreadmodel";
 
     private IMongoCollection<AccountDeletionDocument> Collection =>
         database.GetCollection<AccountDeletionDocument>(CollectionName);
@@ -228,7 +230,7 @@ public class AccountDeletionService(
         }
     }
 
-    private async Task RevokeAllSessionsAsync(long userId, CancellationToken cancellationToken)
+    public async Task RevokeAllSessionsAsync(long userId, CancellationToken cancellationToken = default)
     {
         var devices = await queryProcessor.ProcessAsync(new GetDeviceByUserIdQuery(userId), cancellationToken);
         List<long> revokedPermAuthKeyIds = [];
@@ -241,8 +243,27 @@ public class AccountDeletionService(
             revokedPermAuthKeyIds.Add(device.PermAuthKeyId);
         }
 
-        // No session survives an account deletion, so there is no current session to keep: the
-        // first argument, which auth.resetAuthorizations uses to spare the caller, stays zero.
+        // A session that never registered a device (a bot logged in with auth.importBotAuthorization
+        // usually does not) is only known by the session server's auth key binding. Those keys are
+        // unbound one by one, the way account.resetAuthorization ends a single session.
+        var boundAuthKeyIds = await database.GetCollection<BsonDocument>(AuthKeyCollectionName)
+            .Find(Builders<BsonDocument>.Filter.Eq("UserId", userId) &
+                  Builders<BsonDocument>.Filter.Ne("IsActive", false))
+            .Project(Builders<BsonDocument>.Projection.Include("AuthKeyId"))
+            .ToListAsync(cancellationToken);
+        foreach (var authKeyId in boundAuthKeyIds
+                     .Where(p => p.TryGetValue("AuthKeyId", out var value) && value.IsNumeric)
+                     .Select(p => p["AuthKeyId"].ToInt64())
+                     .Where(p => p != 0 && !revokedPermAuthKeyIds.Contains(p))
+                     .Distinct()
+                     .ToList())
+        {
+            await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(authKeyId, userId));
+            revokedPermAuthKeyIds.Add(authKeyId);
+        }
+
+        // No session survives, so there is no current session to keep: the first argument, which
+        // auth.resetAuthorizations uses to spare the caller, stays zero.
         await eventBus.PublishAsync(new SessionRevokedEvent(0, userId, revokedPermAuthKeyIds));
     }
 

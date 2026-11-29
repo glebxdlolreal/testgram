@@ -27,7 +27,9 @@ internal sealed class UserMapper
         // dereferences the value: a bot without one takes down every response it appears in. Only the
         // bots created through BotFather ever got the field, so it is defaulted here instead.
         destination.BotInfoVersion = source.BotInfoVersion ?? (source.Bot ? 1 : null);
-        destination.Phone = source.PhoneNumber;
+        // Bots have no phone number: prod leaves user.phone unset for them, and a placeholder value
+        // would be shown by clients as "+0". An empty number means the account has none either.
+        destination.Phone = source.Bot || string.IsNullOrEmpty(source.PhoneNumber) ? null : source.PhoneNumber;
         destination.FirstName = source.FirstName;
         destination.LastName = source.LastName;
         destination.Fake = source.Fake;

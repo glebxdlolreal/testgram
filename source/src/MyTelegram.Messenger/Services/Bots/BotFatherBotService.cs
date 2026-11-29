@@ -48,6 +48,7 @@ public partial class BotFatherBotService(
     MyTelegram.Messenger.Services.TwoFactor.ITwoFactorService twoFactorService,
     IBotBroadcastLimiter botBroadcastLimiter,
     IEventBus eventBus,
+    MyTelegram.Messenger.Services.AccountDeletion.IAccountDeletionService accountDeletionService,
     ILogger<BotFatherBotService> logger) : IBotFatherBotService, ISingletonDependency
 {
     public const long BotUserId = MyTelegramConsts.BotFatherUserId;
@@ -1427,7 +1428,8 @@ public partial class BotFatherBotService(
             { "_id", $"user-{newUserId}" },
             { "UserId", newUserId },
             { "AccessHash", accessHash },
-            { "PhoneNumber", "0" },
+            // Bots have no phone number (user.phone stays unset), see https://core.telegram.org/bots/features
+            { "PhoneNumber", "" },
             { "FirstName", name },
             { "LastName", "" },
             { "UserName", username },
@@ -1513,18 +1515,73 @@ public partial class BotFatherBotService(
         return newToken;
     }
 
-    /// <summary>Deletes the bot and releases its username, as real BotFather does.</summary>
+    /// <summary>
+    /// Deletes the bot the way real BotFather does: the token stops working, every username pointing
+    /// at the bot is released, and the account turns into <c>Deleted Account</c> for everyone who had
+    /// a chat with it. Messages are kept, as for a deleted user account. BotFather bots have no
+    /// aggregate, so the profile is wiped in the read model the same way <c>UserDeletedEvent</c>
+    /// wipes a user's, and <c>UserConverterService</c> serves it as <c>user{deleted}</c>.
+    /// </summary>
     private async Task DoDeleteBotAsync(BsonDocument bot)
     {
         var botUserId = BotUserIdOf(bot);
+
+        // Business accounts the bot was connected to are told before the bot disappears.
+        if (await GetBotUserAsync(botUserId) is { } botUser && GetBool(botUser, "BotBusiness"))
+        {
+            await SetBusinessModeAsync(bot, false);
+        }
+
         await mongoDatabase.GetCollection<BsonDocument>(BotCollection)
             .DeleteOneAsync(new BsonDocument("BotUserId", botUserId));
         await mongoDatabase.GetCollection<BsonDocument>("bot-owners")
             .DeleteManyAsync(new BsonDocument("BotId", botUserId));
         await mongoDatabase.GetCollection<BsonDocument>("eventflow-usernamereadmodel")
-            .DeleteOneAsync(Builders<BsonDocument>.Filter.Eq("_id", $"username-{BotUsername(bot)}") &
-                            Builders<BsonDocument>.Filter.Eq("PeerId", botUserId));
-        await UpdateBotUserAsync(botUserId, Builders<BsonDocument>.Update.Set("IsDeleted", true));
+            .DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("PeerId", botUserId) &
+                             Builders<BsonDocument>.Filter.Eq("PeerType", 3));
+
+        foreach (var collection in new[]
+                 {
+                     "bot_info", "bot_commands", "bot_menu_buttons", BotDefaultAdminRights.Collection,
+                     "bot_preview_media", "bot_allowed_users", "bot_emoji_status_permissions"
+                 })
+        {
+            await mongoDatabase.GetCollection<BsonDocument>(collection)
+                .DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("BotId", botUserId));
+        }
+
+        await mongoDatabase.GetCollection<BsonDocument>(AppCollection)
+            .DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("bot_id", botUserId));
+
+        // "Bot" and the access hash stay: the server still has to treat the id as the bot it was
+        // (permanent access hash, no account deletion for bots), only clients see a deleted user.
+        await UpdateBotUserAsync(botUserId, Builders<BsonDocument>.Update
+            .Set("IsDeleted", true)
+            .Set("FirstName", string.Empty)
+            .Set("LastName", BsonNull.Value)
+            .Set("UserName", BsonNull.Value)
+            .Set("Usernames", BsonNull.Value)
+            .Set("UserNameUpdateDate", BsonNull.Value)
+            .Set("PhoneNumber", string.Empty)
+            .Set("About", BsonNull.Value)
+            .Set("ProfilePhoto", BsonNull.Value)
+            .Set("ProfilePhotoId", BsonNull.Value)
+            .Set("PersonalPhotoId", BsonNull.Value)
+            .Set("FallbackPhotoId", BsonNull.Value)
+            .Set("ProfilePhotoUpdateDate", BsonNull.Value)
+            .Set("VideoEmojiMarkup", BsonNull.Value)
+            .Set("EmojiStatusDocumentId", BsonNull.Value)
+            .Set("EmojiStatusValidUntil", BsonNull.Value)
+            .Set("EmojiStatusCollectibleId", BsonNull.Value)
+            .Set("BotInlinePlaceholder", BsonNull.Value)
+            .Set("BotHasMainApp", false)
+            .Set("BotActiveUsers", BsonNull.Value)
+            .Unset("BotBusiness")
+            .Set("IsOnline", false)
+            .Set("LastUpdateDate", DateTime.UtcNow));
+
+        // The token no longer exists, so nothing logged in with it may keep acting as the bot.
+        await accountDeletionService.RevokeAllSessionsAsync(botUserId);
     }
 
     private async Task<BsonDocument?> GetBotAsync(long fromUserId, string username)

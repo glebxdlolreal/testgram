@@ -633,6 +633,8 @@ internal sealed class StubMessageAppService : IMessageAppService
 
     public void CheckBotPermission(long requestUserId, Peer toPeer) => throw new NotSupportedException();
 
+    public Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer) => Task.CompletedTask;
+
     public Task CheckSendAsAsync(long requestUserId, Peer toPeer, Peer? sendAs) => throw new NotSupportedException();
 
     public Task<Peer?> GetAnonymousSendAsPeerAsync(long channelId, long userId) => throw new NotSupportedException();

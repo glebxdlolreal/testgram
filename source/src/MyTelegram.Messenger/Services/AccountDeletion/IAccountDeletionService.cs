@@ -47,6 +47,12 @@ public interface IAccountDeletionService
         TimeSpan claimFor,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Terminates every session of the account, including auth keys bound without a registered
+    /// device (bots), so the account is logged out everywhere.
+    /// </summary>
+    Task RevokeAllSessionsAsync(long userId, CancellationToken cancellationToken = default);
+
     /// <summary>Terminates a single session, used to log out whoever requested a cancelled deletion.</summary>
     Task RevokeSessionAsync(long userId, long permAuthKeyId, CancellationToken cancellationToken = default);
 }

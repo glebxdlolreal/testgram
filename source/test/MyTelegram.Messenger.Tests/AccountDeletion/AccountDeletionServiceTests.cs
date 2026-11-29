@@ -2,6 +2,7 @@ using EventFlow;
 using EventFlow.Queries;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
 using MyTelegram.Domain.Aggregates.User;
@@ -71,6 +72,39 @@ public class AccountDeletionServiceTests
             It.IsAny<string?>()), Times.Once);
 
         twoFactorService.Verify(p => p.RemovePasswordAsync(UserId), Times.Once);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task A_session_bound_without_a_device_is_logged_out_too()
+    {
+        // A bot logged in with auth.importBotAuthorization has an auth key bound to it but usually
+        // no device: deleting the bot must still end that session.
+        using var mongo = EmbeddedMongoServer.Start();
+        var authKeys = mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
+        await authKeys.InsertManyAsync([
+            new BsonDocument { ["_id"] = "authkey-1", ["AuthKeyId"] = 777L, ["UserId"] = UserId, ["IsActive"] = true },
+            new BsonDocument { ["_id"] = "authkey-2", ["AuthKeyId"] = OtherPermAuthKeyId, ["UserId"] = UserId, ["IsActive"] = true },
+            new BsonDocument { ["_id"] = "authkey-3", ["AuthKeyId"] = 888L, ["UserId"] = UserId, ["IsActive"] = false },
+            new BsonDocument { ["_id"] = "authkey-4", ["AuthKeyId"] = 999L, ["UserId"] = 42L, ["IsActive"] = true }
+        ]);
+        var eventBus = new Mock<IEventBus>(MockBehavior.Loose);
+        var service = CreateService(mongo.Database, eventBus: eventBus);
+
+        await service.RevokeAllSessionsAsync(UserId);
+
+        eventBus.Verify(p => p.PublishAsync(
+            It.Is<UnRegisterAuthKeyEvent>(e => e.PermAuthKeyId == 777 && e.UserId == UserId),
+            It.IsAny<string?>()), Times.Once);
+        // The device's key is revoked through the device, the inactive and foreign keys are left alone.
+        eventBus.Verify(p => p.PublishAsync(
+            It.Is<UnRegisterAuthKeyEvent>(e => e.PermAuthKeyId != 777),
+            It.IsAny<string?>()), Times.Never);
+        eventBus.Verify(p => p.PublishAsync(
+            It.Is<SessionRevokedEvent>(e => e.PermAuthKeyId == 0 && e.UserId == UserId &&
+                                            e.RevokedPermAuthKeyIdList.Count == 2 &&
+                                            e.RevokedPermAuthKeyIdList.Contains(777) &&
+                                            e.RevokedPermAuthKeyIdList.Contains(OtherPermAuthKeyId)),
+            It.IsAny<string?>()), Times.Once);
     }
 
     [RequiresMongoDbFact]

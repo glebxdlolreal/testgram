@@ -1662,6 +1662,21 @@ offered; Payments has no button (no "soon" stubs).
   in `bot-broadcast-billed:{bot}`), `BALANCE_TOO_LOW` when it cannot be paid. Enabling needs MAU ≥ 10000 (what prod's
   screen showed; MAU = distinct senders to the bot in 30 days, also stored as `BotActiveUsers`) and ≥ 100000 Stars
   (Bot FAQ).
+- **Bots have no phone**: `user.phone` is never set for a bot (`UserMapper`); new bots get `PhoneNumber ""`
+  (old ones `"0"`, which clients showed as `+0`).
+- **`/deletebot`** (`DoDeleteBotAsync`) drops the token, every username pointing at the bot, `bot-owners`,
+  `bot_info`/`bot_commands`/`bot_menu_buttons`/default rights/preview media/apps, disconnects business accounts,
+  and wipes the profile like `UserDeletedEvent` with `IsDeleted = true`. `Bot` and `AccessHash` stay in the
+  read model; `UserConverterService.ToDeletedUser` serves it as prod does any deleted account,
+  `user{deleted, id, access_hash}` without bot flags, so clients show *Deleted Account*. Messages are kept.
+  Search skips `IsDeleted` users. Every session of the bot is ended through
+  `IAccountDeletionService.RevokeAllSessionsAsync`: devices as usual, plus the auth keys bound to the bot in
+  `eventflow-authkeyreadmodel` without a device (`importBotAuthorization` registers none), each via
+  `UnRegisterAuthKeyEvent`. The session server then logs one harmless `[ERR] ... AuthKeyUnRegisteredEvent:
+  AUTH_KEY_UNREGISTERED` per key.
+- **Sending to any deleted account** (bot or user) is `400 INPUT_USER_DEACTIVATED`:
+  `IMessageAppService.CheckRecipientNotDeletedAsync`, called early by sendMessage/sendMedia/sendMultiMedia/
+  forwardMessages and again inside `SendMessageAsync` for every other send path. System users are exempt.
 - `/cancel` names the flow (`The command setname has been cancelled...`); any other unknown command answers
   `Unrecognized command. Say what?`, plain text without a flow answers with the help text.
 - The seeder writes BotFather's own description and "/" menu (`UpdateBotFatherProfileAsync`). Its about text
