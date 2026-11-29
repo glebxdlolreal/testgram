@@ -24,6 +24,9 @@ public class SearchUserByKeywordQueryHandler(IQueryOnlyReadModelStore<UserReadMo
             p => (p.UserName != null && p.UserName.StartsWith(q)) ||
                  p.FirstName.Contains(q) ||
                  (p.LastName != null && p.LastName.StartsWith(q));
+        predicate = predicate.WhereIf(query.OnlyPublicUsers, p =>
+            (p.UserName != null && p.UserName != "") ||
+            (p.Usernames != null && p.Usernames.Any(u => u.Active)));
 
         var limit = query.Limit <= 0 ? 20 : Math.Min(query.Limit, MaxLimit);
         return await store.FindAsync(predicate, 0, limit, new SortOptions<UserReadModel>(p => p.FirstName, SortType.Ascending), cancellationToken);

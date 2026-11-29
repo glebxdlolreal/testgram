@@ -39,9 +39,10 @@ public class SearchUserByKeywordQueryHandler(IQueryOnlyReadModelStore<UserReadMo
             // First name matches
             (p.FirstName.StartsWith(q) || p.FirstName.StartsWith(qLower) || p.FirstName.StartsWith(qUpper) || p.FirstName.Contains(q) || p.FirstName.Contains(qLower)) ||
             // Last name matches
-            (p.LastName != null && (p.LastName.StartsWith(q) || p.LastName.StartsWith(qLower) || p.LastName.StartsWith(qUpper) || p.LastName.Contains(q) || p.LastName.Contains(qLower))) ||
-            // Phone contains query
-            (p.PhoneNumber != null && p.PhoneNumber.Contains(q));
+            (p.LastName != null && (p.LastName.StartsWith(q) || p.LastName.StartsWith(qLower) || p.LastName.StartsWith(qUpper) || p.LastName.Contains(q) || p.LastName.Contains(qLower)));
+        predicate = predicate.WhereIf(query.OnlyPublicUsers, p =>
+                (p.UserName != null && p.UserName != "") ||
+                (p.Usernames != null && p.Usernames.Any(u => u.Active)));
 
         var candidateLimit = Math.Min(Math.Max(limit * 5, limit), MaxCandidateLimit);
         var results = await store.FindAsync(predicate, 0, candidateLimit,
@@ -53,8 +54,7 @@ public class SearchUserByKeywordQueryHandler(IQueryOnlyReadModelStore<UserReadMo
             .Where(u =>
                 (u.UserName != null && u.UserName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
                 u.FirstName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                (u.LastName != null && u.LastName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (u.PhoneNumber != null && u.PhoneNumber.Contains(q)))
+                (u.LastName != null && u.LastName.Contains(q, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(u => u.UserName?.Equals(qLower, StringComparison.OrdinalIgnoreCase) == true ? 3 : 0)
             .ThenByDescending(u => u.UserName?.StartsWith(qLower, StringComparison.OrdinalIgnoreCase) == true ? 2 : 0)
             .ThenByDescending(u => u.FirstName.StartsWith(qLower, StringComparison.OrdinalIgnoreCase) ? 1 : 0)

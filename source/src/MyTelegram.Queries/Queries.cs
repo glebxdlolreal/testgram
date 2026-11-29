@@ -392,9 +392,11 @@ public record SearchContactQuery(
     string Keyword,
     int Limit) : IQuery<IReadOnlyCollection<IContactReadModel>>;
 
+/// <param name="OnlyPublicUsers">Global search: only users with an active public username are discoverable by name.</param>
 public record SearchUserByKeywordQuery(
     string Keyword,
-    int Limit) : IQuery<IReadOnlyCollection<IUserReadModel>>;
+    int Limit,
+    bool OnlyPublicUsers = false) : IQuery<IReadOnlyCollection<IUserReadModel>>;
 
 public record SearchUserNameQuery(string Keyword) : IQuery<IReadOnlyCollection<IUserNameReadModel>>;
 

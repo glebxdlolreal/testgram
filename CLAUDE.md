@@ -119,7 +119,7 @@ docker compose -p mytelegram logs --since 10m messenger-command-server
 
 Build scripts: `1.` command-server, `2.` query-server, `4.` sms-sender, `5.` gateway-server, `6.` auth-server, `7.` data-seeder. `build-all-amd64.sh` builds all images.
 
-Check disk space before builds/tests. Do not blindly prune Docker caches: a known unavailable Ubuntu mirror can make rebuilding impossible without cache. The historical clean-build/prune recipe in the reference is not a standing instruction to delete caches.
+Check disk space before builds/tests. Unused Docker build cache and dangling images may be pruned to free space; never remove images used by running containers or belonging to other projects on the host.
 
 - Unsupported constructor + hanging RPC: registration/LayerN compatibility, not necessarily a network problem.
 - Half the media stuck with no `RequestGetFile`: check session-server `authKey not found`. PFS temp keys exist only in memory and vanish on restart; lifetime must exceed Android's 24 hours (`App__TempAuthKeyExpirationMinutes=1500` here).

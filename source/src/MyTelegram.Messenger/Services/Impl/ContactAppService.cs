@@ -57,6 +57,7 @@ public class ContactAppService(
     IChannelAppService channelAppService,
     IUserAppService userAppService,
     IPeerHelper peerHelper,
+    IPrivacyAppService privacyAppService,
     ILogger<ContactAppService> logger,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options)
     : BaseAppService, IContactAppService, ITransientDependency
@@ -64,6 +65,8 @@ public class ContactAppService(
     private const int MinSearchKeywordLength = 2;
     private const int MinNonContactSearchKeywordLength = 3;
     private const int MaxSearchResultLimit = 50;
+    private const int MinPhoneSearchDigits = 7;
+    private const int MaxPhoneSearchDigits = 15;
 
     public ContactType GetContactType(long selfUserId, long targetUserId,
         IReadOnlyCollection<IContactReadModel> contactReadModels)
@@ -154,9 +157,18 @@ public class ContactAppService(
                 searchKeyword.Length >= MinNonContactSearchKeywordLength)
             {
                 var userReadModels2 =
-                    await queryProcessor.ProcessAsync(new SearchUserByKeywordQuery(searchKeyword, defaultLimit));
+                    await queryProcessor.ProcessAsync(new SearchUserByKeywordQuery(searchKeyword, defaultLimit, OnlyPublicUsers: true));
                 allUserReadModels.AddRange(userReadModels2);
                 allUserReadModels = allUserReadModels.DistinctBy(p => p.UserId).ToList();
+            }
+
+            // Non-contacts are only discoverable by their complete phone number, and only when their
+            // privacyKeyAddedByPhone rule allows it (same as contacts.resolvePhone). Partial numbers must
+            // never match, otherwise a prefix such as "7999" enumerates every account in that range.
+            var phoneMatch = await FindUserByExactPhoneAsync(selfUserId, keyword);
+            if (phoneMatch != null && allUserReadModels.All(p => p.UserId != phoneMatch.UserId))
+            {
+                allUserReadModels.Add(phoneMatch);
             }
 
             var channelReadModels = await channelAppService.GetListAsync(channelIdList);
@@ -179,6 +191,9 @@ public class ContactAppService(
 
             var photoReadModels =
                 await photoAppService.GetPhotosAsync(allUserReadModels, contactReadModels, channelReadModels);
+            var privacyReadModels = allUserReadModels.Count == 0
+                ? []
+                : await privacyAppService.GetPrivacyListAsync(allUserReadModels.Select(p => p.UserId).ToList());
 
             return new SearchContactOutput(selfUserId,
                 allUserReadModels,
@@ -186,7 +201,7 @@ public class ContactAppService(
                 contactReadModels,
                 chatReadModels,
                 channelReadModels,
-                [],
+                privacyReadModels,
                 []
             );
         }
@@ -199,6 +214,33 @@ public class ContactAppService(
             new List<IChannelReadModel>(),
             new List<IPrivacyReadModel>(),
             new List<IChannelMemberReadModel>());
+    }
+
+    private async Task<IUserReadModel?> FindUserByExactPhoneAsync(long selfUserId, string? keyword)
+    {
+        var raw = keyword?.Trim() ?? string.Empty;
+        if (raw.Length == 0 || raw.Any(c => !char.IsAsciiDigit(c) && c is not ('+' or ' ' or '-' or '(' or ')')) ||
+            raw.IndexOf('+', 1) >= 0)
+        {
+            return null;
+        }
+
+        var digits = new string(raw.Where(char.IsAsciiDigit).ToArray());
+        if (digits.Length is < MinPhoneSearchDigits or > MaxPhoneSearchDigits)
+        {
+            return null;
+        }
+
+        var user = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(digits));
+        if (user == null || user.UserId == selfUserId)
+        {
+            return user;
+        }
+
+        var allowed = true;
+        await privacyAppService.ApplyPrivacyAsync(selfUserId, user.UserId, _ => allowed = false,
+            [PrivacyType.AddedByPhone]);
+        return allowed ? user : null;
     }
 
     private static int NormalizeLimit(int limit)
