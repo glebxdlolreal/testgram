@@ -276,7 +276,7 @@ public class PremiumSubscriptionTests
             new Mock<IPremiumCardCheckout>().Object, autoRenew ?? new Mock<IPremiumAutoRenewService>().Object,
             new Mock<IPremiumGiftService>().Object, new Mock<IPremiumWelcomeNotifier>().Object, new Mock<MyTelegram.EventBus.IEventBus>().Object, commandBus ?? new Mock<ICommandBus>().Object, new Mock<MyTelegram.Services.Services.IDataEncryptionHelper>().Object,
             serverOptions.Object, new Mock<IBotInvoicePaymentService>().Object,
-            registrar.Object, proxy.Object, Pricing(), NullLogger<PremiumBotService>.Instance);
+            registrar.Object, proxy.Object, Pricing(), new Mock<MyTelegram.Services.Services.IObjectMessageSender>().Object, NullLogger<PremiumBotService>.Instance);
     }
 
     /// <summary>Pricing for a Russian number: the tables' own roubles, unconverted.</summary>

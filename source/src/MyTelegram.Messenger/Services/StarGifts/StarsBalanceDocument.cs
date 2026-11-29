@@ -1,4 +1,4 @@
-﻿using MongoDB.Bson;
+using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
@@ -63,4 +63,31 @@ public class StarsTransactionDocument
     public int? TransactionDate { get; set; }
     public string? TransactionUrl { get; set; }
     public List<byte[]>? ExtendedMedia { get; set; }
+
+    /// <summary>
+    /// Non-peer counterparty (<see cref="StarsTransactionPeerKind"/>) for rows without
+    /// <see cref="PeerUserId"/>/<see cref="PeerChannelId"/>, e.g. a top-up through the premium bot.
+    /// </summary>
+    public string? PeerKind { get; set; }
+
+    /// <summary>Subscription this charge belongs to, for <c>payments.getStarsTransactions</c>' <c>subscription_id</c>.</summary>
+    public string? SubscriptionId { get; set; }
+    public int? SubscriptionPeriod { get; set; }
+
+    /// <summary><c>starsTransaction.bot_payload</c>: only on the bot's own row.</summary>
+    public byte[]? BotPayload { get; set; }
+
+    /// <summary>Serialized <c>WebDocument</c> shown as <c>starsTransaction.photo</c>.</summary>
+    public byte[]? Photo { get; set; }
+}
+
+/// <summary>Counterparties of a Stars transaction that are not a user or channel.</summary>
+public static class StarsTransactionPeerKind
+{
+    public const string AppStore = "AppStore";
+    public const string PlayMarket = "PlayMarket";
+    public const string PremiumBot = "PremiumBot";
+    public const string Fragment = "Fragment";
+    public const string Ads = "Ads";
+    public const string Api = "API";
 }

@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Messenger.Services.Bots;
 using StackExchange.Redis;
@@ -159,13 +160,15 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
                     var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
                     if (balance < requiredStars)
                         RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-                    await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -requiredStars);
+                    await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, requiredStars);
                     await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, toPeer.PeerId, requiredStars);
                     // Tag both legs with paidMessages so starsTransaction shows the
                     // "paid message" row rather than a generic transfer.
                     var paidMsgCount = (int)Math.Max(1, requiredStars);
                     await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars, peerUserId: toPeer.PeerId, paidMessages: paidMsgCount);
                     await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, toPeer.PeerId, requiredStars, peerUserId: input.UserId, paidMessages: paidMsgCount);
+                    await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+                    await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, toPeer.PeerId);
 
                     // Save to paid_messages_revenue collection
                     var revenueCol = mongoDatabase.GetCollection<BsonDocument>("paid_messages_revenue");

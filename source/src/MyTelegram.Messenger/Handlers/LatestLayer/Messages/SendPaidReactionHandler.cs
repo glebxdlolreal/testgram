@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using EventFlow.Exceptions;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -21,6 +22,7 @@ internal sealed class SendPaidReactionHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
     IMongoDatabase mongoDatabase,
+    IObjectMessageSender objectMessageSender,
     IAppConfigHelper appConfigHelper,
     IPaidReactionPrivacyAppService paidReactionPrivacyAppService,
     IChannelAppService channelAppService,
@@ -90,12 +92,15 @@ internal sealed class SendPaidReactionHandler(
 
         await paidReactionPrivacyAppService.SetForMessageAsync(input.UserId, peer.PeerId, obj.MsgId, setting);
 
-        // Credit the channel owner only after the debit succeeded.
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, channelReadModel.CreatorId, obj.Count);
-        // Tag both legs with reaction:true so starsTransaction renders the
-        // "paid reaction" label on both sender and receiver wallets.
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -obj.Count, peerChannelId: peer.PeerId, reaction: true, msgId: obj.MsgId);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, channelReadModel.CreatorId, obj.Count, peerChannelId: peer.PeerId, reaction: true, msgId: obj.MsgId);
+        // Credit the channel only after the debit succeeded. Paid reactions are channel revenue,
+        // shown in its Monetization balance, not a top-up of the owner's personal wallet.
+        // See https://corefork.telegram.org/api/stars#paid-reactions
+        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -obj.Count, peerChannelId: peer.PeerId, reaction: true, msgId: obj.MsgId);
+        await ChannelRevenueHelper.CreditAsync(mongoDatabase, peer.PeerId, ChannelRevenueHelper.StarsCurrency, obj.Count,
+            sourceUserId: input.UserId, title: "Paid reaction", msgId: obj.MsgId, reaction: true, transactionId: transactionId);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+        await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase, peer.PeerId,
+            PeerType.Channel, channelReadModel.CreatorId, ChannelRevenueHelper.StarsCurrency);
 
         var anonymous = setting.Type != PaidReactionPrivacyType.Default;
         var anonymousPeerId = setting.Type == PaidReactionPrivacyType.Peer ? setting.PeerId : 0;

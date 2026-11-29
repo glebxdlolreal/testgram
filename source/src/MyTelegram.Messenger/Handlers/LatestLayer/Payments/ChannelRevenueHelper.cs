@@ -18,6 +18,13 @@ public static class ChannelRevenueHelper
     public const string StarsCurrency = "stars";
     public const string TonCurrency = "ton";
 
+    /// <summary>
+    /// <c>starsRevenueStatus.withdrawal_enabled</c>. Revenue is withdrawn through Fragment, which this
+    /// server has no connection to, so withdrawals are never available.
+    /// See https://corefork.telegram.org/api/stars#withdrawing-revenue
+    /// </summary>
+    public const bool WithdrawalEnabled = false;
+
     public static async Task<(long Current, long Overall)> GetBalanceAsync(IMongoDatabase db, long peerId, string currency)
     {
         var doc = await db.GetCollection<ChannelRevenueDocument>(BalanceCollection)
@@ -28,11 +35,12 @@ public static class ChannelRevenueHelper
 
     public static async Task<ChannelRevenueDocument> CreditAsync(IMongoDatabase db, long peerId, string currency, long amount,
         long? sourceUserId = null, long? sourceChannelId = null, string? title = null, string? description = null,
-        int? msgId = null, TVector<IMessageMedia>? extendedMedia = null)
+        int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false, string? transactionId = null)
     {
         if (amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount), "Credit must be positive.");
 
+        await WalletIndexes.EnsureAsync(db);
         var col = db.GetCollection<ChannelRevenueDocument>(BalanceCollection);
         var filter = Builders<ChannelRevenueDocument>.Filter.Eq(x => x.PeerId, peerId) &
                      Builders<ChannelRevenueDocument>.Filter.Eq(x => x.Currency, currency);
@@ -45,7 +53,7 @@ public static class ChannelRevenueHelper
             IsUpsert = true
         });
 
-        await LogTransactionAsync(db, peerId, currency, amount, sourceUserId, sourceChannelId, refund: false, title, description, msgId, extendedMedia);
+        await LogTransactionAsync(db, peerId, currency, amount, sourceUserId, sourceChannelId, refund: false, title, description, msgId, extendedMedia, reaction, transactionId);
         return result;
     }
 
@@ -80,13 +88,16 @@ public static class ChannelRevenueHelper
 
     private static async Task LogTransactionAsync(IMongoDatabase db, long peerId, string currency, long amount,
         long? sourceUserId, long? sourceChannelId, bool refund, string? title, string? description,
-        int? msgId = null, TVector<IMessageMedia>? extendedMedia = null)
+        int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false,
+        string? transactionId = null)
     {
-        var transactionId = Guid.NewGuid().ToString("N");
+        var id = Guid.NewGuid().ToString("N");
         await db.GetCollection<ChannelRevenueTransactionDocument>(TransactionCollection).InsertOneAsync(new ChannelRevenueTransactionDocument
         {
-            Id = transactionId,
-            TransactionId = transactionId,
+            Id = id,
+            // Shared with the payer's row when given, like both sides of a bot payment.
+            TransactionId = transactionId ?? id,
+            Reaction = reaction,
             PeerId = peerId,
             Currency = currency,
             Amount = amount,
@@ -121,6 +132,7 @@ public static class ChannelRevenueHelper
             Date = doc.Date,
             Peer = peer,
             Refund = doc.Refund,
+            Reaction = doc.Reaction,
             Title = doc.Title,
             Description = doc.Description,
             MsgId = doc.MsgId,

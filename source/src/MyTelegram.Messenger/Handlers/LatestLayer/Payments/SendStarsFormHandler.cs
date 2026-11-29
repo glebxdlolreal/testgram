@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.PaidMedia;
@@ -30,6 +30,15 @@ internal sealed class SendStarsFormHandler(
 {
     protected override async Task<IPaymentResult> HandleCoreAsync(IRequestInput input, RequestSendStarsForm obj)
     {
+        var result = await PayAsync(input, obj);
+        // Every Stars checkout moves the payer's balance; updateStarsBalance keeps the client's
+        // wallet in sync without re-polling. See https://corefork.telegram.org/api/stars#balance-and-transaction-history
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+        return result;
+    }
+
+    private async Task<IPaymentResult> PayAsync(IRequestInput input, RequestSendStarsForm obj)
+    {
         if (obj.Invoice is TInputInvoiceMessage paidMediaInvoice && await IsPaidMediaInvoiceAsync(input, paidMediaInvoice))
             return await HandlePaidMediaPaymentAsync(input, paidMediaInvoice);
 
@@ -44,6 +53,9 @@ internal sealed class SendStarsFormHandler(
 
         if (obj.Invoice is TInputInvoiceChatInviteSubscription subscriptionInvoice)
             return await HandleChatInviteSubscriptionAsync(input, subscriptionInvoice);
+
+        if (obj.Invoice is TInputInvoiceBusinessBotTransferStars transferInvoice)
+            return await BusinessBotStarsTransfer.TransferAsync(mongoDatabase, objectMessageSender, input, transferInvoice);
 
         if (obj.Invoice is TInputInvoicePremiumGiftStars premiumStars)
         {
@@ -64,15 +76,17 @@ internal sealed class SendStarsFormHandler(
             long extraNeeded = existingTotal > 0 ? auctionBid.BidAmount - existingTotal : auctionBid.BidAmount;
             if (auctionBalance < extraNeeded) RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
-            if (existingBids.Count > 0)
+            // Only the difference to the bids already held moves, and it moves atomically.
+            if (extraNeeded > 0)
             {
-                foreach (var b in existingBids) b.Returned = true;
+                await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, extraNeeded);
+            }
+            else if (extraNeeded < 0)
+            {
                 await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -extraNeeded);
             }
-            else
-            {
-                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -auctionBid.BidAmount);
-            }
+
+            foreach (var b in existingBids) b.Returned = true;
 
             await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -extraNeeded,
                 title: $"Auction bid for gift {auctionBid.GiftId}", stargiftAuctionBid: true);
@@ -145,7 +159,7 @@ internal sealed class SendStarsFormHandler(
                 !d.IsUnique).FirstOrDefaultAsync();
             if (saved == null) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
-            var upgradeHandler = new UpgradeStarGiftHandler(mongoDatabase, messageAppService);
+            var upgradeHandler = new UpgradeStarGiftHandler(mongoDatabase, messageAppService, objectMessageSender);
             return new TPaymentResult { Updates = await upgradeHandler.UpgradeAsync(input, saved!, overrideUserId: saved!.OwnerUserId) };
         }
 
@@ -209,7 +223,7 @@ internal sealed class SendStarsFormHandler(
             if (bal < saved!.UpgradeStars!.Value)
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
             var chargedUpgradeStars = saved.UpgradeStars.Value;
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -saved.UpgradeStars.Value);
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, saved.UpgradeStars.Value);
 
             var giftCol = mongoDatabase.GetCollection<StarGiftDocument>("star-gifts");
             StarGiftDocument? giftDoc = null;
@@ -254,7 +268,7 @@ internal sealed class SendStarsFormHandler(
             if (giftDoc == null)
                 RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
-            var upgradeHandler = new UpgradeStarGiftHandler(mongoDatabase, messageAppService);
+            var upgradeHandler = new UpgradeStarGiftHandler(mongoDatabase, messageAppService, objectMessageSender);
             return new TPaymentResult { Updates = await upgradeHandler.UpgradeAsync(input, saved, giftDoc, chargedUpgradeStars, "In-App Purchase") };
         }
 
@@ -275,6 +289,7 @@ internal sealed class SendStarsFormHandler(
 
             var bal2 = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
             if (bal2 < dropCost) RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, dropCost);
 
             // Drop-original-details is modelled as a self-transfer: the gift stays
             // owned by the same user, but the original sender is replaced with self
@@ -302,7 +317,6 @@ internal sealed class SendStarsFormHandler(
                             .Set(d => d.FromUserId, input.UserId));
             }
 
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -dropCost);
             // Tag with stargiftDropOriginalDetails and slug so the wallet entry
             // shows the dedicated layer-223 transaction kind, and clients can
             // hydrate the embedded gift visual from the slug.
@@ -352,7 +366,7 @@ internal sealed class SendStarsFormHandler(
             long sellerReceives = (long)Math.Floor(price * 0.85);
             if (useTon)
             {
-                await TonBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -price);
+                await TonBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, price);
                 await TonBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price, gift: true, title: $"Buy {uniqueDoc.Title} #{uniqueDoc.Num}");
                 await TonBalanceHelper.AddBalanceAsync(mongoDatabase, sellerUserId, sellerReceives);
                 await TonBalanceHelper.AddTransactionAsync(mongoDatabase, sellerUserId, sellerReceives, gift: true, title: $"Sold {uniqueDoc.Title} #{uniqueDoc.Num}");
@@ -361,7 +375,7 @@ internal sealed class SendStarsFormHandler(
             {
                 // Tag both legs with stargiftResale:true so the buyer/seller see
                 // the resale-specific row in their Stars wallet history.
-                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -price);
+                await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, price);
                 await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price, gift: true, stargiftResale: true, title: $"Buy {uniqueDoc.Title} #{uniqueDoc.Num}", stargiftSlug: uniqueDoc.Slug);
                 await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, sellerUserId, sellerReceives);
                 await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, sellerUserId, sellerReceives, gift: true, stargiftResale: true, title: $"Sold {uniqueDoc.Title} #{uniqueDoc.Num}", stargiftSlug: uniqueDoc.Slug);
@@ -566,6 +580,21 @@ internal sealed class SendStarsFormHandler(
             }
         }
 
+        // Every check has passed: take the stars now, atomically, before anything is delivered. A lost race
+        // for the balance hands the limited-edition slot taken above back.
+        var totalCost = gift!.Stars + (starGiftInvoice.IncludeUpgrade && gift.UpgradeStars.HasValue ? gift.UpgradeStars.Value : 0);
+        if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, input.UserId, totalCost))
+        {
+            if (gift.Limited)
+            {
+                await collection.UpdateOneAsync(
+                    Builders<StarGiftDocument>.Filter.Eq(d => d.GiftId, gift.GiftId),
+                    Builders<StarGiftDocument>.Update.Inc(d => d.AvailabilityRemains, 1).Set(d => d.SoldOut, false));
+            }
+
+            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+        }
+
         var randomId = Random.Shared.NextInt64();
         var prepaidUpgradeHash = starGiftInvoice.IncludeUpgrade && gift.UpgradeStars.HasValue
             ? Guid.NewGuid().ToString("N")
@@ -682,8 +711,6 @@ internal sealed class SendStarsFormHandler(
         });
 
         // Deduct stars from sender, add transaction
-        var totalCost = gift!.Stars + (starGiftInvoice.IncludeUpgrade && gift.UpgradeStars.HasValue ? gift.UpgradeStars.Value : 0);
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -totalCost);
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -totalCost, gift: true,
             peerUserId: isChannel ? null : toPeer.PeerId,
             peerChannelId: isChannel ? toPeer.PeerId : null);
@@ -720,7 +747,7 @@ internal sealed class SendStarsFormHandler(
             if (balance < doc.StarsAmount)
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -doc.StarsAmount);
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, doc.StarsAmount);
             await PaidMediaHelper.MarkPurchasedAsync(mongoDatabase, doc, input.UserId);
 
             var queryProcessor = services.GetRequiredService<IQueryProcessor>();

@@ -60,6 +60,7 @@ public class MyTelegramMessengerServerOptions
     public PushConfig Push { get; set; } = new();
     public StatsConfig Stats { get; set; } = new();
     public RatesConfig Rates { get; set; } = new();
+    public StarsConfig Stars { get; set; } = new();
     public CallsConfig Calls { get; set; } = new();
     public GroupCallSfuConfig GroupCallSfu { get; set; } = new();
     public List<CallReflectorConfig> CallReflectors { get; set; } = new();
@@ -545,6 +546,20 @@ public class RatesConfig
     /// <summary>USD per one Telegram Star (sell rate: 1410 / 100000).</summary>
     [Range(0.0, 1_000.0)]
     public double StarsUsdRate { get; set; } = 0.0141;
+}
+
+/// <summary>
+/// Telegram Stars settings. See https://corefork.telegram.org/api/stars .
+/// </summary>
+public class StarsConfig
+{
+    /// <summary>
+    /// Ad platform account page returned by <c>payments.getStarsRevenueAdsAccountUrl</c>, where an
+    /// owner places ads paid with a bot's or channel's Stars. Unset means no ad platform is connected
+    /// and the method answers <c>UNSUPPORTED</c>.
+    /// See https://corefork.telegram.org/api/stars#paying-for-ads
+    /// </summary>
+    public string? AdsAccountUrl { get; set; }
 }
 
 /// <summary>

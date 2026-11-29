@@ -62,7 +62,7 @@ public static class BalancePushHelper
                 CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current),
                 AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current),
                 OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall),
-                WithdrawalEnabled = current > 0 && (currency == ChannelRevenueHelper.TonCurrency || current >= 1000),
+                WithdrawalEnabled = ChannelRevenueHelper.WithdrawalEnabled,
             };
             IPeer peerTl = peerType == PeerType.Channel
                 ? new TPeerChannel { ChannelId = peerId }

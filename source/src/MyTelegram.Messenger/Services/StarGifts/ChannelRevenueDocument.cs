@@ -34,6 +34,8 @@ public class ChannelRevenueTransactionDocument
     public long Amount { get; set; }
     public int Date { get; set; }
     public bool Refund { get; set; }
+    /// <summary><c>starsTransaction.reaction</c>: proceeds of a paid reaction.</summary>
+    public bool Reaction { get; set; }
     public long? SourceUserId { get; set; }
     public long? SourceChannelId { get; set; }
     public string? Title { get; set; }

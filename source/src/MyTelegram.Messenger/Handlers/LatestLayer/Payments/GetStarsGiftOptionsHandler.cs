@@ -1,4 +1,4 @@
-﻿using MyTelegram.Schema.Payments;
+using MyTelegram.Schema.Payments;
 using MyTelegram.Schema;
 using MyTelegram.Messenger.Services.Payments;
 
@@ -15,10 +15,15 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetStarsGiftOptionsHandler(IPurchasePricing purchasePricing) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsGiftOptions, TVector<MyTelegram.Schema.IStarsGiftOption>>
+internal sealed class GetStarsGiftOptionsHandler(IPurchasePricing purchasePricing, IPeerHelper peerHelper, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsGiftOptions, TVector<MyTelegram.Schema.IStarsGiftOption>>
 {
     protected override async Task<TVector<MyTelegram.Schema.IStarsGiftOption>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsGiftOptions obj)
     {
+        if (obj.UserId != null)
+        {
+            await StarsPurchaseHelper.ResolveGiftRecipientAsync(input, obj.UserId, peerHelper, queryProcessor);
+        }
+
         var prices = await purchasePricing.ForUserAsync(input.UserId);
         var options = StarsCatalog.TopupOffers.Select(o => (IStarsGiftOption)new TStarsGiftOption
         {

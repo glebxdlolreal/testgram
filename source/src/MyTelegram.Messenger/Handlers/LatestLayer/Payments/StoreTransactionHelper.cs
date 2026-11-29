@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -26,10 +27,13 @@ public static class StoreTransactionHelper
         IObjectMessageSender objectMessageSender,
         long userId,
         long stars,
-        string title)
+        string title,
+        string? peerKind = null)
     {
         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, userId, stars);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, stars, title: title);
+        // The counterparty of a top-up is the store it was bought through (starsTransactionPeerAppStore /
+        // PlayMarket / PremiumBot), not an unsupported peer.
+        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, stars, title: title, peerKind: peerKind);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, userId);
     }
 
@@ -107,7 +111,7 @@ public static class StoreTransactionHelper
 
         await AuthorizeUnverifiedTopupAsync(mongoDatabase, config, platform, receipt, userId, stars);
 
-        await CreditStarsAsync(mongoDatabase, objectMessageSender, userId, stars, title);
+        await CreditStarsAsync(mongoDatabase, objectMessageSender, userId, stars, title, PeerKindFor(platform));
     }
 
     /// <summary>
@@ -159,6 +163,14 @@ public static class StoreTransactionHelper
         return CreditUnverifiedTopupAsync(mongoDatabase, objectMessageSender, config, platform,
             Encoding.UTF8.GetBytes(receipt), userId, stars, title);
     }
+
+    public static string? PeerKindFor(string platform) => platform switch
+    {
+        "appstore" => StarsTransactionPeerKind.AppStore,
+        "playmarket" => StarsTransactionPeerKind.PlayMarket,
+        "stripe" => StarsTransactionPeerKind.PremiumBot,
+        _ => null
+    };
 
     private static async Task ReserveTopupQuotaAsync(
         IMongoDatabase mongoDatabase,

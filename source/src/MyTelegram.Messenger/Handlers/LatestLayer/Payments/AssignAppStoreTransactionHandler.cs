@@ -98,7 +98,7 @@ internal sealed class AssignAppStoreTransactionHandler(
         }
 
         await StoreTransactionHelper.CreditStarsAsync(
-            mongoDatabase, objectMessageSender, userId, intent.Stars, $"App Store top-up: {intent.Stars} stars");
+            mongoDatabase, objectMessageSender, userId, intent.Stars, $"App Store top-up: {intent.Stars} stars", StarsTransactionPeerKind.AppStore);
 
         await col.DeleteOneAsync(x => x.Id == intent.Id);
     }

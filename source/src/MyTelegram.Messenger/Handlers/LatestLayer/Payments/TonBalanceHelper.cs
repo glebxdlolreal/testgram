@@ -22,6 +22,7 @@ public static class TonBalanceHelper
 
     public static async Task<long> AddBalanceAsync(IMongoDatabase db, long userId, long deltaNanos)
     {
+        await WalletIndexes.EnsureAsync(db);
         var col = db.GetCollection<TonBalanceDocument>(BalanceCollection);
         var result = await col.FindOneAndUpdateAsync(
             x => x.UserId == userId,
@@ -29,6 +30,36 @@ public static class TonBalanceHelper
             new FindOneAndUpdateOptions<TonBalanceDocument> { ReturnDocument = ReturnDocument.After, IsUpsert = true }
         );
         return result?.Balance ?? deltaNanos;
+    }
+
+    /// <summary>
+    /// Atomically debits <paramref name="amountNanos"/> only when the balance covers it, see
+    /// <see cref="StarsBalanceHelper.TryDebitAsync"/>.
+    /// </summary>
+    public static async Task<bool> TryDebitAsync(IMongoDatabase db, long userId, long amountNanos)
+    {
+        if (amountNanos <= 0)
+        {
+            return false;
+        }
+
+        var result = await db.GetCollection<TonBalanceDocument>(BalanceCollection).FindOneAndUpdateAsync(
+            x => x.UserId == userId && x.Balance >= amountNanos,
+            Builders<TonBalanceDocument>.Update.Inc(x => x.Balance, -amountNanos),
+            new FindOneAndUpdateOptions<TonBalanceDocument> { ReturnDocument = ReturnDocument.After });
+        return result != null;
+    }
+
+    /// <summary>
+    /// Debits <paramref name="amount"/> atomically or fails with <c>BALANCE_TOO_LOW</c>; a
+    /// non-positive amount has nothing to debit and succeeds without touching the balance.
+    /// </summary>
+    public static async Task DebitOrThrowAsync(IMongoDatabase db, long userId, long amount)
+    {
+        if (amount > 0 && !await TryDebitAsync(db, userId, amount))
+        {
+            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+        }
     }
 
     public static async Task AddTransactionAsync(IMongoDatabase db,
@@ -84,8 +115,8 @@ public static class TonBalanceHelper
         var transactionId = doc.Contains("TransactionId") && !doc["TransactionId"].IsBsonNull
             ? doc["TransactionId"].AsString
             : doc["_id"].AsString;
-        var amount = doc.Contains("Amount") ? doc["Amount"].AsInt64 : 0L;
-        var date = doc.Contains("Date") ? doc["Date"].AsInt32 : 0;
+        var amount = doc.Contains("Amount") ? doc["Amount"].ToInt64() : 0L;
+        var date = doc.Contains("Date") ? doc["Date"].ToInt32() : 0;
         var gift = doc.Contains("Gift") && doc["Gift"].AsBoolean;
         var refund = doc.Contains("Refund") && doc["Refund"].AsBoolean;
         var title = doc.Contains("Title") && !doc["Title"].IsBsonNull ? doc["Title"].AsString : null;

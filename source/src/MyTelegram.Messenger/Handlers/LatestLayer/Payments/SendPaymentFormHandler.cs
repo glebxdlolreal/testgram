@@ -35,6 +35,17 @@ internal sealed class SendPaymentFormHandler(
     protected override async Task<MyTelegram.Schema.Payments.IPaymentResult> HandleCoreAsync(
         IRequestInput input, MyTelegram.Schema.Payments.RequestSendPaymentForm obj)
     {
+        var result = await SendFormAsync(input, obj);
+        // Star gifts, auction bids, paid media and top-ups all move the payer's Stars;
+        // updateStarsBalance keeps the client's wallet in sync without re-polling.
+        // See https://corefork.telegram.org/api/stars#balance-and-transaction-history
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+        return result;
+    }
+
+    private async Task<MyTelegram.Schema.Payments.IPaymentResult> SendFormAsync(
+        IRequestInput input, MyTelegram.Schema.Payments.RequestSendPaymentForm obj)
+    {
         // Bot invoice payment (inputInvoiceMessage or inputInvoiceSlug)
         if (obj.Invoice is TInputInvoiceMessage or TInputInvoiceSlug)
             return await HandleBotInvoicePaymentAsync(input, obj);
@@ -172,7 +183,7 @@ internal sealed class SendPaymentFormHandler(
         }
 
         var giftPurpose = (obj.Invoice as TInputInvoiceStars)?.Purpose as TInputStorePaymentStarsGift;
-        await StarsPurchaseHelper.CreditAsync(mongoDatabase, messageAppService, input, intent!.RecipientUserId, intent.Stars,
+        await StarsPurchaseHelper.CreditAsync(mongoDatabase, messageAppService, objectMessageSender, input, intent!.RecipientUserId, intent.Stars,
             intent.Currency ?? giftPurpose?.Currency ?? StarsCatalog.Currency,
             intent.Currency != null ? intent.Amount : giftPurpose?.Amount ?? 0, intent.PaymentIntentId);
 
@@ -199,17 +210,23 @@ internal sealed class SendPaymentFormHandler(
         long extraNeeded = existingBid != null ? auctionBid.BidAmount - existingBid.Amount : auctionBid.BidAmount;
         if (balance < extraNeeded) RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
-        // Refund old bid if updating
+        // Replacing a bid moves only the difference, atomically, so a failed debit leaves the old bid
+        // and the balance exactly as they were.
+        if (extraNeeded > 0)
+        {
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, extraNeeded);
+        }
+        else if (extraNeeded < 0)
+        {
+            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -extraNeeded);
+        }
+
         if (existingBid != null)
         {
             existingBid.Returned = true;
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, existingBid.Amount);
         }
-
-        // Deduct new bid
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -auctionBid.BidAmount);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -auctionBid.BidAmount,
-            title: $"Auction bid for gift {auctionBid.GiftId}");
+        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -extraNeeded,
+            title: $"Auction bid for gift {auctionBid.GiftId}", stargiftAuctionBid: true);
 
         auction.Bids.Add(new AuctionBid
         {
@@ -350,7 +367,7 @@ internal sealed class SendPaymentFormHandler(
         var autoSaveToProfile = await IsStarGiftAutoSaveAllowedAsync(input.UserId, recipientPeer);
 
         // Deduct stars from sender
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -totalStars);
+        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, totalStars);
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -totalStars,
             title: $"Gift: {gift.Title}", peerUserId: recipientPeer.PeerId);
 
@@ -796,7 +813,7 @@ internal sealed class SendPaymentFormHandler(
             if (balance < doc.StarsAmount)
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -doc.StarsAmount);
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, doc.StarsAmount);
             await PaidMediaHelper.MarkPurchasedAsync(mongoDatabase, doc, input.UserId);
 
             var txMedia = PaidMediaHelper.ToTransactionExtendedMedia(doc.ExtendedMedia);

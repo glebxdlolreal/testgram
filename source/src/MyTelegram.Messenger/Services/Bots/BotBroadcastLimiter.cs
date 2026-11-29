@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
@@ -38,7 +39,8 @@ public class BotBroadcastLimiter(
     IPeerHelper peerHelper,
     IUserAppService userAppService,
     IReadModelCacheHelper<IUserReadModel> userReadModelCacheHelper,
-    IEventBus eventBus) : IBotBroadcastLimiter, ITransientDependency
+    IEventBus eventBus,
+    IObjectMessageSender objectMessageSender) : IBotBroadcastLimiter, ITransientDependency
 {
     public const int FreeMessagesPerSecond = 30;
     public const int PaidMessagesPerSecond = 1000;
@@ -106,6 +108,7 @@ public class BotBroadcastLimiter(
 
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, senderUserId, -starsDue,
             title: "Paid broadcast", floodskipNumber: (int)(starsDue * PaidMessagesPerStar));
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, senderUserId);
     }
 
     public async Task<bool> IsPaidBroadcastEnabledAsync(long botUserId)

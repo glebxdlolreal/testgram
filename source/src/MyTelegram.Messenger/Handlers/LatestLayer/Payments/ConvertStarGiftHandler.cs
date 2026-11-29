@@ -1,9 +1,10 @@
+using MyTelegram.Services.Services;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-internal sealed class ConvertStarGiftHandler(IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConvertStarGift, IBool>
+internal sealed class ConvertStarGiftHandler(IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConvertStarGift, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestConvertStarGift obj)
     {
@@ -47,6 +48,7 @@ internal sealed class ConvertStarGiftHandler(IMongoDatabase mongoDatabase) : Rpc
         );
 
         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, gift.ConvertStars);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, gift.ConvertStars, gift: true,
             peerUserId: gift.FromUserId > 0 ? gift.FromUserId : null);
 

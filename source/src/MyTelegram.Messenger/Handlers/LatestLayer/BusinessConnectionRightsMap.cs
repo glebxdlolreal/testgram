@@ -52,8 +52,13 @@ internal static class BusinessConnectionRightsMap
             RequestConvertStarGift => new(p => p.SellGifts),
             RequestTransferStarGift => new(p => p.TransferAndUpgradeGifts),
             RequestUpgradeStarGift => new(p => p.TransferAndUpgradeGifts),
-            RequestGetPaymentForm => new(p => p.TransferAndUpgradeGifts || p.TransferStars),
-            RequestSendStarsForm => new(p => p.TransferAndUpgradeGifts || p.TransferStars),
+            // Moving Stars to the bot needs transfer_stars specifically; gift invoices accept either right.
+            RequestGetPaymentForm r => new(p => r.Invoice is TInputInvoiceBusinessBotTransferStars
+                ? p.TransferStars
+                : p.TransferAndUpgradeGifts || p.TransferStars),
+            RequestSendStarsForm r => new(p => r.Invoice is TInputInvoiceBusinessBotTransferStars
+                ? p.TransferStars
+                : p.TransferAndUpgradeGifts || p.TransferStars),
             RequestExportInvoice => new(p => p.TransferStars),
             RequestDeleteStories r => new(p => p.ManageStories, SelfPeer: r.Peer),
             _ => null

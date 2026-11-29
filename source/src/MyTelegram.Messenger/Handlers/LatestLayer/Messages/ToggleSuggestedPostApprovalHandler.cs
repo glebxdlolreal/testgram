@@ -82,14 +82,12 @@ internal sealed class ToggleSuggestedPostApprovalHandler(IPeerHelper peerHelper,
             {
                 case TStarsAmount starsPrice when starsPrice.Amount > 0:
                     {
-                        var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, topicPeer.PeerId);
-                        if (balance < starsPrice.Amount)
+                        if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, topicPeer.PeerId, starsPrice.Amount))
                         {
                             balanceTooLow = true;
                         }
                         else
                         {
-                            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, topicPeer.PeerId, -starsPrice.Amount);
                             await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, topicPeer.PeerId, -starsPrice.Amount,
                                 peerChannelId: revenueChannelId,
                                 title: "Suggested post payment");
@@ -104,14 +102,12 @@ internal sealed class ToggleSuggestedPostApprovalHandler(IPeerHelper peerHelper,
                     }
                 case TStarsTonAmount tonPrice when tonPrice.Amount > 0:
                     {
-                        var balance = await TonBalanceHelper.GetBalanceAsync(mongoDatabase, topicPeer.PeerId);
-                        if (balance < tonPrice.Amount)
+                        if (!await TonBalanceHelper.TryDebitAsync(mongoDatabase, topicPeer.PeerId, tonPrice.Amount))
                         {
                             balanceTooLow = true;
                         }
                         else
                         {
-                            await TonBalanceHelper.AddBalanceAsync(mongoDatabase, topicPeer.PeerId, -tonPrice.Amount);
                             await TonBalanceHelper.AddTransactionAsync(mongoDatabase, topicPeer.PeerId, -tonPrice.Amount,
                                 peerChannelId: revenueChannelId,
                                 title: "Suggested post payment (TON)");

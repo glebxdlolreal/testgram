@@ -1,10 +1,11 @@
+using MyTelegram.Services.Services;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-internal sealed class UpgradeStarGiftHandler(IMongoDatabase mongoDatabase, IMessageAppService messageAppService)
+internal sealed class UpgradeStarGiftHandler(IMongoDatabase mongoDatabase, IMessageAppService messageAppService, IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestUpgradeStarGift, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestUpgradeStarGift obj)
@@ -72,7 +73,7 @@ internal sealed class UpgradeStarGiftHandler(IMongoDatabase mongoDatabase, IMess
             var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
             if (balance < saved.UpgradeStars.Value)
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -saved.UpgradeStars.Value);
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, saved.UpgradeStars.Value);
             chargedUpgradeStars = saved.UpgradeStars.Value;
         }
 
@@ -174,6 +175,7 @@ internal sealed class UpgradeStarGiftHandler(IMongoDatabase mongoDatabase, IMess
         {
             await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, effectiveUserId, -chargedUpgradeStars.Value,
                 gift: true, title: transactionTitle ?? "Gift upgrade", stargiftUpgrade: true, stargiftSlug: uniqueDoc.Slug);
+            await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
         }
 
         // Update AvailabilityIssued for all unique gifts of this type

@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.StarGifts;
@@ -6,7 +7,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 internal sealed class ResolveStarGiftOfferHandler(
     IMongoDatabase mongoDatabase,
-    IMessageAppService messageAppService)
+    IMessageAppService messageAppService,
+    IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestResolveStarGiftOffer, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestResolveStarGiftOffer obj)
@@ -77,21 +79,20 @@ internal sealed class ResolveStarGiftOfferHandler(
         else
         {
             
-            // SECURITY FIX: Check buyer has sufficient balance before any operations
-            var buyerBalance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, offer.SenderUserId);
-            if (buyerBalance < offer.PriceAmount)
-            {
-                Console.WriteLine($"[SECURITY] ResolveStarGiftOffer: Insufficient balance. Has={buyerBalance}, Need={offer.PriceAmount}");
-                RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-            }
-            
             // SECURITY FIX: Validate price is reasonable (prevent integer overflow/malicious values)
             if (offer.PriceAmount <= 0 || offer.PriceAmount > long.MaxValue / 2)
             {
                 Console.WriteLine($"[SECURITY] ResolveStarGiftOffer: Invalid price amount: {offer.PriceAmount}");
                 RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
             }
-            
+
+            // The buyer pays before the gift changes hands; the conditional debit cannot be raced into
+            // a negative balance by a second accepted offer.
+            if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, offer.SenderUserId, offer.PriceAmount))
+            {
+                RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
+            }
+
             // SECURITY FIX: Atomic transfer - update NFT ownership only if current owner is the seller
             var nftUpdateResult = await uniqueCol.UpdateOneAsync(
                 d => d.UniqueId == doc.UniqueId && d.OwnerUserId == offer.RecipientUserId,
@@ -102,6 +103,7 @@ internal sealed class ResolveStarGiftOfferHandler(
             
             if (nftUpdateResult.ModifiedCount == 0)
             {
+                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, offer.SenderUserId, offer.PriceAmount);
                 Console.WriteLine($"[SECURITY] ResolveStarGiftOffer: NFT ownership changed or already transferred");
                 RpcErrors.RpcErrors400.StargiftNotFound.ThrowRpcError();
             }
@@ -130,7 +132,6 @@ internal sealed class ResolveStarGiftOfferHandler(
             });
 
             // Update balances and add transactions for BUYER (pays for the NFT)
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, offer.SenderUserId, -offer.PriceAmount);
             await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, offer.SenderUserId, -offer.PriceAmount, 
                 offer: true, peerUserId: offer.RecipientUserId, stargiftSlug: doc.Slug);
 
@@ -138,6 +139,8 @@ internal sealed class ResolveStarGiftOfferHandler(
             await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, offer.RecipientUserId, offer.PriceAmount);
             await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, offer.RecipientUserId, offer.PriceAmount, 
                 offer: true, peerUserId: offer.SenderUserId, stargiftSlug: doc.Slug);
+            await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, offer.SenderUserId);
+            await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, offer.RecipientUserId);
 
             // Send accepted message to SELLER (the one who owned the NFT) - tells them they sold it
             // Message from the BUYER to the SELLER

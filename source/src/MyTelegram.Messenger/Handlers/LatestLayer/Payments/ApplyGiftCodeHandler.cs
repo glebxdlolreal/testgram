@@ -18,7 +18,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 internal sealed class ApplyGiftCodeHandler(
     IMongoDatabase mongoDatabase,
     IPremiumSubscriptionService premiumSubscriptionService,
-    IPremiumPurchaseGate premiumPurchaseGate)
+    IPremiumPurchaseGate premiumPurchaseGate,
+    IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestApplyGiftCode, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestApplyGiftCode obj)
@@ -86,25 +87,13 @@ internal sealed class ApplyGiftCodeHandler(
 
         if (stars.HasValue)
         {
-            // Add stars to user balance
-            var starsCol = mongoDatabase.GetCollection<BsonDocument>("star-balances");
-            await starsCol.UpdateOneAsync(
-                Builders<BsonDocument>.Filter.Eq("_id", $"balance-{input.UserId}"),
-                Builders<BsonDocument>.Update.Inc("Balance", stars.Value),
-                new UpdateOptions { IsUpsert = true }
-            );
-
-            // Create transaction
-            var transCol = mongoDatabase.GetCollection<BsonDocument>("star-transactions");
-            await transCol.InsertOneAsync(new BsonDocument
-            {
-                ["_id"] = $"trans-{Guid.NewGuid()}",
-                ["UserId"] = input.UserId,
-                ["Amount"] = stars.Value,
-                ["Date"] = now,
-                ["Gift"] = true,
-                ["Title"] = "Gift Code"
-            });
+            // Credit the wallet every Stars reader uses (keyed by UserId), not a side document keyed
+            // `balance-{id}` that getStarsStatus never sees.
+            var fromId = codeDoc.Contains("FromId") && codeDoc["FromId"].IsNumeric ? codeDoc["FromId"].ToInt64() : (long?)null;
+            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, stars.Value);
+            await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, stars.Value, title: "Gift Code",
+                gift: true, peerUserId: fromId);
+            await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
         }
         else
         {

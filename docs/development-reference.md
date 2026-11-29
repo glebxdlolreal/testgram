@@ -1821,6 +1821,26 @@ https://corefork.telegram.org/passport/encryption
 
 ---
 
+## Telegram Stars
+
+Spec: https://corefork.telegram.org/api/stars. Ledgers:
+- Users **and bots**: `star-balances` / `star-transactions` (Stars), `ton-balances` / `ton-transactions` (nanograms). A bot's Stars are its own user wallet, never the channel ledger.
+- Channels: `channel-revenue-balances` / `channel-revenue-transactions` (currency `stars`/`ton`). Paid media, paid messages, paid reactions, subscriptions and suggested posts credit here.
+
+Rules:
+- Read history only through `StarsLedgerQuery` (getStarsStatus/getStarsTransactions/ByID, revenue stats): it resolves self / owned bot (`bot-owners`) / channel admin (`CHAT_ADMIN_REQUIRED`) and pages by the `"{date}:{s|o}{_id}"` offset. Transaction ids are random GUIDs, so never page by id alone.
+- `TransactionId` is shared: both legs of one payment carry the same id (the bot's `charge_id`), and a refund row reuses the charge id with `Refund=true` (`inputStarsTransaction.refund`). `_id` stays unique.
+- Debit only with `StarsBalanceHelper.TryDebitAsync` / `DebitOrThrowAsync` (Ton equivalents), before any side effect; never "read balance, then `AddBalanceAsync(-x)`".
+- Push `BalancePushHelper.PushStarsBalanceAsync` (updateStarsBalance) to every wallet whose balance changed; `sendStarsForm`/`sendPaymentForm` push the payer centrally.
+- Non-peer counterparties use `StarsTransactionDocument.PeerKind` (`StarsTransactionPeerKind`: PremiumBot for Stripe top-ups, AppStore, PlayMarket, …). A money-bought Stars gift writes a row only for the recipient.
+- Withdrawal needs Fragment, which is not connected: `getStarsRevenueWithdrawalUrl` validates owner, 2FA (no password → `PASSWORD_MISSING`, missing/wrong SRP → `PASSWORD_HASH_INVALID`), balance and `stars_revenue_withdrawal_min`, then answers `UNSUPPORTED` without moving funds; `withdrawal_enabled` is always false.
+- `getStarsRevenueAdsAccountUrl` returns `MyTelegramMessengerServerOptions.Stars.AdsAccountUrl`; unset → `UNSUPPORTED`.
+- Credit wallets only through `StarsBalanceHelper.AddBalanceAsync`, `TonBalanceHelper.AddBalanceAsync` or `ChannelRevenueHelper.CreditAsync`: they ensure the unique `WalletIndexes` (`UserId`; `PeerId`+`Currency`). Without them concurrent first credits upsert duplicate rows and split the balance (seen with 10 parallel paid reactions). Never key a wallet by `_id` such as `balance-{id}`.
+- Optional `ReadOnlyMemory<byte>?` TL fields: write `: (ReadOnlyMemory<byte>?)null`; a bare `null` in `cond ? new ReadOnlyMemory<byte>(x) : null` becomes an empty value and sets the flag (every buyer saw an empty `bot_payload`).
+- `inputInvoiceBusinessBotTransferStars` works only inside `invokeWithBusinessConnection` (`BusinessConnectionScope.CurrentBotId`) and requires the `transfer_stars` right. The recipient must be the connection's bot (`BOT_INVALID` otherwise). `payments.getStarsStatus` is user-only, so a bot sees its wallet through `getStarsTransactions` (bots calling getStarsStatus get `USER_REQUIRED` from the session server).
+- Wrappers that run an inner query through `SubQueryExecutor` (`invokeWithBusinessConnection`, the attestation wrappers, `initConnection`, …) must derive from `BaseObjectHandler`: the inner handler already returns `rpc_result`, and an `RpcResultObjectHandler` wrapper sends `rpc_result` inside `rpc_result`. Errors still pass through, so only successful calls break.
+- 2026-11-29: the 12 legacy `star-balances` documents `balance-{id}` (old giveaway and gift-code paths) were moved into the `UserId` wallets, one `migrated-balance-{id}` ledger row per user (`Giveaway Prize`, source channel).
+
 ## Build & Deploy
 
 > Only `docker compose` v2 is installed here (not `docker-compose`), and the stack is named

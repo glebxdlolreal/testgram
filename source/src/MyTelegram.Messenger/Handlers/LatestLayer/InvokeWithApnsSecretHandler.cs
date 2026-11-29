@@ -6,7 +6,7 @@ namespace MyTelegram.Messenger.Handlers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class InvokeWithApnsSecretHandler : RpcResultObjectHandler<MyTelegram.Schema.RequestInvokeWithApnsSecret, IObject>
+internal sealed class InvokeWithApnsSecretHandler : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithApnsSecret, IObject>
 {
     private readonly IHandlerHelper _handlerHelper;
     public InvokeWithApnsSecretHandler(IHandlerHelper handlerHelper)

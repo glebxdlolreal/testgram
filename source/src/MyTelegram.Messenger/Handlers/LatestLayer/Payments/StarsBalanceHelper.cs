@@ -1,4 +1,4 @@
-﻿using MongoDB.Bson;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 
@@ -15,6 +15,7 @@ public static class StarsBalanceHelper
 
     public static async Task<long> AddBalanceAsync(IMongoDatabase db, long userId, long delta)
     {
+        await WalletIndexes.EnsureAsync(db);
         var col = db.GetCollection<StarsBalanceDocument>("star-balances");
         var result = await col.FindOneAndUpdateAsync(
             x => x.UserId == userId,
@@ -47,6 +48,18 @@ public static class StarsBalanceHelper
         return result != null;
     }
 
+    /// <summary>
+    /// Debits <paramref name="amount"/> atomically or fails with <c>BALANCE_TOO_LOW</c>; a
+    /// non-positive amount has nothing to debit and succeeds without touching the balance.
+    /// </summary>
+    public static async Task DebitOrThrowAsync(IMongoDatabase db, long userId, long amount)
+    {
+        if (amount > 0 && !await TryDebitAsync(db, userId, amount))
+        {
+            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+        }
+    }
+
     /// <summary>Appends a row to the Stars ledger and returns its transaction id.</summary>
     /// <remarks>
     /// The id doubles as the <c>paymentCharge.provider_charge_id</c> a bot quotes back to
@@ -65,13 +78,22 @@ public static class StarsBalanceHelper
         bool stargiftPrepaidUpgrade = false, bool stargiftDropOriginalDetails = false,
         bool phonegroupMessage = false, int? paidMessages = null, int? msgId = null, int? floodskipNumber = null,
         int? transactionDate = null, string? transactionUrl = null, string? description = null,
-        TVector<IMessageMedia>? extendedMedia = null)
+        TVector<IMessageMedia>? extendedMedia = null,
+        // Shared id: both sides of one payment, and a refund of a charge, carry the same transaction id
+        // (the refund row additionally has refund=true), so inputStarsTransaction{id, refund} finds them.
+        string? transactionId = null, string? peerKind = null, string? subscriptionId = null,
+        int? subscriptionPeriod = null, byte[]? botPayload = null, IWebDocument? photo = null)
     {
-        var transactionId = Guid.NewGuid().ToString("N");
+        transactionId ??= NewTransactionId();
         await db.GetCollection<StarsTransactionDocument>("star-transactions").InsertOneAsync(new StarsTransactionDocument
         {
-            Id = transactionId,
+            Id = Guid.NewGuid().ToString("N"),
             TransactionId = transactionId,
+            PeerKind = peerKind,
+            SubscriptionId = subscriptionId,
+            SubscriptionPeriod = subscriptionPeriod,
+            BotPayload = botPayload,
+            Photo = photo?.ToBytes(),
             UserId = userId,
             Amount = amount,
             Date = DateTime.UtcNow.ToTimestamp(),
@@ -110,14 +132,43 @@ public static class StarsBalanceHelper
         return transactionId;
     }
 
+    public static string NewTransactionId() => Guid.NewGuid().ToString("N");
+
+    public static IStarsTransactionPeer BuildPeer(long? peerUserId, long? peerChannelId, string? peerKind) =>
+        peerUserId.HasValue
+            ? new TStarsTransactionPeer { Peer = new TPeerUser { UserId = peerUserId.Value } }
+            : peerChannelId.HasValue
+                ? new TStarsTransactionPeer { Peer = new TPeerChannel { ChannelId = peerChannelId.Value } }
+                : peerKind switch
+                {
+                    StarsTransactionPeerKind.AppStore => new TStarsTransactionPeerAppStore(),
+                    StarsTransactionPeerKind.PlayMarket => new TStarsTransactionPeerPlayMarket(),
+                    StarsTransactionPeerKind.PremiumBot => new TStarsTransactionPeerPremiumBot(),
+                    StarsTransactionPeerKind.Fragment => new TStarsTransactionPeerFragment(),
+                    StarsTransactionPeerKind.Ads => new TStarsTransactionPeerAds(),
+                    StarsTransactionPeerKind.Api => new TStarsTransactionPeerAPI(),
+                    _ => new TStarsTransactionPeerUnsupported()
+                };
+
+    private static IWebDocument? ReadWebDocument(byte[]? bytes)
+    {
+        if (bytes is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var memory = new ReadOnlyMemory<byte>(bytes);
+        return memory.Read<IWebDocument>();
+    }
+
     public static TStarsTransaction BsonToTl(BsonDocument doc)
     {
         var transactionId = doc.Contains("TransactionId") && !doc["TransactionId"].IsBsonNull
             ? doc["TransactionId"].AsString
             : doc["_id"].AsString;
 
-        var amount = doc.Contains("Amount") ? doc["Amount"].AsInt64 : 0L;
-        var date = doc.Contains("Date") ? doc["Date"].AsInt32 : 0;
+        var amount = doc.Contains("Amount") ? doc["Amount"].ToInt64() : 0L;
+        var date = doc.Contains("Date") ? doc["Date"].ToInt32() : 0;
         var gift = doc.Contains("Gift") && doc["Gift"].AsBoolean;
         var refund = doc.Contains("Refund") && doc["Refund"].AsBoolean;
         var title = doc.Contains("Title") && !doc["Title"].IsBsonNull ? doc["Title"].AsString : null;
@@ -135,11 +186,8 @@ public static class StarsBalanceHelper
             ? doc["PeerChannelId"].AsInt64
             : null;
 
-        IStarsTransactionPeer peer = peerUserId.HasValue
-            ? new TStarsTransactionPeer { Peer = new TPeerUser { UserId = peerUserId.Value } }
-            : peerChannelId.HasValue
-                ? new TStarsTransactionPeer { Peer = new TPeerChannel { ChannelId = peerChannelId.Value } }
-                : new TStarsTransactionPeerUnsupported();
+        IStarsTransactionPeer peer = BuildPeer(peerUserId, peerChannelId,
+            doc.Contains("PeerKind") && !doc["PeerKind"].IsBsonNull ? doc["PeerKind"].AsString : null);
 
         // Affiliate info
         int? starrefCommissionPermille = doc.Contains("StarrefCommissionPermille") && !doc["StarrefCommissionPermille"].IsBsonNull
@@ -206,6 +254,9 @@ public static class StarsBalanceHelper
                 : null,
             TransactionDate = IntField("TransactionDate"),
             TransactionUrl = StrField("TransactionUrl"),
+            SubscriptionPeriod = IntField("SubscriptionPeriod"),
+            BotPayload = doc.Contains("BotPayload") && doc["BotPayload"].IsBsonBinaryData ? new ReadOnlyMemory<byte>(doc["BotPayload"].AsByteArray) : (ReadOnlyMemory<byte>?)null,
+            Photo = ReadWebDocument(doc.Contains("Photo") && doc["Photo"].IsBsonBinaryData ? doc["Photo"].AsByteArray : null),
         };
     }
 
@@ -245,11 +296,7 @@ public static class StarsBalanceHelper
 
     public static TStarsTransaction ToTl(StarsTransactionDocument doc)
     {
-        IStarsTransactionPeer peer = doc.PeerUserId.HasValue
-            ? new TStarsTransactionPeer { Peer = new TPeerUser { UserId = doc.PeerUserId.Value } }
-            : doc.PeerChannelId.HasValue
-                ? new TStarsTransactionPeer { Peer = new TPeerChannel { ChannelId = doc.PeerChannelId.Value } }
-                : new TStarsTransactionPeerUnsupported();
+        IStarsTransactionPeer peer = BuildPeer(doc.PeerUserId, doc.PeerChannelId, doc.PeerKind);
 
         IPeer? starrefPeer = doc.StarrefPeerUserId.HasValue
             ? new TPeerUser { UserId = doc.StarrefPeerUserId.Value }
@@ -295,6 +342,9 @@ public static class StarsBalanceHelper
                 : null,
             TransactionDate = doc.TransactionDate,
             TransactionUrl = doc.TransactionUrl,
+            SubscriptionPeriod = doc.SubscriptionPeriod,
+            BotPayload = doc.BotPayload is { } botPayload ? new ReadOnlyMemory<byte>(botPayload) : (ReadOnlyMemory<byte>?)null,
+            Photo = ReadWebDocument(doc.Photo),
         };
     }
 }

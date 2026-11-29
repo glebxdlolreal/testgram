@@ -78,6 +78,7 @@ public sealed partial class PremiumBotService(
     IWebFileRegistrar webFileRegistrar,
     IWebDocumentProxy webDocumentProxy,
     IPurchasePricing purchasePricing,
+    MyTelegram.Services.Services.IObjectMessageSender objectMessageSender,
     ILogger<PremiumBotService> logger) : IPremiumBotService, ITransientDependency
 {
     public const long BotUserId = MyTelegramConsts.PremiumBotUserId;
@@ -298,7 +299,7 @@ public sealed partial class PremiumBotService(
                 break;
 
             case PurchaseKind.Stars:
-                await StarsPurchaseHelper.CreditAsync(mongoDatabase, messageAppService, Fresh(input), purchase.Recipients.FirstOrDefault(),
+                await StarsPurchaseHelper.CreditAsync(mongoDatabase, messageAppService, objectMessageSender, Fresh(input), purchase.Recipients.FirstOrDefault(),
                     purchase.Stars, storedInvoice.Currency, storedInvoice.TotalAmount, settled.PaymentIntentId);
                 await SendStarsReceiptAsync(input.UserId, price, purchase, russian);
                 break;

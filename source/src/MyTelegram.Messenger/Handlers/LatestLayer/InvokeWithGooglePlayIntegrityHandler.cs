@@ -6,7 +6,7 @@ namespace MyTelegram.Messenger.Handlers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class InvokeWithGooglePlayIntegrityHandler : RpcResultObjectHandler<MyTelegram.Schema.RequestInvokeWithGooglePlayIntegrity, IObject>
+internal sealed class InvokeWithGooglePlayIntegrityHandler : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithGooglePlayIntegrity, IObject>
 {
     private readonly IHandlerHelper _handlerHelper;
 

@@ -6,7 +6,7 @@ namespace MyTelegram.Messenger.Handlers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class InvokeWithReCaptchaHandler : RpcResultObjectHandler<MyTelegram.Schema.RequestInvokeWithReCaptcha, IObject>
+internal sealed class InvokeWithReCaptchaHandler : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithReCaptcha, IObject>
 {
     private readonly IHandlerHelper _handlerHelper;
     public InvokeWithReCaptchaHandler(IHandlerHelper handlerHelper)

@@ -88,7 +88,7 @@ public class InvokeWrapperHandlerTests
         var result = Invoke("InvokeWithGooglePlayIntegrityHandler", [handlerHelper], new FakeRequestInput(), request);
 
         handler.CallCount.ShouldBe(1);
-        AssertRpcResultCarries(result, handler.Result);
+        result.ShouldBe(handler.Result);
     }
 
     // 3.1 / 3.3: APNs secret wrapper executes the inner query; Nonce/Secret ignored.
@@ -108,7 +108,7 @@ public class InvokeWrapperHandlerTests
         var result = Invoke("InvokeWithApnsSecretHandler", [handlerHelper], new FakeRequestInput(), request);
 
         handler.CallCount.ShouldBe(1);
-        AssertRpcResultCarries(result, handler.Result);
+        result.ShouldBe(handler.Result);
     }
 
     // 3.1 / 3.3: reCAPTCHA wrapper executes the inner query; the Token (action/token) is ignored.
@@ -127,7 +127,7 @@ public class InvokeWrapperHandlerTests
         var result = Invoke("InvokeWithReCaptchaHandler", [handlerHelper], new FakeRequestInput(), request);
 
         handler.CallCount.ShouldBe(1);
-        AssertRpcResultCarries(result, handler.Result);
+        result.ShouldBe(handler.Result);
     }
 
     // 3.2: unknown inner constructor -> INPUT_CONSTRUCTOR_INVALID for each attestation wrapper.
@@ -235,7 +235,7 @@ public class InvokeWrapperHandlerTests
         handler.CallCount.ShouldBe(1);
         handler.LastInput.ShouldNotBeNull();
         handler.LastInput!.UserId.ShouldBe(businessUserId);
-        AssertRpcResultCarries(result, handler.Result);
+        result.ShouldBe(handler.Result);
     }
 
     // The wrapper runs the inner query as the connected USER, so the set of wrappable methods must be
@@ -401,14 +401,6 @@ public class InvokeWrapperHandlerTests
         var ex = Should.Throw<RpcException>(action);
         ex.RpcError.ErrorCode.ShouldBe(400);
         ex.RpcError.Message.ShouldBe("INPUT_CONSTRUCTOR_INVALID");
-    }
-
-    // RpcResultObjectHandler-derived wrappers wrap the inner result in a TRpcResult; assert the
-    // wrapper carried through the exact inner-handler result.
-    private static void AssertRpcResultCarries(IObject? result, IObject expectedInnerResult)
-    {
-        var rpcResult = result.ShouldBeOfType<TRpcResult>();
-        rpcResult.Result.ShouldBe(expectedInnerResult);
     }
 
     // Records inner-query invocations and returns a known IObject result. The optional onInvoke

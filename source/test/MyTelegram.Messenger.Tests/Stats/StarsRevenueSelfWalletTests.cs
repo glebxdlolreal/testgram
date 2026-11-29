@@ -110,8 +110,8 @@ public class StarsRevenueSelfWalletTests
         status.AvailableBalance.ShouldBeOfType<TStarsAmount>().Amount.ShouldBe(2_500);
         // Overall revenue sums the caller's positive transactions.
         status.OverallRevenue.ShouldBeOfType<TStarsAmount>().Amount.ShouldBe(1_500);
-        // 2500 >= the 1000-star withdrawal minimum.
-        status.WithdrawalEnabled.ShouldBeTrue();
+        // Withdrawals need Fragment, which this server is not connected to, so they are never offered.
+        status.WithdrawalEnabled.ShouldBeFalse();
         stats.RevenueGraph.ShouldNotBeNull();
     }
 
@@ -131,7 +131,7 @@ public class StarsRevenueSelfWalletTests
         var stats = Unwrap(result).ShouldBeOfType<Schema.Payments.TStarsRevenueStats>();
         var status = stats.Status.ShouldBeOfType<TStarsRevenueStatus>();
         status.CurrentBalance.ShouldBeOfType<TStarsAmount>().Amount.ShouldBe(400);
-        // Below the 1000-star minimum, so withdrawal stays disabled.
+        // Withdrawals need Fragment, which this server is not connected to, so they are never offered.
         status.WithdrawalEnabled.ShouldBeFalse();
     }
 
@@ -158,8 +158,8 @@ public class StarsRevenueSelfWalletTests
         var status = stats.Status.ShouldBeOfType<TStarsRevenueStatus>();
         // TON amounts must use starsTonAmount (nanotons), never starsAmount.
         status.CurrentBalance.ShouldBeOfType<TStarsTonAmount>().Amount.ShouldBe(7_000_000_000L);
-        // TON has no client-side minimum, so any positive balance is withdrawable.
-        status.WithdrawalEnabled.ShouldBeTrue();
+        // Withdrawals need Fragment, which this server is not connected to, so they are never offered.
+        status.WithdrawalEnabled.ShouldBeFalse();
     }
 
     [RequiresMongoDbFact]

@@ -133,31 +133,60 @@ public class BotInvoicePaymentService(
         var botAmount = totalAmount - commissionAmount;
         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, botId, botAmount);
 
-        await StarsBalanceHelper.AddTransactionAsync(
-            mongoDatabase, input.UserId, -totalAmount, title: title, peerUserId: botId);
+        // One charge, one transaction id on both sides: it is the telegram_payment_charge_id the bot
+        // quotes back to payments.refundStarsCharge, and the id the buyer sees in the history.
+        // See https://corefork.telegram.org/api/payments#6-refunds
+        var chargeId = StarsBalanceHelper.NewTransactionId();
+        var photo = BotInvoiceHelper.ReadPhoto(storedInvoice);
+        var description = string.IsNullOrEmpty(storedInvoice.Description) ? null : storedInvoice.Description;
+        var subscriptionPeriod = invoiceDetails.SubscriptionPeriod is > 0 and var period ? period : (int?)null;
+        var subscriptionId = subscriptionPeriod.HasValue ? StarsSubscriptionService.BuildId(input.UserId, botId) : null;
 
-        // The bot's credit row is the charge: its id is what the bot quotes back to
-        // payments.refundStarsCharge. See https://corefork.telegram.org/api/payments#6-refunds
-        string chargeId;
+        await StarsBalanceHelper.AddTransactionAsync(
+            mongoDatabase, input.UserId, -totalAmount, title: title, description: description, photo: photo,
+            peerUserId: botId, transactionId: chargeId,
+            subscriptionId: subscriptionId, subscriptionPeriod: subscriptionPeriod);
+
+        // bot_payload is only ever shown to the bot itself.
+        await StarsBalanceHelper.AddTransactionAsync(
+            mongoDatabase,
+            botId,
+            botAmount,
+            title: title,
+            description: description,
+            photo: photo,
+            peerUserId: input.UserId,
+            transactionId: chargeId,
+            botPayload: payload,
+            subscriptionId: subscriptionId,
+            subscriptionPeriod: subscriptionPeriod,
+            starrefCommissionPermille: commissionAmount > 0 ? commissionPermille : null,
+            starrefPeerUserId: commissionAmount > 0 && affiliatePeerType == PeerType.User ? affiliatePeerId : null,
+            starrefPeerChannelId: commissionAmount > 0 && affiliatePeerType == PeerType.Channel ? affiliatePeerId : null,
+            starrefAmount: commissionAmount > 0 ? commissionAmount : null);
 
         if (commissionAmount > 0 && affiliatePeerId > 0)
         {
-            chargeId = await StarsBalanceHelper.AddTransactionAsync(
-                mongoDatabase,
-                botId,
-                botAmount,
-                title: title,
-                peerUserId: input.UserId,
-                starrefCommissionPermille: commissionPermille,
-                starrefPeerUserId: affiliatePeerType == PeerType.User ? affiliatePeerId : null,
-                starrefPeerChannelId: affiliatePeerType == PeerType.Channel ? affiliatePeerId : null,
-                starrefAmount: commissionAmount);
-
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, affiliatePeerId, commissionAmount);
-
-            await StarsBalanceHelper.AddTransactionAsync(
-                mongoDatabase, affiliatePeerId, commissionAmount,
-                title: $"Commission from {title}", peerUserId: botId);
+            if (affiliatePeerType == PeerType.Channel)
+            {
+                // A channel's Stars are its revenue ledger, not a user wallet keyed by the channel id.
+                await ChannelRevenueHelper.CreditAsync(mongoDatabase, affiliatePeerId, ChannelRevenueHelper.StarsCurrency,
+                    commissionAmount, sourceUserId: botId, title: $"Commission from {title}");
+                var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(affiliatePeerId));
+                if (channel != null)
+                {
+                    await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase,
+                        affiliatePeerId, PeerType.Channel, channel.CreatorId, ChannelRevenueHelper.StarsCurrency);
+                }
+            }
+            else
+            {
+                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, affiliatePeerId, commissionAmount);
+                await StarsBalanceHelper.AddTransactionAsync(
+                    mongoDatabase, affiliatePeerId, commissionAmount,
+                    title: $"Commission from {title}", peerUserId: botId);
+                await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, affiliatePeerId);
+            }
 
             var connectionsCol = mongoDatabase.GetCollection<BsonDocument>("connected_star_ref_bots");
             await connectionsCol.UpdateOneAsync(
@@ -171,11 +200,9 @@ public class BotInvoicePaymentService(
             logger.LogInformation("Affiliate commission transferred: affiliate={Affiliate} amount={Amount}",
                 affiliatePeerId, commissionAmount);
         }
-        else
-        {
-            chargeId = await StarsBalanceHelper.AddTransactionAsync(
-                mongoDatabase, botId, botAmount, title: title, peerUserId: input.UserId);
-        }
+
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, botId);
 
         logger.LogInformation("Bot invoice paid: userId={UserId} botId={BotId} amount={Amount} commission={Commission}",
             input.UserId, botId, totalAmount, commissionAmount);

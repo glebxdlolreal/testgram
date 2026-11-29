@@ -8,6 +8,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// Get <a href="https://corefork.telegram.org/api/stars">Telegram Star revenue statistics »</a>.
 /// Possible errors
 /// Code Type Description
+/// 403 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.
 /// 400 PEER_ID_INVALID The provided peer id is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarsRevenueStats"/> </c></para>
 /// </summary>
@@ -28,86 +29,28 @@ internal sealed class GetStarsRevenueStatsHandler(
         var nowUnix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var usdRate = obj.Ton ? options.CurrentValue.Rates.TonUsdRate : options.CurrentValue.Rates.StarsUsdRate;
 
-        // Resolve target peer: own wallet (inputPeerSelf / own user id), an owned bot, or a channel.
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer == null)
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        // Own wallet (the Stars balance screen opens the stats for the caller's own id), an owned bot,
+        // or a channel the caller administers; anything else is PEER_ID_INVALID / CHAT_ADMIN_REQUIRED.
+        var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
 
-        if (peer!.PeerType is PeerType.User or PeerType.Self)
+        long current;
+        long overall;
+        IStatsGraph graph;
+        if (wallet.Kind == StarsWalletKind.Channel)
         {
-            // The Stars balance screen ("Stars" button under the balance) opens
-            // BotStarsActivity(TYPE_STARS, clientUserId) and requests stats for the user's OWN
-            // wallet — the client has a dedicated self mode for this (self == botId ==
-            // clientUserId). Rejecting it with PEER_ID_INVALID leaves the whole screen without
-            // status, so serve the caller's own wallet instead of demanding a bot peer.
-            if (peer.PeerId == input.UserId)
-            {
-                var selfCurrent = obj.Ton
-                    ? await TonBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId)
-                    : await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
-                var selfOverall = obj.Ton
-                    ? selfCurrent
-                    : await GetOverallStarsRevenueAsync(input.UserId);
-
-                return new TStarsRevenueStats
-                {
-                    Status = new TStarsRevenueStatus
-                    {
-                        CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, selfCurrent),
-                        AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, selfCurrent),
-                        OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, selfOverall),
-                        WithdrawalEnabled = selfCurrent > 0 && (obj.Ton || selfCurrent >= StarsWithdrawalMin),
-                    },
-                    RevenueGraph = obj.Ton
-                        ? await BuildRevenueGraphAsync(input.UserId, currency, obj.Dark, nowUnix)
-                        : await BuildBotStarsRevenueGraphAsync(input.UserId, obj.Dark, nowUnix),
-                    UsdRate = usdRate,
-                };
-            }
-
-            var bot = await queryProcessor.ProcessAsync(new GetUserByIdQuery(peer.PeerId));
-            if (bot?.Bot != true)
-                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-
-            if (!await IsBotOwnerAsync(peer.PeerId, input.UserId))
-                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-
-            var botCurrent = obj.Ton
-                ? await TonBalanceHelper.GetBalanceAsync(mongoDatabase, peer.PeerId)
-                : await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, peer.PeerId);
-            var botOverall = obj.Ton
-                ? botCurrent
-                : await GetOverallStarsRevenueAsync(peer.PeerId);
-
-            return new TStarsRevenueStats
-            {
-                Status = new TStarsRevenueStatus
-                {
-                    CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, botCurrent),
-                    AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, botCurrent),
-                    OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, botOverall),
-                    WithdrawalEnabled = botCurrent > 0 && (obj.Ton || botCurrent >= StarsWithdrawalMin),
-                },
-                RevenueGraph = obj.Ton
-                    ? await BuildRevenueGraphAsync(peer.PeerId, currency, obj.Dark, nowUnix)
-                    : await BuildBotStarsRevenueGraphAsync(peer.PeerId, obj.Dark, nowUnix),
-                UsdRate = usdRate,
-            };
+            (current, overall) = await ChannelRevenueHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId, currency);
+            graph = await BuildRevenueGraphAsync(wallet.PeerId, currency, obj.Dark, nowUnix);
         }
-
-        long peerId = peer.PeerType switch
+        else
         {
-            PeerType.Channel => peer.PeerId,
-            _ => 0
-        };
-
-        var (current, overall) = await ChannelRevenueHelper.GetBalanceAsync(mongoDatabase, peerId, currency);
-
-        // Build a simple last-30-days revenue graph from transactions
-        var graph = await BuildRevenueGraphAsync(peerId, currency, obj.Dark, nowUnix);
-
-        // Min withdrawal threshold (only for stars; TON has no min in client)
-        var withdrawalEnabled = current > 0 && (obj.Ton || current >= 1000);
+            current = obj.Ton
+                ? await TonBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId)
+                : await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId);
+            overall = obj.Ton ? current : await GetOverallStarsRevenueAsync(wallet.PeerId);
+            graph = obj.Ton
+                ? await BuildRevenueGraphAsync(wallet.PeerId, currency, obj.Dark, nowUnix)
+                : await BuildBotStarsRevenueGraphAsync(wallet.PeerId, obj.Dark, nowUnix);
+        }
 
         return new TStarsRevenueStats
         {
@@ -116,18 +59,15 @@ internal sealed class GetStarsRevenueStatsHandler(
                 CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current),
                 AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current),
                 OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall),
-                WithdrawalEnabled = withdrawalEnabled,
+                // Withdrawals go through Fragment, which this server is not connected to, so
+                // payments.getStarsRevenueWithdrawalUrl cannot succeed; advertising it would only
+                // show a button that always fails.
+                WithdrawalEnabled = ChannelRevenueHelper.WithdrawalEnabled,
             },
             RevenueGraph = graph,
             UsdRate = usdRate,
         };
     }
-
-    /// <summary>
-    /// Minimum withdrawable Stars balance, mirroring the client's <c>stars_revenue_withdrawal_min</c>
-    /// app config default. TON has no minimum in the client.
-    /// </summary>
-    private const long StarsWithdrawalMin = 1000;
 
     private async Task<long> GetOverallStarsRevenueAsync(long botUserId)
     {
@@ -164,15 +104,6 @@ internal sealed class GetStarsRevenueStatsHandler(
 
         var spec = RevenueGraphHelper.BuildDailyRevenueSpec(totals, nowUnix);
         return await graphBuilder.BuildInlineAsync(spec, dark, $"stars-revenue:{botUserId}:{ChannelRevenueHelper.StarsCurrency}", nowUnix);
-    }
-
-    private async Task<bool> IsBotOwnerAsync(long botUserId, long ownerUserId)
-    {
-        return await mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("bot-owners")
-            .Find(Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("BotId", botUserId) &
-                  Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("OwnerId", ownerUserId))
-            .Limit(1)
-            .AnyAsync();
     }
 
     private async Task<IStatsGraph> BuildRevenueGraphAsync(long peerId, string currency, bool dark, int nowUnix)

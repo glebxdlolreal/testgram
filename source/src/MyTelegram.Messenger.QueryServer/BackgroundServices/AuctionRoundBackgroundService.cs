@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using MongoDB.Driver;
@@ -11,6 +12,7 @@ namespace MyTelegram.Messenger.QueryServer.BackgroundServices;
 public class AuctionRoundBackgroundService(
     IMongoDatabase mongoDatabase,
     IMessageAppService messageAppService,
+    IObjectMessageSender objectMessageSender,
     ILogger<AuctionRoundBackgroundService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -232,6 +234,7 @@ public class AuctionRoundBackgroundService(
                         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, bid.UserId, bid.Amount);
                         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, bid.UserId, bid.Amount,
                             title: "Auction bid refund");
+                        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, bid.UserId);
                         try
                         {
                             await SendSystemMessageAsync(bid.UserId, $"Your bid on gift 🎁 was outbid by other auction participants. {bid.Amount} ⭐️ returned to your balance. You can place a new bid.");

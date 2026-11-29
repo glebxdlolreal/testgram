@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Schema.Payments;
@@ -38,6 +38,31 @@ internal sealed class GetPaymentFormHandler(
         if (obj.Invoice is TInputInvoiceChatInviteSubscription subscriptionInvoice)
         {
             return await HandleChatInviteSubscriptionAsync(input, subscriptionInvoice);
+        }
+
+        if (obj.Invoice is TInputInvoiceBusinessBotTransferStars transferInvoice)
+        {
+            var transferBotId = BusinessBotStarsTransfer.ResolveBot(input, transferInvoice);
+            var transferBot = await queryProcessor.ProcessAsync(new GetUserByIdQuery(transferBotId));
+            if (transferBot is not { Bot: true })
+            {
+                RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+            }
+
+            return new TPaymentFormStars
+            {
+                // payments.sendStarsForm re-validates the invoice itself, so the id is bookkeeping only.
+                FormId = Random.Shared.NextInt64(),
+                BotId = transferBotId,
+                Title = BusinessBotStarsTransfer.Title,
+                Description = string.Empty,
+                Invoice = new TInvoice
+                {
+                    Currency = BotInvoiceHelper.StarsCurrency,
+                    Prices = [new TLabeledPrice { Label = BusinessBotStarsTransfer.Title, Amount = transferInvoice.Stars }],
+                },
+                Users = new TVector<IUser>(userConverterService.ToUser(input, transferBot!, layer: input.Layer)),
+            };
         }
 
         if (obj.Invoice is TInputInvoiceStarGift starGiftInvoice)
@@ -444,7 +469,7 @@ internal sealed class GetPaymentFormHandler(
         {
             stars = gift.Stars;
             amountCents = StarsPackPrice(gift.Stars, prices);
-            recipientUserId = gift.UserId is TInputUser inputUser ? inputUser.UserId : peerHelper.GetPeer(gift.UserId, input.UserId).PeerId;
+            recipientUserId = await StarsPurchaseHelper.ResolveGiftRecipientAsync(input, gift.UserId, peerHelper, queryProcessor);
             await starsPurchaseGate.EnsureAllowedAsync(input.UserId, recipientUserId);
         }
         else if (invoice.Purpose is TInputStorePaymentStarsGiveaway giveaway)

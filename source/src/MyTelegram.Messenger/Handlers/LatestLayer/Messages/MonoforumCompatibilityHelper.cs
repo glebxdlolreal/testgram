@@ -57,7 +57,7 @@ internal static class MonoforumCompatibilityHelper
             if (groupBalance < groupRequiredStars)
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -groupRequiredStars);
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, groupRequiredStars);
             await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -groupRequiredStars,
                 peerChannelId: toPeer.PeerId, title: "Paid message",
                 paidMessages: (int)Math.Max(1, groupRequiredStars));
@@ -115,7 +115,7 @@ internal static class MonoforumCompatibilityHelper
         // Debit sender stars; credit revenue to the BROADCAST channel (the public side
         // of the monoforum), not to the creator's personal wallet.
         var revenueChannelId = channel.LinkedMonoforumId ?? toPeer.PeerId;
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -requiredStars);
+        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, requiredStars);
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars,
             peerChannelId: revenueChannelId,
             title: "Paid message",

@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
@@ -13,7 +14,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SearchPostsHandler(IQueryProcessor queryProcessor, ITokenizer tokenizer, IChatConverterService chatConverterService, IUserConverterService userConverterService, IMessageConverterService messageConverterService, IPeerHelper peerHelper, IMessageAppService messageAppService, IMongoDatabase mongoDatabase, IMinConstructorReducer minConstructorReducer) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSearchPosts, MyTelegram.Schema.Messages.IMessages>
+internal sealed class SearchPostsHandler(IQueryProcessor queryProcessor, ITokenizer tokenizer, IChatConverterService chatConverterService, IUserConverterService userConverterService, IMessageConverterService messageConverterService, IPeerHelper peerHelper, IMessageAppService messageAppService, IMongoDatabase mongoDatabase, IMinConstructorReducer minConstructorReducer, IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSearchPosts, MyTelegram.Schema.Messages.IMessages>
 {
     private const int MinTextSearchLength = 2;
     private const int MaxSearchLimit = 100;
@@ -116,8 +117,9 @@ internal sealed class SearchPostsHandler(IQueryProcessor queryProcessor, ITokeni
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
 
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -price);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price);
+        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, price);
+        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price, postsSearch: true);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
     }
 
     private static string NormalizeQuery(string? query)

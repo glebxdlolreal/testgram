@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <summary>
@@ -8,6 +9,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// Possible errors
 /// Code Type Description
 /// 400 CHARGE_ALREADY_REFUNDED The transaction was already refunded.
+/// 400 BALANCE_TOO_LOW The transaction cannot be completed because the current balance is too low.
 /// 400 CHARGE_ID_EMPTY The specified charge_id is empty.
 /// 400 USER_BOT_REQUIRED This method can only be called by a bot.
 /// 400 USER_ID_INVALID The provided user ID is invalid.
@@ -21,6 +23,7 @@ internal sealed class RefundStarsChargeHandler(
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
     IMessageAppService messageAppService,
+    IObjectMessageSender objectMessageSender,
     ILogger<RefundStarsChargeHandler> logger)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestRefundStarsCharge, MyTelegram.Schema.IUpdates>
 {
@@ -83,16 +86,34 @@ internal sealed class RefundStarsChargeHandler(
             RpcErrors.RpcErrors400.ChargeAlreadyRefunded.ThrowRpcError();
         }
 
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, -amount);
+        // The bot pays the refund out of its own balance; stars it no longer holds cannot be given back.
+        if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, input.UserId, amount))
+        {
+            await transactions.UpdateOneAsync(
+                Builders<StarsTransactionDocument>.Filter.Eq(x => x.Id, charge.Id),
+                Builders<StarsTransactionDocument>.Update.Set(x => x.RefundedAt, null));
+            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+        }
+
         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, buyerUserId, amount);
 
+        // Refund rows reuse the charge's transaction id with refund=true, which is how
+        // inputStarsTransaction{id, refund} addresses them in payments.getStarsTransactionsByID.
         await StarsBalanceHelper.AddTransactionAsync(
             mongoDatabase, input.UserId, -amount,
-            title: charge.Title, peerUserId: buyerUserId, refund: true);
+            title: charge.Title, peerUserId: buyerUserId, refund: true, transactionId: charge.TransactionId);
 
         await StarsBalanceHelper.AddTransactionAsync(
             mongoDatabase, buyerUserId, amount,
-            title: charge.Title, peerUserId: input.UserId, refund: true);
+            title: charge.Title, peerUserId: input.UserId, refund: true, transactionId: charge.TransactionId);
+
+        await transactions.UpdateManyAsync(
+            Builders<StarsTransactionDocument>.Filter.Eq(x => x.TransactionId, charge.TransactionId) &
+            Builders<StarsTransactionDocument>.Filter.Eq(x => x.Refund, false),
+            Builders<StarsTransactionDocument>.Update.Set(x => x.RefundedAt, now));
+
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, buyerUserId);
 
         // "This will emit a messageActionPaymentRefunded service message."
         // https://corefork.telegram.org/api/payments#6-refunds

@@ -22,7 +22,7 @@ internal sealed class InvokeWithBusinessConnectionHandler(
     IUserAppService userAppService,
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase)
-    : RpcResultObjectHandler<MyTelegram.Schema.RequestInvokeWithBusinessConnection, IObject>
+    : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithBusinessConnection, IObject>
 {
     private const int CanReplyWindowSeconds = 24 * 60 * 60;
 

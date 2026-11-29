@@ -99,7 +99,7 @@ internal sealed class AssignPlayMarketTransactionHandler(
         }
 
         await StoreTransactionHelper.CreditStarsAsync(
-            mongoDatabase, objectMessageSender, userId, intent.Stars, $"Stripe top-up: {intent.Stars} stars");
+            mongoDatabase, objectMessageSender, userId, intent.Stars, $"Stripe top-up: {intent.Stars} stars", StarsTransactionPeerKind.PlayMarket);
 
         // Settling the intent is what stops the same receipt paying out twice.
         await collection.DeleteOneAsync(x => x.Id == intent.Id);

@@ -1,3 +1,4 @@
+using MyTelegram.Services.Services;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
@@ -141,14 +142,14 @@ public interface IStarsSubscriptionService
     Task<bool> TryClaimRenewalAsync(string subscriptionId, int untilDate, int now, int leaseSeconds);
 }
 
-public class StarsSubscriptionService(IMongoDatabase database) : IStarsSubscriptionService, ITransientDependency
+public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSender objectMessageSender) : IStarsSubscriptionService, ITransientDependency
 {
     public const string CollectionName = "star-subscriptions";
 
     private IMongoCollection<StarsSubscriptionDocument> Collection =>
         database.GetCollection<StarsSubscriptionDocument>(CollectionName);
 
-    private static string BuildId(long userId, long peerId) => $"{userId}-{peerId}";
+    public static string BuildId(long userId, long peerId) => $"{userId}-{peerId}";
 
     public async Task<StarsSubscriptionDocument?> GetActiveSubscriptionAsync(long userId, long peerId)
     {
@@ -199,7 +200,10 @@ public class StarsSubscriptionService(IMongoDatabase database) : IStarsSubscript
             -amount,
             peerChannelId: peerId,
             title: channelTitle,
-            description: "Channel subscription");
+            description: "Channel subscription",
+            subscriptionId: BuildId(userId, peerId),
+            subscriptionPeriod: period);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, database, userId);
 
         var now = DateTime.UtcNow.ToTimestamp();
         var existing = await GetSubscriptionAsync(userId, peerId);
