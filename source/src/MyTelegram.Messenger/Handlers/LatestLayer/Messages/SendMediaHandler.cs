@@ -394,6 +394,11 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             RpcErrors.RpcErrors400.CurrencyTotalAmountInvalid.ThrowRpcError();
         }
 
+        // "Subscription invoices may not be sent using messages.sendMedia, only exported to invoice
+        // deep links using payments.exportInvoice."
+        // See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+        BotInvoiceHelper.EnsureNotSubscription(details);
+
         if (invoice.Payload.Length == 0)
         {
             RpcErrors.RpcErrors400.InvoicePayloadInvalid.ThrowRpcError();

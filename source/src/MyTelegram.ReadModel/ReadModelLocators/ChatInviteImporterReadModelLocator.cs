@@ -16,6 +16,11 @@ public class ChatInviteImporterReadModelLocator : IChatInviteImporterReadModelLo
                     .Create(chatInviteCreatedEvent.ChannelId, chatInviteCreatedEvent.RequestInfo.UserId).Value;
                 break;
 
+            case ChannelMemberSubscriptionExtendedEvent subscriptionExtendedEvent:
+                yield return ChatInviteImporterId
+                    .Create(subscriptionExtendedEvent.ChannelId, subscriptionExtendedEvent.UserId).Value;
+                break;
+
             case JoinChannelRequestUpdatedEvent joinChannelRequestUpdatedEvent:
                 yield return ChatInviteImporterId
                     .Create(joinChannelRequestUpdatedEvent.ChannelId, joinChannelRequestUpdatedEvent.UserId).Value;

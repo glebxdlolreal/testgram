@@ -81,7 +81,8 @@ public class StarsLedgerTests
     private static GetStarsTransactionsHandler TransactionsHandler(IMongoDatabase db, Mock<IQueryProcessor>? queries = null) =>
         new(db, new PeerHelper(), (queries ?? Queries()).Object,
             Users(),
-            Chats());
+            Chats(),
+            new MyTelegram.Messenger.Services.StarsSubscriptions.StarsSubscriptionService(db, Mock.Of<IObjectMessageSender>()));
 
     private static async Task SeedAsync(IMongoDatabase db, long userId, int count, int date)
     {

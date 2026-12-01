@@ -2,7 +2,8 @@ namespace MyTelegram.ReadModel.Impl;
 
 public class ChatInviteImporterReadModel : IChatInviteImporterReadModel,
         IAmReadModelFor<ChatInviteAggregate, ChatInviteId, ChatInviteImportedEvent>,
-        IAmReadModelFor<JoinChannelAggregate, JoinChannelId, JoinChannelRequestUpdatedEvent>
+        IAmReadModelFor<JoinChannelAggregate, JoinChannelId, JoinChannelRequestUpdatedEvent>,
+        IAmReadModelFor<ChannelMemberAggregate, ChannelMemberId, ChannelMemberSubscriptionExtendedEvent>
 {
     public string Id { get; private set; } = default!;
     public long PeerId { get; private set; }
@@ -47,6 +48,26 @@ public class ChatInviteImporterReadModel : IChatInviteImporterReadModel,
         ChatInviteRequestState = domainEvent.AggregateEvent.Approved
             ? ChatInviteRequestState.Approved
             : ChatInviteRequestState.Rejected;
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// A renewed Star subscription moves the importer's period end too, otherwise
+    /// <c>messages.getChatInviteImporters(subscription_expired)</c> lists a subscriber who kept paying.
+    /// See https://corefork.telegram.org/api/subscriptions#channel-subscriptions
+    /// </summary>
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelMemberAggregate, ChannelMemberId, ChannelMemberSubscriptionExtendedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        // Only members that joined through an invite link have an importer record.
+        if (context.IsNew)
+        {
+            context.MarkForDeletion();
+
+            return Task.CompletedTask;
+        }
+
+        SubscriptionUntilDate = domainEvent.AggregateEvent.SubscriptionUntilDate;
 
         return Task.CompletedTask;
     }

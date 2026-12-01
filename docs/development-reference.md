@@ -1856,6 +1856,17 @@ Rules:
 - Wrappers that run an inner query through `SubQueryExecutor` (`invokeWithBusinessConnection`, the attestation wrappers, `initConnection`, …) must derive from `BaseObjectHandler`: the inner handler already returns `rpc_result`, and an `RpcResultObjectHandler` wrapper sends `rpc_result` inside `rpc_result`. Errors still pass through, so only successful calls break.
 - 2026-11-29: the 12 legacy `star-balances` documents `balance-{id}` (old giveaway and gift-code paths) were moved into the `UserId` wallets, one `migrated-balance-{id}` ledger row per user (`Giveaway Prize`, source channel).
 
+### Star subscriptions
+
+Spec: https://corefork.telegram.org/api/subscriptions. Collection `star-subscriptions` (`StarsSubscriptionService`):
+- Ids: channel `{userId}-{channelId}` (one per channel); bot `{userId}-{botId}-{chargeId}` — every paid subscription invoice starts its own subscription.
+- `StarsSubscriptionRenewalService` (command-server, every minute): charges channel and bot subscriptions at `UntilDate`, retries for 3 days (`RenewalRetryWindow`), warns channel subscribers 3 days ahead (`ExpiringLeadTime`). A lapsed channel subscription (cancelled → at `UntilDate`, otherwise after the retry window) makes the subscriber leave the channel (not a ban; creator/admins stay).
+- Bot renewal (`IBotInvoicePaymentService.RenewSubscriptionAsync`) sends the bot `messageActionPaymentSentMe{recurring_used, subscription_until_date}`; the first payment carries `recurring_init`.
+- `missing_balance` / `subscriptions_missing_balance` / `STARS_SUBSCRIPTION_LOW_BALANCE` (appConfig + promoData) all come from `StarsSubscriptionService.GetShortfall`.
+- Commands the server issues on its own (paid join, renewal, removal) use `StarsSubscriptionJoinUpdates.Detached(...)`: request commands are de-duplicated by `ReqMsgId`, so a constant `ReqMsgId = 0` makes the second join through one link a `DuplicateOperationException`; a detached request also keeps the import saga from answering the client's request a second time.
+- `payments.botCancelStarsSubscription` from a bot session is refused with `USER_REQUIRED` by the closed session-server before it reaches the handler.
+- E2E: lapse/renewal are simulated by moving `star-subscriptions.UntilDate`; the importer read model keeps the real period end.
+
 ## Build & Deploy
 
 > Only `docker compose` v2 is installed here (not `docker-compose`), and the stack is named

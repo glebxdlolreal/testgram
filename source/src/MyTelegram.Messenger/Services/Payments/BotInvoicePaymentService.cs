@@ -37,6 +37,15 @@ public interface IBotInvoicePaymentService
     /// <param name="credentialsTitle">How the card shows on the receipt ("Visa •••• 4242"), when known.</param>
     Task CompleteExternalChargeAsync(IRequestInput input, BotInvoiceDocument storedInvoice, string chargeId,
         string? credentialsTitle = null);
+
+    /// <summary>
+    /// Charges the next period of a bot subscription: debits the subscriber, credits the bot, writes
+    /// both ledger rows and tells the bot with a <c>messageActionPaymentSentMe</c> carrying
+    /// <c>recurring_used</c> and the new <c>subscription_until_date</c>. Returns the new period end,
+    /// or null when the balance does not cover it (nothing moved then).
+    /// See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+    /// </summary>
+    Task<int?> RenewSubscriptionAsync(StarsSubscriptionDocument subscription);
 }
 
 public class BotInvoicePaymentService(
@@ -140,7 +149,7 @@ public class BotInvoicePaymentService(
         var photo = BotInvoiceHelper.ReadPhoto(storedInvoice);
         var description = string.IsNullOrEmpty(storedInvoice.Description) ? null : storedInvoice.Description;
         var subscriptionPeriod = invoiceDetails.SubscriptionPeriod is > 0 and var period ? period : (int?)null;
-        var subscriptionId = subscriptionPeriod.HasValue ? StarsSubscriptionService.BuildId(input.UserId, botId) : null;
+        var subscriptionId = subscriptionPeriod.HasValue ? StarsSubscriptionService.BuildBotId(input.UserId, botId, chargeId) : null;
 
         await StarsBalanceHelper.AddTransactionAsync(
             mongoDatabase, input.UserId, -totalAmount, title: title, description: description, photo: photo,
@@ -454,6 +463,25 @@ public class BotInvoicePaymentService(
         var receiptMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, input.UserId);
         var buyerInvoiceMessage = await ResolveBuyerInvoiceMessageAsync(input.UserId, storedInvoice);
 
+        // A subscription invoice starts a bot subscription the bot can later end with
+        // payments.botCancelStarsSubscription, quoting this charge. Every payment starts one of its own:
+        // "any number of subscriptions can be active for a given bot at the same time".
+        // See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+        int? subscriptionUntilDate = null;
+        if (invoiceDetails.SubscriptionPeriod is > 0 and var period)
+        {
+            var subscription = await starsSubscriptionService.RecordBotSubscriptionAsync(
+                input.UserId,
+                storedInvoice.BotId,
+                chargeId,
+                period,
+                storedInvoice.TotalAmount,
+                storedInvoice.Title,
+                storedInvoice.Photo,
+                storedInvoice.Slug);
+            subscriptionUntilDate = subscription.UntilDate;
+        }
+
         var action = new TMessageActionPaymentSentMe
         {
             Currency = storedInvoice.Currency,
@@ -462,7 +490,9 @@ public class BotInvoicePaymentService(
             Info = requestedInfo,
             ShippingOptionId = shippingOptionId,
             Charge = new TPaymentCharge { Id = chargeId, ProviderChargeId = chargeId },
-            RecurringInit = invoiceDetails.Recurring
+            // The first payment of a subscription is the first payment of a recurring one.
+            RecurringInit = invoiceDetails.Recurring || subscriptionUntilDate.HasValue,
+            SubscriptionUntilDate = subscriptionUntilDate
         };
 
         await messageAppService.SendMessageAsync([
@@ -514,18 +544,99 @@ public class BotInvoicePaymentService(
             InvoiceSlug = storedInvoice.Slug
         });
 
-        // A subscription invoice starts (or extends) a bot subscription the bot can later end with
-        // payments.botCancelStarsSubscription, quoting this charge.
-        // See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
-        if (invoiceDetails.SubscriptionPeriod is > 0 and var period)
+    }
+
+    public async Task<int?> RenewSubscriptionAsync(StarsSubscriptionDocument subscription)
+    {
+        var userId = subscription.UserId;
+        var botId = subscription.PeerId;
+        var amount = subscription.Amount;
+
+        if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, userId, amount))
         {
-            await starsSubscriptionService.RecordBotSubscriptionAsync(
-                input.UserId,
-                storedInvoice.BotId,
-                chargeId,
-                period,
-                storedInvoice.TotalAmount,
-                storedInvoice.Title);
+            return null;
         }
+
+        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, botId, amount);
+
+        var storedInvoice = await BotInvoiceHelper.FindBySlugAsync(mongoDatabase, subscription.InvoiceSlug);
+        var payload = storedInvoice?.Payload ?? [];
+        var photo = storedInvoice != null ? BotInvoiceHelper.ReadPhoto(storedInvoice) : null;
+        var description = string.IsNullOrEmpty(storedInvoice?.Description) ? null : storedInvoice.Description;
+        var chargeId = StarsBalanceHelper.NewTransactionId();
+
+        await StarsBalanceHelper.AddTransactionAsync(
+            mongoDatabase, userId, -amount, title: subscription.Title, description: description, photo: photo,
+            peerUserId: botId, transactionId: chargeId,
+            subscriptionId: subscription.Id, subscriptionPeriod: subscription.Period);
+        await StarsBalanceHelper.AddTransactionAsync(
+            mongoDatabase, botId, amount, title: subscription.Title, description: description, photo: photo,
+            peerUserId: userId, transactionId: chargeId, botPayload: payload,
+            subscriptionId: subscription.Id, subscriptionPeriod: subscription.Period);
+
+        // Same rule as channel subscriptions: renewing before the period ran out extends it, renewing
+        // afterwards (during the retry window) starts a fresh period from now.
+        var now = DateTime.UtcNow.ToTimestamp();
+        var untilDate = subscription.UntilDate > now ? subscription.UntilDate + subscription.Period : now + subscription.Period;
+        await starsSubscriptionService.ExtendAsync(subscription.Id, untilDate);
+
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, userId);
+        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, botId);
+
+        var receiptMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, userId);
+        var requestInfo = StarsSubscriptionJoinUpdates.Detached(RequestInfo.Empty with
+        {
+            UserId = userId,
+            Layer = MyTelegramConsts.Layer,
+            Date = now,
+            DeviceType = DeviceType.Android
+        });
+
+        await messageAppService.SendMessageAsync([
+            new SendMessageInput(
+                requestInfo,
+                userId,
+                new Peer(PeerType.User, botId),
+                string.Empty,
+                Random.Shared.NextInt64(),
+                sendMessageType: SendMessageType.MessageService,
+                messageType: MessageType.Text,
+                messageAction: new TMessageActionPaymentSentMe
+                {
+                    Currency = BotInvoiceHelper.StarsCurrency,
+                    TotalAmount = amount,
+                    Payload = payload,
+                    Charge = new TPaymentCharge { Id = chargeId, ProviderChargeId = chargeId },
+                    RecurringUsed = true,
+                    SubscriptionUntilDate = untilDate
+                },
+                messageId: receiptMessageId)
+        ]);
+
+        if (storedInvoice != null)
+        {
+            await PaymentReceiptHelper.SaveAsync(mongoDatabase, new PaymentReceiptDocument
+            {
+                Id = PaymentReceiptHelper.MakeId(userId, receiptMessageId),
+                OwnerPeerId = userId,
+                MsgId = receiptMessageId,
+                BotId = botId,
+                BuyerUserId = userId,
+                Date = now,
+                Title = storedInvoice.Title,
+                Description = storedInvoice.Description,
+                Photo = storedInvoice.Photo,
+                Invoice = storedInvoice.Invoice,
+                Currency = storedInvoice.Currency,
+                TotalAmount = amount,
+                TransactionId = chargeId,
+                InvoiceSlug = storedInvoice.Slug
+            });
+        }
+
+        logger.LogInformation("Renewed bot subscription {SubscriptionId} for {Amount} stars, next renewal at {UntilDate}",
+            subscription.Id, amount, untilDate);
+
+        return untilDate;
     }
 }

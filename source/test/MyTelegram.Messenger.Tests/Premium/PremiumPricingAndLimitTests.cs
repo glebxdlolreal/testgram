@@ -210,7 +210,8 @@ public class PremiumPricingAndLimitTests
         var sounds = new Mock<MyTelegram.Messenger.Services.Emoji.IEmojiSoundAppConfigBuilder>();
         var transcription = new Mock<MyTelegram.Messenger.Services.Transcription.ITranscriptionAppConfigBuilder>();
         var handler = CreateHandler("Help.GetAppConfigHandler", appConfigHelper, sounds.Object, transcription.Object,
-            Gate(blocked).Object, PremiumSubscriptionTests.StarsGate(blocked).Object);
+            Gate(blocked).Object, PremiumSubscriptionTests.StarsGate(blocked).Object,
+            Mock.Of<MyTelegram.Messenger.Services.StarsSubscriptions.IStarsSubscriptionSuggestionService>());
 
         var result = (MyTelegram.Schema.Help.TAppConfig)(await InvokeAsync(handler, new MyTelegram.Schema.Help.RequestGetAppConfig { Hash = 0 }))!;
         var values = ((TJsonObject)result.Config).Value.OfType<TJsonObjectValue>().ToList();

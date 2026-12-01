@@ -13,7 +13,10 @@ namespace MyTelegram.Messenger.Services.StarsSubscriptions;
 public class StarsSubscriptionDocument
 {
     /// <summary>
-    /// <c>{userId}-{peerId}</c>: a user holds at most one subscription per channel.
+    /// <c>{userId}-{channelId}</c> for a channel (a user holds at most one subscription per channel), and
+    /// <c>{userId}-{botId}-{chargeId}</c> for a bot: every paid subscription invoice starts a subscription
+    /// of its own, so one user may hold several concurrent ones for the same bot.
+    /// See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
     /// </summary>
     [BsonId]
     [BsonRepresentation(BsonType.String)]
@@ -25,8 +28,6 @@ public class StarsSubscriptionDocument
 
     /// <summary>
     /// Set for a bot subscription, where <see cref="PeerId"/> is the bot rather than a channel.
-    /// The channel renewal worker skips these: renewing one would credit channel revenue for a bot.
-    /// See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
     /// </summary>
     public bool Bot { get; set; }
 
@@ -35,6 +36,15 @@ public class StarsSubscriptionDocument
     /// <c>payments.botCancelStarsSubscription</c>.
     /// </summary>
     public string? ChargeId { get; set; }
+
+    /// <summary>For a bot subscription, the slug of the invoice it was bought through (<c>starsSubscription.invoice_slug</c>).</summary>
+    public string? InvoiceSlug { get; set; }
+
+    /// <summary>For a bot subscription, the invoice title (<c>starsSubscription.title</c>).</summary>
+    public string? Title { get; set; }
+
+    /// <summary>For a bot subscription, the serialized invoice photo (<c>starsSubscription.photo</c>).</summary>
+    public byte[]? Photo { get; set; }
 
     /// <summary>Billing period in seconds.</summary>
     public int Period { get; set; }
@@ -45,10 +55,13 @@ public class StarsSubscriptionDocument
     /// <summary>When the currently paid-for period ends.</summary>
     public int UntilDate { get; set; }
 
-    /// <summary>Set when the user turned off auto-renewal; the current period still runs out.</summary>
+    /// <summary>Set when auto-renewal is off; the current period still runs out.</summary>
     public bool Canceled { get; set; }
 
-    /// <summary>Set when the channel admin, rather than the user, ended the subscription.</summary>
+    /// <summary>
+    /// Set when the bot ended the subscription with <c>payments.botCancelStarsSubscription</c>: the user
+    /// cannot turn renewal back on until the bot restores it.
+    /// </summary>
     public bool BotCanceled { get; set; }
 
     /// <summary>First purchase date.</summary>
@@ -71,12 +84,23 @@ public class StarsSubscriptionDocument
     /// command servers running the renewal worker cannot charge the same period twice.
     /// </summary>
     public int RenewalAttemptDate { get; set; }
+
+    /// <summary>
+    /// The <see cref="UntilDate"/> whose lapse has been acted on (the subscriber was removed from the
+    /// channel), so a lapsed subscription is handled once.
+    /// </summary>
+    public int ExpiredHandledUntilDate { get; set; }
 }
+
+/// <summary>Subscriptions whose renewal the current Star balance cannot cover.</summary>
+/// <param name="Ids">Subscriptions to flag with <c>starsSubscription.missing_balance</c>.</param>
+/// <param name="MissingAmount">Stars to buy so that all of them renew: <c>subscriptions_missing_balance</c>.</param>
+public sealed record StarsSubscriptionShortfall(IReadOnlySet<string> Ids, long MissingAmount);
 
 public interface IStarsSubscriptionService
 {
     /// <summary>
-    /// The user's subscription to <paramref name="peerId"/> whose paid-for period has not run out
+    /// The user's subscription to the channel <paramref name="peerId"/> whose paid-for period has not run out
     /// yet, or null. Cancelled subscriptions stay active until <see cref="StarsSubscriptionDocument.UntilDate"/>.
     /// </summary>
     Task<StarsSubscriptionDocument?> GetActiveSubscriptionAsync(long userId, long peerId);
@@ -85,12 +109,21 @@ public interface IStarsSubscriptionService
 
     Task<StarsSubscriptionDocument?> GetSubscriptionByIdAsync(long userId, string subscriptionId);
 
+    Task<StarsSubscriptionDocument?> GetByIdAsync(string subscriptionId);
+
     Task<IReadOnlyList<StarsSubscriptionDocument>> GetSubscriptionsAsync(long userId);
 
     /// <summary>
-    /// Charges one period: debits the buyer's stars, credits the channel's revenue balance, writes
-    /// the ledger entry and extends the subscription. Returns null when the balance is too low, in
-    /// which case nothing was moved.
+    /// One page of the user's subscriptions, latest period end first. <paramref name="offset"/> is the
+    /// <c>subscriptions_next_offset</c> of the previous page; the returned offset is null on the last page.
+    /// </summary>
+    Task<(IReadOnlyList<StarsSubscriptionDocument> Items, string? NextOffset)> GetPageAsync(long userId,
+        string? offset, int limit, Func<StarsSubscriptionDocument, bool>? filter = null);
+
+    /// <summary>
+    /// Charges one period of a channel subscription: debits the buyer's stars, credits the channel's
+    /// revenue balance, writes the ledger entries and extends the subscription. Returns null when the
+    /// balance is too low, in which case nothing was moved.
     /// </summary>
     Task<StarsSubscriptionDocument?> ChargeAsync(long userId,
         long peerId,
@@ -102,36 +135,41 @@ public interface IStarsSubscriptionService
     Task SetCanceledAsync(long userId, string subscriptionId, bool canceled);
 
     /// <summary>
-    /// Records the bot subscription an already settled subscription invoice started, or extends the
-    /// existing one by another period. The stars have already moved in the checkout, so nothing is
-    /// charged here.
+    /// Records the bot subscription a just settled subscription invoice started. The stars have
+    /// already moved in the checkout, so nothing is charged here.
     /// </summary>
-    Task RecordBotSubscriptionAsync(long userId, long botId, string chargeId, int period, long amount, string? title);
+    Task<StarsSubscriptionDocument> RecordBotSubscriptionAsync(long userId, long botId, string chargeId, int period,
+        long amount, string? title, byte[]? photo, string? invoiceSlug);
+
+    /// <summary>Moves a renewed subscription's period end to <paramref name="untilDate"/>.</summary>
+    Task ExtendAsync(string subscriptionId, int untilDate);
 
     /// <summary>The bot subscription behind <paramref name="chargeId"/>, scoped to that bot and buyer.</summary>
     Task<StarsSubscriptionDocument?> GetBotSubscriptionByChargeAsync(long botId, long userId, string chargeId);
 
     /// <summary>
-    /// Ends (or restores) a bot subscription on the bot's initiative. Distinct from
-    /// <see cref="SetCanceledAsync"/>, which records the user turning auto renewal off.
+    /// <c>payments.botCancelStarsSubscription</c>: cancelling also turns renewal off; restoring only lifts
+    /// the bot's veto, so the user may turn renewal back on themselves.
     /// </summary>
     Task SetBotCanceledAsync(string subscriptionId, bool botCanceled);
 
     /// <summary>
-    /// Subscriptions with auto-renewal still on whose paid period ends no later than
-    /// <paramref name="untilDateBefore"/>: the ones the renewal worker has to warn about or charge.
+    /// Subscriptions with auto-renewal still on whose paid period ends in
+    /// [<paramref name="untilDateAfter"/>, <paramref name="untilDateBefore"/>]: the ones the renewal
+    /// worker has to warn about or charge.
     /// </summary>
-    Task<IReadOnlyList<StarsSubscriptionDocument>> GetRenewableAsync(int untilDateBefore, int limit);
+    Task<IReadOnlyList<StarsSubscriptionDocument>> GetRenewableAsync(int untilDateAfter, int untilDateBefore, int limit);
 
     /// <summary>
-    /// Records that the low balance warning for <paramref name="untilDate"/> has been sent.
+    /// Channel subscriptions that have lapsed for good and were not acted on yet: cancelled ones once
+    /// their period ended, others once renewal has been retried for <paramref name="retryWindow"/>.
     /// </summary>
+    Task<IReadOnlyList<StarsSubscriptionDocument>> GetLapsedChannelSubscriptionsAsync(int now, int retryWindow, int limit);
+
+    Task MarkLapseHandledAsync(string subscriptionId, int untilDate);
+
     Task MarkLowBalanceWarningSentAsync(string subscriptionId, int untilDate);
 
-    /// <summary>
-    /// Records that a failed renewal of the period ending at <paramref name="untilDate"/> has been
-    /// reported to the user.
-    /// </summary>
     Task MarkRenewalFailureReportedAsync(string subscriptionId, int untilDate);
 
     /// <summary>
@@ -146,10 +184,54 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
 {
     public const string CollectionName = "star-subscriptions";
 
+    /// <summary>
+    /// How long before a renewal a subscription the balance cannot pay for counts as expiring: it is then
+    /// reported with <c>missing_balance</c> and raises <c>STARS_SUBSCRIPTION_LOW_BALANCE</c>.
+    /// </summary>
+    public const int ExpiringLeadTime = 3 * 24 * 60 * 60;
+
+    /// <summary>
+    /// How long after the period ran out renewal keeps being retried, so a user who tops up late
+    /// still keeps the subscription instead of having to buy it again.
+    /// </summary>
+    public const int RenewalRetryWindow = 3 * 24 * 60 * 60;
+
     private IMongoCollection<StarsSubscriptionDocument> Collection =>
         database.GetCollection<StarsSubscriptionDocument>(CollectionName);
 
     public static string BuildId(long userId, long peerId) => $"{userId}-{peerId}";
+
+    public static string BuildBotId(long userId, long botId, string chargeId) => $"{userId}-{botId}-{chargeId}";
+
+    /// <summary>
+    /// Which of <paramref name="subscriptions"/> the balance cannot renew: those with renewal on whose
+    /// period ends within <see cref="ExpiringLeadTime"/>, or ended within the retry window, taken in
+    /// renewal order until the balance runs out.
+    /// See https://corefork.telegram.org/api/subscriptions#managing-subscriptions
+    /// </summary>
+    public static StarsSubscriptionShortfall GetShortfall(IEnumerable<StarsSubscriptionDocument> subscriptions,
+        long balance, int now)
+    {
+        var due = subscriptions
+            .Where(p => !p.Canceled && !p.BotCanceled &&
+                        p.UntilDate <= now + ExpiringLeadTime && p.UntilDate > now - RenewalRetryWindow)
+            .OrderBy(p => p.UntilDate)
+            .ThenBy(p => p.Id, StringComparer.Ordinal)
+            .ToList();
+
+        var ids = new HashSet<string>();
+        long needed = 0;
+        foreach (var subscription in due)
+        {
+            needed += subscription.Amount;
+            if (needed > balance)
+            {
+                ids.Add(subscription.Id);
+            }
+        }
+
+        return new StarsSubscriptionShortfall(ids, Math.Max(0, needed - balance));
+    }
 
     public async Task<StarsSubscriptionDocument?> GetActiveSubscriptionAsync(long userId, long peerId)
     {
@@ -168,9 +250,61 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
         return Collection.Find(x => x.Id == subscriptionId && x.UserId == userId).FirstOrDefaultAsync()!;
     }
 
+    public Task<StarsSubscriptionDocument?> GetByIdAsync(string subscriptionId)
+    {
+        return Collection.Find(x => x.Id == subscriptionId).FirstOrDefaultAsync()!;
+    }
+
     public async Task<IReadOnlyList<StarsSubscriptionDocument>> GetSubscriptionsAsync(long userId)
     {
         return await Collection.Find(x => x.UserId == userId).SortByDescending(x => x.UntilDate).ToListAsync();
+    }
+
+    public async Task<(IReadOnlyList<StarsSubscriptionDocument> Items, string? NextOffset)> GetPageAsync(
+        long userId, string? offset, int limit, Func<StarsSubscriptionDocument, bool>? filter = null)
+    {
+        // A user holds few subscriptions, so the page is cut in memory; the offset names the last
+        // item of the previous page by its position in the stable (until_date desc, id) order.
+        var all = (await GetSubscriptionsAsync(userId))
+            .Where(p => filter == null || filter(p))
+            .OrderByDescending(p => p.UntilDate)
+            .ThenBy(p => p.Id, StringComparer.Ordinal)
+            .ToList();
+
+        var start = 0;
+        if (TryParseOffset(offset, out var untilDate, out var id))
+        {
+            start = all.FindIndex(p => p.UntilDate < untilDate ||
+                                       (p.UntilDate == untilDate && string.CompareOrdinal(p.Id, id) > 0));
+            if (start < 0)
+            {
+                start = all.Count;
+            }
+        }
+
+        var page = all.Skip(start).Take(limit).ToList();
+        var next = start + page.Count < all.Count && page.Count > 0 ? $"{page[^1].UntilDate}:{page[^1].Id}" : null;
+
+        return (page, next);
+    }
+
+    private static bool TryParseOffset(string? offset, out int untilDate, out string id)
+    {
+        untilDate = 0;
+        id = string.Empty;
+        if (string.IsNullOrEmpty(offset))
+        {
+            return false;
+        }
+
+        var separator = offset.IndexOf(':');
+        if (separator <= 0 || !int.TryParse(offset.AsSpan(0, separator), out untilDate))
+        {
+            return false;
+        }
+
+        id = offset[(separator + 1)..];
+        return true;
     }
 
     public async Task<StarsSubscriptionDocument?> ChargeAsync(long userId,
@@ -187,13 +321,20 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
             return null;
         }
 
+        var subscriptionId = BuildId(userId, peerId);
+        // Both sides of the charge share one transaction id, like every other Stars payment.
+        var transactionId = StarsBalanceHelper.NewTransactionId();
+
         await ChannelRevenueHelper.CreditAsync(database,
             peerId,
             ChannelRevenueHelper.StarsCurrency,
             amount,
             sourceUserId: userId,
             title: channelTitle,
-            description: "Channel subscription");
+            description: "Channel subscription",
+            transactionId: transactionId,
+            subscriptionId: subscriptionId,
+            subscriptionPeriod: period);
 
         await StarsBalanceHelper.AddTransactionAsync(database,
             userId,
@@ -201,7 +342,8 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
             peerChannelId: peerId,
             title: channelTitle,
             description: "Channel subscription",
-            subscriptionId: BuildId(userId, peerId),
+            transactionId: transactionId,
+            subscriptionId: subscriptionId,
             subscriptionPeriod: period);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, database, userId);
 
@@ -216,7 +358,7 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
 
         var document = new StarsSubscriptionDocument
         {
-            Id = BuildId(userId, peerId),
+            Id = subscriptionId,
             UserId = userId,
             PeerId = peerId,
             InviteHash = inviteHash,
@@ -240,32 +382,36 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
             Builders<StarsSubscriptionDocument>.Update.Set(x => x.Canceled, canceled));
     }
 
-    public async Task RecordBotSubscriptionAsync(long userId, long botId, string chargeId, int period, long amount, string? title)
+    public async Task<StarsSubscriptionDocument> RecordBotSubscriptionAsync(long userId, long botId, string chargeId,
+        int period, long amount, string? title, byte[]? photo, string? invoiceSlug)
     {
         var now = DateTime.UtcNow.ToTimestamp();
-        var existing = await GetSubscriptionAsync(userId, botId);
-
-        // Paying again before the current period runs out extends it; paying afterwards (or for the
-        // first time) starts a fresh period from now — same rule as channel subscriptions.
-        var untilDate = existing is { UntilDate: var end } && end > now ? end + period : now + period;
-
         var document = new StarsSubscriptionDocument
         {
-            Id = BuildId(userId, botId),
+            Id = BuildBotId(userId, botId, chargeId),
             UserId = userId,
             PeerId = botId,
             Bot = true,
             ChargeId = chargeId,
+            InvoiceSlug = invoiceSlug,
+            Title = title,
+            Photo = photo,
             InviteHash = string.Empty,
             Period = period,
             Amount = amount,
-            UntilDate = untilDate,
-            Canceled = false,
-            BotCanceled = false,
-            Date = existing?.Date ?? now
+            UntilDate = now + period,
+            Date = now
         };
 
         await Collection.ReplaceOneAsync(x => x.Id == document.Id, document, new ReplaceOptions { IsUpsert = true });
+
+        return document;
+    }
+
+    public Task ExtendAsync(string subscriptionId, int untilDate)
+    {
+        return Collection.UpdateOneAsync(x => x.Id == subscriptionId,
+            Builders<StarsSubscriptionDocument>.Update.Set(x => x.UntilDate, untilDate));
     }
 
     public Task<StarsSubscriptionDocument?> GetBotSubscriptionByChargeAsync(long botId, long userId, string chargeId)
@@ -277,20 +423,44 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
 
     public Task SetBotCanceledAsync(string subscriptionId, bool botCanceled)
     {
-        return Collection.UpdateOneAsync(
-            x => x.Id == subscriptionId,
-            Builders<StarsSubscriptionDocument>.Update.Set(x => x.BotCanceled, botCanceled));
+        // "If not set, disables auto-renewal ... and prevents the user from reactivating"; restoring
+        // "will allow the user to reactivate", which is the user's own call, so Canceled stays.
+        var update = botCanceled
+            ? Builders<StarsSubscriptionDocument>.Update.Set(x => x.BotCanceled, true).Set(x => x.Canceled, true)
+            : Builders<StarsSubscriptionDocument>.Update.Set(x => x.BotCanceled, false);
+
+        return Collection.UpdateOneAsync(x => x.Id == subscriptionId, update);
     }
 
-    public async Task<IReadOnlyList<StarsSubscriptionDocument>> GetRenewableAsync(int untilDateBefore, int limit)
+    public async Task<IReadOnlyList<StarsSubscriptionDocument>> GetRenewableAsync(int untilDateAfter, int untilDateBefore, int limit)
     {
-        // Bot subscriptions are excluded on purpose: this worker charges for a channel and credits
-        // channel revenue, which is the wrong ledger entirely for a bot.
+        // The lower bound keeps subscriptions that lapsed long ago from filling every batch.
         return await Collection
-            .Find(x => !x.Bot && !x.Canceled && !x.BotCanceled && x.UntilDate <= untilDateBefore)
+            .Find(x => !x.Canceled && !x.BotCanceled && x.UntilDate <= untilDateBefore && x.UntilDate >= untilDateAfter)
             .SortBy(x => x.UntilDate)
             .Limit(limit)
             .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<StarsSubscriptionDocument>> GetLapsedChannelSubscriptionsAsync(int now, int retryWindow, int limit)
+    {
+        var retryEnd = now - retryWindow;
+        var documents = await Collection
+            .Find(x => !x.Bot && x.UntilDate <= now &&
+                       ((x.Canceled || x.BotCanceled) || x.UntilDate <= retryEnd))
+            .SortBy(x => x.UntilDate)
+            .ToListAsync();
+
+        // ExpiredHandledUntilDate == UntilDate cannot be expressed as a field-to-field filter in the
+        // typed driver API; the lapsed set is small, so it is filtered here.
+        return documents.Where(x => x.ExpiredHandledUntilDate != x.UntilDate).Take(limit).ToList();
+    }
+
+    public Task MarkLapseHandledAsync(string subscriptionId, int untilDate)
+    {
+        return Collection.UpdateOneAsync(
+            x => x.Id == subscriptionId,
+            Builders<StarsSubscriptionDocument>.Update.Set(x => x.ExpiredHandledUntilDate, untilDate));
     }
 
     public Task MarkLowBalanceWarningSentAsync(string subscriptionId, int untilDate)

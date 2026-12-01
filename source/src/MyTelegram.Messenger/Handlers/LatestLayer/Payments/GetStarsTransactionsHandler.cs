@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Converters.ConverterServices;
+using MyTelegram.Messenger.Services.StarsSubscriptions;
 using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
@@ -11,6 +12,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// Code Type Description
 /// 403 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.
 /// 400 PEER_ID_INVALID The provided peer id is invalid.
+/// 400 SUBSCRIPTION_ID_INVALID The specified subscription_id is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarsTransactions"/> </c></para>
 /// </summary>
 internal sealed class GetStarsTransactionsHandler(
@@ -18,12 +20,24 @@ internal sealed class GetStarsTransactionsHandler(
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
     IUserConverterService userConverterService,
-    IChatConverterService chatConverterService)
+    IChatConverterService chatConverterService,
+    IStarsSubscriptionService starsSubscriptionService)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactions, IStarsStatus>
 {
     protected override async Task<IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsTransactions obj)
     {
         var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
+
+        // subscription_id must name a subscription this ledger is a party to: the subscriber's, or the
+        // bot's / channel's that sells it. See https://corefork.telegram.org/api/subscriptions#managing-subscriptions
+        if (!string.IsNullOrEmpty(obj.SubscriptionId))
+        {
+            var subscription = await starsSubscriptionService.GetByIdAsync(obj.SubscriptionId);
+            if (subscription == null || (subscription.UserId != wallet.PeerId && subscription.PeerId != wallet.PeerId))
+            {
+                RpcErrors.RpcErrors400.SubscriptionIdInvalid.ThrowRpcError();
+            }
+        }
         return await StarsLedgerQuery.GetStatusAsync(mongoDatabase, input, wallet,
             new StarsLedgerFilter
             {

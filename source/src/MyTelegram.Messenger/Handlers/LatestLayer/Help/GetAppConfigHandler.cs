@@ -1,6 +1,7 @@
 using MyTelegram.Messenger.Services.Emoji;
 using MyTelegram.Messenger.Services.Transcription;
 using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <summary>
@@ -15,13 +16,16 @@ internal sealed class GetAppConfigHandler(
     IEmojiSoundAppConfigBuilder emojiSoundAppConfigBuilder,
     ITranscriptionAppConfigBuilder transcriptionAppConfigBuilder,
     IPremiumPurchaseGate premiumPurchaseGate,
-    MyTelegram.Messenger.Services.Payments.IStarsPurchaseGate starsPurchaseGate)
+    MyTelegram.Messenger.Services.Payments.IStarsPurchaseGate starsPurchaseGate,
+    IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService)
     : RpcResultObjectHandler<Schema.Help.RequestGetAppConfig, Schema.Help.IAppConfig>
 {
     private const string PremiumPurchaseBlockedKey = "premium_purchase_blocked";
     private const int PremiumPurchaseBlockedHashSalt = 0x50524d42;
     private const string StarsPurchaseBlockedKey = "stars_purchase_blocked";
     private const int StarsPurchaseBlockedHashSalt = 0x53545242;
+    private const string PendingSuggestionsKey = "pending_suggestions";
+    private const int StarsSubscriptionLowBalanceHashSalt = 0x5353424c;
 
     protected override async Task<Schema.Help.IAppConfig> HandleCoreAsync(IRequestInput input,
         Schema.Help.RequestGetAppConfig obj)
@@ -88,6 +92,26 @@ internal sealed class GetAppConfigHandler(
             };
 
             hash = unchecked(hash * 31 + StarsPurchaseBlockedHashSalt);
+        }
+
+        // pending_suggestions gains STARS_SUBSCRIPTION_LOW_BALANCE for an account whose balance cannot
+        // renew a subscription that is about to end. See https://corefork.telegram.org/api/subscriptions#managing-subscriptions
+        if (await starsSubscriptionSuggestionService.IsLowBalancePendingAsync(input.UserId) && config is TJsonObject suggestionsObject)
+        {
+            var shared = suggestionsObject.Value
+                .OfType<TJsonObjectValue>()
+                .FirstOrDefault(p => p.Key == PendingSuggestionsKey)?.Value as TJsonArray;
+            var items = new TVector<IJSONValue>(shared?.Value ?? []);
+            items.Add(new TJsonString { Value = StarsSubscriptionSuggestionService.LowBalanceSuggestion });
+
+            config = new TJsonObject
+            {
+                Value = new TVector<IJSONObjectValue>(suggestionsObject.Value
+                    .Where(p => p is not TJsonObjectValue { Key: PendingSuggestionsKey })
+                    .Append(new TJsonObjectValue { Key = PendingSuggestionsKey, Value = new TJsonArray { Value = items } }))
+            };
+
+            hash = unchecked(hash * 31 + StarsSubscriptionLowBalanceHashSalt);
         }
 
         if (obj.Hash == hash)

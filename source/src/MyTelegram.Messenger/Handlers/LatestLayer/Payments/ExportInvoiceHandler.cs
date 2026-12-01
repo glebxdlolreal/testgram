@@ -54,6 +54,13 @@ internal sealed class ExportInvoiceHandler(
             RpcErrors.RpcErrors400.StarsInvoiceInvalid.ThrowRpcError();
         }
 
+        // Subscription invoices: a 30 day period and at most stars_subscription_amount_max per period.
+        // See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+        if (!BotInvoiceHelper.IsValidSubscription(details))
+        {
+            RpcErrors.RpcErrors400.StarsInvoiceInvalid.ThrowRpcError();
+        }
+
         if (invoiceMedia.Payload.Length == 0)
         {
             RpcErrors.RpcErrors400.InvoicePayloadInvalid.ThrowRpcError();

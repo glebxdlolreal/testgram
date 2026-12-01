@@ -16,7 +16,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPhotoAppService photoAppService, IChannelAppService channelAppService, IChatConverterService chatConverterService, IUserConverterService userConverterService, ILayeredService<IPhotoConverter> layeredPhotoService, IStarsSubscriptionService starsSubscriptionService, IChatInvitePeekService chatInvitePeekService, IBotVerificationStore botVerificationStore) : RpcResultObjectHandler<RequestCheckChatInvite, IChatInvite>
+internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPhotoAppService photoAppService, IChannelAppService channelAppService, IChatConverterService chatConverterService, IUserConverterService userConverterService, ILayeredService<IPhotoConverter> layeredPhotoService, IStarsSubscriptionService starsSubscriptionService, IStarsSubscriptionFormService starsSubscriptionFormService, IChatInvitePeekService chatInvitePeekService, IBotVerificationStore botVerificationStore) : RpcResultObjectHandler<RequestCheckChatInvite, IChatInvite>
 {
     /// <summary>
     /// The third-party verification badge of the chat behind the link, so the join sheet can show it
@@ -136,9 +136,9 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
             canRefulfillSubscription = subscription != null;
             if (!canRefulfillSubscription)
             {
-                // Form ids are not persisted: payments.sendStarsForm resolves the invite from the
-                // hash, so this only has to be unique for the client's own bookkeeping.
-                subscriptionFormId = Random.Shared.NextInt64();
+                // Pins the quoted price for payments.sendStarsForm, which skips getPaymentForm.
+                subscriptionFormId = await starsSubscriptionFormService.IssueForInviteAsync(input.UserId,
+                    chatInviteReadModel.Link, subscriptionPricing.Amount, subscriptionPricing.Period);
             }
         }
 

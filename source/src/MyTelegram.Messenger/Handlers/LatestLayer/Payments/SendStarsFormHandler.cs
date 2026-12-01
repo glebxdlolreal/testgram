@@ -26,7 +26,9 @@ internal sealed class SendStarsFormHandler(
     IStarsSubscriptionService starsSubscriptionService,
     IOptions<PremiumOptions> premiumOptions,
     IPremiumPurchaseGate premiumPurchaseGate,
-    IPremiumGiftService premiumGiftService) : RpcResultObjectHandler<RequestSendStarsForm, IPaymentResult>
+    IPremiumGiftService premiumGiftService,
+    IChatConverterService chatConverterService,
+    IStarsSubscriptionFormService starsSubscriptionFormService) : RpcResultObjectHandler<RequestSendStarsForm, IPaymentResult>
 {
     protected override async Task<IPaymentResult> HandleCoreAsync(IRequestInput input, RequestSendStarsForm obj)
     {
@@ -48,11 +50,12 @@ internal sealed class SendStarsFormHandler(
         if (obj.Invoice is TInputInvoiceMessage or TInputInvoiceSlug &&
             await botInvoicePaymentService.CanHandleAsync(input, obj.Invoice))
         {
+            await ValidateBotSubscriptionFormAsync(input, obj);
             return await botInvoicePaymentService.PayAsync(input, obj.Invoice, requestedInfoId: null, shippingOptionId: null);
         }
 
         if (obj.Invoice is TInputInvoiceChatInviteSubscription subscriptionInvoice)
-            return await HandleChatInviteSubscriptionAsync(input, subscriptionInvoice);
+            return await HandleChatInviteSubscriptionAsync(input, obj.FormId, subscriptionInvoice);
 
         if (obj.Invoice is TInputInvoiceBusinessBotTransferStars transferInvoice)
             return await BusinessBotStarsTransfer.TransferAsync(mongoDatabase, objectMessageSender, input, transferInvoice);
@@ -835,8 +838,14 @@ internal sealed class SendStarsFormHandler(
     /// joins the buyer to the channel.
     /// See https://corefork.telegram.org/api/invites#paid-invite-links
     /// </summary>
-    private async Task<IPaymentResult> HandleChatInviteSubscriptionAsync(IRequestInput input, TInputInvoiceChatInviteSubscription invoice)
+    private async Task<IPaymentResult> HandleChatInviteSubscriptionAsync(IRequestInput input, long formId, TInputInvoiceChatInviteSubscription invoice)
     {
+        // The form id comes pre-generated in chatInvite.subscription_form_id (or from getPaymentForm).
+        if (formId == 0)
+        {
+            RpcErrors.RpcErrors400.FormIdEmpty.ThrowRpcError();
+        }
+
         if (string.IsNullOrEmpty(invoice.Hash))
         {
             RpcErrors.RpcErrors400.InviteHashEmpty.ThrowRpcError();
@@ -848,10 +857,19 @@ internal sealed class SendStarsFormHandler(
             RpcErrors.RpcErrors400.InviteHashInvalid.ThrowRpcError();
         }
 
+        // Same rule as messages.checkChatInvite/importChatInvite: an expired link sells nothing.
+        if (chatInviteReadModel!.ExpireDate is > 0 && chatInviteReadModel.ExpireDate.Value < DateTime.UtcNow.ToTimestamp())
+        {
+            RpcErrors.RpcErrors406.InviteHashExpired.ThrowRpcError();
+        }
+
         if (chatInviteReadModel!.SubscriptionPricingAmount is not > 0 || chatInviteReadModel.SubscriptionPricingPeriod is not > 0)
         {
             RpcErrors.RpcErrors400.PricingChatInvalid.ThrowRpcError();
         }
+
+        await starsSubscriptionFormService.ValidateForInviteAsync(formId, input.UserId, chatInviteReadModel.Link,
+            chatInviteReadModel.SubscriptionPricingAmount!.Value);
 
         var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(chatInviteReadModel.PeerId));
         if (channelReadModel == null)
@@ -886,25 +904,49 @@ internal sealed class SendStarsFormHandler(
 
         // The join itself runs through the regular event-sourced import path, so membership,
         // dialogs and update pushes all behave exactly as for a free invite link.
+        // Detached: this request is answered with payments.paymentResult below, so the import saga
+        // must not send its own updates as a second rpc_result for the same msg_id.
         var command = new ImportChatInviteCommand(
             ChatInviteId.Create(chatInviteReadModel.PeerId, chatInviteReadModel.InviteId),
-            input.ToRequestInfo(),
+            StarsSubscriptionJoinUpdates.Detached(input.ToRequestInfo()),
             ChatInviteRequestState.NoApprovalRequired,
             DateTime.UtcNow.ToTimestamp(),
             subscription!.UntilDate);
         await commandBus.PublishAsync(command);
 
-        return new TPaymentResult
+        var updates = await StarsSubscriptionJoinUpdates.BuildAsync(chatConverterService, input,
+            chatInviteReadModel.PeerId, input.Layer);
+        // The buyer's other sessions learn about the new channel too.
+        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, input.UserId), updates,
+            excludeAuthKeyId: input.PermAuthKeyId);
+
+        return new TPaymentResult { Updates = updates };
+    }
+
+    /// <summary>
+    /// A bot subscription is bought with the form getPaymentForm issued for its invoice link, so a
+    /// stale form or a changed price is refused before anything is charged. One-off invoices keep
+    /// accepting any form id. See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+    /// </summary>
+    private async Task ValidateBotSubscriptionFormAsync(IRequestInput input, RequestSendStarsForm obj)
+    {
+        if (obj.Invoice is not TInputInvoiceSlug slugInvoice)
         {
-            Updates = new TUpdates
-            {
-                Updates = new TVector<IUpdate>(),
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-                Date = DateTime.UtcNow.ToTimestamp(),
-                Seq = 0
-            }
-        };
+            return;
+        }
+
+        var storedInvoice = await BotInvoiceHelper.FindBySlugAsync(mongoDatabase, slugInvoice.Slug);
+        if (storedInvoice == null)
+        {
+            return;
+        }
+
+        var invoice = BotInvoiceHelper.ReadInvoice(storedInvoice);
+        if (invoice.SubscriptionPeriod.HasValue)
+        {
+            await starsSubscriptionFormService.ValidateForInvoiceAsync(obj.FormId, input.UserId, storedInvoice.Slug,
+                BotInvoiceHelper.GetTotalAmount(invoice));
+        }
     }
 
     /// <summary>

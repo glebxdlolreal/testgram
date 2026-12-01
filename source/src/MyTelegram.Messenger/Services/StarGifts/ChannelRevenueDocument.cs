@@ -42,4 +42,13 @@ public class ChannelRevenueTransactionDocument
     public string? Description { get; set; }
     public int? MsgId { get; set; }
     public List<byte[]>? ExtendedMedia { get; set; }
+
+    /// <summary>
+    /// Star subscription this sale belongs to, for <c>payments.getStarsTransactions</c>' <c>subscription_id</c>.
+    /// See https://corefork.telegram.org/api/subscriptions
+    /// </summary>
+    public string? SubscriptionId { get; set; }
+
+    /// <summary><c>starsTransaction.subscription_period</c>: marks the row as a subscription sale.</summary>
+    public int? SubscriptionPeriod { get; set; }
 }

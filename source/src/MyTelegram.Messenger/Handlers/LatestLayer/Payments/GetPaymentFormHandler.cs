@@ -7,6 +7,7 @@ using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
@@ -22,7 +23,8 @@ internal sealed class GetPaymentFormHandler(
     IPremiumCardCheckout premiumCardCheckout,
     IPremiumBotService premiumBotService,
     IStarsPurchaseGate starsPurchaseGate,
-    IPurchasePricing purchasePricing)
+    IPurchasePricing purchasePricing,
+    IStarsSubscriptionFormService starsSubscriptionFormService)
     : RpcResultObjectHandler<RequestGetPaymentForm, IPaymentForm>
 {
     protected override async Task<IPaymentForm> HandleCoreAsync(IRequestInput input, RequestGetPaymentForm obj)
@@ -416,16 +418,17 @@ internal sealed class GetPaymentFormHandler(
 
         return new TPaymentFormStars
         {
-            // Form ids are not persisted: payments.sendStarsForm re-resolves the invite by hash,
-            // so the id only has to be unique for the client's bookkeeping.
-            FormId = Random.Shared.NextInt64(),
+            FormId = await starsSubscriptionFormService.IssueForInviteAsync(input.UserId, chatInviteReadModel.Link,
+                chatInviteReadModel.SubscriptionPricingAmount!.Value, chatInviteReadModel.SubscriptionPricingPeriod ?? 0),
             BotId = input.UserId,
             Title = channelReadModel!.Title,
             Description = channelReadModel.About ?? string.Empty,
             Invoice = new TInvoice
             {
                 Currency = "XTR",
-                Prices = [new TLabeledPrice { Label = "Subscription", Amount = chatInviteReadModel.SubscriptionPricingAmount!.Value }]
+                Prices = [new TLabeledPrice { Label = "Subscription", Amount = chatInviteReadModel.SubscriptionPricingAmount!.Value }],
+                // Marks the form as a subscription and carries its billing period.
+                SubscriptionPeriod = chatInviteReadModel.SubscriptionPricingPeriod
             },
             Users = new TVector<IUser>()
         };
@@ -674,14 +677,22 @@ internal sealed class GetPaymentFormHandler(
         if (botUser == null || !botUser.Bot)
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
 
+        var invoice = BotInvoiceHelper.ReadInvoice(storedInvoice);
+        // A subscription form pins its price for payments.sendStarsForm; one-off invoices keep
+        // their unpersisted ids.
+        var formId = invoice.SubscriptionPeriod is { } period && !string.IsNullOrEmpty(storedInvoice.Slug)
+            ? await starsSubscriptionFormService.IssueForInvoiceAsync(input.UserId, storedInvoice.Slug,
+                BotInvoiceHelper.GetTotalAmount(invoice), period)
+            : Random.Shared.NextInt64();
+
         return new TPaymentFormStars
         {
-            FormId = Random.Shared.NextInt64(),
+            FormId = formId,
             BotId = storedInvoice.BotId,
             Title = storedInvoice.Title,
             Description = storedInvoice.Description,
             Photo = BotInvoiceHelper.ReadPhoto(storedInvoice),
-            Invoice = BotInvoiceHelper.ReadInvoice(storedInvoice),
+            Invoice = invoice,
             Users = new TVector<IUser>(userConverterService.ToUser(input, botUser!, layer: input.Layer)),
         };
     }

@@ -88,6 +88,35 @@ public static class BotInvoiceHelper
     /// stores the body. It is handed back as a <c>webDocumentNoProxy</c> so clients fetch the bot's URL
     /// directly instead of asking this server for a file it does not have.
     /// </summary>
+    /// <summary>
+    /// A bot subscription invoice (<c>invoice.subscription_period</c> set) must use the only period
+    /// Telegram allows, <c>30*24*60*60</c>, and cost at most <c>stars_subscription_amount_max</c> per
+    /// period. Returns false when it breaks either rule; true for every non-subscription invoice.
+    /// See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+    /// </summary>
+    public static bool IsValidSubscription(IInvoice invoice)
+    {
+        if (invoice.SubscriptionPeriod is not { } period)
+        {
+            return true;
+        }
+
+        return period == ChatInviteSubscriptionPricing.MonthlyPeriod &&
+               GetTotalAmount(invoice) <= ChatInviteSubscriptionPricing.MaxAmount;
+    }
+
+    /// <summary>
+    /// <c>SUBSCRIPTION_EXPORT_MISSING</c>: a subscription invoice cannot be sent as a message, only
+    /// exported with <c>payments.exportInvoice</c>.
+    /// </summary>
+    public static void EnsureNotSubscription(IInvoice invoice)
+    {
+        if (invoice.SubscriptionPeriod.HasValue)
+        {
+            RpcErrors.RpcErrors400.SubscriptionExportMissing.ThrowRpcError();
+        }
+    }
+
     public static IWebDocument? ToWebDocument(IInputWebDocument? photo)
     {
         if (photo is not TInputWebDocument webDocument || string.IsNullOrEmpty(webDocument.Url))

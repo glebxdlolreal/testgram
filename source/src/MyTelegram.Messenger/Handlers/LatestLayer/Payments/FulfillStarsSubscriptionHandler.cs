@@ -15,18 +15,22 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 internal sealed class FulfillStarsSubscriptionHandler(
     IStarsSubscriptionService starsSubscriptionService,
     IQueryProcessor queryProcessor,
-    ICommandBus commandBus) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestFulfillStarsSubscription, IBool>
+    ICommandBus commandBus,
+    IChatConverterService chatConverterService,
+    IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestFulfillStarsSubscription, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestFulfillStarsSubscription obj)
     {
-        if (string.IsNullOrEmpty(obj.SubscriptionId))
+        // "peer: Always pass inputPeerSelf."
+        if (obj.Peer is not TInputPeerSelf || string.IsNullOrEmpty(obj.SubscriptionId))
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
         // Scoped to the caller's own user id so another user's subscription cannot be fulfilled.
         var subscription = await starsSubscriptionService.GetSubscriptionByIdAsync(input.UserId, obj.SubscriptionId);
-        if (subscription == null)
+        // Only a channel subscription has a channel to re-join.
+        if (subscription == null || subscription.Bot)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
@@ -57,11 +61,18 @@ internal sealed class FulfillStarsSubscriptionHandler(
 
         var command = new ImportChatInviteCommand(
             ChatInviteId.Create(chatInviteReadModel!.PeerId, chatInviteReadModel.InviteId),
-            input.ToRequestInfo(),
+            // Detached: this method answers Bool itself, so the import saga must not send its updates
+            // as a second rpc_result for the same request.
+            StarsSubscriptionJoinUpdates.Detached(input.ToRequestInfo()),
             ChatInviteRequestState.NoApprovalRequired,
             CurrentDate,
             subscription.UntilDate);
         await commandBus.PublishAsync(command);
+
+        // The answer is a bare Bool, so the channel reaches every session of the user as an update.
+        var updates = await StarsSubscriptionJoinUpdates.BuildAsync(chatConverterService, input,
+            chatInviteReadModel.PeerId, input.Layer);
+        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, input.UserId), updates);
 
         return new TBoolTrue();
     }

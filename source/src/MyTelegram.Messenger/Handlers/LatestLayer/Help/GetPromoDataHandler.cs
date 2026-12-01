@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Localization;
+using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <summary>
@@ -17,13 +18,16 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
     private readonly IDismissedSuggestionAppService _dismissedSuggestionAppService;
     private readonly IAppConfigHelper _appConfigHelper;
     private readonly IUserLanguageResolver _userLanguageResolver;
+    private readonly IStarsSubscriptionSuggestionService _starsSubscriptionSuggestionService;
 
     public GetPromoDataHandler(IMongoDatabase database,
         IChatConverterService chatConverterService,
         IDismissedSuggestionAppService dismissedSuggestionAppService,
         IAppConfigHelper appConfigHelper,
-        IUserLanguageResolver userLanguageResolver)
+        IUserLanguageResolver userLanguageResolver,
+        IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService)
     {
+        _starsSubscriptionSuggestionService = starsSubscriptionSuggestionService;
         _database = database;
         _chatConverterService = chatConverterService;
         _dismissedSuggestionAppService = dismissedSuggestionAppService;
@@ -38,6 +42,10 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
         var configuredSuggestions = _appConfigHelper.GetStringListValue("pending_suggestions");
         var dismissedSuggestions = await _dismissedSuggestionAppService.GetDismissedAsync(input.UserId);
         var pendingSuggestions = configuredSuggestions.Where(p => !dismissedSuggestions.Contains(p)).ToList();
+        if (await _starsSubscriptionSuggestionService.IsLowBalancePendingAsync(input.UserId))
+        {
+            pendingSuggestions.Add(StarsSubscriptionSuggestionService.LowBalanceSuggestion);
+        }
 
         // Get xiegram channel by username from MongoDB
         var collection = _database.GetCollection<BsonDocument>("eventflow-channelreadmodel");
@@ -46,7 +54,19 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
 
         if (channelDoc == null)
         {
-            // Channel not found, return empty
+            // No PSA channel: promoDataEmpty would drop the suggestions, so they travel on their own.
+            if (pendingSuggestions.Count > 0)
+            {
+                return new TPromoData
+                {
+                    Expires = DateTime.UtcNow.AddHours(1).ToTimestamp(),
+                    Chats = new TVector<IChat>(),
+                    Users = new TVector<IUser>(),
+                    PendingSuggestions = [.. pendingSuggestions],
+                    DismissedSuggestions = [.. dismissedSuggestions]
+                };
+            }
+
             return new TPromoDataEmpty
             {
                 Expires = int.MaxValue

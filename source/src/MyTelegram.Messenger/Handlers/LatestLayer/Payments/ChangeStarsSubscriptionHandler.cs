@@ -15,7 +15,8 @@ internal sealed class ChangeStarsSubscriptionHandler(IStarsSubscriptionService s
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestChangeStarsSubscription obj)
     {
-        if (string.IsNullOrEmpty(obj.SubscriptionId))
+        // "peer: Always pass inputPeerSelf."
+        if (obj.Peer is not TInputPeerSelf || string.IsNullOrEmpty(obj.SubscriptionId))
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
@@ -24,6 +25,13 @@ internal sealed class ChangeStarsSubscriptionHandler(IStarsSubscriptionService s
         // subscription by guessing its id.
         var subscription = await starsSubscriptionService.GetSubscriptionByIdAsync(input.UserId, obj.SubscriptionId);
         if (subscription == null)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        // A bot that cancelled the subscription "prevents the user from reactivating" it until the bot
+        // restores it. See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+        if (obj.Canceled is false && subscription!.BotCanceled)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }

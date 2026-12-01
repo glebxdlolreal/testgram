@@ -35,7 +35,8 @@ public static class ChannelRevenueHelper
 
     public static async Task<ChannelRevenueDocument> CreditAsync(IMongoDatabase db, long peerId, string currency, long amount,
         long? sourceUserId = null, long? sourceChannelId = null, string? title = null, string? description = null,
-        int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false, string? transactionId = null)
+        int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false, string? transactionId = null,
+        string? subscriptionId = null, int? subscriptionPeriod = null)
     {
         if (amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount), "Credit must be positive.");
@@ -53,7 +54,8 @@ public static class ChannelRevenueHelper
             IsUpsert = true
         });
 
-        await LogTransactionAsync(db, peerId, currency, amount, sourceUserId, sourceChannelId, refund: false, title, description, msgId, extendedMedia, reaction, transactionId);
+        await LogTransactionAsync(db, peerId, currency, amount, sourceUserId, sourceChannelId, refund: false, title, description, msgId, extendedMedia, reaction, transactionId,
+            subscriptionId, subscriptionPeriod);
         return result;
     }
 
@@ -89,7 +91,7 @@ public static class ChannelRevenueHelper
     private static async Task LogTransactionAsync(IMongoDatabase db, long peerId, string currency, long amount,
         long? sourceUserId, long? sourceChannelId, bool refund, string? title, string? description,
         int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false,
-        string? transactionId = null)
+        string? transactionId = null, string? subscriptionId = null, int? subscriptionPeriod = null)
     {
         var id = Guid.NewGuid().ToString("N");
         await db.GetCollection<ChannelRevenueTransactionDocument>(TransactionCollection).InsertOneAsync(new ChannelRevenueTransactionDocument
@@ -109,6 +111,8 @@ public static class ChannelRevenueHelper
             Description = description,
             MsgId = msgId,
             ExtendedMedia = extendedMedia?.Select(x => x.ToBytes()).ToList(),
+            SubscriptionId = subscriptionId,
+            SubscriptionPeriod = subscriptionPeriod,
         });
     }
 
@@ -136,6 +140,7 @@ public static class ChannelRevenueHelper
             Title = doc.Title,
             Description = doc.Description,
             MsgId = doc.MsgId,
+            SubscriptionPeriod = doc.SubscriptionPeriod,
             ExtendedMedia = doc.ExtendedMedia?.Count > 0
                 ? new TVector<IMessageMedia>(doc.ExtendedMedia.Select(x =>
                 {
