@@ -39,7 +39,8 @@ internal sealed class BotCancelStarsSubscriptionHandler(
         }
 
         var subscriberPeer = peerHelper.GetPeer(obj.UserId, input.UserId);
-        if (subscriberPeer == null || subscriberPeer.PeerType != PeerType.User)
+        if (subscriberPeer is not { PeerType: PeerType.User, PeerId: > 0 } ||
+            await queryProcessor.ProcessAsync(new GetUserByIdQuery(subscriberPeer.PeerId)) == null)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }

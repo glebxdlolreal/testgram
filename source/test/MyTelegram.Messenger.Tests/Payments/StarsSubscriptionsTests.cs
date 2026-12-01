@@ -569,6 +569,22 @@ public class StarsSubscriptionsTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Bot_cancel_needs_a_real_subscriber()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await InsertAsync(mongo.Database, BotSubscription("c1", Now + Month));
+        var handler = BotCancelHandler(mongo.Database);
+
+        foreach (IInputUser user in new IInputUser[] { new TInputUserEmpty(), new TInputUserSelf() })
+        {
+            (await ErrorOf(() => handler.HandleAsync(Input(BotId), new RequestBotCancelStarsSubscription
+            {
+                UserId = user, ChargeId = "c1"
+            }))).ShouldContain("USER_ID_INVALID");
+        }
+    }
+
+    [RequiresMongoDbFact]
     public async Task Bot_cancel_that_changes_nothing_is_subscription_not_modified()
     {
         using var mongo = EmbeddedMongoServer.Start();
