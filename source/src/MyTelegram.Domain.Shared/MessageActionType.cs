@@ -53,4 +53,6 @@ public enum MessageActionType
     SuggestedPostSuccess = 48,
     SuggestedPostRefund = 49,
     BoostApply = 50,
+    GiveawayLaunch = 51,
+    GiveawayResults = 52,
 }

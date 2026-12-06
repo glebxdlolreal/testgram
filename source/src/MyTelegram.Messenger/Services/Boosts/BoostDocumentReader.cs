@@ -27,7 +27,9 @@ public sealed record ParsedBoostDocument(
     string? Source,
     string? SlotOrigin,
     bool IsSlot,
-    bool ExpiryNotified)
+    bool ExpiryNotified,
+    bool? SlugUsed = null,
+    long CreatorUserId = 0)
 {
     public bool IsActive(int now) => Expires > now;
 
@@ -67,10 +69,17 @@ public sealed record ParsedBoostDocument(
 
         long? userId = !Unclaimed && UserId > 0 ? UserId : null;
 
-        // UsedGiftSlug is only revealed if gift/giveaway AND either already claimed or belongs to the viewer.
+        // UsedGiftSlug is only revealed if gift/giveaway AND:
+        // - the gift code has already been redeemed (SlugUsed == true, or legacy doc without SlugUsed where !Unclaimed), OR
+        // - it belongs to the viewer (winner / direct recipient), OR
+        // - it is an unclaimed giveaway code viewed by the giveaway creator.
+        // Never expose an unredeemed winner/recipient gift code to other channel admins.
+        var isSlugClaimed = SlugUsed ?? !Unclaimed;
+        var isViewerRecipient = viewerUserId > 0 && UserId > 0 && UserId == viewerUserId;
+        var isViewerUnclaimedCreator = Unclaimed && viewerUserId > 0 && CreatorUserId > 0 && CreatorUserId == viewerUserId;
         string? usedGiftSlug = (isGiveaway || isChannelGift) &&
                                !string.IsNullOrEmpty(UsedGiftSlug) &&
-                               (!Unclaimed || (UserId > 0 && UserId == viewerUserId))
+                               (isSlugClaimed || isViewerRecipient || isViewerUnclaimedCreator)
             ? UsedGiftSlug
             : null;
 
@@ -133,6 +142,10 @@ public static class BoostDocumentReader
         var slotOrigin = GetString(doc, "SlotOrigin");
         var isSlot = GetBool(doc, "IsSlot");
         var expiryNotified = GetBool(doc, "ExpiryNotified");
+        bool? slugUsed = doc.TryGetValue("SlugUsed", out var su) && !su.IsBsonNull
+            ? su.BsonType == BsonType.Boolean ? su.AsBoolean : su.IsNumeric && su.ToInt64() != 0
+            : null;
+        var creatorUserId = GetInt64(doc, "CreatorUserId");
 
         return new ParsedBoostDocument(
             rawId,
@@ -153,7 +166,9 @@ public static class BoostDocumentReader
             source,
             slotOrigin,
             isSlot,
-            expiryNotified);
+            expiryNotified,
+            slugUsed,
+            creatorUserId);
     }
 
     public static long GetInt64(BsonDocument doc, string field, long fallback = 0)

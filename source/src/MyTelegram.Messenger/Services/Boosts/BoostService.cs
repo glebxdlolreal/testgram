@@ -55,14 +55,27 @@ public interface IBoostService
     Task<IMyBoosts> BuildMyBoostsResponseAsync(IRequestInput input, IReadOnlyList<ParsedBoostDocument> activeSlots,
         int? nowOverride = null, CancellationToken cancellationToken = default);
 
-    /// <summary>Records unclaimed giveaway boosts immediately when a giveaway starts.</summary>
+    /// <summary>Records unclaimed giveaway boosts immediately when a Premium giveaway starts.</summary>
     Task RecordGiveawayBoostsAsync(string giveawayKey, long channelId, int giveawayMsgId, int winnersCount,
         int multiplier, int expiresAt, long? stars = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Records the single channel boost entry carrying <c>yearly_boosts</c> when a Stars giveaway starts.</summary>
+    Task RecordStarsGiveawayBoostAsync(string giveawayKey, long channelId, int giveawayMsgId, int yearlyBoosts,
+        int expiresAt, long stars, CancellationToken cancellationToken = default);
+
+    /// <summary>Records direct channel gift code boosts (<c>inputStorePaymentPremiumGiftCode</c> with <c>boost_peer</c>).</summary>
+    Task RecordChannelGiftCodeBoostsAsync(long channelId, long creatorUserId,
+        IReadOnlyList<(long RecipientUserId, string Slug)> recipients, int multiplier, int expiresAt,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Updates giveaway boosts once winners and gift codes are assigned.</summary>
     Task FinalizeGiveawayBoostsAsync(string giveawayKey, long channelId, int giveawayMsgId,
         IReadOnlyList<(long WinnerUserId, string? GiftSlug, bool Unclaimed)> results,
-        int multiplier, int expiresAt, long? stars = null, CancellationToken cancellationToken = default);
+        int multiplier, int expiresAt, long? stars = null, long creatorUserId = 0,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Updates <c>GiveawayMsgId</c> on existing boost entries for a giveaway after message anchoring.</summary>
+    Task UpdateGiveawayBoostMessageIdAsync(string giveawayKey, int giveawayMsgId, CancellationToken cancellationToken = default);
 
     /// <summary>Marks a giveaway/gift boost claimed when a user redeems its gift code via <c>payments.applyGiftCode</c>.</summary>
     Task MarkGiftCodeBoostClaimedAsync(string slug, long claimedByUserId, CancellationToken cancellationToken = default);
@@ -126,7 +139,12 @@ public sealed class BoostService(
             return;
         }
 
-        var expiresAt = await GetPremiumTermExpiresAtAsync(userId, cancellationToken);
+        var (expiresAt, grantBoostSlots) = await GetPremiumTermInfoAsync(userId, cancellationToken);
+        if (!grantBoostSlots)
+        {
+            return;
+        }
+
         if (expiresAt is null or <= 0 || expiresAt <= now)
         {
             var defaultDays = Math.Max(1, options.CurrentValue.Boosts.DefaultSlotLifetimeDays);
@@ -499,9 +517,99 @@ public sealed class BoostService(
         }
     }
 
+    public async Task RecordStarsGiveawayBoostAsync(string giveawayKey, long channelId, int giveawayMsgId,
+        int yearlyBoosts, int expiresAt, long stars, CancellationToken cancellationToken = default)
+    {
+        if (channelId <= 0 || yearlyBoosts <= 0)
+        {
+            return;
+        }
+
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var safeMsgId = giveawayMsgId > 0 ? giveawayMsgId : 1;
+        var id = $"{giveawayKey}-boost-0";
+        var doc = new BsonDocument
+        {
+            ["_id"] = id,
+            ["ChannelId"] = channelId,
+            ["UserId"] = 0L,
+            ["Slot"] = 0,
+            ["IsSlot"] = false,
+            ["Date"] = now,
+            ["Expires"] = expiresAt,
+            ["Multiplier"] = yearlyBoosts,
+            ["Gift"] = false,
+            ["Giveaway"] = true,
+            ["GiveawayMsgId"] = safeMsgId,
+            ["Unclaimed"] = false,
+            ["Source"] = "giveaway",
+            ["GiveawayId"] = giveawayKey,
+            ["Stars"] = stars
+        };
+
+        await BoostsCollection.ReplaceOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", id),
+            doc,
+            new ReplaceOptions { IsUpsert = true },
+            cancellationToken: cancellationToken);
+
+        await SyncChannelBoostLevelAsync(channelId, cancellationToken);
+        await NotifyBotsBoostChangedAsync(channelId, BoostDocumentReader.Parse(doc), removed: false, cancellationToken);
+    }
+
+    public async Task RecordChannelGiftCodeBoostsAsync(long channelId, long creatorUserId,
+        IReadOnlyList<(long RecipientUserId, string Slug)> recipients, int multiplier, int expiresAt,
+        CancellationToken cancellationToken = default)
+    {
+        if (channelId <= 0 || recipients.Count == 0 || multiplier <= 0)
+        {
+            return;
+        }
+
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var models = new List<WriteModel<BsonDocument>>(recipients.Count);
+        var parsedDocs = new List<ParsedBoostDocument>(recipients.Count);
+
+        foreach (var (recipientUserId, slug) in recipients)
+        {
+            var id = $"gift-{slug}";
+            var doc = new BsonDocument
+            {
+                ["_id"] = id,
+                ["ChannelId"] = channelId,
+                ["UserId"] = recipientUserId,
+                ["CreatorUserId"] = creatorUserId,
+                ["Slot"] = 0,
+                ["IsSlot"] = false,
+                ["Date"] = now,
+                ["Expires"] = expiresAt,
+                ["Multiplier"] = Math.Max(1, multiplier),
+                ["Gift"] = true,
+                ["Giveaway"] = false,
+                ["Unclaimed"] = false,
+                ["UsedGiftSlug"] = slug,
+                ["SlugUsed"] = false,
+                ["Source"] = "channel_gift"
+            };
+
+            models.Add(new ReplaceOneModel<BsonDocument>(
+                Builders<BsonDocument>.Filter.Eq("_id", id), doc) { IsUpsert = true });
+            parsedDocs.Add(BoostDocumentReader.Parse(doc));
+        }
+
+        await BoostsCollection.BulkWriteAsync(models, cancellationToken: cancellationToken);
+        await SyncChannelBoostLevelAsync(channelId, cancellationToken);
+
+        foreach (var parsed in parsedDocs)
+        {
+            await NotifyBotsBoostChangedAsync(channelId, parsed, removed: false, cancellationToken);
+        }
+    }
+
     public async Task FinalizeGiveawayBoostsAsync(string giveawayKey, long channelId, int giveawayMsgId,
         IReadOnlyList<(long WinnerUserId, string? GiftSlug, bool Unclaimed)> results,
-        int multiplier, int expiresAt, long? stars = null, CancellationToken cancellationToken = default)
+        int multiplier, int expiresAt, long? stars = null, long creatorUserId = 0,
+        CancellationToken cancellationToken = default)
     {
         if (channelId <= 0 || results.Count == 0)
         {
@@ -522,6 +630,7 @@ public sealed class BoostService(
                 ["_id"] = id,
                 ["ChannelId"] = channelId,
                 ["UserId"] = unclaimed ? 0L : winnerUserId,
+                ["CreatorUserId"] = creatorUserId,
                 ["Slot"] = 0,
                 ["IsSlot"] = false,
                 ["Date"] = now,
@@ -531,6 +640,7 @@ public sealed class BoostService(
                 ["Giveaway"] = true,
                 ["GiveawayMsgId"] = safeMsgId,
                 ["Unclaimed"] = unclaimed,
+                ["SlugUsed"] = false,
                 ["Source"] = "giveaway",
                 ["GiveawayId"] = giveawayKey
             };
@@ -559,6 +669,20 @@ public sealed class BoostService(
         }
     }
 
+    public async Task UpdateGiveawayBoostMessageIdAsync(string giveawayKey, int giveawayMsgId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(giveawayKey) || giveawayMsgId <= 0)
+        {
+            return;
+        }
+
+        await BoostsCollection.UpdateManyAsync(
+            Builders<BsonDocument>.Filter.Eq("GiveawayId", giveawayKey),
+            Builders<BsonDocument>.Update.Set("GiveawayMsgId", giveawayMsgId),
+            cancellationToken: cancellationToken);
+    }
+
     public async Task MarkGiftCodeBoostClaimedAsync(string slug, long claimedByUserId,
         CancellationToken cancellationToken = default)
     {
@@ -578,6 +702,7 @@ public sealed class BoostService(
             Builders<BsonDocument>.Filter.Eq("_id", doc["_id"]),
             Builders<BsonDocument>.Update
                 .Set("Unclaimed", false)
+                .Set("SlugUsed", true)
                 .Set("UserId", claimedByUserId),
             cancellationToken: cancellationToken);
 
@@ -638,17 +763,22 @@ public sealed class BoostService(
         return expiredCount;
     }
 
-    private async Task<long?> GetPremiumTermExpiresAtAsync(long userId, CancellationToken cancellationToken)
+    private async Task<(long? ExpiresAt, bool GrantBoostSlots)> GetPremiumTermInfoAsync(long userId, CancellationToken cancellationToken)
     {
         var doc = await mongoDatabase.GetCollection<BsonDocument>(PremiumSubscriptionService.CollectionName)
             .Find(Builders<BsonDocument>.Filter.Eq("_id", PremiumSubscriptionService.DocumentId(userId)))
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (doc == null || !BoostDocumentReader.GetBool(doc, "Active") || !doc.Contains("ExpiresAt"))
+        if (doc == null || !BoostDocumentReader.GetBool(doc, "Active"))
         {
-            return null;
+            return (null, true);
         }
 
-        return BoostDocumentReader.GetInt64(doc, "ExpiresAt");
+        // Channel giveaway / direct channel gift code subscriptions store GrantBoostSlots=false so
+        // EnsureSubscriptionSlotsAsync does not mint 4 duplicate personal boost slots on top of the
+        // 4 boosts already granted to the channel.
+        var grantSlots = !doc.TryGetValue("GrantBoostSlots", out var gs) || gs.IsBsonNull || gs.ToBoolean();
+        long? expiresAt = doc.Contains("ExpiresAt") ? BoostDocumentReader.GetInt64(doc, "ExpiresAt") : null;
+        return (expiresAt, grantSlots);
     }
 }

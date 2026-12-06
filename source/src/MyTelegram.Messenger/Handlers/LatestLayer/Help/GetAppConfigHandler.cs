@@ -21,6 +21,7 @@ internal sealed class GetAppConfigHandler(
     : RpcResultObjectHandler<Schema.Help.RequestGetAppConfig, Schema.Help.IAppConfig>
 {
     private const string PremiumPurchaseBlockedKey = "premium_purchase_blocked";
+    private const string GiveawayGiftsPurchaseAvailableKey = "giveaway_gifts_purchase_available";
     private const int PremiumPurchaseBlockedHashSalt = 0x50524d42;
     private const string StarsPurchaseBlockedKey = "stars_purchase_blocked";
     private const int StarsPurchaseBlockedHashSalt = 0x53545242;
@@ -73,8 +74,9 @@ internal sealed class GetAppConfigHandler(
             config = new TJsonObject
             {
                 Value = new TVector<IJSONObjectValue>(sharedObject.Value
-                    .Where(p => p is not TJsonObjectValue { Key: PremiumPurchaseBlockedKey })
-                    .Append(new TJsonObjectValue { Key = PremiumPurchaseBlockedKey, Value = new TJsonBool { Value = true } }))
+                    .Where(p => p is not TJsonObjectValue { Key: PremiumPurchaseBlockedKey or GiveawayGiftsPurchaseAvailableKey })
+                    .Append(new TJsonObjectValue { Key = PremiumPurchaseBlockedKey, Value = new TJsonBool { Value = true } })
+                    .Append(new TJsonObjectValue { Key = GiveawayGiftsPurchaseAvailableKey, Value = new TJsonBool { Value = false } }))
             };
 
             hash = unchecked(hash * 31 + PremiumPurchaseBlockedHashSalt);

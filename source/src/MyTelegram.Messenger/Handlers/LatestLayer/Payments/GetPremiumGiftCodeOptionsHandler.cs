@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using MyTelegram.Messenger.Options;
+using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Premium;
 
@@ -22,13 +23,19 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 internal sealed class GetPremiumGiftCodeOptionsHandler(
     IOptions<PremiumOptions> premiumOptions,
     IPremiumPurchaseGate premiumPurchaseGate,
-    IPurchasePricing purchasePricing)
+    IPurchasePricing purchasePricing,
+    IGiveawayValidator? giveawayValidator = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetPremiumGiftCodeOptions, TVector<MyTelegram.Schema.IPremiumGiftCodeOption>>
 {
     private const int MaxRecipients = 10;
 
     protected override async Task<TVector<MyTelegram.Schema.IPremiumGiftCodeOption>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetPremiumGiftCodeOptions obj)
     {
+        if (obj.BoostPeer != null && giveawayValidator != null)
+        {
+            await giveawayValidator.ValidateBoostChannelAdminAsync(input, obj.BoostPeer, throwChatAdminRequired: true);
+        }
+
         var options = new TVector<MyTelegram.Schema.IPremiumGiftCodeOption>();
         if (await premiumPurchaseGate.IsBlockedAsync(input.UserId))
         {

@@ -261,10 +261,10 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
         await ThrowIfForwardingRestrictedAsync(input.UserId, fromPeer, messagesToCheck);
 
-        // Copying paid media without attribution (drop_author = true) strips the forward header that
-        // links the copy back to the original channel/bot post. TDLib's can_copy_message_content is
-        // false for PaidMedia; refuse it here rather than creating an unpayable orphan copy.
-        if (obj.DropAuthor && messagesToCheck.Any(IsPaidMediaMessage))
+        // Copying paid media or giveaway messages without attribution (drop_author = true) strips the
+        // forward header linking back to the original channel post. TDLib's can_copy_message_content is
+        // false for PaidMedia, Giveaway, and GiveawayWinners; refuse drop_author here.
+        if (obj.DropAuthor && messagesToCheck.Any(m => IsPaidMediaMessage(m) || IsGiveawayMediaMessage(m)))
         {
             RpcErrors.RpcErrors406.ChatForwardsRestricted.ThrowRpcError();
         }
@@ -535,6 +535,29 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             {
                 var buffer = new ReadOnlyMemory<byte>(bytes);
                 return buffer.Read<IMessageMedia>() is TMessageMediaPaidMedia;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsGiveawayMediaMessage(IMessageReadModel msg)
+    {
+        if (msg.Media2 is TMessageMediaGiveaway or TMessageMediaGiveawayResults)
+        {
+            return true;
+        }
+
+        if (msg.Media is { Length: > 0 } bytes)
+        {
+            try
+            {
+                var buffer = new ReadOnlyMemory<byte>(bytes);
+                return buffer.Read<IMessageMedia>() is TMessageMediaGiveaway or TMessageMediaGiveawayResults;
             }
             catch
             {

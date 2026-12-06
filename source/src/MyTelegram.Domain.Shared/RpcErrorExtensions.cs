@@ -4,6 +4,11 @@ public static class RpcErrorExtensions
 {
     public static void ThrowRpcError(this RpcError rpcError, long reqMsgId = 0)
     {
+        if (rpcError.Message.Contains("{0}", StringComparison.Ordinal))
+        {
+            throw new RpcException(rpcError with { Message = string.Format(rpcError.Message, reqMsgId) });
+        }
+
         throw new RpcException(rpcError, reqMsgId);
     }
 

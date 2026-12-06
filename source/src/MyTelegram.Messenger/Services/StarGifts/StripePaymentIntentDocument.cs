@@ -26,6 +26,10 @@ public class StripePaymentIntentDocument
     /// <summary>How many subscriptions were paid for: recipients of a gift, or giveaway winners.</summary>
     public int PremiumQuantity { get; set; }
     public List<long>? PremiumRecipientUserIds { get; set; }
+    /// <summary>When set on a gift-code purchase, gift codes are issued on behalf of this channel for boosts.</summary>
+    public long? PremiumBoostPeerId { get; set; }
+    /// <summary>Serialized <c>ITextWithEntities</c> attached to a Premium gift or channel gift code.</summary>
+    public byte[]? GiftMessageBytes { get; set; }
     public long Amount { get; set; }
     public string? Currency { get; set; }
 

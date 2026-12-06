@@ -192,6 +192,12 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         }
 
         var storedMedia = messageReadModel.Media2 ?? messageReadModel.Media.ToTObject<IMessageMedia>();
+        if (storedMedia is TMessageMediaGiveaway or TMessageMediaGiveawayResults)
+        {
+            // TDLib MessagesManager::can_edit_message: giveaway and giveaway results messages cannot be edited.
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
         if (storedMedia is TMessageMediaPaidMedia && obj.Media != null)
         {
             // Published paid media allows caption/markup edits (obj.Media == null), not media/price replacement.

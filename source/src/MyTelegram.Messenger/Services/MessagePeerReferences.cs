@@ -60,6 +60,12 @@ public static class MessagePeerReferences
             }
         }
 
+        if (message.Media2 is TMessageMediaGiveawayResults giveawayResults &&
+            giveawayResults.Winners?.Contains(userId) == true)
+        {
+            return true;
+        }
+
         return false;
     }
 
@@ -112,6 +118,30 @@ public static class MessagePeerReferences
             {
                 return true;
             }
+        }
+
+        if (message.Media2 is TMessageMediaGiveaway giveawayMedia &&
+            giveawayMedia.Channels?.Contains(channelId) == true)
+        {
+            return true;
+        }
+
+        if (message.Media2 is TMessageMediaGiveawayResults giveawayResultsMedia &&
+            giveawayResultsMedia.ChannelId == channelId)
+        {
+            return true;
+        }
+
+        if (message.MessageAction is TMessageActionGiftCode { BoostPeer: TPeerChannel giftBoostChannel } &&
+            giftBoostChannel.ChannelId == channelId)
+        {
+            return true;
+        }
+
+        if (message.MessageAction is TMessageActionPrizeStars { BoostPeer: TPeerChannel prizeBoostChannel } &&
+            prizeBoostChannel.ChannelId == channelId)
+        {
+            return true;
         }
 
         return false;

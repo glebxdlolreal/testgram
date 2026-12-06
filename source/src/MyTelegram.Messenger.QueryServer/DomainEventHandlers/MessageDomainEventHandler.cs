@@ -1,6 +1,7 @@
 ﻿using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.StarGifts;
@@ -482,6 +483,7 @@ public partial class MessageDomainEventHandler(
         if (updates is TUpdates tUpdates)
         {
             await EnsureSenderUserAsync(aggregateEvent, tUpdates);
+            await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, tUpdates, layer: 0);
             return tUpdates;
         }
 
@@ -521,6 +523,7 @@ public partial class MessageDomainEventHandler(
         }
 
         await EnsureSenderUserAsync(aggregateEvent, fullUpdates);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates, layer: 0);
         return fullUpdates;
     }
 
@@ -708,6 +711,10 @@ public partial class MessageDomainEventHandler(
     {
         await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
         var item = aggregateEvent.MessageItem;
+        if (item.Media is TMessageMediaGiveaway && item.RandomId != 0)
+        {
+            await AnchorGiveawayAsync(item);
+        }
         var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent, aggregateEvent.RequestInfo.Layer);
         var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent, 0);
         //var channelUpdates = updatesConverterService.ToChannelMessageUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent, aggregateEvent.RequestInfo.Layer);
@@ -767,6 +774,10 @@ public partial class MessageDomainEventHandler(
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, 0);
 
         if (monoforumTopicUser != null)
         {
@@ -1175,4 +1186,137 @@ public partial class MessageDomainEventHandler(
             a.PrepaidUpgradeHash = null;
             return a;
         });
+
+    /// <summary>
+    /// Belt-and-braces anchoring for legacy giveaways that still had <c>MsgId = 0</c> at launch time:
+    /// records the actual channel message id on <c>giveaways</c> and <c>channel_boosts</c>.
+    /// </summary>
+    private async Task AnchorGiveawayAsync(MessageItem item)
+    {
+        if (item.ToPeer.PeerType != PeerType.Channel || item.MessageId <= 0 || item.RandomId == 0)
+        {
+            return;
+        }
+
+        var giveawayCol = mongoDatabase.GetCollection<BsonDocument>("giveaways");
+        var fb = Builders<BsonDocument>.Filter;
+        var doc = await giveawayCol.Find(
+            fb.And(
+                fb.Eq("ChannelId", item.ToPeer.PeerId),
+                fb.Or(
+                    fb.Eq("MessageRandomId", item.RandomId),
+                    fb.Eq("RandomId", item.RandomId)))).FirstOrDefaultAsync();
+
+        if (doc == null)
+        {
+            return;
+        }
+
+        var currentMsgId = doc.TryGetValue("MsgId", out var m) && m.IsNumeric ? m.ToInt32() : 0;
+        if (currentMsgId <= 0)
+        {
+            await giveawayCol.UpdateOneAsync(
+                fb.Eq("_id", doc["_id"]),
+                Builders<BsonDocument>.Update.Set("MsgId", item.MessageId));
+
+            var giveawayKey = doc["_id"].ToString() ?? string.Empty;
+            if (!string.IsNullOrEmpty(giveawayKey))
+            {
+                await mongoDatabase.GetCollection<BsonDocument>("channel_boosts").UpdateManyAsync(
+                    fb.Eq("GiveawayId", giveawayKey),
+                    Builders<BsonDocument>.Update.Set("GiveawayMsgId", item.MessageId));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hydrates additional channels and winner users referenced by giveaway media / gift-code / prize-stars
+    /// actions into live <see cref="TUpdates"/> payloads so clients render cards immediately without a round-trip.
+    /// </summary>
+    private async Task EnrichGiveawayPeersAsync(
+        IReadOnlyList<MessageItem> items,
+        IRequestWithAccessHashKeyId request,
+        IUpdates updates,
+        int layer)
+    {
+        if (updates is not TUpdates tUpdates || items.Count == 0)
+        {
+            return;
+        }
+
+        var extraChannelIds = new HashSet<long>();
+        var extraUserIds = new HashSet<long>();
+
+        foreach (var item in items)
+        {
+            switch (item.Media)
+            {
+                case TMessageMediaGiveaway mg when mg.Channels != null:
+                    foreach (var cid in mg.Channels)
+                    {
+                        extraChannelIds.Add(cid);
+                    }
+                    break;
+
+                case TMessageMediaGiveawayResults mgr:
+                    extraChannelIds.Add(mgr.ChannelId);
+                    if (mgr.Winners != null)
+                    {
+                        foreach (var uid in mgr.Winners)
+                        {
+                            extraUserIds.Add(uid);
+                        }
+                    }
+                    break;
+            }
+
+            switch (item.MessageAction)
+            {
+                case TMessageActionGiftCode { BoostPeer: TPeerChannel giftCh }:
+                    extraChannelIds.Add(giftCh.ChannelId);
+                    break;
+
+                case TMessageActionPrizeStars { BoostPeer: TPeerChannel prizeCh }:
+                    extraChannelIds.Add(prizeCh.ChannelId);
+                    break;
+            }
+        }
+
+        if (extraChannelIds.Count > 0)
+        {
+            var existingChatIds = tUpdates.Chats.Select(c => c.Id).ToHashSet();
+            var missingChannelIds = extraChannelIds.Where(id => id > 0 && !existingChatIds.Contains(id)).ToList();
+            if (missingChannelIds.Count > 0)
+            {
+                var channels = await channelAppService.GetListAsync(missingChannelIds);
+                var photos = await photoAppService.GetPhotosAsync(channels);
+                var photoMap = photos.ToDictionary(p => p.PhotoId);
+                foreach (var ch in channels)
+                {
+                    photoMap.TryGetValue(ch.PhotoId ?? 0, out var photo);
+                    SetChannelInfo(request, tUpdates, ch, photo, layer);
+                }
+            }
+        }
+
+        if (extraUserIds.Count > 0)
+        {
+            var existingUserIds = tUpdates.Users.Select(u => u.Id).ToHashSet();
+            var missingUserIds = extraUserIds.Where(id => id > 0 && !existingUserIds.Contains(id)).ToList();
+            if (missingUserIds.Count > 0)
+            {
+                var users = await userConverterService.GetUserListAsync(request, missingUserIds, layer: layer);
+                if (users != null)
+                {
+                    foreach (var u in users)
+                    {
+                        if (tUpdates.Users.All(existing => existing.Id != u.Id))
+                        {
+                            tUpdates.Users.Add(u);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

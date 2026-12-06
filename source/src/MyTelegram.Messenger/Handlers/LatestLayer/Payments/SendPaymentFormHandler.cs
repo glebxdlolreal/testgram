@@ -5,6 +5,7 @@ using MongoDB.Driver;
 using MongoDB.Bson;
 using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
@@ -36,7 +37,9 @@ internal sealed class SendPaymentFormHandler(
     IStarGiftAuctionService starGiftAuctionService,
     IPaidMediaService paidMediaService,
     IBoostService boostService,
-    IAppConfigHelper appConfigHelper)
+    IAppConfigHelper appConfigHelper,
+    IGiveawayValidator giveawayValidator,
+    IGiveawayService giveawayService)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSendPaymentForm, MyTelegram.Schema.Payments.IPaymentResult>
 {
     protected override async Task<MyTelegram.Schema.Payments.IPaymentResult> HandleCoreAsync(
@@ -182,18 +185,23 @@ internal sealed class SendPaymentFormHandler(
             if (purpose is TInputStorePaymentStarsGiveaway starsGiveaway)
             {
                 logger.LogInformation("[SendPaymentForm] Launching Stars giveaway");
-                // Launch Stars giveaway immediately
-                return await LaunchStarsGiveawayAsync(input, starsGiveaway);
+                var validated = await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
+                await giveawayService.LaunchStarsGiveawayAsync(input, validated);
+                return new TPaymentResult
+                {
+                    Updates = new TUpdates
+                    {
+                        Updates = new TVector<IUpdate>(),
+                        Users = new TVector<IUser>(),
+                        Chats = new TVector<IChat>(),
+                        Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                        Seq = 0
+                    }
+                };
             }
-            else
-            {
-                logger.LogInformation("[SendPaymentForm] Launching Premium giveaway");
-                // Launch Premium giveaway immediately
-                var premiumGiveaway = (TInputStorePaymentPremiumGiveaway)purpose;
-                // A Premium giveaway is paid through inputInvoicePremiumGiftCode; one arriving with a Stars
-                // top-up form carries no quote, so it gets the smallest one.
-                return await LaunchPremiumGiveawayAsync(input, premiumGiveaway, winners: 1, months: 1);
-            }
+
+            RpcErrors.RpcErrors400.PurposeInvalid.ThrowRpcError();
+            return null!;
         }
 
         var giftPurpose = (obj.Invoice as TInputInvoiceStars)?.Purpose as TInputStorePaymentStarsGift;
@@ -227,249 +235,6 @@ internal sealed class SendPaymentFormHandler(
 
     // Removed: HandlePremiumGiftStarsAsync - now handled by SendStarsFormHandler
 
-    private async Task<IPaymentResult> LaunchStarsGiveawayAsync(IRequestInput input, TInputStorePaymentStarsGiveaway giveaway)
-    {
-        // Validate peer
-        var targetPeer = peerHelper.GetPeer(giveaway.BoostPeer, input.UserId);
-        if (targetPeer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-
-        // Extract giveaway data
-        var winners = giveaway.Users;
-        var untilDate = giveaway.UntilDate;
-        var onlyNewSubscribers = giveaway.OnlyNewSubscribers;
-        var winnersAreVisible = giveaway.WinnersAreVisible;
-        var stars = giveaway.Stars;
-        var prizeDescription = giveaway.PrizeDescription;
-
-        var additionalChannels = new List<long>();
-        if (giveaway.AdditionalPeers != null)
-        {
-            foreach (var peer in giveaway.AdditionalPeers)
-            {
-                var p = peerHelper.GetPeer(peer, input.UserId);
-                if (p.PeerType == PeerType.Channel)
-                    additionalChannels.Add(p.PeerId);
-            }
-        }
-
-        var countries = giveaway.CountriesIso2?.ToList() ?? new List<string>();
-
-        // Create messageMediaGiveaway
-        var media = new TMessageMediaGiveaway
-        {
-            OnlyNewSubscribers = onlyNewSubscribers,
-            WinnersAreVisible = winnersAreVisible,
-            Channels = new TVector<long> { targetPeer.PeerId },
-            CountriesIso2 = countries.Count > 0 ? new TVector<string>(countries) : null,
-            PrizeDescription = prizeDescription,
-            UntilDate = untilDate,
-            Quantity = winners,
-            Stars = stars
-        };
-
-        // Add additional channels if any
-        if (additionalChannels.Count > 0)
-        {
-            media.Channels.AddRange(additionalChannels);
-        }
-
-        // Send giveaway message to channel
-        var sendInput = new SendMessageInput(
-            input.ToRequestInfo() with { ReqMsgId = 0 },
-            input.UserId,
-            targetPeer,
-            string.Empty,
-            Random.Shared.NextInt64(),
-            sendMessageType: SendMessageType.Media,
-            messageType: MessageType.Text,
-            media: media
-        );
-
-        await messageAppService.SendMessageAsync([sendInput]);
-
-        // Create giveaway document in MongoDB
-        var giveawayCol = mongoDatabase.GetCollection<BsonDocument>("giveaways");
-        var giveawayId = $"giveaway-{targetPeer.PeerId}-{giveaway.RandomId}";
-
-        var startDate = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        await giveawayCol.InsertOneAsync(new BsonDocument
-        {
-            ["_id"] = giveawayId,
-            ["ChannelId"] = targetPeer.PeerId,
-            ["RandomId"] = giveaway.RandomId,
-            ["MsgId"] = 0, // Will be updated when message is created
-            ["Type"] = "stars",
-            ["Winners"] = winners,
-            ["Stars"] = stars,
-            ["UntilDate"] = untilDate,
-            ["OnlyNewSubscribers"] = onlyNewSubscribers,
-            ["WinnersAreVisible"] = winnersAreVisible,
-            ["PrizeDescription"] = prizeDescription ?? "",
-            ["Countries"] = new BsonArray(countries),
-            ["AdditionalChannels"] = new BsonArray(additionalChannels),
-            ["Status"] = "active",
-            ["StartDate"] = startDate,
-            ["CreatedBy"] = input.UserId
-        });
-
-        var yearlyBoosts = StarsCatalog.FindGiveaway(stars)?.YearlyBoosts ?? Math.Max(1, (int)(stars / 500));
-        await boostService.RecordGiveawayBoostsAsync(
-            giveawayId,
-            targetPeer.PeerId,
-            giveawayMsgId: 0,
-            winnersCount: 1,
-            multiplier: yearlyBoosts,
-            expiresAt: startDate + 365 * 86400,
-            stars: stars > 0 ? stars : null);
-
-        logger.LogInformation("Stars giveaway launched: stars={Stars} winners={Winners} channel={Channel}",
-            stars, winners, targetPeer.PeerId);
-
-        // Return empty Updates (message will arrive via push)
-        return new TPaymentResult
-        {
-            Updates = new TUpdates
-            {
-                Updates = new TVector<IUpdate>(),
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-                Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                Seq = 0
-            }
-        };
-    }
-
-    private async Task<IPaymentResult> LaunchPremiumGiveawayAsync(IRequestInput input, TInputStorePaymentPremiumGiveaway giveaway,
-        int winners, int months)
-    {
-        await premiumPurchaseGate.EnsureAllowedAsync(input.UserId);
-
-        logger.LogInformation("[LaunchPremiumGiveaway] START - UserId={UserId}", input.UserId);
-        logger.LogInformation("[LaunchPremiumGiveaway] BoostPeer type: {Type}", giveaway.BoostPeer?.GetType().Name);
-
-        // Validate peer
-        var targetPeer = peerHelper.GetPeer(giveaway.BoostPeer, input.UserId);
-        logger.LogInformation("[LaunchPremiumGiveaway] Target peer: {PeerType} {PeerId}", targetPeer.PeerType, targetPeer.PeerId);
-
-        if (targetPeer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-
-        // Winners and months are not part of TInputStorePaymentPremiumGiveaway; they come from the
-        // premiumGiftCodeOption the payment form was issued for.
-        var untilDate = giveaway.UntilDate;
-        var onlyNewSubscribers = giveaway.OnlyNewSubscribers;
-        var winnersAreVisible = giveaway.WinnersAreVisible;
-        var prizeDescription = giveaway.PrizeDescription;
-
-        var additionalChannels = new List<long>();
-        if (giveaway.AdditionalPeers != null)
-        {
-            foreach (var peer in giveaway.AdditionalPeers)
-            {
-                var p = peerHelper.GetPeer(peer, input.UserId);
-                if (p.PeerType == PeerType.Channel)
-                    additionalChannels.Add(p.PeerId);
-            }
-        }
-
-        var countries = giveaway.CountriesIso2?.ToList() ?? new List<string>();
-
-        logger.LogInformation("[LaunchPremiumGiveaway] Creating media: winners={Winners} months={Months} untilDate={UntilDate}", winners, months, untilDate);
-
-        // Create messageMediaGiveaway
-        var media = new TMessageMediaGiveaway
-        {
-            OnlyNewSubscribers = onlyNewSubscribers,
-            WinnersAreVisible = winnersAreVisible,
-            Channels = new TVector<long> { targetPeer.PeerId },
-            CountriesIso2 = countries.Count > 0 ? new TVector<string>(countries) : null,
-            PrizeDescription = prizeDescription,
-            UntilDate = untilDate,
-            Quantity = winners,
-            Months = months
-        };
-
-        // Add additional channels if any
-        if (additionalChannels.Count > 0)
-        {
-            media.Channels.AddRange(additionalChannels);
-        }
-
-        logger.LogInformation("[LaunchPremiumGiveaway] Sending message to channel {ChannelId}", targetPeer.PeerId);
-
-        // Generate RandomId for message
-        var randomId = Random.Shared.NextInt64();
-
-        // Send giveaway message to channel
-        var sendInput = new SendMessageInput(
-            input.ToRequestInfo() with { ReqMsgId = 0 },
-            input.UserId,
-            targetPeer,
-            string.Empty,
-            randomId,
-            sendMessageType: SendMessageType.Media,
-            messageType: MessageType.Text,
-            media: media
-        );
-
-        await messageAppService.SendMessageAsync([sendInput]);
-
-        logger.LogInformation("[LaunchPremiumGiveaway] Message sent successfully");
-
-        // Save giveaway to MongoDB for GetGiveawayInfoHandler
-        // Note: We use RandomId as temporary identifier since SendMessageAsync doesn't return MessageId
-        // The actual MessageId will be assigned by event sourcing
-        var giveawayCol = mongoDatabase.GetCollection<BsonDocument>("giveaways");
-        var giveawayId = $"giveaway-{targetPeer.PeerId}-{randomId}";
-        var startDate = DateTime.UtcNow.ToTimestamp();
-        await giveawayCol.InsertOneAsync(new BsonDocument
-        {
-            ["_id"] = giveawayId,
-            ["ChannelId"] = targetPeer.PeerId,
-            ["RandomId"] = randomId,
-            ["MsgId"] = 0, // Will be updated by domain event handler
-            ["Type"] = "premium",
-            ["Winners"] = winners,
-            ["Months"] = months,
-            ["UntilDate"] = untilDate,
-            ["OnlyNewSubscribers"] = onlyNewSubscribers,
-            ["WinnersAreVisible"] = winnersAreVisible,
-            ["PrizeDescription"] = prizeDescription ?? "",
-            ["Countries"] = new BsonArray(countries),
-            ["AdditionalChannels"] = new BsonArray(additionalChannels),
-            ["Status"] = "active",
-            ["StartDate"] = startDate,
-            ["CreatedBy"] = input.UserId
-        });
-
-        var perPremiumBoosts = appConfigHelper.GetInt32Value("giveaway_boosts_per_premium", 4);
-        var durationSeconds = PremiumDuration.DaysFromMonths(months) * 86400;
-        await boostService.RecordGiveawayBoostsAsync(
-            giveawayId,
-            targetPeer.PeerId,
-            giveawayMsgId: 0,
-            winnersCount: Math.Max(1, winners),
-            multiplier: Math.Max(1, perPremiumBoosts),
-            expiresAt: startDate + durationSeconds);
-
-        logger.LogInformation("Premium giveaway launched: months={Months} winners={Winners} channel={Channel}",
-            months, winners, targetPeer.PeerId);
-
-        // Return empty Updates (message will arrive via push)
-        return new TPaymentResult
-        {
-            Updates = new TUpdates
-            {
-                Updates = new TVector<IUpdate>(),
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-                Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                Seq = 0
-            }
-        };
-    }
-
     /// <summary>
     /// Settles a card payment for Premium issued by getPaymentForm: gift codes for named users, a
     /// giveaway, or a subscription for oneself. What is granted is what the form quoted and stored
@@ -494,15 +259,36 @@ internal sealed class SendPaymentFormHandler(
         switch (intent.PremiumKind)
         {
             case PremiumCardCheckout.KindGiftCode:
-                var amountPerUser = recipients.Count == 0 ? intent.Amount : intent.Amount / recipients.Count;
-                foreach (var recipientUserId in recipients)
+                ITextWithEntities? giftMessage = null;
+                if (intent.GiftMessageBytes is { Length: > 0 } msgBytes)
                 {
-                    await premiumGiftService.DeliverAsync(input, recipientUserId, intent.PremiumMonths, currency, amountPerUser,
-                        message: null, source: "gift-card");
+                    var msgBuffer = new ReadOnlyMemory<byte>(msgBytes);
+                    giftMessage = msgBuffer.Read<ITextWithEntities>();
                 }
 
-                logger.LogInformation("Premium gift purchased: from={From} users={Count} months={Months}",
-                    input.UserId, recipients.Count, intent.PremiumMonths);
+                if (intent.PremiumBoostPeerId is > 0)
+                {
+                    await giveawayService.DeliverChannelGiftCodesAsync(
+                        input,
+                        intent.PremiumBoostPeerId.Value,
+                        recipients,
+                        intent.PremiumMonths,
+                        currency,
+                        intent.Amount,
+                        giftMessage);
+                }
+                else
+                {
+                    var amountPerUser = recipients.Count == 0 ? intent.Amount : intent.Amount / recipients.Count;
+                    foreach (var recipientUserId in recipients)
+                    {
+                        await premiumGiftService.DeliverAsync(input, recipientUserId, intent.PremiumMonths, currency, amountPerUser,
+                            message: giftMessage, source: "gift-card");
+                    }
+                }
+
+                logger.LogInformation("Premium gift purchased: from={From} users={Count} months={Months} boostPeer={BoostPeer}",
+                    input.UserId, recipients.Count, intent.PremiumMonths, intent.PremiumBoostPeerId);
                 break;
 
             case PremiumCardCheckout.KindSubscription:
@@ -520,7 +306,14 @@ internal sealed class SendPaymentFormHandler(
                 var purpose = purposeBuffer.Read<IInputStorePaymentPurpose>();
                 if (purpose is TInputStorePaymentPremiumGiveaway premiumGiveaway)
                 {
-                    return await LaunchPremiumGiveawayAsync(input, premiumGiveaway, Math.Max(1, intent.PremiumQuantity), intent.PremiumMonths);
+                    var validated = await giveawayValidator.ValidatePremiumGiveawayAsync(
+                        input,
+                        premiumGiveaway,
+                        Math.Max(1, intent.PremiumQuantity),
+                        intent.PremiumMonths,
+                        requireCatalogOption: true);
+                    await giveawayService.LaunchPremiumGiveawayAsync(input, validated);
+                    break;
                 }
 
                 RpcErrors.RpcErrors400.PurposeInvalid.ThrowRpcError();

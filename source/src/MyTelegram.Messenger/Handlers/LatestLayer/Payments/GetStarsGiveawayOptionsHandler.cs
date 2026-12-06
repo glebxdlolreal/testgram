@@ -7,10 +7,17 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetStarsGiveawayOptionsHandler(IPurchasePricing purchasePricing) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsGiveawayOptions, TVector<MyTelegram.Schema.IStarsGiveawayOption>>
+internal sealed class GetStarsGiveawayOptionsHandler(
+    IPurchasePricing purchasePricing,
+    IStarsPurchaseGate starsPurchaseGate) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsGiveawayOptions, TVector<MyTelegram.Schema.IStarsGiveawayOption>>
 {
     protected override async Task<TVector<MyTelegram.Schema.IStarsGiveawayOption>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsGiveawayOptions obj)
     {
+        if (await starsPurchaseGate.IsBlockedAsync(input.UserId))
+        {
+            return new TVector<MyTelegram.Schema.IStarsGiveawayOption>();
+        }
+
         var prices = await purchasePricing.ForUserAsync(input.UserId);
         var options = new TVector<MyTelegram.Schema.IStarsGiveawayOption>(StarsCatalog.GiveawayOffers.Select((offer, i) =>
             (MyTelegram.Schema.IStarsGiveawayOption)new TStarsGiveawayOption

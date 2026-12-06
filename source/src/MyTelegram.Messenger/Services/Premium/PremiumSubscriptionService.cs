@@ -43,7 +43,12 @@ public interface IPremiumSubscriptionService
     /// <a href="https://corefork.telegram.org/api/boost">boost docs</a>; a purchase for oneself brings
     /// <see cref="PremiumSubscriptionService.SubscriptionBoostSlots"/> the first time the account becomes Premium.
     /// </param>
-    Task<PremiumGrantResult> GrantAsync(long userId, int days, string source, long? purchaserUserId = null, bool gift = false);
+    /// <param name="grantBoostSlots">
+    /// False when redeeming a channel giveaway or direct channel gift code whose boosts were already
+    /// credited directly to the channel.
+    /// </param>
+    Task<PremiumGrantResult> GrantAsync(long userId, int days, string source, long? purchaserUserId = null, bool gift = false,
+        bool grantBoostSlots = true);
 
     /// <summary>The end of the account's subscription, or null when it has no recorded term.</summary>
     Task<long?> GetExpiresAtAsync(long userId);
@@ -73,7 +78,8 @@ public sealed class PremiumSubscriptionService(
 
     public static string DocumentId(long userId) => $"premium-{userId}";
 
-    public async Task<PremiumGrantResult> GrantAsync(long userId, int days, string source, long? purchaserUserId = null, bool gift = false)
+    public async Task<PremiumGrantResult> GrantAsync(long userId, int days, string source, long? purchaserUserId = null, bool gift = false,
+        bool grantBoostSlots = true)
     {
         if (days <= 0)
         {
@@ -111,6 +117,9 @@ public sealed class PremiumSubscriptionService(
                 ["ActivatedAt"] = new BsonDocument("$ifNull", new BsonArray { "$ActivatedAt", now }),
                 ["Active"] = true,
                 ["Source"] = source,
+                ["GrantBoostSlots"] = grantBoostSlots
+                    ? (BsonValue)true
+                    : new BsonDocument("$ifNull", new BsonArray { "$GrantBoostSlots", false }),
                 ["LastPurchaserUserId"] = purchaserUserId.HasValue ? purchaserUserId.Value : BsonNull.Value,
                 ["UpdatedAt"] = now
             })
@@ -129,18 +138,21 @@ public sealed class PremiumSubscriptionService(
             await commandBus.PublishAsync(new UpdateUserPremiumStatusCommand(UserId.Create(userId), true), default);
         }
 
-        if (gift)
+        if (grantBoostSlots)
         {
-            await BoostSlotHelper.GrantAsync(mongoDatabase, userId, 1, expiresAt, gift: true);
-        }
-        else if (becamePremium)
-        {
-            await BoostSlotHelper.GrantAsync(mongoDatabase, userId, SubscriptionBoostSlots, expiresAt, gift: false);
-        }
-        else if (boostService != null)
-        {
-            // Renewing an active subscription must also extend the expiration of its boost slots.
-            await boostService.ExtendSubscriptionSlotsAsync(userId, expiresAt);
+            if (gift)
+            {
+                await BoostSlotHelper.GrantAsync(mongoDatabase, userId, 1, expiresAt, gift: true);
+            }
+            else if (becamePremium)
+            {
+                await BoostSlotHelper.GrantAsync(mongoDatabase, userId, SubscriptionBoostSlots, expiresAt, gift: false);
+            }
+            else if (boostService != null)
+            {
+                // Renewing an active subscription must also extend the expiration of its boost slots.
+                await boostService.ExtendSubscriptionSlotsAsync(userId, expiresAt);
+            }
         }
 
         logger.LogInformation("Premium granted: userId={UserId} days={Days} source={Source} purchaser={Purchaser} expiresAt={ExpiresAt} becamePremium={BecamePremium}",

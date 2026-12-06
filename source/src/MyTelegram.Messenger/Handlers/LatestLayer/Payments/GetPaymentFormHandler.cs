@@ -3,6 +3,7 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Schema.Payments;
 using MyTelegram.Schema;
+using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Options;
@@ -28,7 +29,8 @@ internal sealed class GetPaymentFormHandler(
     IStarGiftPurchaseService starGiftPurchaseService,
     IStarGiftCollectibleService starGiftCollectibleService,
     IStarGiftAuctionService starGiftAuctionService,
-    IPaidMediaService paidMediaService)
+    IPaidMediaService paidMediaService,
+    IGiveawayValidator? giveawayValidator = null)
     : RpcResultObjectHandler<RequestGetPaymentForm, IPaymentForm>
 {
     protected override async Task<IPaymentForm> HandleCoreAsync(IRequestInput input, RequestGetPaymentForm obj)
@@ -237,32 +239,58 @@ internal sealed class GetPaymentFormHandler(
         List<long> recipients;
         long quantity;
         string description;
+        long? boostPeerChannelId = null;
+        byte[]? giftMessageBytes = null;
         switch (invoice.Purpose)
         {
             case TInputStorePaymentPremiumGiftCode giftCode:
-                recipients = giftCode.Users
-                    .Select(u => u is TInputUserSelf ? input.UserId : peerHelper.GetPeer(u, input.UserId).PeerId)
-                    .Distinct()
-                    .ToList();
-                if (recipients.Count == 0)
+                if (giveawayValidator != null)
                 {
-                    RpcErrors.RpcErrors400.UsersTooFew.ThrowRpcError();
+                    var validatedGiftCode = await giveawayValidator.ValidatePremiumGiftCodeAsync(input, giftCode);
+                    recipients = validatedGiftCode.RecipientUserIds;
+                    boostPeerChannelId = validatedGiftCode.BoostChannel?.ChannelId;
+                    giftMessageBytes = validatedGiftCode.Message?.ToBytes();
                 }
-
-                foreach (var recipient in recipients.Where(id => id != input.UserId))
+                else
                 {
-                    await PeerKindHelper.EnsureNotBotOrSystemAsync(queryProcessor, recipient);
+                    recipients = giftCode.Users
+                        .Select(u => u is TInputUserSelf ? input.UserId : peerHelper.GetPeer(u, input.UserId).PeerId)
+                        .Distinct()
+                        .ToList();
+                    if (recipients.Count == 0)
+                    {
+                        RpcErrors.RpcErrors400.UsersTooFew.ThrowRpcError();
+                    }
+
+                    foreach (var recipient in recipients.Where(id => id != input.UserId))
+                    {
+                        await PeerKindHelper.EnsureNotBotOrSystemAsync(queryProcessor, recipient);
+                    }
+
+                    giftMessageBytes = giftCode.Message?.ToBytes();
                 }
 
                 kind = PremiumCardCheckout.KindGiftCode;
                 quantity = recipients.Count;
-                description = $"Telegram Premium Gift ({recipients.Count} users, {months} months)";
+                description = boostPeerChannelId.HasValue
+                    ? $"Telegram Premium Gift Codes ({recipients.Count} users, {months} months)"
+                    : $"Telegram Premium Gift ({recipients.Count} users, {months} months)";
                 break;
 
-            case TInputStorePaymentPremiumGiveaway:
+            case TInputStorePaymentPremiumGiveaway premiumGiveaway:
+                quantity = invoice.Option.Users;
+                if (giveawayValidator != null)
+                {
+                    await giveawayValidator.ValidatePremiumGiveawayAsync(input, premiumGiveaway, (int)quantity, months,
+                        requireCatalogOption: true);
+                }
+                else if (quantity <= 0)
+                {
+                    RpcErrors.RpcErrors400.OptionInvalid.ThrowRpcError();
+                }
+
                 kind = PremiumCardCheckout.KindGiveaway;
                 recipients = [];
-                quantity = Math.Max(1, invoice.Option.Users);
                 description = $"Telegram Premium Giveaway ({quantity} winners, {months} months)";
                 break;
 
@@ -294,6 +322,8 @@ internal sealed class GetPaymentFormHandler(
             intent.PremiumMonths = months;
             intent.PremiumQuantity = (int)quantity;
             intent.PremiumRecipientUserIds = recipients;
+            intent.PremiumBoostPeerId = boostPeerChannelId;
+            intent.GiftMessageBytes = giftMessageBytes;
             intent.GiveawayPurpose = invoice.Purpose is TInputStorePaymentPremiumGiveaway ? invoice.Purpose.ToBytes() : null;
         });
 
@@ -406,6 +436,11 @@ internal sealed class GetPaymentFormHandler(
         }
         else if (invoice.Purpose is TInputStorePaymentStarsGiveaway giveaway)
         {
+            if (giveawayValidator != null)
+            {
+                await giveawayValidator.ValidateStarsGiveawayAsync(input, giveaway, requireCatalogOption: true);
+            }
+
             stars = giveaway.Stars;
             // The catalogue's price for the pool, never the amount the client quotes.
             var offer = StarsCatalog.FindGiveaway(giveaway.Stars);
@@ -416,10 +451,10 @@ internal sealed class GetPaymentFormHandler(
 
             amountCents = prices.StarsPrice(offer!.Amount);
         }
-        else if (invoice.Purpose is TInputStorePaymentPremiumGiveaway premiumGiveaway)
+        else
         {
-            stars = 0; // Premium giveaway doesn't use Stars
-            amountCents = premiumGiveaway.Amount;
+            // Premium giveaways must go through inputInvoicePremiumGiftCode, never inputInvoiceStars.
+            RpcErrors.RpcErrors400.PurposeInvalid.ThrowRpcError();
         }
 
         string nativeParamsJson;
@@ -443,7 +478,7 @@ internal sealed class GetPaymentFormHandler(
                     Amount = amountCents,
                     Currency = prices.Currency,
                     CreatedAt = DateTime.UtcNow,
-                    GiveawayPurpose = invoice.Purpose is TInputStorePaymentStarsGiveaway or TInputStorePaymentPremiumGiveaway
+                    GiveawayPurpose = invoice.Purpose is TInputStorePaymentStarsGiveaway
                         ? invoice.Purpose.ToBytes()
                         : null,
                 });
@@ -472,7 +507,7 @@ internal sealed class GetPaymentFormHandler(
                     Amount = amountCents,
                     Currency = prices.Currency,
                     CreatedAt = DateTime.UtcNow,
-                    GiveawayPurpose = invoice.Purpose is TInputStorePaymentStarsGiveaway or TInputStorePaymentPremiumGiveaway
+                    GiveawayPurpose = invoice.Purpose is TInputStorePaymentStarsGiveaway
                         ? invoice.Purpose.ToBytes()
                         : null,
                 });

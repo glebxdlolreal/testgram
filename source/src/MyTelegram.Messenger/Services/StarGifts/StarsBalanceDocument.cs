@@ -60,6 +60,8 @@ public class StarsTransactionDocument
     /// <summary><c>starsTransaction.floodskip_number</c>: the paid broadcast messages this row bills.</summary>
     public int? FloodskipNumber { get; set; }
     public int? MsgId { get; set; }
+    /// <summary><c>starsTransaction.giveaway_post_id</c>: launch message id for incoming Star giveaway prizes.</summary>
+    public int? GiveawayPostId { get; set; }
     public int? TransactionDate { get; set; }
     public string? TransactionUrl { get; set; }
     public List<byte[]>? ExtendedMedia { get; set; }

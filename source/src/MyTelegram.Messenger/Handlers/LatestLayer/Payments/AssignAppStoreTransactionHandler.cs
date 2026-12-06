@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.Payments;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
@@ -24,7 +25,9 @@ internal sealed class AssignAppStoreTransactionHandler(
     IOptions<MyTelegramMessengerServerOptions> options,
     IObjectMessageSender objectMessageSender,
     IPremiumStorePurchaseService premiumStorePurchaseService,
-    IStarsPurchaseGate starsPurchaseGate)
+    IStarsPurchaseGate starsPurchaseGate,
+    IGiveawayValidator giveawayValidator,
+    IGiveawayService giveawayService)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestAssignAppStoreTransaction, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(
@@ -41,8 +44,18 @@ internal sealed class AssignAppStoreTransactionHandler(
         {
             case TInputStorePaymentPremiumSubscription:
             case TInputStorePaymentGiftPremium:
+            case TInputStorePaymentPremiumGiftCode:
+            case TInputStorePaymentPremiumGiveaway:
                 // An App Store receipt is an opaque blob that names no product this server can read.
                 await premiumStorePurchaseService.SettleAsync(input, "appstore", obj.Receipt, obj.Purpose, storeProduct: null);
+                return StoreTransactionHelper.EmptyUpdates();
+
+            case TInputStorePaymentStarsGiveaway starsGiveaway:
+                await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
+                var validatedStarsGiveaway = await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
+                await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
+                    mongoDatabase, options.Value.Payments, "appstore", obj.Receipt, input.UserId, validatedStarsGiveaway.Stars);
+                await giveawayService.LaunchStarsGiveawayAsync(input, validatedStarsGiveaway);
                 return StoreTransactionHelper.EmptyUpdates();
 
             case TInputStorePaymentStarsTopup topup:

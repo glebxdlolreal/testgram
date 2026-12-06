@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
@@ -16,72 +17,101 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// </remarks>
 internal sealed class CheckGiftCodeHandler(
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor,
+    IUserAppService userAppService,
     IChatConverterService chatConverterService,
     IUserConverterService userConverterService)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestCheckGiftCode, MyTelegram.Schema.Payments.ICheckedGiftCode>
 {
     protected override async Task<MyTelegram.Schema.Payments.ICheckedGiftCode> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestCheckGiftCode obj)
     {
-        var collection = mongoDatabase.GetCollection<BsonDocument>("premium_gift_codes");
+        if (string.IsNullOrWhiteSpace(obj.Slug))
+        {
+            RpcErrors.RpcErrors400.GiftSlugInvalid.ThrowRpcError();
+        }
+
+        var collection = mongoDatabase.GetCollection<BsonDocument>(GiveawayDocumentReader.GiftCodesCollectionName);
         var filter = Builders<BsonDocument>.Filter.Eq("Slug", obj.Slug);
         var code = await collection.Find(filter).FirstOrDefaultAsync();
 
         if (code == null)
-            RpcErrors.RpcErrors400.SlugInvalid.ThrowRpcError();
+        {
+            RpcErrors.RpcErrors400.GiftSlugInvalid.ThrowRpcError();
+        }
 
-        // Allow viewing used codes (client will show "Already used" UI)
-        // Don't throw error here - ApplyGiftCodeHandler prevents re-activation
-
-        // Load chats and users
+        // Allow viewing used codes (client shows "Already used" UI); ApplyGiftCodeHandler refuses re-activation.
         var chats = new TVector<IChat>();
         var users = new TVector<IUser>();
 
-        var fromId = code.Contains("FromId") && !code["FromId"].IsBsonNull ? code["FromId"].AsInt64 : 0L;
-        var used = code.Contains("Used") && code["Used"].AsBoolean;
-        // Per Telegram spec, to_id must only be present after the code has been imported (activated).
-        // For not-yet-activated codes (including giveaway winners who haven't claimed yet) we return null.
-        var toId = used && code.Contains("UsedBy") && !code["UsedBy"].IsBsonNull
-            ? code["UsedBy"].AsInt64
-            : (long?)null;
-        var viaGiveaway = code.Contains("ViaGiveaway") && code["ViaGiveaway"].AsBoolean;
-
-        // For giveaways, use ChannelId instead of FromId
-        var channelId = viaGiveaway && code.Contains("ChannelId") && !code["ChannelId"].IsBsonNull
-            ? code["ChannelId"].AsInt64
-            : 0L;
-
-        // Load channel for giveaways
-        if (channelId > 0)
+        var viaGiveaway = GiveawayDocumentReader.GetBool(code!, "ViaGiveaway");
+        var used = GiveawayDocumentReader.GetBool(code!, "Used");
+        var channelId = GiveawayDocumentReader.GetInt64(code!, "ChannelId");
+        var fromUserId = GiveawayDocumentReader.GetInt64(code!, "FromUserId");
+        if (fromUserId <= 0)
         {
-            chats.Add(await chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer));
+            fromUserId = GiveawayDocumentReader.GetInt64(code!, "FromId");
         }
 
-        // Load to user if ToId is set
-        if (toId.HasValue)
+        // Per Telegram spec & Android/iOS/TDLib: ToId identifies the intended recipient (even before activation)
+        // so admins can verify winners; for unclaimed codes without a designated recipient it stays null until used.
+        var designatedToId = GiveawayDocumentReader.GetNullableInt64(code!, "ToId");
+        var usedBy = GiveawayDocumentReader.GetNullableInt64(code!, "UsedBy");
+        var toId = designatedToId is > 0
+            ? designatedToId
+            : (used && usedBy is > 0 ? usedBy : null);
+
+        IPeer? fromPeer = null;
+        var userIdsToLoad = new HashSet<long>();
+
+        // Channel peer applies to BOTH giveaway codes (via_giveaway=true) and direct channel gift codes (via_giveaway=false).
+        if (channelId > 0)
         {
-            var userReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(toId.Value));
-            if (userReadModel != null)
+            var chat = await chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer, throwIfNotFound: false);
+            if (chat != null)
             {
-                users.Add(userConverterService.ToUser(input, userReadModel, layer: input.Layer));
+                fromPeer = new TPeerChannel { ChannelId = channelId };
+                chats.Add(chat);
+            }
+        }
+        else if (fromUserId > 0)
+        {
+            fromPeer = new TPeerUser { UserId = fromUserId };
+            userIdsToLoad.Add(fromUserId);
+        }
+
+        if (toId is > 0)
+        {
+            userIdsToLoad.Add(toId.Value);
+        }
+
+        if (userIdsToLoad.Count > 0)
+        {
+            var userModels = await userAppService.GetListAsync(userIdsToLoad.ToList());
+            foreach (var userModel in userModels)
+            {
+                users.Add(userConverterService.ToUser(input, userModel, layer: input.Layer));
             }
         }
 
-        var giveawayMsgId = code.Contains("GiveawayMsgId") && !code["GiveawayMsgId"].IsBsonNull
-            ? code["GiveawayMsgId"].AsInt32
-            : (int?)null;
+        // TDLib rejects giveaway_msg_id == 0 or giveaway_msg_id when from_id is not a channel.
+        var rawGiveawayMsgId = GiveawayDocumentReader.GetInt32(code!, "GiveawayMsgId");
+        int? giveawayMsgId = viaGiveaway && fromPeer is TPeerChannel && rawGiveawayMsgId > 0
+            ? rawGiveawayMsgId
+            : null;
 
-        var months = code.Contains("Months") ? code["Months"].AsInt32 : 1;
-        var days = months * 30; // Convert months to days
-        var date = code.Contains("Date") ? code["Date"].AsInt32 : (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var usedDate = code.Contains("UsedDate") && !code["UsedDate"].IsBsonNull
-            ? code["UsedDate"].AsInt32
-            : (int?)null;
+        var days = GiveawayDocumentReader.ResolveGiftCodeDays(code!);
+        var date = GiveawayDocumentReader.GetTimestamp(code!, "Date");
+        if (date <= 0)
+        {
+            date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        }
+
+        var rawUsedDate = GiveawayDocumentReader.GetTimestamp(code!, "UsedDate");
+        int? usedDate = used && rawUsedDate > 0 ? rawUsedDate : null;
 
         return new TCheckedGiftCode
         {
             ViaGiveaway = viaGiveaway,
-            FromId = channelId > 0 ? new TPeerChannel { ChannelId = channelId } : null,
+            FromId = fromPeer,
             GiveawayMsgId = giveawayMsgId,
             ToId = toId,
             Date = date,

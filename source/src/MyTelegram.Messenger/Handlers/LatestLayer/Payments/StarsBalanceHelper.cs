@@ -82,7 +82,8 @@ public static class StarsBalanceHelper
         // Shared id: both sides of one payment, and a refund of a charge, carry the same transaction id
         // (the refund row additionally has refund=true), so inputStarsTransaction{id, refund} finds them.
         string? transactionId = null, string? peerKind = null, string? subscriptionId = null,
-        int? subscriptionPeriod = null, byte[]? botPayload = null, IWebDocument? photo = null)
+        int? subscriptionPeriod = null, byte[]? botPayload = null, IWebDocument? photo = null,
+        int? giveawayPostId = null)
     {
         transactionId ??= NewTransactionId();
         await db.GetCollection<StarsTransactionDocument>("star-transactions").InsertOneAsync(new StarsTransactionDocument
@@ -124,6 +125,7 @@ public static class StarsBalanceHelper
             PaidMessages = paidMessages,
             FloodskipNumber = floodskipNumber,
             MsgId = msgId,
+            GiveawayPostId = giveawayPostId,
             TransactionDate = transactionDate,
             TransactionUrl = transactionUrl,
             ExtendedMedia = extendedMedia?.Select(x => x.ToBytes()).ToList(),
@@ -245,6 +247,7 @@ public static class StarsBalanceHelper
             PaidMessages = IntField("PaidMessages"),
             FloodskipNumber = IntField("FloodskipNumber"),
             MsgId = IntField("MsgId"),
+            GiveawayPostId = IntField("GiveawayPostId"),
             ExtendedMedia = doc.Contains("ExtendedMedia") && doc["ExtendedMedia"].IsBsonArray
                 ? new TVector<IMessageMedia>(doc["ExtendedMedia"].AsBsonArray.Select(x =>
                 {
@@ -333,6 +336,7 @@ public static class StarsBalanceHelper
             PaidMessages = doc.PaidMessages,
             FloodskipNumber = doc.FloodskipNumber,
             MsgId = doc.MsgId,
+            GiveawayPostId = doc.GiveawayPostId,
             ExtendedMedia = doc.ExtendedMedia?.Count > 0
                 ? new TVector<IMessageMedia>(doc.ExtendedMedia.Select(x =>
                 {

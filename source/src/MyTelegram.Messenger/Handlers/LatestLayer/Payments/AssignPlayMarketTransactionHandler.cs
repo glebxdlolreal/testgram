@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.Payments;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
@@ -33,7 +34,9 @@ internal sealed class AssignPlayMarketTransactionHandler(
     IOptions<MyTelegramMessengerServerOptions> options,
     IObjectMessageSender objectMessageSender,
     IPremiumStorePurchaseService premiumStorePurchaseService,
-    IStarsPurchaseGate starsPurchaseGate)
+    IStarsPurchaseGate starsPurchaseGate,
+    IGiveawayValidator giveawayValidator,
+    IGiveawayService giveawayService)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestAssignPlayMarketTransaction, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(
@@ -50,10 +53,20 @@ internal sealed class AssignPlayMarketTransactionHandler(
         // Premium is stated either in the typed purpose an official client sends or, for the clients
         // built against this server before the purpose was read, inside the receipt itself.
         if (legacyPurpose == "premium" ||
-            obj.Purpose is TInputStorePaymentPremiumSubscription or TInputStorePaymentGiftPremium)
+            obj.Purpose is TInputStorePaymentPremiumSubscription or TInputStorePaymentGiftPremium or TInputStorePaymentPremiumGiftCode or TInputStorePaymentPremiumGiveaway)
         {
             await premiumStorePurchaseService.SettleAsync(input, "playmarket", System.Text.Encoding.UTF8.GetBytes(receiptJson!),
                 obj.Purpose, ReadProductId(receiptJson!));
+            return StoreTransactionHelper.EmptyUpdates();
+        }
+
+        if (obj.Purpose is TInputStorePaymentStarsGiveaway starsGiveaway)
+        {
+            await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
+            var validatedStarsGiveaway = await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
+            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
+                mongoDatabase, options.Value.Payments, "playmarket", receiptJson!, input.UserId, validatedStarsGiveaway.Stars);
+            await giveawayService.LaunchStarsGiveawayAsync(input, validatedStarsGiveaway);
             return StoreTransactionHelper.EmptyUpdates();
         }
 

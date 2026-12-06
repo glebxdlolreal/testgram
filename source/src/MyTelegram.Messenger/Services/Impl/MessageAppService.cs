@@ -428,6 +428,10 @@ public class MessageAppService(
         return new SearchPostsResult(messageReadModels, channelReadModels, channelMemberReadModels, photoReadModels, userReadModels);
     }
 
+    private static bool IsSystemGiveawayMessage(SendMessageInput input) =>
+        input.Media is TMessageMediaGiveaway or TMessageMediaGiveawayResults
+        || input.MessageAction is TMessageActionGiveawayLaunch or TMessageActionGiveawayResults;
+
     private async Task<IChannelReadModel?> CheckChannelBannedRightsAsync(SendMessageInput input)
     {
         if (input.ToPeer.PeerType != PeerType.Channel)
@@ -435,11 +439,12 @@ public class MessageAppService(
             return null;
         }
 
+        var isSystemGiveaway = IsSystemGiveawayMessage(input);
         var channelReadModel = await channelAppService.GetAsync(input.ToPeer.PeerId);
         if (channelReadModel!.Broadcast)
         {
-            // Service messages (gifts etc.) bypass admin check
-            if (input.SendMessageType != SendMessageType.MessageService)
+            // Service messages (gifts, giveaway launch/results) and server-published giveaway media bypass post-right checks.
+            if (input.SendMessageType != SendMessageType.MessageService && !isSystemGiveaway)
             {
                 var admin = channelReadModel.AdminList.FirstOrDefault(p => p.UserId == input.SenderUserId);
                 if (admin == null || !admin.AdminRights.PostMessages)
@@ -455,12 +460,12 @@ public class MessageAppService(
 
 
         // The chat importer account authors an imported history without ever joining the group, the
-        // same way service messages are written by a peer that is not a member.
+        // same way service messages and giveaway announcements are written by a peer that is not a member.
         // See https://corefork.telegram.org/api/import
         var isChatImporter = input.SenderUserId == MyTelegramConsts.ChatImporterBotUserId;
 
         if (channelMemberReadModel == null && input.SendMessageType != SendMessageType.MessageService &&
-            !isChatImporter)
+            !isChatImporter && !isSystemGiveaway)
         {
             if (channelReadModel is { Broadcast: false, LinkedChatId: not null, JoinToSend: false } || channelReadModel.IsMonoforum)
             {
@@ -499,6 +504,7 @@ public class MessageAppService(
         // Admins and the owner are never subject to the chat defaults or to a leftover restriction,
         // and service messages (gifts, joins, …) are not sent on behalf of a restricted user.
         var isPrivilegedSender = input.SendMessageType == SendMessageType.MessageService
+                                 || isSystemGiveaway
                                  || channelReadModel.CreatorId == input.SenderUserId
                                  || channelReadModel.AdminList.Any(p => p.UserId == input.SenderUserId);
 
@@ -815,6 +821,14 @@ public class MessageAppService(
             }
         }
 
+        if (input.ToPeer.PeerType == PeerType.Channel &&
+            IsSystemGiveawayMessage(input) &&
+            input.SendAs is { PeerType: PeerType.Channel } giveawayChannelSendAs &&
+            giveawayChannelSendAs.PeerId == input.ToPeer.PeerId)
+        {
+            return giveawayChannelSendAs;
+        }
+
         if (input.SendAs != null)
         {
             if (await IsValidSendAsPeerAsync(input.RequestInfo.UserId, input.ToPeer, input.SendAs))
@@ -975,6 +989,8 @@ public class MessageAppService(
             TMessageActionNoForwardsToggle => MessageActionType.NoForwardsToggle,
             TMessageActionNoForwardsRequest => MessageActionType.NoForwardsRequest,
             TMessageActionBoostApply => MessageActionType.BoostApply,
+            TMessageActionGiveawayLaunch => MessageActionType.GiveawayLaunch,
+            TMessageActionGiveawayResults => MessageActionType.GiveawayResults,
             _ => MessageActionType.None
         };
         var post = channelReadModel?.Broadcast ?? false;
@@ -987,7 +1003,7 @@ public class MessageAppService(
         {
             views = 1;
         }
-        if (channelReadModel is { Signatures: true, Broadcast: true })
+        if (channelReadModel is { Signatures: true, Broadcast: true } && !IsSystemGiveawayMessage(input))
         {
             if (sendAs?.PeerType == PeerType.Channel)
             {
@@ -1493,6 +1509,38 @@ public class MessageAppService(
 
                 case TMessageActionStarGift { FromId: TPeerUser starGiftFromUser }:
                     userIds.Add(starGiftFromUser.UserId);
+                    break;
+
+                case TMessageActionGiftCode { BoostPeer: TPeerChannel giftBoostChannel }:
+                    channelIds.Add(giftBoostChannel.ChannelId);
+                    break;
+
+                case TMessageActionPrizeStars { BoostPeer: TPeerChannel prizeBoostChannel }:
+                    channelIds.Add(prizeBoostChannel.ChannelId);
+                    break;
+            }
+
+            switch (messageReadModel.Media2)
+            {
+                case TMessageMediaGiveaway mediaGiveaway:
+                    if (mediaGiveaway.Channels != null)
+                    {
+                        foreach (var cid in mediaGiveaway.Channels)
+                        {
+                            channelIds.Add(cid);
+                        }
+                    }
+                    break;
+
+                case TMessageMediaGiveawayResults mediaGiveawayResults:
+                    channelIds.Add(mediaGiveawayResults.ChannelId);
+                    if (mediaGiveawayResults.Winners != null)
+                    {
+                        foreach (var winnerId in mediaGiveawayResults.Winners)
+                        {
+                            userIds.Add(winnerId);
+                        }
+                    }
                     break;
             }
         }

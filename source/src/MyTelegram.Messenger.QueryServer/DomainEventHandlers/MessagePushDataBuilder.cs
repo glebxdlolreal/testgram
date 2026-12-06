@@ -327,6 +327,11 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             return PushNotificationTypes.MessagePaidMedia;
         }
 
+        if (item.Media is TMessageMediaGiveaway or TMessageMediaGiveawayResults)
+        {
+            return PushNotificationTypes.MessageNotext;
+        }
+
         return item.MessageType switch
         {
             MessageType.Photo => PushNotificationTypes.MessagePhoto,
@@ -354,6 +359,11 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         if (item.Media is TMessageMediaPaidMedia)
         {
             return item.Post ? PushNotificationTypes.ChannelMessagePaidMedia : PushNotificationTypes.ChatMessagePaidMedia;
+        }
+
+        if (item.Media is TMessageMediaGiveaway or TMessageMediaGiveawayResults)
+        {
+            return PushNotificationTypes.ChannelMessageNotext;
         }
 
         return item.MessageType switch

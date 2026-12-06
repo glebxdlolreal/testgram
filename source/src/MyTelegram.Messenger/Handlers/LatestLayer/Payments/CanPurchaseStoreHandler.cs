@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Giveaways;
+using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
@@ -13,10 +15,14 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 ///
 /// <para>Premium purposes are refused for an account Premium is off sale for
-/// (<see cref="IPremiumPurchaseGate"/>), and a gift for one whose recipient is. Official clients ask
-/// here before starting a store purchase, and tdlib reports a refusal as "Payment can't be completed".</para>
+/// (<see cref="IPremiumPurchaseGate"/>), Stars giveaway purposes for an account Stars are off sale for
+/// (<see cref="IStarsPurchaseGate"/>), and giveaway/gift-code parameters are validated up front.</para>
 /// </remarks>
-internal sealed class CanPurchaseStoreHandler(IPremiumPurchaseGate premiumPurchaseGate, IPeerHelper peerHelper)
+internal sealed class CanPurchaseStoreHandler(
+    IPremiumPurchaseGate premiumPurchaseGate,
+    IStarsPurchaseGate starsPurchaseGate,
+    IPeerHelper peerHelper,
+    IGiveawayValidator giveawayValidator)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestCanPurchaseStore, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestCanPurchaseStore obj)
@@ -24,8 +30,26 @@ internal sealed class CanPurchaseStoreHandler(IPremiumPurchaseGate premiumPurcha
         switch (obj.Purpose)
         {
             case TInputStorePaymentPremiumSubscription:
-            case TInputStorePaymentPremiumGiveaway:
                 await premiumPurchaseGate.EnsureAllowedAsync(input.UserId);
+                break;
+
+            case TInputStorePaymentPremiumGiveaway premiumGiveaway:
+                await premiumPurchaseGate.EnsureAllowedAsync(input.UserId);
+                await giveawayValidator.ValidatePremiumGiveawayAsync(input, premiumGiveaway, winners: 1, months: 3,
+                    requireCatalogOption: false);
+                break;
+
+            case TInputStorePaymentStarsGiveaway starsGiveaway:
+                await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
+                await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
+                break;
+
+            case TInputStorePaymentStarsTopup:
+                await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
+                break;
+
+            case TInputStorePaymentStarsGift starsGift:
+                await starsPurchaseGate.EnsureAllowedAsync(input.UserId, ResolveUser(input, starsGift.UserId));
                 break;
 
             case TInputStorePaymentGiftPremium gift:
@@ -33,7 +57,12 @@ internal sealed class CanPurchaseStoreHandler(IPremiumPurchaseGate premiumPurcha
                 break;
 
             case TInputStorePaymentPremiumGiftCode giftCode:
-                await premiumPurchaseGate.EnsureAllowedAsync([input.UserId, .. giftCode.Users.Select(u => ResolveUser(input, u))]);
+                var validated = await giveawayValidator.ValidatePremiumGiftCodeAsync(input, giftCode);
+                await premiumPurchaseGate.EnsureAllowedAsync([input.UserId, .. validated.RecipientUserIds]);
+                break;
+
+            default:
+                RpcErrors.RpcErrors400.InputPurposeInvalid.ThrowRpcError();
                 break;
         }
 

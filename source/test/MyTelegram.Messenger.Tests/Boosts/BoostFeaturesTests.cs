@@ -469,15 +469,37 @@ public class BoostFeaturesTests
             .ReturnsAsync(MockChannel(BroadcastId, broadcast: true));
 
         var boostService = new Mock<IBoostService>(MockBehavior.Loose);
-        var handler = new LaunchPrepaidGiveawayHandler(
+        var appConfigHelper = new AppConfigHelper();
+        var peerHelper = new PeerHelper();
+        var accessHashHelper = Mock.Of<IAccessHashHelper2>();
+        var idGenerator = new Mock<IIdGenerator>();
+        var nextId = 50;
+        idGenerator.Setup(x => x.NextIdAsync(IdType.MessageId, It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => nextId++);
+
+        var validator = new MyTelegram.Messenger.Services.Giveaways.GiveawayValidator(
+            peerHelper,
+            accessHashHelper,
+            queryProcessor.Object,
+            appConfigHelper,
+            new CountryHelper(),
+            Microsoft.Extensions.Options.Options.Create(new MyTelegram.Messenger.Options.PremiumOptions()));
+        var giveawayService = new MyTelegram.Messenger.Services.Giveaways.GiveawayService(
             mongo.Database,
             Mock.Of<IMessageAppService>(),
-            new PeerHelper(),
-            Mock.Of<IAccessHashHelper2>(),
-            queryProcessor.Object,
-            Mock.Of<IPremiumPurchaseGate>(),
+            idGenerator.Object,
             boostService.Object,
-            new AppConfigHelper());
+            appConfigHelper,
+            NullLogger<MyTelegram.Messenger.Services.Giveaways.GiveawayService>.Instance);
+
+        var handler = new LaunchPrepaidGiveawayHandler(
+            mongo.Database,
+            peerHelper,
+            accessHashHelper,
+            Mock.Of<IPremiumPurchaseGate>(),
+            Mock.Of<MyTelegram.Messenger.Services.Payments.IStarsPurchaseGate>(),
+            validator,
+            giveawayService);
 
         var result = await handler.HandleAsync(RequestInput(OwnerId), new RequestLaunchPrepaidGiveaway
         {
@@ -499,7 +521,7 @@ public class BoostFeaturesTests
         boostService.Verify(x => x.RecordGiveawayBoostsAsync(
             "prepaid-gw-101",
             BroadcastId,
-            0,
+            51,
             2,
             4,
             It.IsAny<int>(),
