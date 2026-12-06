@@ -2,6 +2,7 @@ using MyTelegram.Services.Services;
 using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
@@ -73,7 +74,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
     public async Task<IUpdates> HandleAsync(IRequestInput input, RequestForwardMessages obj)
     {
@@ -144,12 +145,26 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                     }
                     else if (admin == null)
                     {
-                        // Admins are not subject to the chat defaults; the granular rights of a
-                        // plain member are enforced per message in MessageAppService.
-                        var bannedDefaultRights = targetChannelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
-                        if (bannedDefaultRights.SendMessages)
+                        // Admins are not subject to the chat defaults; boosters meeting boosts_unrestrict
+                        // bypass default restrictions and slow mode too. Per-member bans and granular
+                        // rights are enforced per message in MessageAppService.
+                        var hasUnrestrictBoosts = !targetChannelReadModel.IsMonoforum
+                            && await boostService.HasUnrestrictBoostsAsync(targetChannelReadModel, input.UserId);
+                        if (!hasUnrestrictBoosts)
                         {
-                            RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+                            var bannedDefaultRights = targetChannelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
+                            if (bannedDefaultRights.SendMessages)
+                            {
+                                RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+                            }
+
+                            if (targetChannelReadModel.SlowModeEnabled
+                                && !targetChannelReadModel.IsMonoforum
+                                && !obj.ScheduleDate.HasValue
+                                && obj.Id.Count > 1)
+                            {
+                                RpcErrors.RpcErrors400.SlowModeMultiMsgsDisabled.ThrowRpcError();
+                            }
                         }
                     }
                 }

@@ -1,5 +1,7 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -29,9 +31,11 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class ToggleAutotranslationHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IBoostLevelCalculator boostLevelCalculator,
+    IAppConfigHelper appConfigHelper,
     IMongoDatabase mongoDatabase)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleAutotranslation, MyTelegram.Schema.IUpdates>
 {
@@ -41,6 +45,7 @@ internal sealed class ToggleAutotranslationHandler(
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Channels.RequestToggleAutotranslation obj)
     {
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
         var peer = ResolveChannel(obj, input.UserId);
         var channelId = peer.PeerId;
 
@@ -58,7 +63,8 @@ internal sealed class ToggleAutotranslationHandler(
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
         }
 
-        if (obj.Enabled && await boostLevelCalculator.GetLevelAsync(channelId) < ChannelAutotranslationLevelMin)
+        var minLevel = appConfigHelper.GetInt32Value("channel_autotranslation_level_min", ChannelAutotranslationLevelMin);
+        if (obj.Enabled && await boostLevelCalculator.GetLevelAsync(channelId) < minLevel)
         {
             RpcErrors.RpcErrors400.BoostsRequired.ThrowRpcError();
         }

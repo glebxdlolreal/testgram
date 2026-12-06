@@ -181,31 +181,30 @@ public class PeerColorPaletteProviderTests
 /// </summary>
 public class BoostLevelCalculatorTests
 {
-    private static readonly BoostLevelCalculator Calculator = new(null!);
+    private static readonly BoostLevelCalculator Calculator = new(null!, new AppConfigHelper());
 
     [Theory]
-    [InlineData(0, 0)]
-    [InlineData(1, 1)]
-    [InlineData(2, 2)]
-    [InlineData(4, 2)]
-    [InlineData(5, 3)]
-    [InlineData(10, 4)]
-    [InlineData(25, 5)]
-    [InlineData(50, 6)]
-    [InlineData(100, 7)]
-    [InlineData(200, 8)]
-    [InlineData(500, 9)]
-    [InlineData(1000, 10)]
-    [InlineData(5000, 10)]
-    public void Level_matches_the_boost_thresholds(int boosts, int expectedLevel)
+    [InlineData(0, 0, false, 0)]
+    [InlineData(1, 0, false, 1)]
+    [InlineData(4, 100, false, 4)]
+    [InlineData(50, 200, false, 50)]
+    [InlineData(100, 200, false, 100)]
+    [InlineData(150, 200, false, 100)]
+    [InlineData(1, 1000, false, 0)] // broadcast 1000 subs -> step = 4
+    [InlineData(4, 1000, false, 1)]
+    [InlineData(8, 1000, false, 2)]
+    [InlineData(3, 100, true, 0)]   // megagroup 100 members -> step = 4
+    [InlineData(4, 100, true, 1)]
+    [InlineData(16, 100, true, 4)]
+    public void Level_matches_the_boost_thresholds(int boosts, int participants, bool isMegaGroup, int expectedLevel)
     {
-        Calculator.CalculateLevel(boosts).ShouldBe(expectedLevel);
+        Calculator.CalculateLevel(boosts, participants, isMegaGroup).ShouldBe(expectedLevel);
     }
 
     [Fact]
     public void Level_never_decreases_as_boosts_grow()
     {
-        var levels = Enumerable.Range(0, 1200).Select(Calculator.CalculateLevel).ToList();
+        var levels = Enumerable.Range(0, 500).Select(b => Calculator.CalculateLevel(b, 1000, false)).ToList();
 
         levels.ShouldBe(levels.OrderBy(l => l));
     }
@@ -215,10 +214,19 @@ public class BoostLevelCalculatorTests
     {
         // The number of boosts a level advertises must actually reach that level, or a channel that
         // boosts exactly as much as the client asked still gets BOOSTS_REQUIRED.
-        foreach (var level in Enumerable.Range(0, 11))
+        foreach (var level in Enumerable.Range(0, 101))
         {
-            Calculator.CalculateLevel(Calculator.GetBoostsForLevel(level)).ShouldBe(level);
+            Calculator.CalculateLevel(Calculator.GetBoostsForLevel(level, 1000, false), 1000, false).ShouldBe(level);
+            Calculator.CalculateLevel(Calculator.GetBoostsForLevel(level, 100, true), 100, true).ShouldBe(level);
         }
+    }
+
+    [Fact]
+    public void Next_level_boosts_is_null_at_max_level()
+    {
+        Calculator.GetNextLevelBoosts(0, 100, false).ShouldBe(1);
+        Calculator.GetNextLevelBoosts(99, 100, false).ShouldBe(100);
+        Calculator.GetNextLevelBoosts(100, 100, false).ShouldBeNull();
     }
 }
 

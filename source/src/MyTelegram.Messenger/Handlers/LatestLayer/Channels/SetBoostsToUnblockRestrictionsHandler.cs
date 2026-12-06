@@ -1,9 +1,9 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 /// <summary>
-/// Admins with <a href="https://corefork.telegram.org/constructor/chatAdminRights">ban_users admin rights »</a> may allow users that apply a certain number of <a href="https://corefork.telegram.org/api/boost">booosts »</a> to the group to bypass <a href="https://corefork.telegram.org/method/channels.toggleSlowMode">slow mode »</a> and <a href="https://corefork.telegram.org/api/rights#default-rights">other »</a> supergroup restrictions, see <a href="https://corefork.telegram.org/api/boost#bypass-slowmode-and-chat-restrictions">here »</a> for more info.
+/// Admins with <a href="https://corefork.telegram.org/constructor/chatAdminRights">ban_users admin rights »</a> may allow users that apply a certain number of <a href="https://corefork.telegram.org/api/boost">boosts »</a> to the group to bypass <a href="https://corefork.telegram.org/method/channels.toggleSlowMode">slow mode »</a> and <a href="https://corefork.telegram.org/api/rights#default-rights">other »</a> supergroup restrictions, see <a href="https://corefork.telegram.org/api/boost#bypass-slowmode-and-chat-restrictions">here »</a> for more info.
 /// Possible errors
 /// Code Type Description
 /// 400 CHANNEL_INVALID The provided channel is invalid.
@@ -13,53 +13,49 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class SetBoostsToUnblockRestrictionsHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
-    IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions, MyTelegram.Schema.IUpdates>
+    IAccessHashHelper2 accessHashHelper2,
+    IChannelAppService channelAppService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    ICommandBus commandBus,
+    IEventBus eventBus)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions obj)
+    private const int MaxUnblockBoosts = 8;
+
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
-        // Convert IInputChannel to IInputPeer
-        IInputPeer inputPeer;
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            inputPeer = new TInputPeerChannel { ChannelId = inputChannel.ChannelId, AccessHash = inputChannel.AccessHash };
-        }
-        else if (obj.Channel is TInputChannelFromMessage inputChannelFromMessage)
-        {
-            inputPeer = new TInputPeerChannelFromMessage
-            {
-                Peer = inputChannelFromMessage.Peer,
-                MsgId = inputChannelFromMessage.MsgId,
-                ChannelId = inputChannelFromMessage.ChannelId
-            };
-        }
-        else
+        if (obj.Channel is not TInputChannel inputChannel)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
 
-        var channelId = peer.PeerId;
-        var boosts = obj.Boosts;
-
-        // Update MongoDB
-        var collection = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        var filter = Builders<BsonDocument>.Filter.Eq("ChannelId", channelId);
-        var update = Builders<BsonDocument>.Update.Set("BoostsToUnblockRestrictions", boosts);
-        await collection.UpdateOneAsync(filter, update);
-
-        return new TUpdates
+        var channelReadModel = await channelAppService.GetAsync((long?)inputChannel.ChannelId);
+        if (channelReadModel == null || channelReadModel.Broadcast || channelReadModel.IsMonoforum)
         {
-            Chats = new TVector<IChat>(),
-            Updates = new TVector<IUpdate>(),
-            Users = new TVector<IUser>(),
-            Date = CurrentDate
-        };
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        await channelAdminRightsChecker.CheckAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.BanUsers);
+
+        if (obj.Boosts < 0 || obj.Boosts > MaxUnblockBoosts)
+        {
+            new RpcError(400, "BOOSTS_INVALID").ThrowRpcError();
+        }
+
+        var command = new SetBoostsToUnblockRestrictionsCommand(
+            ChannelId.Create(inputChannel.ChannelId),
+            input.ToRequestInfo(),
+            obj.Boosts);
+        await commandBus.PublishAsync(command);
+        channelAppService.InvalidateCache(inputChannel.ChannelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(inputChannel.ChannelId));
+
+        return null!;
     }
 }

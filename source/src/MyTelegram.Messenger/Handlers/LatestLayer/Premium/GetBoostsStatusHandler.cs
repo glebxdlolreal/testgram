@@ -1,8 +1,11 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Schema;
 using MyTelegram.Schema.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Premium;
+
 /// <summary>
 /// Gets the current <a href="https://corefork.telegram.org/api/boost">number of boosts</a> of a channel/supergroup.
 /// Possible errors
@@ -15,156 +18,90 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Premium;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetBoostsStatusHandler : RpcResultObjectHandler<MyTelegram.Schema.Premium.RequestGetBoostsStatus, MyTelegram.Schema.Premium.IBoostsStatus>
+internal sealed class GetBoostsStatusHandler(
+    IMongoDatabase mongoDatabase,
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
+    IChannelAppService channelAppService,
+    IBoostLevelCalculator boostLevelCalculator)
+    : RpcResultObjectHandler<RequestGetBoostsStatus, IBoostsStatus>
 {
-    private readonly IMongoDatabase _mongoDatabase;
-    private readonly IPeerHelper _peerHelper;
-    private readonly IBoostLevelCalculator _boostLevelCalculator;
-
-    public GetBoostsStatusHandler(
-        IMongoDatabase mongoDatabase,
-        IPeerHelper peerHelper,
-        IBoostLevelCalculator boostLevelCalculator)
+    protected override async Task<IBoostsStatus> HandleCoreAsync(IRequestInput input, RequestGetBoostsStatus obj)
     {
-        _mongoDatabase = mongoDatabase;
-        _peerHelper = peerHelper;
-        _boostLevelCalculator = boostLevelCalculator;
-    }
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
 
-    protected override async Task<IBoostsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Premium.RequestGetBoostsStatus obj)
-    {
-        var peer = _peerHelper.GetPeer(obj.Peer, input.UserId);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer == null || peer.PeerType != PeerType.Channel)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var channelId = peer.PeerId;
-
-        var channelCol = _mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        var channelDoc = await channelCol.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).FirstOrDefaultAsync();
-
-        string? username = null;
-        if (channelDoc?.Contains("UserName") == true && !channelDoc["UserName"].IsBsonNull)
+        var channelId = peer!.PeerId;
+        var channel = await channelAppService.GetAsync((long?)channelId);
+        if (channel == null || channel.IsDeleted)
         {
-            var usernameValue = channelDoc["UserName"].AsString;
-            if (!string.IsNullOrEmpty(usernameValue))
-            {
-                username = usernameValue;
-            }
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
         }
 
-        var collection = _mongoDatabase.GetCollection<BsonDocument>("channel_boosts");
-
-        var boosts = await collection.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).ToListAsync();
-        var totalBoosts = boosts.Sum(b => b.Contains("Multiplier") ? b["Multiplier"].AsInt32 : 1);
-
-        var level = _boostLevelCalculator.CalculateLevel(totalBoosts);
-        var currentLevelBoosts = _boostLevelCalculator.GetBoostsForLevel(level);
-        var nextLevelBoosts = _boostLevelCalculator.GetBoostsForLevel(level + 1);
-
-        // Filter out system boosts (UserId = 0) for user-specific checks
-        var userBoostsOnly = boosts.Where(b =>
+        if (channel!.IsMonoforum)
         {
-            if (!b.Contains("UserId") || b["UserId"].IsBsonNull)
-                return false;
-            var userId = b["UserId"].BsonType == BsonType.Int64 ? b["UserId"].AsInt64 : b["UserId"].AsInt32;
-            return userId != 0;
-        }).ToList();
-
-        var myBoost = userBoostsOnly.Any(b =>
-        {
-            var userId = b["UserId"].BsonType == BsonType.Int64 ? b["UserId"].AsInt64 : b["UserId"].AsInt32;
-            return userId == input.UserId;
-        });
-
-        TVector<int>? myBoostSlots = null;
-        if (myBoost)
-        {
-            var myBoosts = userBoostsOnly.Where(b =>
-            {
-                var userId = b["UserId"].BsonType == BsonType.Int64 ? b["UserId"].AsInt64 : b["UserId"].AsInt32;
-                return userId == input.UserId;
-            }).ToList();
-            myBoostSlots = new TVector<int>();
-            foreach (var boost in myBoosts)
-            {
-                if (boost.Contains("Slot") && !boost["Slot"].IsBsonNull)
-                {
-                    myBoostSlots.Add(boost["Slot"].AsInt32);
-                }
-            }
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var boostUrl = TelegramDeepLinkHelper.GetBoostLink(username, channelId);
-
-        // Calculate premium audience (only for admins)
-        MyTelegram.Schema.IStatsPercentValue? premiumAudience = null;
-        var memberCol = _mongoDatabase.GetCollection<BsonDocument>("eventflow-channelmemberreadmodel");
-        var totalMembers = await memberCol.CountDocumentsAsync(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId));
-
-        if (totalMembers > 0)
+        var activeUsername = channel.Usernames?.FirstOrDefault(u => u.Active)?.Username ?? channel.UserName;
+        var hasPublicUsername = !string.IsNullOrEmpty(activeUsername);
+        if (!hasPublicUsername && !await channelAppService.IsChannelMemberAsync(input.UserId, channelId))
         {
-            var userCol = _mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel");
-            var memberDocs = await memberCol.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId))
-                .Limit(10000)
-                .ToListAsync();
-
-            var userIds = memberDocs.Select(m => m["UserId"].AsInt64).ToList();
-            var premiumCount = 0;
-
-            if (userIds.Count > 0)
-            {
-                var userDocs = await userCol.Find(Builders<BsonDocument>.Filter.In("UserId", userIds))
-                    .ToListAsync();
-
-                premiumCount = userDocs.Count(u => u.Contains("Premium") && u["Premium"].AsBoolean);
-            }
-
-            premiumAudience = new MyTelegram.Schema.TStatsPercentValue
-            {
-                Part = premiumCount,
-                Total = totalMembers
-            };
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
         }
 
-        // Load prepaid giveaways for this channel
-        TVector<MyTelegram.Schema.IPrepaidGiveaway>? prepaidGiveaways = null;
-        var giveawayCol = _mongoDatabase.GetCollection<BsonDocument>("giveaways");
-        var giveawayFilter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
-            Builders<BsonDocument>.Filter.Eq("Status", "prepaid")
-        );
-        var giveawayDocs = await giveawayCol.Find(giveawayFilter).ToListAsync();
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var collection = mongoDatabase.GetCollection<BsonDocument>(BoostSlotHelper.CollectionName);
+        var rawBoosts = await collection
+            .Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId))
+            .ToListAsync();
 
-        if (giveawayDocs.Count > 0)
+        var activeBoosts = rawBoosts
+            .Select(BoostDocumentReader.Parse)
+            .Where(b => b.IsActive(now))
+            .ToList();
+
+        var totalBoosts = activeBoosts.Sum(b => b.Multiplier);
+        var participantsCount = channel.ParticipantsCount ?? 0;
+        var isMegaGroup = !channel.Broadcast;
+
+        var level = boostLevelCalculator.CalculateLevel(totalBoosts, participantsCount, isMegaGroup);
+        var currentLevelBoosts = boostLevelCalculator.GetBoostsForLevel(level, participantsCount, isMegaGroup);
+        var nextLevelBoosts = boostLevelCalculator.GetNextLevelBoosts(level, participantsCount, isMegaGroup);
+
+        // Shared flag bit 2: my_boost and my_boost_slots must always be populated together or both omitted.
+        var mySlots = activeBoosts
+            .Where(b => b.IsUserSlot && b.UserId == input.UserId && b.Slot > 0)
+            .Select(b => b.Slot)
+            .Distinct()
+            .OrderBy(s => s)
+            .ToList();
+        var myBoost = mySlots.Count > 0;
+        TVector<int>? myBoostSlots = myBoost ? new TVector<int>(mySlots) : null;
+
+        var boostUrl = TelegramDeepLinkHelper.GetBoostLink(activeUsername, channelId);
+
+        var isAdmin = channel.CreatorId == input.UserId ||
+                      channel.AdminList.Any(a => a.UserId == input.UserId);
+
+        int? giftBoosts = null;
+        IStatsPercentValue? premiumAudience = null;
+        TVector<IPrepaidGiveaway>? prepaidGiveaways = null;
+
+        if (isAdmin)
         {
-            prepaidGiveaways = new TVector<MyTelegram.Schema.IPrepaidGiveaway>();
-            foreach (var doc in giveawayDocs)
-            {
-                var type = doc["Type"].AsString;
-                if (type == "stars")
-                {
-                    prepaidGiveaways.Add(new MyTelegram.Schema.TPrepaidStarsGiveaway
-                    {
-                        Id = doc["GiveawayId"].AsInt64,
-                        Stars = doc["Stars"].AsInt64,
-                        Quantity = doc["Winners"].AsInt32,
-                        Boosts = doc.Contains("Boosts") ? doc["Boosts"].AsInt32 : 0,
-                        Date = (int)doc["CreatedAt"].ToUniversalTime().Subtract(DateTime.UnixEpoch).TotalSeconds
-                    });
-                }
-                else
-                {
-                    prepaidGiveaways.Add(new MyTelegram.Schema.TPrepaidGiveaway
-                    {
-                        Id = doc["GiveawayId"].AsInt64,
-                        Months = doc.Contains("Months") ? doc["Months"].AsInt32 : 12,
-                        Quantity = doc["Winners"].AsInt32,
-                        Date = (int)doc["CreatedAt"].ToUniversalTime().Subtract(DateTime.UnixEpoch).TotalSeconds
-                    });
-                }
-            }
+            var activeGiftBoosts = activeBoosts
+                .Where(b => b.IsChannelGiftOrGiveaway)
+                .Sum(b => b.Multiplier);
+            giftBoosts = activeGiftBoosts;
+
+            premiumAudience = await ComputePremiumAudienceAsync(channelId);
+            prepaidGiveaways = await LoadPrepaidGiveawaysAsync(channelId);
         }
 
         return new TBoostsStatus
@@ -174,10 +111,100 @@ internal sealed class GetBoostsStatusHandler : RpcResultObjectHandler<MyTelegram
             Boosts = totalBoosts,
             CurrentLevelBoosts = currentLevelBoosts,
             NextLevelBoosts = nextLevelBoosts,
+            GiftBoosts = giftBoosts,
             PremiumAudience = premiumAudience,
             BoostUrl = boostUrl,
             PrepaidGiveaways = prepaidGiveaways,
             MyBoostSlots = myBoostSlots
         };
+    }
+
+    private async Task<IStatsPercentValue?> ComputePremiumAudienceAsync(long channelId)
+    {
+        var memberCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelmemberreadmodel");
+        var activeMemberFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.Ne("Left", true),
+            Builders<BsonDocument>.Filter.Ne("Kicked", true));
+
+        var totalMembers = await memberCol.CountDocumentsAsync(activeMemberFilter);
+        if (totalMembers <= 0)
+        {
+            return null;
+        }
+
+        var memberDocs = await memberCol.Find(activeMemberFilter)
+            .Project(Builders<BsonDocument>.Projection.Include("UserId"))
+            .Limit(10000)
+            .ToListAsync();
+
+        var userIds = memberDocs
+            .Select(m => BoostDocumentReader.GetInt64(m, "UserId"))
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+
+        var premiumCount = 0;
+        if (userIds.Count > 0)
+        {
+            var userCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel");
+            var premiumFilter = Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.In("UserId", userIds),
+                Builders<BsonDocument>.Filter.Eq("Premium", true));
+            premiumCount = (int)await userCol.CountDocumentsAsync(premiumFilter);
+        }
+
+        return new TStatsPercentValue
+        {
+            Part = premiumCount,
+            Total = totalMembers
+        };
+    }
+
+    private async Task<TVector<IPrepaidGiveaway>?> LoadPrepaidGiveawaysAsync(long channelId)
+    {
+        var giveawayCol = mongoDatabase.GetCollection<BsonDocument>("giveaways");
+        var giveawayFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.Eq("Status", "prepaid"));
+        var giveawayDocs = await giveawayCol.Find(giveawayFilter).ToListAsync();
+
+        if (giveawayDocs.Count == 0)
+        {
+            return null;
+        }
+
+        var prepaidGiveaways = new TVector<IPrepaidGiveaway>();
+        foreach (var doc in giveawayDocs)
+        {
+            var type = BoostDocumentReader.GetString(doc, "Type") ?? "premium";
+            var id = BoostDocumentReader.GetInt64(doc, "GiveawayId");
+            var quantity = BoostDocumentReader.GetInt32(doc, "Winners");
+            var date = BoostDocumentReader.GetTimestamp(doc, "CreatedAt");
+
+            if (string.Equals(type, "stars", StringComparison.OrdinalIgnoreCase))
+            {
+                prepaidGiveaways.Add(new TPrepaidStarsGiveaway
+                {
+                    Id = id,
+                    Stars = BoostDocumentReader.GetInt64(doc, "Stars"),
+                    Quantity = quantity,
+                    Boosts = BoostDocumentReader.GetInt32(doc, "Boosts"),
+                    Date = date
+                });
+            }
+            else
+            {
+                prepaidGiveaways.Add(new TPrepaidGiveaway
+                {
+                    Id = id,
+                    Months = BoostDocumentReader.GetInt32(doc, "Months", 12),
+                    Quantity = quantity,
+                    Date = date
+                });
+            }
+        }
+
+        return prepaidGiveaways;
     }
 }

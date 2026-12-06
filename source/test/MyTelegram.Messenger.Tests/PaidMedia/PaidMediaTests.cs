@@ -19,6 +19,7 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.GeoLive;
@@ -1196,7 +1197,8 @@ public class PaidMediaTests
             Mock.Of<IMessageEffectAppService>(),
             Mock.Of<ITopPeerUsageRecorder>(),
             Mock.Of<IBotBroadcastLimiter>(),
-            Mock.Of<IPrivateChatNoForwardsService>());
+            Mock.Of<IPrivateChatNoForwardsService>(),
+            Mock.Of<IBoostService>());
 
         (await ErrorOf(() => handler.HandleAsync(RequestInput(BuyerId), new RequestForwardMessages
         {

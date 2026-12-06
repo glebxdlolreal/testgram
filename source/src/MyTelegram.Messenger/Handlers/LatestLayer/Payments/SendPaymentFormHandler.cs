@@ -3,6 +3,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using MongoDB.Bson;
+using MyTelegram.Messenger.Extensions;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
@@ -32,7 +34,9 @@ internal sealed class SendPaymentFormHandler(
     IStarsPurchaseGate starsPurchaseGate,
     IStarGiftPurchaseService starGiftPurchaseService,
     IStarGiftAuctionService starGiftAuctionService,
-    IPaidMediaService paidMediaService)
+    IPaidMediaService paidMediaService,
+    IBoostService boostService,
+    IAppConfigHelper appConfigHelper)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSendPaymentForm, MyTelegram.Schema.Payments.IPaymentResult>
 {
     protected override async Task<MyTelegram.Schema.Payments.IPaymentResult> HandleCoreAsync(
@@ -288,6 +292,7 @@ internal sealed class SendPaymentFormHandler(
         var giveawayCol = mongoDatabase.GetCollection<BsonDocument>("giveaways");
         var giveawayId = $"giveaway-{targetPeer.PeerId}-{giveaway.RandomId}";
 
+        var startDate = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         await giveawayCol.InsertOneAsync(new BsonDocument
         {
             ["_id"] = giveawayId,
@@ -304,9 +309,19 @@ internal sealed class SendPaymentFormHandler(
             ["Countries"] = new BsonArray(countries),
             ["AdditionalChannels"] = new BsonArray(additionalChannels),
             ["Status"] = "active",
-            ["StartDate"] = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["StartDate"] = startDate,
             ["CreatedBy"] = input.UserId
         });
+
+        var yearlyBoosts = StarsCatalog.FindGiveaway(stars)?.YearlyBoosts ?? Math.Max(1, (int)(stars / 500));
+        await boostService.RecordGiveawayBoostsAsync(
+            giveawayId,
+            targetPeer.PeerId,
+            giveawayMsgId: 0,
+            winnersCount: 1,
+            multiplier: yearlyBoosts,
+            expiresAt: startDate + 365 * 86400,
+            stars: stars > 0 ? stars : null);
 
         logger.LogInformation("Stars giveaway launched: stars={Stars} winners={Winners} channel={Channel}",
             stars, winners, targetPeer.PeerId);
@@ -406,9 +421,11 @@ internal sealed class SendPaymentFormHandler(
         // Note: We use RandomId as temporary identifier since SendMessageAsync doesn't return MessageId
         // The actual MessageId will be assigned by event sourcing
         var giveawayCol = mongoDatabase.GetCollection<BsonDocument>("giveaways");
+        var giveawayId = $"giveaway-{targetPeer.PeerId}-{randomId}";
+        var startDate = DateTime.UtcNow.ToTimestamp();
         await giveawayCol.InsertOneAsync(new BsonDocument
         {
-            ["_id"] = $"giveaway-{targetPeer.PeerId}-{randomId}",
+            ["_id"] = giveawayId,
             ["ChannelId"] = targetPeer.PeerId,
             ["RandomId"] = randomId,
             ["MsgId"] = 0, // Will be updated by domain event handler
@@ -422,9 +439,19 @@ internal sealed class SendPaymentFormHandler(
             ["Countries"] = new BsonArray(countries),
             ["AdditionalChannels"] = new BsonArray(additionalChannels),
             ["Status"] = "active",
-            ["StartDate"] = DateTime.UtcNow.ToTimestamp(),
+            ["StartDate"] = startDate,
             ["CreatedBy"] = input.UserId
         });
+
+        var perPremiumBoosts = appConfigHelper.GetInt32Value("giveaway_boosts_per_premium", 4);
+        var durationSeconds = PremiumDuration.DaysFromMonths(months) * 86400;
+        await boostService.RecordGiveawayBoostsAsync(
+            giveawayId,
+            targetPeer.PeerId,
+            giveawayMsgId: 0,
+            winnersCount: Math.Max(1, winners),
+            multiplier: Math.Max(1, perPremiumBoosts),
+            expiresAt: startDate + durationSeconds);
 
         logger.LogInformation("Premium giveaway launched: months={Months} winners={Winners} channel={Channel}",
             months, winners, targetPeer.PeerId);

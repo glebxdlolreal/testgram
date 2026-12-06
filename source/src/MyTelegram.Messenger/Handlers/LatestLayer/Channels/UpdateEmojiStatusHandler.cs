@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -20,6 +21,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class UpdateEmojiStatusHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IBoostLevelCalculator boostLevelCalculator,
     IChannelEmojiStatusValidator channelEmojiStatusValidator,
@@ -30,6 +32,8 @@ internal sealed class UpdateEmojiStatusHandler(
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdateEmojiStatus obj)
     {
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
+
         var channel = peerHelper.GetChannel(obj.Channel);
         await channelAdminRightsChecker.CheckAdminRightAsync(channel.PeerId, input.UserId,
             p => p.ChangeInfo, RpcErrors.RpcErrors400.ChatAdminRequired);

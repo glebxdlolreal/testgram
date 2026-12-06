@@ -67,4 +67,7 @@ public interface IChannelReadModel : IReadModel
     bool PaidReactionsEnabled { get; }
     string? MainProfileTab { get; }
     long? SendPaidMessagesStars { get; }
+    int BoostsToUnblockRestrictions { get; }
+    bool RestrictedSponsored { get; }
+    long? EmojiStickerSetId { get; }
 }

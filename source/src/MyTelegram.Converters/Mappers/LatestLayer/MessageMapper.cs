@@ -40,7 +40,7 @@ internal sealed class MessageMapper
         //destination.VideoProcessingPending = source.VideoProcessingPending;
         destination.Id = source.MessageId;
         //destination.FromId = source.FromId;
-        //destination.FromBoostsApplied = source.FromBoostsApplied;
+        destination.FromBoostsApplied = source.FromBoostsApplied is > 0 ? source.FromBoostsApplied : null;
         destination.PeerId = new Peer(source.ToPeerType, source.ToPeerId).ToPeer();
         destination.SavedPeerId = source.SavedPeerId.ToPeer();
         //destination.FwdFrom = source.FwdFrom;
@@ -137,7 +137,7 @@ internal sealed class MessageMapper
         //destination.VideoProcessingPending = source.VideoProcessingPending;
         destination.Id = source.MessageId;
         //destination.FromId = source.FromId;
-        //destination.FromBoostsApplied = source.FromBoostsApplied;
+        destination.FromBoostsApplied = source.FromBoostsApplied is > 0 ? source.FromBoostsApplied : null;
         destination.PeerId = source.ToPeer.ToPeer();
         destination.SavedPeerId = source.SavedPeerId.ToPeer();
         //destination.FwdFrom = source.FwdFrom;

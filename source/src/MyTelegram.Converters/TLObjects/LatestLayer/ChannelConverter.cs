@@ -39,7 +39,7 @@ internal sealed class ChannelConverter : IChannelConverter, ITransientDependency
         // inside channel.Color / channel.ProfileColor. It must NOT be mapped
         // onto channel.EmojiStatus, which is the channel's status emoji badge.
 
-        channel.Level = 10;
+        channel.Level = channelReadModel.Level is > 0 ? channelReadModel.Level : null;
 
         if (channelReadModel.EmojiStatus != null)
         {

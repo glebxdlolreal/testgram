@@ -23,7 +23,9 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Handlers.LatestLayer.Stories;
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Entities;
@@ -656,7 +658,8 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
             storyMediaService.Object,
             Moq.Mock.Of<IStoryUpdatesSender>(),
             Moq.Mock.Of<IMessageEntityService>(),
-            Moq.Mock.Of<IFileReferenceHelper>());
+            Moq.Mock.Of<IFileReferenceHelper>(),
+            Moq.Mock.Of<IBoostLevelCalculator>());
 
         RequestSendStory BuildRepostRequest(int sourceStoryId, long randomId) => new()
         {
@@ -821,7 +824,8 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
             Moq.Mock.Of<IMessageEffectAppService>(),
             Moq.Mock.Of<ITopPeerUsageRecorder>(),
             Moq.Mock.Of<IBotBroadcastLimiter>(),
-            privateNoForwards);
+            privateNoForwards,
+            Moq.Mock.Of<IBoostService>());
 
         // 1. Mixed [msg from UserB, msg from UserC] while claiming FromPeer = UserB throws 400 MESSAGE_ID_INVALID before Stars deduction
         var mixedEx = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(
@@ -1235,7 +1239,8 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
             Moq.Mock.Of<IMessageEffectAppService>(),
             Moq.Mock.Of<ITopPeerUsageRecorder>(),
             Moq.Mock.Of<IBotBroadcastLimiter>(),
-            new PrivateChatNoForwardsService(mongo.Database));
+            new PrivateChatNoForwardsService(mongo.Database),
+            Moq.Mock.Of<IBoostService>());
 
         var ex = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(
             CreateRequestInput(UserA),
@@ -1290,7 +1295,9 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
             Moq.Mock.Of<IScheduledMessageStore>(),
             Moq.Mock.Of<IVideoProcessingService>(),
             messageEntityService ?? Moq.Mock.Of<IMessageEntityService>(),
-            Moq.Mock.Of<IQuickReplyService>());
+            Moq.Mock.Of<IQuickReplyService>(),
+            Moq.Mock.Of<IBoostService>(),
+            Moq.Mock.Of<ISlowModeTracker>());
     }
 
     private static MessageItem CreateRequestServiceMessageItem(long ownerPeerId, long senderUserId, int msgId, bool isOut)
@@ -1404,7 +1411,8 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
 
         protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
         {
-            if (targetMethod?.Name == nameof(IDatabaseAsync.StringSetAsync))
+            if (targetMethod?.Name == nameof(IDatabaseAsync.StringSetAsync)
+                || targetMethod?.Name == nameof(IDatabaseAsync.KeyDeleteAsync))
             {
                 return Task.FromResult(true);
             }

@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
@@ -19,7 +20,8 @@ internal sealed class ApplyGiftCodeHandler(
     IMongoDatabase mongoDatabase,
     IPremiumSubscriptionService premiumSubscriptionService,
     IPremiumPurchaseGate premiumPurchaseGate,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IBoostService boostService)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestApplyGiftCode, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestApplyGiftCode obj)
@@ -102,6 +104,8 @@ internal sealed class ApplyGiftCodeHandler(
             await premiumSubscriptionService.GrantAsync(input.UserId, PremiumDuration.DaysFromMonths(months), "gift-code",
                 fromId, gift: true);
         }
+
+        await boostService.MarkGiftCodeBoostClaimedAsync(obj.Slug, input.UserId);
 
         return new TUpdates
         {

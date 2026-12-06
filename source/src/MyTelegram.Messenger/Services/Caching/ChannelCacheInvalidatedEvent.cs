@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using MyTelegram.Messenger.Services.Boosts;
 
 namespace MyTelegram.Messenger.Services.Caching;
 
@@ -26,12 +27,15 @@ public sealed class ChannelCacheInvalidatedEventDataSerializer
     public object Deserialize(Type type, ReadOnlyMemory<byte> buffer) => Deserialize(buffer);
 }
 
-public sealed class ChannelCacheInvalidatedEventHandler(IChannelAppService channelAppService)
+public sealed class ChannelCacheInvalidatedEventHandler(
+    IChannelAppService channelAppService,
+    IChannelBoostLevelCache channelBoostLevelCache)
     : IEventHandler<ChannelCacheInvalidatedEvent>, ITransientDependency
 {
     public Task HandleEventAsync(ChannelCacheInvalidatedEvent eventData)
     {
         channelAppService.InvalidateCache(eventData.ChannelId);
+        channelBoostLevelCache.Invalidate(eventData.ChannelId);
         return Task.CompletedTask;
     }
 }

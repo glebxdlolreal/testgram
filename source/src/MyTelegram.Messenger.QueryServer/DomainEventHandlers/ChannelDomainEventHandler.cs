@@ -1,4 +1,5 @@
 using MyTelegram.Domain.Aggregates.ChatInvite;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -20,7 +21,9 @@ public class ChannelDomainEventHandler(
     IChatInviteExportedConverterService chatInviteExportedConverterService,
     IUserConverterService userConverterService,
     IUpdatesConverterService updatesConverterService,
-    IBotUpdatesSender botUpdatesSender
+    IBotUpdatesSender botUpdatesSender,
+    IChannelBoostLevelCache channelBoostLevelCache,
+    IEventBus eventBus
     )
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
@@ -57,7 +60,11 @@ public class ChannelDomainEventHandler(
         ISubscribeSynchronousTo<ImportChatInviteSaga, ImportChatInviteSagaId, ImportChatInviteCompletedSagaEvent>,
         ISubscribeSynchronousTo<JoinChannelSaga, JoinChannelSagaId, JoinChannelCompletedSagaEvent>,
         ISubscribeSynchronousTo<EditExportedChatInviteSaga, EditExportedChatInviteSagaId, EditExportedChatInviteCompletedSagaEvent>,
-        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, MonoforumEnabledEvent>
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, MonoforumEnabledEvent>,
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelBoostLevelUpdatedEvent>,
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent>,
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>
 {
     public Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelAboutEditedEvent> domainEvent,
         CancellationToken cancellationToken)
@@ -982,5 +989,43 @@ public class ChannelDomainEventHandler(
         }
 
         await NotifyUpdateChannelAsync(e.RequestInfo with { ReqMsgId = 0 }, e.ChannelId);
+    }
+
+    public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelBoostLevelUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelBoostLevelCache.SetLevel(channelId, domainEvent.AggregateEvent.Level);
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+        var item = await GetChannelAndPhotoAsync(channelId);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
+    }
+
+    public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+        await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo, channelId);
+    }
+
+    public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TBoolTrue());
+        var item = await GetChannelAndPhotoAsync(channelId);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
+    }
+
+    public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+        await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo, channelId);
     }
 }

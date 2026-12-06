@@ -1,4 +1,5 @@
 using MyTelegram.Domain.Aggregates.Dialog;
+using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.WallPapers;
 using MyTelegram.Services.Services;
@@ -48,7 +49,9 @@ internal sealed class SetChatWallPaperHandler(
     IAccessHashHelper2 accessHashHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IBoostLevelCalculator boostLevelCalculator,
-    IQueryProcessor queryProcessor)
+    IQueryProcessor queryProcessor,
+    IAppConfigHelper appConfigHelper,
+    IChannelAppService channelAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetChatWallPaper, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Matches <c>channel_wallpaper_level_min</c> / <c>group_wallpaper_level_min</c>.</summary>
@@ -192,8 +195,16 @@ internal sealed class SetChatWallPaperHandler(
     private async Task CheckBoostLevelAsync(long channelId, long wallPaperId,
         MyTelegram.Schema.IWallPaperSettings? settings)
     {
+        var channel = await channelAppService.GetAsync((long?)channelId);
+        var isBroadcast = channel?.Broadcast ?? true;
         var isChatThemeWallPaper = wallPaperId == 0 && WallPaperSettingsSerializer.EmoticonOf(settings) != null;
-        var minLevel = isChatThemeWallPaper ? ChatThemeWallPaperLevelMin : CustomWallPaperLevelMin;
+        var minLevel = isChatThemeWallPaper
+            ? appConfigHelper.GetInt32Value(
+                isBroadcast ? "channel_wallpaper_level_min" : "group_wallpaper_level_min",
+                ChatThemeWallPaperLevelMin)
+            : appConfigHelper.GetInt32Value(
+                isBroadcast ? "channel_custom_wallpaper_level_min" : "group_custom_wallpaper_level_min",
+                CustomWallPaperLevelMin);
 
         if (await boostLevelCalculator.GetLevelAsync(channelId) < minLevel)
         {

@@ -1,6 +1,10 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Extensions;
+using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <summary>
@@ -17,8 +21,11 @@ internal sealed class LaunchPrepaidGiveawayHandler(
     IMongoDatabase mongoDatabase,
     IMessageAppService messageAppService,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
     IQueryProcessor queryProcessor,
-    IPremiumPurchaseGate premiumPurchaseGate)
+    IPremiumPurchaseGate premiumPurchaseGate,
+    IBoostService boostService,
+    IAppConfigHelper appConfigHelper)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestLaunchPrepaidGiveaway, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
@@ -26,6 +33,7 @@ internal sealed class LaunchPrepaidGiveawayHandler(
         MyTelegram.Schema.Payments.RequestLaunchPrepaidGiveaway obj)
     {
         // Validate peer
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
         var targetPeer = peerHelper.GetPeer(obj.Peer, input.UserId);
 
         if (targetPeer.PeerType != PeerType.Channel)
@@ -169,7 +177,47 @@ internal sealed class LaunchPrepaidGiveawayHandler(
 
         await giveawayCol.UpdateOneAsync(filter, update);
 
-        // Return null - message will arrive via event sourcing
-        return null!;
+        // Grant giveaway boosts to the channel immediately on launch.
+        var giveawayKey = giveaway["_id"].IsString ? giveaway["_id"].AsString : giveaway["_id"].ToString()!;
+        var msgId = giveaway.Contains("MsgId") ? BoostDocumentReader.GetInt32(giveaway, "MsgId") : 0;
+        if (type == "stars")
+        {
+            var starsTotal = stars ?? 0;
+            var yearlyBoosts = giveaway.Contains("Boosts") && BoostDocumentReader.GetInt32(giveaway, "Boosts") > 0
+                ? BoostDocumentReader.GetInt32(giveaway, "Boosts")
+                : StarsCatalog.FindGiveaway(starsTotal)?.YearlyBoosts ?? Math.Max(1, (int)(starsTotal / 500));
+            await boostService.RecordGiveawayBoostsAsync(
+                giveawayKey,
+                targetPeer.PeerId,
+                msgId,
+                winnersCount: 1,
+                multiplier: yearlyBoosts,
+                expiresAt: now + 365 * 86400,
+                stars: starsTotal > 0 ? starsTotal : null);
+        }
+        else
+        {
+            var boostMonths = months ?? 12;
+            var perPremiumBoosts = appConfigHelper.GetInt32Value("giveaway_boosts_per_premium", 4);
+            var durationSeconds = PremiumDuration.DaysFromMonths(boostMonths) * 86400;
+            await boostService.RecordGiveawayBoostsAsync(
+                giveawayKey,
+                targetPeer.PeerId,
+                msgId,
+                winnersCount: Math.Max(1, winners),
+                multiplier: Math.Max(1, perPremiumBoosts),
+                expiresAt: now + durationSeconds);
+        }
+
+        // SendMessageAsync used ReqMsgId = 0 so the channel post arrives as an update push;
+        // returning null! here used to leave the RPC hanging indefinitely.
+        return new TUpdates
+        {
+            Updates = new TVector<IUpdate>(),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = now,
+            Seq = 0
+        };
     }
 }

@@ -81,7 +81,7 @@ public class MessageConverterService(
                     if (readModel.ToPeerType == PeerType.Channel)
                     {
                         if (
-                            readModel.Post
+                            (readModel.Post && readModel.MessageActionType != MessageActionType.BoostApply)
                             || readModel.MessageActionType == MessageActionType.ChannelCreate
                             || readModel.MessageActionType == MessageActionType.SetMessagesTtl
                             || readModel.MessageActionType == MessageActionType.PaidMessagesPriceUpdated
@@ -174,6 +174,11 @@ public class MessageConverterService(
                         // tdlib rejects a quick reply message that carries from_id.
                         m.Date = 0;
                         m.FromId = null;
+                    }
+
+                    if (m is TMessage tMsg && (tMsg.FromId == null || tMsg.FromId is TPeerChannel))
+                    {
+                        tMsg.FromBoostsApplied = null;
                     }
 
                     if (m.Out)
@@ -358,7 +363,7 @@ public class MessageConverterService(
                     if (item.ToPeer.PeerType == PeerType.Channel)
                     {
                         if (
-                            item.Post
+                            (item.Post && item.MessageAction is not TMessageActionBoostApply)
                             || item.MessageSubType == MessageSubType.CreateChannel
                             || item.MessageSubType == MessageSubType.SetHistoryTtl
                         )
@@ -434,6 +439,11 @@ public class MessageConverterService(
                         // tdlib rejects a quick reply message that carries from_id.
                         m.Date = 0;
                         m.FromId = null;
+                    }
+
+                    if (m is TMessage tMsg && (tMsg.FromId == null || tMsg.FromId is TPeerChannel))
+                    {
+                        tMsg.FromBoostsApplied = null;
                     }
 
                     if (m.Out)

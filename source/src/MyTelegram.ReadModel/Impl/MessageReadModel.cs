@@ -132,6 +132,7 @@ public class MessageReadModel : IMessageReadModel,
     public int? GeoLiveProximityRadius { get; private set; }
     public double? GeoLat { get; private set; }
     public double? GeoLong { get; private set; }
+    public int? FromBoostsApplied { get; private set; }
 
     /// <summary>
     /// Mirrors the queryable fields of a <c>messageMediaGeoLive</c> out of the media blob so a query
@@ -192,6 +193,7 @@ public class MessageReadModel : IMessageReadModel,
         SendMessageType = messageItem.SendMessageType;
         Media2 = messageItem.Media;
         ViaBusinessBotId = messageItem.ViaBusinessBotId;
+        FromBoostsApplied = messageItem.FromBoostsApplied;
         ApplyGeoLive(messageItem.Media);
         GroupedId = messageItem.GroupId;
         Out = messageItem.IsOut;
@@ -285,6 +287,7 @@ public class MessageReadModel : IMessageReadModel,
         SendMessageType = messageItem.SendMessageType;
         Media2 = messageItem.Media;
         ViaBusinessBotId = messageItem.ViaBusinessBotId;
+        FromBoostsApplied = messageItem.FromBoostsApplied;
         ApplyGeoLive(messageItem.Media);
         GroupedId = messageItem.GroupId;
         Out = messageItem.IsOut;

@@ -96,4 +96,7 @@ public interface IMessageReadModel : IReadModel, IReactionItem
 
     /// <summary>Longitude of the last reported point of a live location.</summary>
     double? GeoLong { get; }
+
+    /// <summary>Supergroups only: number of boosts applied by a non-anonymous sender at send time.</summary>
+    int? FromBoostsApplied { get; }
 }

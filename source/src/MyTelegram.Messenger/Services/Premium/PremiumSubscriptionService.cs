@@ -63,7 +63,8 @@ public sealed class PremiumSubscriptionService(
     IMongoDatabase mongoDatabase,
     ICommandBus commandBus,
     IUserAppService userAppService,
-    ILogger<PremiumSubscriptionService> logger) : IPremiumSubscriptionService, ITransientDependency
+    ILogger<PremiumSubscriptionService> logger,
+    IBoostService? boostService = null) : IPremiumSubscriptionService, ITransientDependency
 {
     public const string CollectionName = "premium_subscriptions";
 
@@ -136,6 +137,11 @@ public sealed class PremiumSubscriptionService(
         {
             await BoostSlotHelper.GrantAsync(mongoDatabase, userId, SubscriptionBoostSlots, expiresAt, gift: false);
         }
+        else if (boostService != null)
+        {
+            // Renewing an active subscription must also extend the expiration of its boost slots.
+            await boostService.ExtendSubscriptionSlotsAsync(userId, expiresAt);
+        }
 
         logger.LogInformation("Premium granted: userId={UserId} days={Days} source={Source} purchaser={Purchaser} expiresAt={ExpiresAt} becamePremium={BecamePremium}",
             userId, days, source, purchaserUserId, expiresAt, becamePremium);
@@ -185,6 +191,10 @@ public sealed class PremiumSubscriptionService(
             }
 
             await commandBus.PublishAsync(new UpdateUserPremiumStatusCommand(UserId.Create(userId), false), cancellationToken);
+            if (boostService != null)
+            {
+                await boostService.RevokeSubscriptionSlotsAsync(userId, cancellationToken);
+            }
             revoked++;
             logger.LogInformation("Premium expired: userId={UserId} expiresAt={ExpiresAt}", userId, document["ExpiresAt"]);
         }

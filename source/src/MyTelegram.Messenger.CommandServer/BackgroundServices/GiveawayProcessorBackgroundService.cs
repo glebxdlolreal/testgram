@@ -2,8 +2,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Services.Payments;
+using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Schema;
 using MyTelegram.Services.Services;
 
@@ -338,9 +342,11 @@ public class GiveawayProcessorBackgroundService : BackgroundService
         _logger.LogInformation("Selected {Count} winners from {Total} eligible participants",
             winners.Count, eligibleUserIds.Count);
 
-        // Create scope to get IMessageAppService
+        // Create scope to get IMessageAppService and boost services
         using var scope = _serviceScopeFactory.CreateScope();
         var messageAppService = scope.ServiceProvider.GetRequiredService<IMessageAppService>();
+        var boostService = scope.ServiceProvider.GetRequiredService<IBoostService>();
+        var appConfigHelper = scope.ServiceProvider.GetRequiredService<IAppConfigHelper>();
 
         var months = type == "premium" && giveaway.Contains("Months") ? giveaway["Months"].ToInt32() : 12;
         var starsAmount = type == "stars" && giveaway.Contains("Stars") ? GetInt64(giveaway["Stars"]) : 0;
@@ -352,6 +358,7 @@ public class GiveawayProcessorBackgroundService : BackgroundService
 
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var unclaimedCount = 0;
+        var premiumBoostResults = new List<(long WinnerUserId, string? GiftSlug, bool Unclaimed)>();
 
         if (type == "stars")
         {
@@ -464,6 +471,8 @@ public class GiveawayProcessorBackgroundService : BackgroundService
                     unclaimedCount++;
                 }
 
+                premiumBoostResults.Add((winnerId, slug, hasActivePremium));
+
                 // Send messageActionGiftCode to winner
                 var messageAction = new TMessageActionGiftCode
                 {
@@ -515,49 +524,50 @@ public class GiveawayProcessorBackgroundService : BackgroundService
             cancellationToken: cancellationToken
         );
 
-        // Add 4 boosts to channel for each Premium subscription given away (only for claimed codes)
-        if (type == "premium" && winners.Count > 0)
+        // Finalize giveaway boost documents with real winners, gift slugs, Unix timestamps,
+        // live channel level sync, and updateBotChatBoost notifications.
+        var giveawayKey = giveaway["_id"].IsString ? giveaway["_id"].AsString : giveaway["_id"].ToString()!;
+        if (type == "premium")
         {
-            var claimedCount = winners.Count - unclaimedCount;
-            if (claimedCount > 0)
+            while (premiumBoostResults.Count < winnersCount)
             {
-                var boostCol = _mongoDatabase.GetCollection<BsonDocument>("channel_boosts");
-                var boostDocs = new List<BsonDocument>();
-
-                for (int i = 0; i < claimedCount; i++)
-                {
-                    // Each Premium subscription gives 4 boosts to the channel
-                    // These boosts are tied to the giveaway and last for the subscription duration.
-                    // Keyed by the giveaway, not its message id: most giveaways carry MsgId 0, so a
-                    // channel's second one collided with the first one's boosts.
-                    var boostId = $"{giveaway["_id"].AsString}-boost-{i}";
-                    var expiresAt = DateTime.UtcNow.AddMonths(months);
-
-                    boostDocs.Add(new BsonDocument
-                    {
-                        ["_id"] = boostId,
-                        ["ChannelId"] = channelId,
-                        ["UserId"] = 0, // System boost, not from a user
-                        ["Slot"] = 0,
-                        ["Multiplier"] = 4, // 4 boosts per Premium subscription
-                        ["Date"] = DateTime.UtcNow,
-                        ["Expires"] = expiresAt,
-                        ["Source"] = "giveaway",
-                        ["GiveawayId"] = giveaway["_id"].AsString
-                    });
-                }
-
-                if (boostDocs.Count > 0)
-                {
-                    // Upserts, so a completion retried after a partial run cannot fail here.
-                    await boostCol.BulkWriteAsync(
-                        boostDocs.Select(d => new ReplaceOneModel<BsonDocument>(
-                            Builders<BsonDocument>.Filter.Eq("_id", d["_id"]), d) { IsUpsert = true }),
-                        cancellationToken: cancellationToken);
-                    _logger.LogInformation("Added {Count} boosts (4 per claimed winner) to channel {ChannelId} from giveaway",
-                        boostDocs.Count, channelId);
-                }
+                premiumBoostResults.Add((0L, null, true));
             }
+
+            if (premiumBoostResults.Count > 0)
+            {
+                var perPremiumBoosts = appConfigHelper.GetInt32Value("giveaway_boosts_per_premium", 4);
+                var expiresAt = now + PremiumDuration.DaysFromMonths(months) * 86400;
+                await boostService.FinalizeGiveawayBoostsAsync(
+                    giveawayKey,
+                    channelId,
+                    msgId,
+                    premiumBoostResults,
+                    multiplier: Math.Max(1, perPremiumBoosts),
+                    expiresAt: expiresAt,
+                    stars: null,
+                    cancellationToken: cancellationToken);
+                _logger.LogInformation("Finalized {Count} premium giveaway boost entries for channel {ChannelId}",
+                    premiumBoostResults.Count, channelId);
+            }
+        }
+        else if (type == "stars" && starsAmount > 0)
+        {
+            var yearlyBoosts = giveaway.Contains("Boosts") && BoostDocumentReader.GetInt32(giveaway, "Boosts") > 0
+                ? BoostDocumentReader.GetInt32(giveaway, "Boosts")
+                : StarsCatalog.FindGiveaway(starsAmount)?.YearlyBoosts ?? Math.Max(1, (int)(starsAmount / 500));
+            var starsWinnerId = winners.Count > 0 ? winners[0] : 0L;
+            await boostService.FinalizeGiveawayBoostsAsync(
+                giveawayKey,
+                channelId,
+                msgId,
+                [(starsWinnerId, null, starsWinnerId <= 0)],
+                multiplier: Math.Max(1, yearlyBoosts),
+                expiresAt: now + 365 * 86400,
+                stars: starsAmount,
+                cancellationToken: cancellationToken);
+            _logger.LogInformation("Finalized stars giveaway boost ({Boosts} boosts) for channel {ChannelId}",
+                yearlyBoosts, channelId);
         }
 
         // Send giveaway results to channel

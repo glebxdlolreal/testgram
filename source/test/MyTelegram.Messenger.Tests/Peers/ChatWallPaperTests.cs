@@ -8,6 +8,7 @@ using MyTelegram.Core;
 using MyTelegram.Domain.Aggregates.Dialog;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.WallPapers;
 using MyTelegram.Messenger.Tests.Stats;
@@ -397,7 +398,7 @@ public class ChatWallPaperTests
                 messageAppService.Object, new PeerHelper(),
                 new ChatWallPaperService(database, CreateCatalog(database)), sender,
                 accessHashHelper.Object, adminRightsChecker.Object, boostLevelCalculator.Object,
-                queryProcessor.Object
+                queryProcessor.Object, new AppConfigHelper(), Mock.Of<IChannelAppService>()
             ],
             culture: null)!;
     }

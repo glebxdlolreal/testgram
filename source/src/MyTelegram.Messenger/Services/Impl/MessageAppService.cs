@@ -1,6 +1,8 @@
 ﻿using System.Text;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Business;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Entities;
 using MyTelegram.Messenger.Services.Scheduled;
 using MyTelegram.Messenger.Services.VideoProcessing;
@@ -27,7 +29,9 @@ public class MessageAppService(
     IScheduledMessageStore scheduledMessageStore,
     IVideoProcessingService videoProcessingService,
     IMessageEntityService messageEntityService,
-    IQuickReplyService quickReplyService)
+    IQuickReplyService quickReplyService,
+    IBoostService boostService,
+    ISlowModeTracker slowModeTracker)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
     private static byte[]? _encryptionKey;
@@ -371,6 +375,29 @@ public class MessageAppService(
         // Send immediate messages through command bus
         if (sendMessageItems.Count > 0)
         {
+            // Record per-user slowmode timestamps right BEFORE publishing StartSendMessageCommand
+            // (after every item in the batch passed validation) so an immediate GetFullChannel call
+            // right after the RPC reply never races ahead of the slowmode write, while albums
+            // (multiple items in one batch) still never trip slowmode against themselves.
+            var recordedSlowModePairs = new HashSet<(long ChannelId, long UserId)>();
+            foreach (var sent in sendMessageItems)
+            {
+                var msg = sent.MessageItem;
+                if (msg.ToPeer.PeerType != PeerType.Channel
+                    || msg.Post
+                    || msg.SendMessageType == SendMessageType.MessageService
+                    || !recordedSlowModePairs.Add((msg.ToPeer.PeerId, msg.SenderUserId)))
+                {
+                    continue;
+                }
+
+                var ch = await channelAppService.GetAsync((long?)msg.ToPeer.PeerId);
+                if (ch is { SlowModeEnabled: true, Broadcast: false, IsMonoforum: false })
+                {
+                    await slowModeTracker.RecordSendAsync(msg.ToPeer.PeerId, msg.SenderUserId, msg.Date);
+                }
+            }
+
             var command = new StartSendMessageCommand(TempId.New, requestInfo,
                 sendMessageItems,
                 isSendQuickReplyMessages: firstInput.IsSendQuickReplyMessage,
@@ -477,14 +504,18 @@ public class MessageAppService(
 
         if (!isPrivilegedSender)
         {
+            var hasUnrestrictBoosts = !channelReadModel.Broadcast && !channelReadModel.IsMonoforum
+                && await boostService.HasUnrestrictBoostsAsync(channelReadModel, input.SenderUserId);
+
             var bannedDefaultRights =
                 channelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
-            if (bannedDefaultRights.SendMessages)
+            if (!hasUnrestrictBoosts && bannedDefaultRights.SendMessages)
             {
                 RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
             }
 
             // A member restriction only applies while its until_date has not passed yet.
+            // Boosts bypass default chat restrictions and slow mode, never individual per-member bans.
             var memberBannedRights = BannedRightsHelper.GetEffectiveBannedRights(channelMemberReadModel,
                 DateTime.UtcNow.ToTimestamp());
             if (memberBannedRights?.SendMessages == true)
@@ -492,19 +523,36 @@ public class MessageAppService(
                 RpcErrors.RpcErrors400.UserBannedInChannel.ThrowRpcError();
             }
 
-            // The chat defaults and the per-member restriction stack: a right is denied when either
-            // of them denies it.
+            // The chat defaults (unless bypassed by boosts) and the per-member restriction stack:
+            // a right is denied when either of them denies it.
+            var defaultBits = hasUnrestrictBoosts ? 0 : bannedDefaultRights.ToIntValue();
             var effectiveBannedRights = ChatBannedRights.FromValue(
-                bannedDefaultRights.ToIntValue() | (memberBannedRights?.ToIntValue() ?? 0),
+                defaultBits | (memberBannedRights?.ToIntValue() ?? 0),
                 memberBannedRights?.UntilDate ?? bannedDefaultRights.UntilDate);
 
             CheckContentBannedRights(input, effectiveBannedRights);
+
+            if (channelReadModel.SlowModeEnabled
+                && !channelReadModel.Broadcast
+                && !channelReadModel.IsMonoforum
+                && !hasUnrestrictBoosts
+                && !input.ScheduleDate.HasValue)
+            {
+                var channelFull = await channelAppService.GetChannelFullAsync(channelReadModel.ChannelId);
+                if (channelFull?.SlowModeSeconds is > 0)
+                {
+                    var waitSeconds = await slowModeTracker.GetWaitSecondsAsync(
+                        channelReadModel.ChannelId,
+                        input.SenderUserId,
+                        channelFull.SlowModeSeconds.Value,
+                        CurrentDate);
+                    if (waitSeconds > 0)
+                    {
+                        RpcErrors.RpcErrors420.SlowModeWaitX.ThrowRpcError(waitSeconds);
+                    }
+                }
+            }
         }
-
-        //if (channelReadModel.SlowModeEnabled)
-        //{
-
-        //}
 
         return channelReadModel;
     }
@@ -926,6 +974,7 @@ public class MessageAppService(
             TMessageActionPaymentRefunded => MessageActionType.PaymentRefunded,
             TMessageActionNoForwardsToggle => MessageActionType.NoForwardsToggle,
             TMessageActionNoForwardsRequest => MessageActionType.NoForwardsRequest,
+            TMessageActionBoostApply => MessageActionType.BoostApply,
             _ => MessageActionType.None
         };
         var post = channelReadModel?.Broadcast ?? false;
@@ -1015,6 +1064,23 @@ public class MessageAppService(
             (peerHelper.IsBotUser(input.SenderUserId) ||
              (input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId).HasValue ||
              (await userAppService.GetAsync((long?)input.SenderUserId))?.Bot == true);
+        int? fromBoostsApplied = null;
+        if (input.SendMessageType != SendMessageType.MessageService
+            && channelReadModel is { Broadcast: false, IsMonoforum: false }
+            && (sendAs == null || sendAs.PeerType == PeerType.User))
+        {
+            var isAnonymousAdmin = channelReadModel.AdminList.Any(
+                p => p.UserId == input.SenderUserId && p.AdminRights.Anonymous);
+            if (!isAnonymousAdmin)
+            {
+                var applied = await boostService.GetUserActiveBoostCountAsync(
+                    channelReadModel.ChannelId, input.SenderUserId);
+                if (applied > 0)
+                {
+                    fromBoostsApplied = applied;
+                }
+            }
+        }
         var messageItem = new MessageItem(
             input.ToPeer with { PeerId = ownerPeerId /*, AccessHash = 0 */ },
             input.ToPeer,
@@ -1069,7 +1135,8 @@ public class MessageAppService(
             NoForwards: quickReplyItem == null && canSetMessageNoForwards,
             QuickReplyItem: quickReplyItem,
             IsBusinessAutoReply: input.IsBusinessAutoReply,
-            ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId
+            ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId,
+            FromBoostsApplied: fromBoostsApplied
         );
 
         var sendMessageItem = new SendMessageItem(messageItem, input.ClearDraft, mentionedUserIds, []);

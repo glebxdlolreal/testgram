@@ -56,6 +56,60 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         Emit(new ChannelAutotranslationUpdatedEvent(requestInfo, _state.ChannelId, enabled));
     }
 
+    /// <summary>
+    /// Records the channel/supergroup's computed boost level so <c>channel.level</c> stays current
+    /// across all sessions and read-model caches.
+    /// See https://corefork.telegram.org/api/boost
+    /// </summary>
+    public void UpdateBoostLevel(int level)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new ChannelBoostLevelUpdatedEvent(_state.ChannelId, level));
+    }
+
+    /// <summary>
+    /// Configures how many boosts a member must assign to a supergroup to bypass slow mode and
+    /// default chat restrictions (1-8, or 0 to disable). Requires <c>ban_users</c> admin right.
+    /// See https://corefork.telegram.org/api/boost#bypass-slowmode-and-chat-restrictions
+    /// </summary>
+    public void SetBoostsToUnblockRestrictions(RequestInfo requestInfo, int boosts)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        CheckAdminRights(requestInfo, r => r.BanUsers);
+        Emit(new ChannelBoostsToUnblockRestrictionsUpdatedEvent(requestInfo, _state.ChannelId, boosts));
+    }
+
+    /// <summary>
+    /// Associates (or clears) a custom emoji stickerset for a supergroup.
+    /// See https://corefork.telegram.org/api/boost#setting-a-custom-emoji-stickerset-for-supergroups
+    /// </summary>
+    public void SetEmojiStickers(RequestInfo requestInfo, long? stickerSetId)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        CheckAdminRights(requestInfo, r => r.ChangeInfo);
+        Emit(new ChannelEmojiStickersUpdatedEvent(requestInfo, _state.ChannelId, stickerSetId));
+    }
+
+    /// <summary>
+    /// Enables or disables sponsored messages (ads) on a broadcast channel (owner only).
+    /// See https://corefork.telegram.org/api/boost#disable-ads-on-the-channel
+    /// </summary>
+    public void RestrictSponsoredMessages(RequestInfo requestInfo, bool restricted)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (_state.CreatorId != requestInfo.UserId)
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        Emit(new ChannelSponsoredMessagesRestrictedEvent(requestInfo, _state.ChannelId, restricted));
+    }
+
 
     /// <summary>
     /// Sets the reactions that are allowed in this channel/supergroup.
@@ -524,7 +578,10 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             _state.JoinRequest,
             _state.ProfileColor,
             _state.Autotranslation,
-            _state.AntiSpam
+            _state.AntiSpam,
+            _state.Level,
+            _state.BoostsToUnblockRestrictions,
+            _state.RestrictedSponsored
         ));
     }
     protected override Task LoadSnapshotAsync(ChannelSnapshot snapshot,

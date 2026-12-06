@@ -43,7 +43,11 @@ public class ChannelReadModel : IChannelReadModel,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelAvailableReactionsChangedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelJoinRequestUpdatedEvent>,
 	    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelAdminRemovedEvent>,
-    IAmReadModelFor<ChannelAggregate, ChannelId, MonoforumEnabledEvent>
+    IAmReadModelFor<ChannelAggregate, ChannelId, MonoforumEnabledEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelBoostLevelUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>
 {
     public string? About { get; private set; }
     public long AccessHash { get; private set; }
@@ -114,6 +118,9 @@ public class ChannelReadModel : IChannelReadModel,
     public bool PaidReactionsEnabled { get; private set; }
     public string? MainProfileTab { get; private set; }
     public long? SendPaidMessagesStars { get; private set; }
+    public int BoostsToUnblockRestrictions { get; private set; }
+    public bool RestrictedSponsored { get; private set; }
+    public long? EmojiStickerSetId { get; private set; }
 
     //public ReactionType ReactionType { get; private set; }
     //public bool AllowCustomReaction { get; private set; }
@@ -532,6 +539,30 @@ public class ChannelReadModel : IChannelReadModel,
         BroadcastMessagesAllowed = domainEvent.AggregateEvent.BroadcastMessagesAllowed;
         LinkedMonoforumId = domainEvent.AggregateEvent.LinkedMonoforumId;
         SendPaidMessagesStars = domainEvent.AggregateEvent.SendPaidMessagesStars;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelBoostLevelUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Level = domainEvent.AggregateEvent.Level > 0 ? domainEvent.AggregateEvent.Level : null;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        BoostsToUnblockRestrictions = domainEvent.AggregateEvent.Boosts;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        EmojiStickerSetId = domainEvent.AggregateEvent.StickerSetId;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        RestrictedSponsored = domainEvent.AggregateEvent.Restricted;
         return Task.CompletedTask;
     }
 }

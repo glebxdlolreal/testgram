@@ -304,5 +304,8 @@ public class OrderedAccessChecksPropertyTests
         public bool PaidReactionsEnabled => false;
         public string? MainProfileTab => null;
         public long? SendPaidMessagesStars => null;
+        public int BoostsToUnblockRestrictions => 0;
+        public bool RestrictedSponsored => false;
+        public long? EmojiStickerSetId => null;
     }
 }

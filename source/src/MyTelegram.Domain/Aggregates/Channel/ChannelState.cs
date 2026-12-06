@@ -35,7 +35,11 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     IApply<ChannelAvailableReactionsChangedEvent>,
     IApply<ChannelJoinRequestUpdatedEvent>,
     IApply<ChannelAdminRemovedEvent>,
-    IApply<MonoforumEnabledEvent>
+    IApply<MonoforumEnabledEvent>,
+    IApply<ChannelBoostLevelUpdatedEvent>,
+    IApply<ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
+    IApply<ChannelEmojiStickersUpdatedEvent>,
+    IApply<ChannelSponsoredMessagesRestrictedEvent>
 {
     public Dictionary<long, ChatAdmin> ChatAdmins { get; private set; } = [];
     public static ChatBannedRights InitRights => ChatBannedRights.CreateDefaultBannedRights();
@@ -96,6 +100,9 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public long? LinkedMonoforumId { get; private set; }
     public long? SendPaidMessagesStars { get; private set; }
     public int Date { get; private set; }
+    public int Level { get; private set; }
+    public int BoostsToUnblockRestrictions { get; private set; }
+    public bool RestrictedSponsored { get; private set; }
 
     public void Apply(ChannelAboutEditedEvent aggregateEvent)
     {
@@ -365,6 +372,9 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         JoinRequest = snapshot.JoinRequest;
         Autotranslation = snapshot.Autotranslation;
         AntiSpam = snapshot.AntiSpam;
+        Level = snapshot.Level;
+        BoostsToUnblockRestrictions = snapshot.BoostsToUnblockRestrictions;
+        RestrictedSponsored = snapshot.RestrictedSponsored;
     }
     public void Apply(ChannelTopMessageIdUpdatedEvent aggregateEvent)
     {
@@ -404,5 +414,25 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         BroadcastMessagesAllowed = aggregateEvent.BroadcastMessagesAllowed;
         LinkedMonoforumId = aggregateEvent.LinkedMonoforumId;
         SendPaidMessagesStars = aggregateEvent.SendPaidMessagesStars;
+    }
+
+    public void Apply(ChannelBoostLevelUpdatedEvent aggregateEvent)
+    {
+        Level = aggregateEvent.Level;
+    }
+
+    public void Apply(ChannelBoostsToUnblockRestrictionsUpdatedEvent aggregateEvent)
+    {
+        BoostsToUnblockRestrictions = aggregateEvent.Boosts;
+    }
+
+    public void Apply(ChannelEmojiStickersUpdatedEvent aggregateEvent)
+    {
+        EmojiStickerSetId = aggregateEvent.StickerSetId;
+    }
+
+    public void Apply(ChannelSponsoredMessagesRestrictedEvent aggregateEvent)
+    {
+        RestrictedSponsored = aggregateEvent.Restricted;
     }
 }

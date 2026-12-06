@@ -31,6 +31,8 @@ using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Converters.ConverterServices.Messages;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Entities;
@@ -538,7 +540,9 @@ public class ContentProtectionTests : MyTelegramTestBase
             Moq.Mock.Of<IScheduledMessageStore>(),
             Moq.Mock.Of<IVideoProcessingService>(),
             Moq.Mock.Of<IMessageEntityService>(),
-            Moq.Mock.Of<IQuickReplyService>());
+            Moq.Mock.Of<IQuickReplyService>(),
+            Moq.Mock.Of<IBoostService>(),
+            Moq.Mock.Of<ISlowModeTracker>());
 
         var destination = new Peer(PeerType.User, 2010099);
 

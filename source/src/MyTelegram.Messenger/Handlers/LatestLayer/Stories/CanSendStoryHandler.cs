@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Schema.Stories;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Stories;
 
@@ -19,17 +20,53 @@ internal sealed class CanSendStoryHandler(
     IMongoDatabase mongoDatabase,
     IUserAppService userAppService,
     IStoryAccessService storyAccessService,
-    IStoryConfigProvider storyConfigProvider)
+    IStoryConfigProvider storyConfigProvider,
+    IBoostLevelCalculator boostLevelCalculator,
+    IAccessHashHelper2 accessHashHelper2)
     : RpcResultObjectHandler<RequestCanSendStory, ICanSendStoryCount>
 {
+    private const int ChannelStoryWindowSeconds = 86400;
+
     private readonly IMongoCollection<StoryDocument> _storyCollection =
         mongoDatabase.GetCollection<StoryDocument>("stories");
 
     protected override async Task<ICanSendStoryCount> HandleCoreAsync(IRequestInput input, RequestCanSendStory obj)
     {
-        var (peerId, peerType) = StoryHelper.ResolvePeer(obj.Peer, input.UserId);
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
 
-        // Same right as sendStory, but reported as a zero allowance rather than an error.
+        var (peerId, peerType) = StoryHelper.ResolvePeer(obj.Peer, input.UserId);
+        var currentDate = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        if (peerType == StoryHelper.PeerTypeChannel)
+        {
+            await storyAccessService.ResolveOwnedPeerAsync(obj.Peer, input.UserId, StoryRight.Post);
+
+            var level = await boostLevelCalculator.GetLevelAsync(peerId);
+            if (level <= 0)
+            {
+                RpcErrors.RpcErrors400.BoostsRequired.ThrowRpcError();
+            }
+
+            // Channel story daily quota equals the channel's current boost level (1 story/day per level).
+            var sentLast24h = await _storyCollection.CountDocumentsAsync(
+                Builders<StoryDocument>.Filter.And(
+                    Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, peerId),
+                    Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, StoryHelper.PeerTypeChannel),
+                    Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
+                    Builders<StoryDocument>.Filter.Gte(s => s.Date, currentDate - ChannelStoryWindowSeconds)));
+
+            if (sentLast24h >= level)
+            {
+                RpcErrors.RpcErrors400.StoriesTooMuch.ThrowRpcError();
+            }
+
+            return new TCanSendStoryCount
+            {
+                CountRemains = Math.Max(0, level - (int)sentLast24h)
+            };
+        }
+
+        // Same right as sendStory, but reported as a zero allowance rather than an error for user peers.
         if (!await storyAccessService.CanActAsPeerAsync(peerId, peerType, input.UserId, StoryRight.Post))
         {
             return new TCanSendStoryCount { CountRemains = 0 };
@@ -37,8 +74,6 @@ internal sealed class CanSendStoryHandler(
 
         var userReadModel = await userAppService.GetAsync((long?)input.UserId);
         var limit = storyConfigProvider.GetExpiringLimit(userReadModel?.Premium ?? false);
-
-        var currentDate = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         var activeCount = await _storyCollection.CountDocumentsAsync(
             Builders<StoryDocument>.Filter.And(

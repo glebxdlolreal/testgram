@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -27,7 +28,8 @@ internal sealed class SendInlineBotResultHandler(
     IBotUpdatesSender botUpdatesSender,
     ITopPeerUsageRecorder topPeerUsageRecorder,
     IChannelAppService channelAppService,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
+    IQueryProcessor queryProcessor,
+    IBoostService boostService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
     private const string ResultsCollection = "inline_bot_results";
 
@@ -145,10 +147,16 @@ internal sealed class SendInlineBotResultHandler(
             return;
         }
 
-        var defaultBannedRights = channelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
-        if (defaultBannedRights.SendInline)
+        var hasUnrestrictBoosts = !channelReadModel.Broadcast && !channelReadModel.IsMonoforum
+            && await boostService.HasUnrestrictBoostsAsync(channelReadModel, userId);
+
+        if (!hasUnrestrictBoosts)
         {
-            RpcErrors.RpcErrors403.ChatSendInlineForbidden.ThrowRpcError();
+            var defaultBannedRights = channelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
+            if (defaultBannedRights.SendInline)
+            {
+                RpcErrors.RpcErrors403.ChatSendInlineForbidden.ThrowRpcError();
+            }
         }
 
         var channelMemberReadModel =

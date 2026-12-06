@@ -27,7 +27,8 @@ internal sealed class SendStoryHandler(
     IStoryMediaService storyMediaService,
     IStoryUpdatesSender storyUpdatesSender,
     IMessageEntityService messageEntityService,
-    IFileReferenceHelper fileReferenceHelper)
+    IFileReferenceHelper fileReferenceHelper,
+    IBoostLevelCalculator boostLevelCalculator)
     : RpcResultObjectHandler<RequestSendStory, IUpdates>
 {
     /// <summary>
@@ -217,17 +218,42 @@ internal sealed class SendStoryHandler(
     }
 
     /// <summary>
-    /// Enforces <c>story_expiring_limit_*</c>: the number of stories that may be active at once.
-    /// Channel stories are not subject to the per-user Premium limit.
+    /// Enforces <c>story_expiring_limit_*</c> for user peers and the boost-level daily quota
+    /// (<c>1 story / 24h</c> per boost level, minimum level 1) for channels and supergroups.
+    /// See https://corefork.telegram.org/api/boost#posting-stories-as-a-channel
     /// </summary>
     private async Task EnsureActiveStoryLimitAsync(long ownerPeerId, int ownerPeerType, bool isPremium)
     {
+        var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        if (ownerPeerType == StoryHelper.PeerTypeChannel)
+        {
+            var level = await boostLevelCalculator.GetLevelAsync(ownerPeerId);
+            if (level <= 0)
+            {
+                RpcErrors.RpcErrors400.BoostsRequired.ThrowRpcError();
+            }
+
+            var sentLast24h = await _storyCollection.CountDocumentsAsync(
+                Builders<StoryDocument>.Filter.And(
+                    Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, ownerPeerId),
+                    Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, StoryHelper.PeerTypeChannel),
+                    Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
+                    Builders<StoryDocument>.Filter.Gte(s => s.Date, currentTime - 86400)));
+
+            if (sentLast24h >= level)
+            {
+                RpcErrors.RpcErrors400.StoriesTooMuch.ThrowRpcError();
+            }
+
+            return;
+        }
+
         if (ownerPeerType != StoryHelper.PeerTypeUser)
         {
             return;
         }
 
-        var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var activeCount = await _storyCollection.CountDocumentsAsync(
             Builders<StoryDocument>.Filter.And(
                 Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, ownerPeerId),

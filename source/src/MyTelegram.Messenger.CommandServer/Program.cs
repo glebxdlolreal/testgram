@@ -138,6 +138,8 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<StarsSubscriptionRenewalBackgroundService>();
     services.AddHostedService<StarGiftOfferExpiryBackgroundService>();
     services.AddHostedService<PremiumExpiryBackgroundService>();
+    services.AddHostedService<BoostAnnouncementBackgroundService>();
+    services.AddHostedService<BoostExpiryBackgroundService>();
     services.AddSingleton<MyTelegram.Messenger.Services.Phone.CallSessionExpiryService>();
     services.AddHostedService<CallSessionExpiryBackgroundService>();
     services.AddHostedService<AccountDeletionBackgroundService>();

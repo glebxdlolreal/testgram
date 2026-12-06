@@ -1,100 +1,92 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Premium;
+
 /// <summary>
-/// Returns the lists of boost that were applied to a channel/supergroup by a specific user (admins only)
+/// Returns the list of boosts that were applied to a channel/supergroup by a specific user (admins only).
 /// Possible errors
 /// Code Type Description
+/// 400 CHANNEL_INVALID The provided channel is invalid.
 /// 400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.
 /// 400 PEER_ID_INVALID The provided peer id is invalid.
+/// 400 USER_ID_INVALID The provided user id is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/premium.getUserBoosts"/> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetUserBoostsHandler : RpcResultObjectHandler<MyTelegram.Schema.Premium.RequestGetUserBoosts, MyTelegram.Schema.Premium.IBoostsList>
+internal sealed class GetUserBoostsHandler(
+    IMongoDatabase mongoDatabase,
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
+    IChannelAppService channelAppService,
+    IUserAppService userAppService,
+    IUserConverterService userConverterService,
+    IChannelAdminRightsChecker channelAdminRightsChecker)
+    : RpcResultObjectHandler<RequestGetUserBoosts, IBoostsList>
 {
-    private readonly IMongoDatabase _mongoDatabase;
-    private readonly IPeerHelper _peerHelper;
-    private readonly IUserAppService _userAppService;
-    private readonly IUserConverterService _userConverterService;
-    private readonly IChannelAdminRightsChecker _channelAdminRightsChecker;
-
-    public GetUserBoostsHandler(
-        IMongoDatabase mongoDatabase,
-        IPeerHelper peerHelper,
-        IUserAppService userAppService,
-        IUserConverterService userConverterService,
-        IChannelAdminRightsChecker channelAdminRightsChecker)
+    protected override async Task<IBoostsList> HandleCoreAsync(IRequestInput input, RequestGetUserBoosts obj)
     {
-        _mongoDatabase = mongoDatabase;
-        _peerHelper = peerHelper;
-        _userAppService = userAppService;
-        _userConverterService = userConverterService;
-        _channelAdminRightsChecker = channelAdminRightsChecker;
-    }
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.UserId);
 
-    protected override async Task<IBoostsList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Premium.RequestGetUserBoosts obj)
-    {
-        var peer = _peerHelper.GetPeer(obj.Peer, input.UserId);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer == null || peer.PeerType != PeerType.Channel)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var targetUserId = obj.UserId is TInputUser inputUser ? inputUser.UserId : 0;
-        if (targetUserId == 0)
+        var targetUserPeer = peerHelper.GetPeer(obj.UserId, input.UserId);
+        if (targetUserPeer == null ||
+            targetUserPeer.PeerType is not (PeerType.User or PeerType.Self) ||
+            targetUserPeer.PeerId <= 0)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        var channelId = peer.PeerId;
+        var channelId = peer!.PeerId;
+        var targetUserId = targetUserPeer!.PeerId;
 
-        // Boost lists are admin-only: without this check any user who knows a channel id can
-        // enumerate which users boosted it.
-        await _channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, _ => true);
+        var channel = await channelAppService.GetAsync((long?)channelId);
+        if (channel == null || channel.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
 
-        var collection = _mongoDatabase.GetCollection<BsonDocument>("channel_boosts");
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, _ => true);
+
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var collection = mongoDatabase.GetCollection<BsonDocument>(BoostSlotHelper.CollectionName);
 
         var filter = Builders<BsonDocument>.Filter.And(
             Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
-            Builders<BsonDocument>.Filter.Eq("UserId", targetUserId)
-        );
+            Builders<BsonDocument>.Filter.Eq("UserId", targetUserId));
 
-        var boostDocs = await collection.Find(filter)
-            .Sort(Builders<BsonDocument>.Sort.Descending("Date"))
-            .ToListAsync();
+        var rawDocs = await collection.Find(filter).ToListAsync();
+        var active = rawDocs
+            .Select(BoostDocumentReader.Parse)
+            .Where(b => b.IsActive(now) && !b.Unclaimed)
+            .OrderByDescending(b => b.Date)
+            .ThenByDescending(b => b.Id, StringComparer.Ordinal)
+            .ToList();
 
-        var boosts = new List<IBoost>();
+        var boosts = active.Select(b => (IBoost)b.ToTBoost(input.UserId)).ToList();
+        var totalMultipliedCount = active.Sum(b => b.Multiplier);
 
-        foreach (var doc in boostDocs)
-        {
-            boosts.Add(new TBoost
-            {
-                Id = doc["_id"].AsString,
-                UserId = targetUserId,
-                Date = doc["Date"].AsInt32,
-                Expires = doc["Expires"].AsInt32,
-                Multiplier = doc.Contains("Multiplier") ? doc["Multiplier"].AsInt32 : 1,
-                Gift = doc.Contains("Gift") && doc["Gift"].AsBoolean,
-                Giveaway = doc.Contains("Giveaway") && doc["Giveaway"].AsBoolean,
-                Unclaimed = doc.Contains("Unclaimed") && doc["Unclaimed"].AsBoolean
-            });
-        }
-
-        var userReadModel = await _userAppService.GetAsync(targetUserId);
         var users = new List<IUser>();
+        var userReadModel = await userAppService.GetAsync((long?)targetUserId);
         if (userReadModel != null)
         {
-            users.Add(_userConverterService.ToUser(input, userReadModel, layer: input.Layer));
+            users.Add(userConverterService.ToUser(input, userReadModel, layer: input.Layer));
         }
 
         return new TBoostsList
         {
-            Count = boosts.Count,
+            Count = totalMultipliedCount,
             Boosts = new TVector<IBoost>(boosts),
             Users = new TVector<IUser>(users)
         };

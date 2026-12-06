@@ -1,9 +1,10 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Extensions;
+using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 /// <summary>
-/// Disable ads on the specified channel, for all users.Available only after reaching at least the <a href="https://corefork.telegram.org/api/boost">boost level »</a> specified in the <a href="https://corefork.telegram.org/api/config#channel-restrict-sponsored-level-min"><code>channel_restrict_sponsored_level_min</code> »</a> config parameter.
+/// Disable ads on the specified channel, for all users. Available only after reaching at least the <a href="https://corefork.telegram.org/api/boost">boost level »</a> specified in the <a href="https://corefork.telegram.org/api/config#channel-restrict-sponsored-level-min"><code>channel_restrict_sponsored_level_min</code> »</a> config parameter.
 /// Possible errors
 /// Code Type Description
 /// 400 CHANNEL_INVALID The provided channel is invalid.
@@ -13,53 +14,58 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class RestrictSponsoredMessagesHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
-    IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages, MyTelegram.Schema.IUpdates>
+    IAccessHashHelper2 accessHashHelper2,
+    IChannelAppService channelAppService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IBoostLevelCalculator boostLevelCalculator,
+    IAppConfigHelper appConfigHelper,
+    ICommandBus commandBus,
+    IEventBus eventBus)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages obj)
+    private const int DefaultMinLevel = 50;
+
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
-        // Convert IInputChannel to IInputPeer
-        IInputPeer inputPeer;
-        if (obj.Channel is TInputChannel inputChannel)
+        if (obj.Channel is not TInputChannel inputChannel)
         {
-            inputPeer = new TInputPeerChannel { ChannelId = inputChannel.ChannelId, AccessHash = inputChannel.AccessHash };
-        }
-        else if (obj.Channel is TInputChannelFromMessage inputChannelFromMessage)
-        {
-            inputPeer = new TInputPeerChannelFromMessage
-            {
-                Peer = inputChannelFromMessage.Peer,
-                MsgId = inputChannelFromMessage.MsgId,
-                ChannelId = inputChannelFromMessage.ChannelId
-            };
-        }
-        else
-        {
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
 
-        var channelId = peer.PeerId;
-        var restricted = obj.Restricted;
-
-        // Update MongoDB
-        var collection = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        var filter = Builders<BsonDocument>.Filter.Eq("ChannelId", channelId);
-        var update = Builders<BsonDocument>.Update.Set("RestrictedSponsored", restricted);
-        await collection.UpdateOneAsync(filter, update);
-
-        return new TUpdates
+        var channelId = inputChannel.ChannelId;
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || !channelReadModel.Broadcast || channelReadModel.IsMonoforum)
         {
-            Chats = new TVector<IChat>(),
-            Updates = new TVector<IUpdate>(),
-            Users = new TVector<IUser>(),
-            Date = CurrentDate
-        };
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+
+        if (obj.Restricted)
+        {
+            var minLevel = appConfigHelper.GetInt32Value("channel_restrict_sponsored_level_min", DefaultMinLevel);
+            var currentLevel = await boostLevelCalculator.GetLevelAsync(channelId);
+            if (currentLevel < minLevel)
+            {
+                RpcErrors.RpcErrors400.BoostsRequired.ThrowRpcError();
+                return null!;
+            }
+        }
+
+        var command = new RestrictSponsoredMessagesCommand(
+            ChannelId.Create(channelId),
+            input.ToRequestInfo(),
+            obj.Restricted);
+        await commandBus.PublishAsync(command);
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+
+        return null!;
     }
 }

@@ -68,6 +68,7 @@ public class MyTelegramMessengerServerOptions
     public VideoProcessingConfig VideoProcessing { get; set; } = new();
     public AccountDeletionConfig AccountDeletion { get; set; } = new();
     public HistoryImportConfig HistoryImport { get; set; } = new();
+    public BoostConfig Boosts { get; set; } = new();
     public PassportConfig Passport { get; set; } = new();
     public PaymentsConfig Payments { get; set; } = new();
     public GifsConfig Gifs { get; set; } = new();
@@ -169,6 +170,34 @@ public class TranscriptionConfig
     /// </summary>
     [Range(1, 90)]
     public int TrialWindowDays { get; set; } = 7;
+}
+
+/// <summary>
+/// Channel and supergroup boosts configuration.
+/// See https://corefork.telegram.org/api/boost
+/// </summary>
+public class BoostConfig
+{
+    /// <summary>
+    /// Cooldown in seconds before an occupied boost slot can be reassigned to a different channel/supergroup.
+    /// Real Telegram uses 24 hours (86400 seconds).
+    /// </summary>
+    [Range(0, 30 * 86400)]
+    public int CooldownSeconds { get; set; } = 86400;
+
+    /// <summary>
+    /// Delay in seconds before emitting <c>messageActionBoostApply</c> so repeated boosts by the same
+    /// user to the same chat can be grouped together. The spec caps this at 15 seconds.
+    /// </summary>
+    [Range(0, 15)]
+    public int ServiceMessageDelaySeconds { get; set; } = 10;
+
+    /// <summary>
+    /// Fallback lifetime in days for boost slots granted to a Premium account with no stored term in
+    /// <c>premium_subscriptions</c> (for example seeded accounts).
+    /// </summary>
+    [Range(1, 3650)]
+    public int DefaultSlotLifetimeDays { get; set; } = 365;
 }
 
 /// <summary>

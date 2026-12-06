@@ -2,6 +2,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Stories;
 using IChannelParticipant = MyTelegram.Schema.IChannelParticipant;
@@ -30,6 +31,7 @@ public class ChatConverterService(
     IEmojiStatusResolver emojiStatusResolver,
     ILayeredService<IChatBannedRightsConverter> chatBannedRightsLayeredService,
     IBotVerificationCache botVerificationCache,
+    IChannelBoostLevelCache channelBoostLevelCache,
     IMongoDatabase mongoDatabase)
     : IChatConverterService, ITransientDependency
 {
@@ -63,6 +65,7 @@ public class ChatConverterService(
 
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
         await botVerificationCache.EnsureFreshAsync();
+        await channelBoostLevelCache.EnsureFreshAsync();
 
         return ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft,
             layer);
@@ -79,6 +82,7 @@ public class ChatConverterService(
         var channelMembers = channelMemberReadModels?.ToDictionary(k => k.ChannelId) ?? [];
         var photos = photoReadModels.ToDictionary(k => k.PhotoId);
         await botVerificationCache.EnsureFreshAsync();
+        await channelBoostLevelCache.EnsureFreshAsync();
 
         foreach (var channelReadModel in channelReadModels)
         {
@@ -303,6 +307,7 @@ public class ChatConverterService(
             // subscription_until_date describes the *requesting user's* Star subscription, so it
             // comes from their membership rather than from the channel itself.
             tChannel.SubscriptionUntilDate = channelMemberReadModel?.SubscriptionUntilDate;
+            ApplyBoostLevel(tChannel, channelReadModel);
             ApplyBotVerificationIcon(tChannel);
             ApplyStoriesInfo(tChannel, request);
         }
@@ -348,6 +353,19 @@ public class ChatConverterService(
         }
 
         return channel;
+    }
+
+    /// <summary>
+    /// Sets <c>channel.level</c> from the live boost level cache (falling back to the read model
+    /// before initial load). Level 0 is left unset (<c>null</c>) because <c>TChannel.ComputeFlag</c>
+    /// raises <c>flags2.10</c> whenever <c>HasValue</c> is true.
+    /// </summary>
+    private void ApplyBoostLevel(TChannel channel, IChannelReadModel channelReadModel)
+    {
+        var level = channelBoostLevelCache.TryGetLevel(channelReadModel.ChannelId)
+            ?? channelReadModel.Level
+            ?? 0;
+        channel.Level = level > 0 ? level : null;
     }
 
     /// <summary>
@@ -493,14 +511,9 @@ public class ChatConverterService(
             channelFull.CanDeleteChannel = true;
         }
 
-        if (channelFull.SlowmodeSeconds > 0)
-        {
-            if (request.UserId != channelReadModel.CreatorId && request.UserId == channelReadModel.LastSenderPeerId)
-            {
-                var nextSendDate = channelReadModel.LastSendDate + channelFull.SlowmodeSeconds;
-                channelFull.SlowmodeNextSendDate = nextSendDate;
-            }
-        }
+        // SlowmodeNextSendDate is per-user (and bypassed by admins & boosters meeting boosts_unrestrict),
+        // so GetFullChannelHandler populates it via ISlowModeTracker rather than from the single-slot
+        // channelReadModel.LastSendDate field.
 
         if (chatInviteReadModel != null && channelReadModel.AdminList.Any(p => p.UserId == request.UserId))
         {

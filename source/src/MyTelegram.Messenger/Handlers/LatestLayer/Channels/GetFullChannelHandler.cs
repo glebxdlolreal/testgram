@@ -1,8 +1,11 @@
 using MyTelegram.Services.Services;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.Stickers;
 using MyTelegram.Messenger.Services.Stories;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -20,8 +23,29 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetFullChannelHandler(IAccessHashHelper2 accessHashHelper2, IQueryProcessor queryProcessor, //ILayeredService<IChatConverter> layeredService,
- IUserConverterService userConverterService, IChatConverterService chatConverterService, IPhotoAppService photoAppService, ILogger<GetFullChannelHandler> logger, IChannelAppService channelAppService, IChannelAdminRightsChecker channelAdminRightsChecker, IStoryResponseBuilder storyResponseBuilder, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
+internal sealed class GetFullChannelHandler(
+    IAccessHashHelper2 accessHashHelper2,
+    IQueryProcessor queryProcessor,
+    IUserConverterService userConverterService,
+    IChatConverterService chatConverterService,
+    IPhotoAppService photoAppService,
+    ILogger<GetFullChannelHandler> logger,
+    IChannelAppService channelAppService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IStoryResponseBuilder storyResponseBuilder,
+    IMongoDatabase mongoDatabase,
+    IBotVerificationStore botVerificationStore,
+    IPinnedMessageResolver pinnedMessageResolver,
+    IChatWallPaperService chatWallPaperService,
+    IPeerTranslationSettingsStore peerTranslationSettings,
+    IFileReferenceHelper fileReferenceHelper,
+    IBoostService boostService,
+    IBoostLevelCalculator boostLevelCalculator,
+    IChannelBoostLevelCache channelBoostLevelCache,
+    IStickerSetStore stickerSetStore,
+    IStickerSetMapper stickerSetMapper,
+    IInstalledStickerSetStore installedStickerSetStore,
+    ISlowModeTracker slowModeTracker) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetFullChannel obj)
     {
@@ -75,6 +99,7 @@ internal sealed class GetFullChannelHandler(IAccessHashHelper2 accessHashHelper2
                 chatInviteReadModel = await queryProcessor.ProcessAsync(new GetPermanentChatInviteQuery(channelId, input.UserId));
             }
 
+            await channelBoostLevelCache.EnsureFreshAsync();
             var chatFull = chatConverterService.ToChannelFull(input, channelReadModel, photoReadModel, channelFullReadModel!, channelMemberReadModel, peerNotifySettings, chatInviteReadModel, input.Layer);
             await SetActiveGroupCallAsync(input, channelId, chatFull);
             var fullChat = chatFull.FullChat;
@@ -90,7 +115,7 @@ internal sealed class GetFullChannelHandler(IAccessHashHelper2 accessHashHelper2
                 // Set pending requests for channel admin
                 await SetRecentRequestersAsync(input, layeredChannelFull, chatFull);
                 await SetStarGiftsInfoAsync(channelId, layeredChannelFull);
-                await SetBoostsInfoAsync(input.UserId, channelId, layeredChannelFull);
+                await SetBoostsInfoAsync(input, channelReadModel, layeredChannelFull, chatFull);
                 await SetBotVerificationAsync(channelId, layeredChannelFull, chatFull);
                 await SetPinnedMsgIdAsync(channelId, layeredChannelFull);
                 await SetStoriesAsync(input, channelId, layeredChannelFull);
@@ -300,76 +325,127 @@ internal sealed class GetFullChannelHandler(IAccessHashHelper2 accessHashHelper2
         }
     }
 
-    private async Task SetBoostsInfoAsync(long userId, long channelId, ILayeredChannelFull channelFull)
+    private async Task SetBoostsInfoAsync(
+        IRequestInput input,
+        IChannelReadModel channelReadModel,
+        ILayeredChannelFull channelFull,
+        MyTelegram.Schema.Messages.IChatFull chatFull)
     {
-        if (channelFull is not TChannelFull tFull) return;
-
-        var col = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("channel_boosts");
-
-        // Count total boosts for this channel
-        var totalBoosts = await col.CountDocumentsAsync(
-            Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("ChannelId", channelId));
-
-        // Count user's boosts for this channel
-        var userBoosts = await col.CountDocumentsAsync(
-            Builders<MongoDB.Bson.BsonDocument>.Filter.And(
-                Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("ChannelId", channelId),
-                Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("UserId", userId)
-            ));
-
-        if (userBoosts > 0)
+        if (channelFull is not TChannelFull tFull)
         {
-            tFull.BoostsApplied = (int)userBoosts;
+            return;
         }
 
-        // Read boost-level features from channel read model
-        var channelCol = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-channelreadmodel");
-        var channelDoc = await channelCol.Find(
-            Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("ChannelId", channelId)
-        ).FirstOrDefaultAsync();
+        var channelId = channelReadModel.ChannelId;
 
-        if (channelDoc != null)
+        // Live channel boost level on the embedded TChannel
+        var liveLevel = await boostLevelCalculator.GetLevelAsync(channelId);
+        channelBoostLevelCache.SetLevel(channelId, liveLevel);
+        var ch = chatFull.Chats?.OfType<TChannel>().FirstOrDefault(c => c.Id == channelId);
+        if (ch != null)
         {
-            // RestrictedSponsored (flags2.11)
-            if (channelDoc.Contains("RestrictedSponsored") && channelDoc["RestrictedSponsored"].AsBoolean)
+            ch.Level = liveLevel > 0 ? liveLevel : null;
+        }
+
+        // Active boosts applied by the requesting user to this channel/supergroup
+        var userBoosts = await boostService.GetUserActiveBoostCountAsync(channelId, input.UserId);
+        tFull.BoostsApplied = userBoosts > 0 ? userBoosts : null;
+
+        // Read legacy fields if the channel read model hasn't replayed the new EventFlow events yet
+        MongoDB.Bson.BsonDocument? channelDoc = null;
+        var needLegacyDoc =
+            (channelReadModel.Broadcast && channelReadModel.CreatorId == input.UserId && !channelReadModel.RestrictedSponsored)
+            || (!channelReadModel.Broadcast && !channelReadModel.IsMonoforum && (channelReadModel.BoostsToUnblockRestrictions <= 0 || !channelReadModel.EmojiStickerSetId.HasValue))
+            || !tFull.SendPaidMessagesStars.HasValue;
+
+        if (needLegacyDoc)
+        {
+            var channelCol = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-channelreadmodel");
+            channelDoc = await channelCol.Find(
+                Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("ChannelId", channelId)
+            ).FirstOrDefaultAsync();
+        }
+
+        // RestrictedSponsored (flags2.11): broadcast channel owner only
+        if (channelReadModel.Broadcast && !channelReadModel.IsMonoforum && channelReadModel.CreatorId == input.UserId)
+        {
+            var restricted = channelReadModel.RestrictedSponsored
+                || (channelDoc != null && channelDoc.Contains("RestrictedSponsored") && !channelDoc["RestrictedSponsored"].IsBsonNull && channelDoc["RestrictedSponsored"].AsBoolean);
+            tFull.RestrictedSponsored = restricted;
+        }
+        else
+        {
+            tFull.RestrictedSponsored = false;
+        }
+
+        // BoostsUnrestrict (flags2.9) and EmojiSet (flags.15): supergroups only
+        if (!channelReadModel.Broadcast && !channelReadModel.IsMonoforum)
+        {
+            var boostsUnrestrict = channelReadModel.BoostsToUnblockRestrictions;
+            if (boostsUnrestrict <= 0 && channelDoc != null
+                && channelDoc.Contains("BoostsToUnblockRestrictions")
+                && !channelDoc["BoostsToUnblockRestrictions"].IsBsonNull)
             {
-                tFull.RestrictedSponsored = true;
+                boostsUnrestrict = BoostDocumentReader.GetInt32(channelDoc, "BoostsToUnblockRestrictions");
             }
+            tFull.BoostsUnrestrict = boostsUnrestrict > 0 ? boostsUnrestrict : null;
 
-            // BoostsUnrestrict (flags2.9)
-            if (channelDoc.Contains("BoostsToUnblockRestrictions") && !channelDoc["BoostsToUnblockRestrictions"].IsBsonNull)
+            long? emojiSetId = channelReadModel.EmojiStickerSetId;
+            if (!emojiSetId.HasValue && channelDoc != null
+                && channelDoc.Contains("EmojiSet")
+                && !channelDoc["EmojiSet"].IsBsonNull)
             {
-                tFull.BoostsUnrestrict = channelDoc["BoostsToUnblockRestrictions"].AsInt32;
-            }
-
-            // EmojiSet (flags.15) - load stickerset
-            if (channelDoc.Contains("EmojiSet") && !channelDoc["EmojiSet"].IsBsonNull)
-            {
-                var emojiSetId = channelDoc["EmojiSet"].AsInt64;
-                var stickerSetCol = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-stickersetreadmodel");
-                var stickerSetDoc = await stickerSetCol.Find(
-                    Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("StickerSetId", emojiSetId)
-                ).FirstOrDefaultAsync();
-
-                if (stickerSetDoc != null)
+                var legacyId = BoostDocumentReader.GetInt64(channelDoc, "EmojiSet");
+                if (legacyId > 0)
                 {
-                    tFull.Emojiset = new MyTelegram.Schema.TStickerSet
-                    {
-                        Id = stickerSetDoc["StickerSetId"].AsInt64,
-                        AccessHash = stickerSetDoc["AccessHash"].AsInt64,
-                        Title = stickerSetDoc["Title"].AsString,
-                        ShortName = stickerSetDoc.Contains("ShortName") ? stickerSetDoc["ShortName"].AsString : string.Empty,
-                        Count = stickerSetDoc.Contains("Count") ? stickerSetDoc["Count"].AsInt32 : 0,
-                        Hash = 0
-                    };
+                    emojiSetId = legacyId;
                 }
             }
 
-            // SendPaidMessagesStars (paid messages price)
-            if (channelDoc.Contains("SendPaidMessagesStars") && !channelDoc["SendPaidMessagesStars"].IsBsonNull)
+            if (emojiSetId.HasValue && emojiSetId.Value > 0)
             {
-                tFull.SendPaidMessagesStars = channelDoc["SendPaidMessagesStars"].AsInt64;
+                var stickerSetDoc = await stickerSetStore.FindByIdAsync(emojiSetId.Value);
+                if (stickerSetDoc != null)
+                {
+                    var overlay = await installedStickerSetStore.GetOverlayAsync(input.UserId, [emojiSetId.Value]);
+                    overlay.TryGetValue(emojiSetId.Value, out var installed);
+                    tFull.Emojiset = stickerSetMapper.BuildHeader(input, stickerSetDoc, installed);
+                }
             }
+        }
+        else
+        {
+            tFull.BoostsUnrestrict = null;
+            tFull.Emojiset = null;
+        }
+
+        // Per-user slowmode countdown (suppressed for creator, admins, and boosters meeting boosts_unrestrict)
+        if (tFull.SlowmodeSeconds is > 0 && !channelReadModel.Broadcast && !channelReadModel.IsMonoforum)
+        {
+            var isPrivileged = channelReadModel.CreatorId == input.UserId
+                || channelReadModel.AdminList.Any(a => a.UserId == input.UserId);
+            if (!isPrivileged && !await boostService.HasUnrestrictBoostsAsync(channelReadModel, input.UserId))
+            {
+                var lastSendDate = await slowModeTracker.GetLastSendDateAsync(channelId, input.UserId);
+                var nextSendDate = lastSendDate > 0 ? lastSendDate + tFull.SlowmodeSeconds.Value : 0;
+                tFull.SlowmodeNextSendDate = nextSendDate > CurrentDate ? nextSendDate : null;
+            }
+            else
+            {
+                tFull.SlowmodeNextSendDate = null;
+            }
+        }
+        else
+        {
+            tFull.SlowmodeNextSendDate = null;
+        }
+
+        // SendPaidMessagesStars (paid messages price)
+        if (!tFull.SendPaidMessagesStars.HasValue && channelDoc != null
+            && channelDoc.Contains("SendPaidMessagesStars")
+            && !channelDoc["SendPaidMessagesStars"].IsBsonNull)
+        {
+            tFull.SendPaidMessagesStars = BoostDocumentReader.GetInt64(channelDoc, "SendPaidMessagesStars");
         }
     }
 

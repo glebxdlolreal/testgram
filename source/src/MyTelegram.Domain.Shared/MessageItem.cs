@@ -84,7 +84,12 @@ public record MessageItem
     /// The connected business bot that sent this message on behalf of its owner (<c>via_business_bot_id</c>).
     /// See https://corefork.telegram.org/api/bots/connected-business-bots
     /// </summary>
-    long? ViaBusinessBotId = null
+    long? ViaBusinessBotId = null,
+    /// <summary>
+    /// Supergroups only: number of boosts the non-anonymous sender had applied to the supergroup at send time.
+    /// See https://corefork.telegram.org/api/boost#boost-indicator-for-supergroup-messages
+    /// </summary>
+    int? FromBoostsApplied = null
 //int? DefaultHistoryTtl = null,
 //int? Ttl = null
 );

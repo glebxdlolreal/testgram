@@ -47,7 +47,10 @@ public class ChannelSnapshot(
     bool joinRequest,
     PeerColor? profileColor = null,
     bool autotranslation = false,
-    bool antiSpam = false
+    bool antiSpam = false,
+    int level = 0,
+    int boostsToUnblockRestrictions = 0,
+    bool restrictedSponsored = false
 )
     : ISnapshot
 {
@@ -116,4 +119,7 @@ public class ChannelSnapshot(
     /// </summary>
     public bool Autotranslation { get; } = autotranslation;
     public bool AntiSpam { get; } = antiSpam;
+    public int Level { get; } = level;
+    public int BoostsToUnblockRestrictions { get; } = boostsToUnblockRestrictions;
+    public bool RestrictedSponsored { get; } = restrictedSponsored;
 }

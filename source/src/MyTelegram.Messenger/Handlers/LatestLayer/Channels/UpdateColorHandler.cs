@@ -1,5 +1,7 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -17,9 +19,11 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class UpdateColorHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IPeerColorPaletteProvider peerColorPaletteProvider,
     IBoostLevelCalculator boostLevelCalculator,
+    IAppConfigHelper appConfigHelper,
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateColor, MyTelegram.Schema.IUpdates>
 {
@@ -34,6 +38,8 @@ internal sealed class UpdateColorHandler(
 
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdateColor obj)
     {
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
+
         var channel = peerHelper.GetChannel(obj.Channel);
         // Repainting a channel is an appearance change, so it needs ChangeInfo -- the same right
         // every sibling appearance handler checks (UpdateEmojiStatus, EditPhoto, EditTitle).
@@ -48,6 +54,12 @@ internal sealed class UpdateColorHandler(
         }
 
         var isBroadcast = channelReadModel!.Broadcast;
+        if (!isBroadcast && !obj.ForProfile)
+        {
+            // Supergroups only support profile accent colors (for_profile = true), not message accent colors.
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
         int? boostLevel = null;
 
         if (obj.Color.HasValue)
@@ -72,8 +84,10 @@ internal sealed class UpdateColorHandler(
         if (obj.BackgroundEmojiId.HasValue)
         {
             var backgroundEmojiMinLevel = obj.ForProfile
-                ? isBroadcast ? ChannelProfileBgIconLevelMin : GroupProfileBgIconLevelMin
-                : ChannelBgIconLevelMin;
+                ? isBroadcast
+                    ? appConfigHelper.GetInt32Value("channel_profile_bg_icon_level_min", ChannelProfileBgIconLevelMin)
+                    : appConfigHelper.GetInt32Value("group_profile_bg_icon_level_min", GroupProfileBgIconLevelMin)
+                : appConfigHelper.GetInt32Value("channel_bg_icon_level_min", ChannelBgIconLevelMin);
 
             boostLevel ??= await boostLevelCalculator.GetLevelAsync(channel.PeerId);
             if (boostLevel < backgroundEmojiMinLevel)

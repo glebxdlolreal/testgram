@@ -52,4 +52,5 @@ public enum MessageActionType
     NoForwardsRequest = 47,
     SuggestedPostSuccess = 48,
     SuggestedPostRefund = 49,
+    BoostApply = 50,
 }
