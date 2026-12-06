@@ -118,6 +118,10 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         else
         {
             PhotoId = aggregateEvent.PhotoId;
+            if (aggregateEvent.PhotoId.HasValue)
+            {
+                ProfilePhotoUpdateDate = aggregateEvent.Date;
+            }
         }
     }
 
@@ -175,7 +179,15 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
 
     public void Apply(UserProfilePhotoUploadedEvent aggregateEvent)
     {
-        PhotoId = aggregateEvent.PhotoId;
+        if (aggregateEvent.Fallback)
+        {
+            FallbackPhotoId = aggregateEvent.PhotoId;
+        }
+        else
+        {
+            PhotoId = aggregateEvent.PhotoId;
+            ProfilePhotoUpdateDate = aggregateEvent.Date;
+        }
     }
 
     public void Apply(UserEmojiStatusUpdatedEvent aggregateEvent)

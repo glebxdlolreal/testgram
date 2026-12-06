@@ -18,6 +18,13 @@ public class PrivacyDefaultsTests
             .ShouldBeOfType<TPrivacyValueAllowContacts>();
     }
 
+    [Fact]
+    public void NoPaidMessagesShouldDefaultToNobody()
+    {
+        PrivacyService.GetDefaultRule(PrivacyType.NoPaidMessages)
+            .ShouldBeOfType<TPrivacyValueDisallowAll>();
+    }
+
     [Theory]
     [InlineData(PrivacyType.StatusTimestamp)]
     [InlineData(PrivacyType.ProfilePhoto)]

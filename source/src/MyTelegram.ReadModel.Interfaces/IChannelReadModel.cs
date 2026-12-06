@@ -4,8 +4,8 @@ public interface IChannelReadModel : IReadModel
 {
     string? About { get; }
     long AccessHash { get; }
-    //GeoPoint? GeoPoint { get; }
-    //string? Address { get; }
+    GeoPoint? GeoPoint => null;
+    string? Address => null;
 
     List<ChatAdmin> AdminList { get; }
     List<long> Bots { get; }

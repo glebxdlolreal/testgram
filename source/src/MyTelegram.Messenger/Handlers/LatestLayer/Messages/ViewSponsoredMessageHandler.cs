@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.ActionBar;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Mark a specific <a href="https://corefork.telegram.org/api/sponsored-messages">sponsored message »</a> as read
@@ -6,10 +8,26 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ViewSponsoredMessageHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestViewSponsoredMessage, IBool>
+internal sealed class ViewSponsoredMessageHandler(
+    ISponsoredMessagesService sponsoredMessagesService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestViewSponsoredMessage, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestViewSponsoredMessage obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestViewSponsoredMessage obj)
     {
-        return Task.FromResult<IBool>(new TBoolTrue());
+        if (obj.RandomId.IsEmpty)
+        {
+            RpcErrors.RpcErrors400.RandomIdEmpty.ThrowRpcError();
+        }
+
+        await sponsoredMessagesService.RecordInteractionAsync(
+            input.UserId,
+            "view",
+            obj.RandomId.ToArray(),
+            option: null,
+            CurrentDate);
+
+        return new TBoolTrue();
     }
 }

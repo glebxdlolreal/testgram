@@ -32,13 +32,13 @@ internal sealed class PeerSettingsMapper
         destination.RequestChatBroadcast = source.RequestChatBroadcast;
         destination.RequestChatTitle = source.RequestChatTitle;
         destination.RequestChatDate = source.RequestChatDate;
-        //destination.Autoarchived = source.Autoarchived;
-        //destination.InviteMembers = source.InviteMembers;
-        //destination.BusinessBotPaused = source.BusinessBotPaused;
-        //destination.BusinessBotCanReply = source.BusinessBotCanReply;
-        //destination.GeoDistance = source.GeoDistance;
-        //destination.BusinessBotId = source.BusinessBotId;
-        //destination.BusinessBotManageUrl = source.BusinessBotManageUrl;
+        destination.Autoarchived = source.Autoarchived;
+        destination.InviteMembers = source.InviteMembers;
+        destination.BusinessBotPaused = source.BusinessBotPaused;
+        destination.BusinessBotCanReply = source.BusinessBotCanReply;
+        destination.GeoDistance = source.GeoDistance;
+        destination.BusinessBotId = source.BusinessBotId;
+        destination.BusinessBotManageUrl = source.BusinessBotManageUrl;
 
         return destination;
     }

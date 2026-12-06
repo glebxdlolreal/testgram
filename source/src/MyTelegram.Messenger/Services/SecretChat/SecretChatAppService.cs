@@ -1,4 +1,5 @@
 using MyTelegram.Domain.Aggregates.EncryptedChat;
+using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Services.Phone;
 
 namespace MyTelegram.Messenger.Services.SecretChat;
@@ -15,7 +16,9 @@ public class SecretChatAppService(
     IEncryptedFileStore encryptedFileStore,
     ILayeredService<IEncryptedChatConverter> encryptedChatLayeredService,
     ILayeredService<IEncryptedMessageConverter> encryptedMessageLayeredService,
-    ILayeredService<IEncryptedFileConverter> encryptedFileLayeredService) : ISecretChatAppService, ITransientDependency
+    ILayeredService<IEncryptedFileConverter> encryptedFileLayeredService,
+    IPeerSettingsStateStore? peerSettingsStateStore = null,
+    IPeerSettingsService? peerSettingsService = null) : ISecretChatAppService, ITransientDependency
 {
     /// <summary>
     /// Upper bound on an encrypted payload. Keeps a single message comfortably inside MongoDB's 16 MB
@@ -327,6 +330,23 @@ public class SecretChatAppService(
         await commandBus.PublishAsync(
             new ReportEncryptedChatSpamCommand(EncryptedChatId.Create((int)access.Chat.ChatId), input.UserId),
             default);
+
+        if (peerSettingsStateStore != null)
+        {
+            var otherPeer = new Peer(PeerType.User, access.OtherUserId);
+            await peerSettingsStateStore.SaveReportAsync(
+                input.UserId, otherPeer, nameof(TInputReportReasonSpam), string.Empty, CurrentDate);
+            await peerSettingsStateStore.MarkSpamReportedAsync(input.UserId, otherPeer, CurrentDate);
+        }
+
+        if (peerSettingsService != null)
+        {
+            await peerSettingsService.PushUpdateAsync(
+                input.UserId,
+                new Peer(PeerType.User, access.OtherUserId),
+                excludeAuthKeyId: input.PermAuthKeyId,
+                layer: input.Layer);
+        }
 
         return new TBoolTrue();
     }

@@ -7,6 +7,7 @@ using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Dice;
 using MyTelegram.Messenger.Services.PaidMedia;
+using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Messenger.Services.Payments;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -127,7 +128,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
+internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IPaidMessagesPolicyService? paidMessagesPolicyService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Official poll text limits: 255 chars for the question, 100 per option.</summary>
     private const int PollQuestionMaxLength = 255;
@@ -224,26 +225,10 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         }
 
         long? paidMessageStars = null;
-        if (toPeer.PeerType == PeerType.User)
+        if (toPeer.PeerType == PeerType.User && paidMessagesPolicyService != null)
         {
-            var targetGps = await queryProcessor.ProcessAsync(new GetGlobalPrivacySettingsQuery(toPeer.PeerId));
-            var requiredStars = targetGps?.NoncontactPeersPaidStars ?? 0;
-            if (requiredStars > 0)
-            {
-                if ((obj.AllowPaidStars ?? 0) < requiredStars)
-                    RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
-                var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
-                if (balance < requiredStars)
-                    RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-                await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, requiredStars);
-                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, toPeer.PeerId, requiredStars);
-                var paidMsgCount = (int)Math.Max(1, requiredStars);
-                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars, peerUserId: toPeer.PeerId, paidMessages: paidMsgCount);
-                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, toPeer.PeerId, requiredStars, peerUserId: input.UserId, paidMessages: paidMsgCount);
-                await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
-                await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, toPeer.PeerId);
-                paidMessageStars = requiredStars;
-            }
+            paidMessageStars = await paidMessagesPolicyService.EnforceAndChargePrivateMessageAsync(
+                input.UserId, toPeer.PeerId, obj.AllowPaidStars);
         }
         long? pollId = null;
         if (obj.Media is TInputMediaPoll inputMediaPoll)

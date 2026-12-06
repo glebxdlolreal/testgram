@@ -50,8 +50,6 @@ internal sealed class UserFullMapper
         destination.About = source.About;
         destination.Settings = new TPeerSettings();
         destination.ReadDatesPrivate = source.GlobalPrivacySettings?.HideReadMarks ?? false;
-        if (source.GlobalPrivacySettings?.NoncontactPeersPaidStars > 0)
-            destination.SendPaidMessagesStars = source.GlobalPrivacySettings.NoncontactPeersPaidStars;
         if (source.Birthday != null)
         {
             destination.Birthday = new TBirthday

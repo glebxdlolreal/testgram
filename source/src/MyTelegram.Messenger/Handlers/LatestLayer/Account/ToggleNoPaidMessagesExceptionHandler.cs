@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.ActionBar;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <summary>
@@ -18,18 +19,27 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 internal sealed class ToggleNoPaidMessagesExceptionHandler(
     IMongoDatabase database,
     IMessageAppService messageAppService,
+    IAccessHashHelper2 accessHashHelper,
+    IPeerHelper peerHelper,
+    IPeerSettingsService peerSettingsService,
     ILogger<ToggleNoPaidMessagesExceptionHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestToggleNoPaidMessagesException, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestToggleNoPaidMessagesException obj)
     {
-        // Extract target user ID
-        long targetUserId = 0;
-        if (obj.UserId is MyTelegram.Schema.TInputUser inputUser)
+        if (obj.UserId is null or TInputUserEmpty or TInputUserSelf)
         {
-            targetUserId = inputUser.UserId;
+            RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        if (targetUserId == 0)
+        if (obj.UserId is TInputUser)
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, obj.UserId);
+        }
+
+        var targetPeer = peerHelper.GetPeer(obj.UserId!, input.UserId);
+        var targetUserId = targetPeer?.PeerType == PeerType.User ? targetPeer.PeerId : 0;
+
+        if (targetUserId <= 0 || targetUserId == input.UserId)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
@@ -208,6 +218,16 @@ internal sealed class ToggleNoPaidMessagesExceptionHandler(
             // - Other monoforum admins
             // - Other sessions of the current admin
             // This happens through the event sourcing system when the dialog is updated
+        }
+
+        else
+        {
+            // Private chat fee exemption changed: update peerSettings.charge_paid_message_stars
+            // across caller's sessions immediately.
+            await peerSettingsService.PushUpdateAsync(
+                input.UserId,
+                new Peer(PeerType.User, targetUserId),
+                layer: input.Layer);
         }
 
         return new TBoolTrue();

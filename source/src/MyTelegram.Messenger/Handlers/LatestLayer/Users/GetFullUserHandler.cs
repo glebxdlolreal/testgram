@@ -3,6 +3,8 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Impl;
+using MyTelegram.Messenger.Services.PaidMessages;
+using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Schema;
@@ -15,7 +17,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
 /// Returns extended user info by ID.
 /// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
 /// </summary>
-internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerSettingsConverter> peerSettingsLayeredService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IContactHelper contactHelper, IPeerSettingsAppService peerSettingsAppService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IBusinessBotNotifier businessBotNotifier, IPrivateChatNoForwardsService privateChatNoForwardsService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
+internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
 {
     protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
     {
@@ -49,18 +51,24 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         var targetUserContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == targetUserId && p.TargetUserId == selfUserId);
         var peerNotifySettingsId = PeerNotifySettingsId.Create(selfUserId, targetPeer.PeerType, targetPeer.PeerId);
         var peerNotifySettingReadModel = await queryProcessor.ProcessAsync(new GetPeerNotifySettingsByIdQuery(peerNotifySettingsId.Value));
-        var peerSettingReadModel = await peerSettingsAppService.GetPeerSettingsAsync(input.UserId, targetPeer.PeerId);
-        var contactType = contactHelper.GetContactType(myContactReadModel, targetUserContactReadModel);
-        var peerSettings = peerSettingsLayeredService.GetConverter(input.Layer).ToPeerSettings(input.UserId, targetPeer.PeerId, peerSettingReadModel, contactType);
-
-        // Add business bot fields to peer settings
-        await SetBusinessBotFieldsAsync(peerSettings, selfUserId, targetUserId);
+        var peerSettingsResult = await peerSettingsService.BuildAsync(input, targetPeer, input.Layer);
 
         var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(input.Layer).ToPeerNotifySettings(peerNotifySettingReadModel?.NotifySettings ?? PeerNotifySettings.DefaultSettings);
         var userFull = userConverterService.ToUserFull(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels, input.Layer);
-        userFull.Settings = peerSettings;
+        userFull.Settings = peerSettingsResult.Settings;
         userFull.NotifySettings = peerNotifySettings;
         userFull.Blocked = await blockCacheAppService.IsBlockedAsync(input.UserId, targetPeer.PeerId);
+        if (input.UserId != targetUserId)
+        {
+            // Per https://corefork.telegram.org/api/paid-messages: null when target does not charge,
+            // 0 when caller is exempted, >0 when caller must pay.
+            userFull.SendPaidMessagesStars = await paidMessagesPolicyService.GetRequiredStarsToSendAsync(input.UserId, targetUserId);
+        }
+        else
+        {
+            userFull.SendPaidMessagesStars = null;
+            userFull.SponsoredEnabled = await sponsoredMessagesService.IsSponsoredEnabledForUserAsync(input.UserId);
+        }
         var user = userConverterService.ToUser(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels, input.Layer);
         await businessProfileService.FillUserFullAsync(userReadModel, userFull, input.UserId == targetUserId);
         var personalChannel = await SetPersonalChannelAsync(input, userReadModel, userFull);
@@ -89,9 +97,20 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         // ILayeredUser interface doesn't serialize correctly in TVector
         var tUser = user as TUser;
         var usersList = new List<IUser>();
+        var addedUserIds = new HashSet<long>();
         if (tUser != null)
         {
             usersList.Add(tUser);
+            addedUserIds.Add(tUser.Id);
+        }
+
+        // Include users referenced by peerSettings (e.g. connected business bot).
+        foreach (var extraUser in peerSettingsResult.Users)
+        {
+            if (extraUser is TUser extraTUser && addedUserIds.Add(extraTUser.Id))
+            {
+                usersList.Add(extraTUser);
+            }
         }
 
         return new TUserFull
@@ -446,11 +465,6 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             nameof(TBotMenuButtonCommands) => new TBotMenuButtonCommands(),
             _ => new TBotMenuButtonDefault()
         };
-    }
-
-    private Task SetBusinessBotFieldsAsync(Schema.IPeerSettings settings, long selfUserId, long targetUserId)
-    {
-        return businessBotNotifier.FillPeerSettingsAsync(settings, selfUserId, targetUserId);
     }
 
     private async Task SetSavedMusicAsync(long targetUserId, IUserFull userFull, long selfUserId)

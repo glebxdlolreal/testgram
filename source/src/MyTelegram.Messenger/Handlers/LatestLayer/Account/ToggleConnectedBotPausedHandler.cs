@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Business;
+using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Schema.Account;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
@@ -15,24 +16,39 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 internal sealed class ToggleConnectedBotPausedHandler(
     IAccessHashHelper2 accessHashHelper,
     IPeerHelper peerHelper,
-    IBusinessConnectionStore connectionStore)
+    IUserAppService userAppService,
+    IBusinessConnectionStore connectionStore,
+    IPeerSettingsService peerSettingsService)
     : RpcResultObjectHandler<RequestToggleConnectedBotPaused, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestToggleConnectedBotPaused obj)
     {
-        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer.PeerType != PeerType.User || peer.PeerId == input.UserId)
+        if (obj.Peer is null or TInputPeerEmpty)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        if (await connectionStore.GetByUserAsync(input.UserId) == null)
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer == null || peer.PeerType != PeerType.User || peer.PeerId <= 0 || peer.PeerId == input.UserId)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        var targetUser = await userAppService.GetAsync(peer!.PeerId);
+        if (targetUser == null || targetUser.Bot || targetUser.IsDeleted == true)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        var connection = await connectionStore.GetByUserAsync(input.UserId);
+        if (connection == null)
         {
             RpcErrors.RpcErrors400.BotNotConnectedYet.ThrowRpcError();
         }
 
         await connectionStore.SetPausedAsync(input.UserId, peer.PeerId, obj.Paused);
+        await peerSettingsService.PushUpdateAsync(input.UserId, peer, layer: input.Layer);
         return new TBoolTrue();
     }
 }

@@ -1,4 +1,4 @@
-using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Schema;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
@@ -11,56 +11,64 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
 /// </remarks>
 internal sealed class GetRequirementsToContactHandler(
     IPeerHelper peerHelper,
-    IUserAppService userAppService) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetRequirementsToContact, TVector<MyTelegram.Schema.IRequirementToContact>>
+    IUserAppService userAppService,
+    IContactAppService contactAppService,
+    IPaidMessagesPolicyService paidMessagesPolicyService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetRequirementsToContact, TVector<MyTelegram.Schema.IRequirementToContact>>
 {
-    protected override async Task<TVector<MyTelegram.Schema.IRequirementToContact>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetRequirementsToContact obj)
+    protected override async Task<TVector<MyTelegram.Schema.IRequirementToContact>> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Users.RequestGetRequirementsToContact obj)
     {
         var result = new TVector<IRequirementToContact>();
+        var selfUser = await userAppService.GetAsync(input.UserId);
+        var selfIsPremium = selfUser?.Premium == true;
 
         foreach (var inputUser in obj.Id)
         {
             try
             {
-                // Validate access hash
-
-                // Get target user
                 var targetPeer = peerHelper.GetPeer(inputUser, input.UserId);
                 var targetUserId = targetPeer.PeerId;
-
-                // Get user info
-                var userReadModel = await userAppService.GetAsync(targetUserId);
-
-                if (userReadModel == null)
+                if (targetPeer.PeerType != PeerType.User || targetUserId <= 0 || targetUserId == input.UserId)
                 {
-                    // User not found - return empty requirement
                     result.Add(new TRequirementToContactEmpty());
                     continue;
                 }
 
-                // Check GlobalPrivacySettings for paid messages requirement
-                if (userReadModel.GlobalPrivacySettings?.NoncontactPeersPaidStars != null &&
-                    userReadModel.GlobalPrivacySettings.NoncontactPeersPaidStars > 0)
+                var userReadModel = await userAppService.GetAsync(targetUserId);
+                if (userReadModel == null || userReadModel.Bot || userReadModel.IsDeleted == true)
+                {
+                    result.Add(new TRequirementToContactEmpty());
+                    continue;
+                }
+
+                // Exemption-aware paid messages check.
+                var requiredStars = await paidMessagesPolicyService.GetRequiredStarsToSendAsync(input.UserId, targetUserId);
+                if (requiredStars is > 0)
                 {
                     result.Add(new TRequirementToContactPaidMessages
                     {
-                        StarsAmount = userReadModel.GlobalPrivacySettings.NoncontactPeersPaidStars.Value
+                        StarsAmount = requiredStars.Value
                     });
                     continue;
                 }
 
-                // Check GlobalPrivacySettings for premium requirement
-                if (userReadModel.GlobalPrivacySettings?.NewNoncontactPeersRequirePremium == true)
+                // Premium-only requirement for non-contacts when caller is not Premium.
+                if (userReadModel.GlobalPrivacySettings?.NewNoncontactPeersRequirePremium == true && !selfIsPremium)
                 {
-                    result.Add(new TRequirementToContactPremium());
-                    continue;
+                    var contactType = await contactAppService.GetContactTypeAsync(input.UserId, targetUserId);
+                    if (contactType is not (ContactType.Mutual or ContactType.ContactOfTargetUser))
+                    {
+                        result.Add(new TRequirementToContactPremium());
+                        continue;
+                    }
                 }
 
-                // No requirements
                 result.Add(new TRequirementToContactEmpty());
             }
             catch
             {
-                // If any error, return empty requirement
                 result.Add(new TRequirementToContactEmpty());
             }
         }

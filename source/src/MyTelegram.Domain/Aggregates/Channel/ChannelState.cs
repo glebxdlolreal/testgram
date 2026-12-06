@@ -39,7 +39,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     IApply<ChannelBoostLevelUpdatedEvent>,
     IApply<ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
     IApply<ChannelEmojiStickersUpdatedEvent>,
-    IApply<ChannelSponsoredMessagesRestrictedEvent>
+    IApply<ChannelSponsoredMessagesRestrictedEvent>,
+    IApply<ChannelLocationEditedEvent>
 {
     public Dictionary<long, ChatAdmin> ChatAdmins { get; private set; } = [];
     public static ChatBannedRights InitRights => ChatBannedRights.CreateDefaultBannedRights();
@@ -434,5 +435,10 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public void Apply(ChannelSponsoredMessagesRestrictedEvent aggregateEvent)
     {
         RestrictedSponsored = aggregateEvent.Restricted;
+    }
+
+    public void Apply(ChannelLocationEditedEvent aggregateEvent)
+    {
+        IsGeoGroup = aggregateEvent.GeoPoint != null;
     }
 }

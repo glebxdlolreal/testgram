@@ -16,14 +16,10 @@ internal sealed class PeerSettingsConverter(IObjectMapper objectMapper, IPeerHel
 
         var isContact = contactType == ContactType.Mutual || contactType == ContactType.TargetUserIsMyContact;
 
-        var settings = new TPeerSettings
-        {
-            ShareContact = contactType == ContactType.TargetUserIsMyContact
-        };
+        var settings = new TPeerSettings();
 
         if (readModel == null)
         {
-            settings.BlockContact = !isContact;
             settings.AddContact = !isContact;
 
             return settings;
@@ -33,24 +29,14 @@ internal sealed class PeerSettingsConverter(IObjectMapper objectMapper, IPeerHel
         {
             settings = objectMapper.Map<PeerSettings, TPeerSettings>(readModel.PeerSettings);
 
-            if (!readModel.HiddenPeerSettingsBar)
+            if (!readModel.HiddenPeerSettingsBar && !isContact && !settings.AddContact)
             {
-                settings.BlockContact = !isContact;
-                settings.AddContact = !isContact;
+                settings.AddContact = true;
             }
         }
         else
         {
-            if (readModel.HiddenPeerSettingsBar)
-            {
-                settings.BlockContact = false;
-                settings.AddContact = false;
-            }
-            else
-            {
-                settings.BlockContact = !isContact;
-                settings.AddContact = !isContact;
-            }
+            settings.AddContact = !readModel.HiddenPeerSettingsBar && !isContact;
         }
 
         return settings;

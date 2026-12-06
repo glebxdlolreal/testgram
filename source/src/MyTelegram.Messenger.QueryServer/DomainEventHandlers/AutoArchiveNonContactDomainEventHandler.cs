@@ -1,25 +1,16 @@
 using MyTelegram.Domain.Aggregates.Dialog;
 using MyTelegram.Domain.Aggregates.PeerNotifySetting;
 using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.ActionBar;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
 /// <summary>
 /// Applies <c>globalPrivacySettings.archive_and_mute_new_noncontact_peers</c>: the first
-/// message from a non-contact lands in the archive folder, muted.
-/// See https://corefork.telegram.org/api/privacy
+/// message from a non-contact lands in the archive folder, muted, with <c>peerSettings.autoarchived</c> set.
+/// See https://corefork.telegram.org/api/privacy and https://corefork.telegram.org/api/action-bar
 /// </summary>
-/// <remarks>
-/// <para>
-/// The setting was stored and echoed back to clients but never acted on, so enabling
-/// "archive and mute new chats from unknown users" did nothing on the server.
-/// </para>
-/// <para>
-/// Only reacts when the inbox message created the dialog. Archiving on every message would
-/// drag a chat back into the archive each time the stranger writes again, even after the
-/// user deliberately moved it out.
-/// </para>
-/// </remarks>
 public class AutoArchiveNonContactDomainEventHandler(
     IObjectMessageSender objectMessageSender,
     ICommandBus commandBus,
@@ -27,7 +18,9 @@ public class AutoArchiveNonContactDomainEventHandler(
     IAckCacheService ackCacheService,
     IPrivacyAppService privacyAppService,
     IContactAppService contactAppService,
-    IUserAppService userAppService)
+    IUserAppService userAppService,
+    IPeerSettingsStateStore peerSettingsStateStore,
+    IPeerSettingsService peerSettingsService)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<DialogAggregate, DialogId, InboxMessageReceivedEvent>
 {
@@ -53,26 +46,30 @@ public class AutoArchiveNonContactDomainEventHandler(
             return;
         }
 
+        // Service notifications and system accounts are never auto-archived.
+        if (toPeer.PeerId == MyTelegramConsts.NotificationServiceUserId ||
+            PeerKindHelper.IsSystemUserId(toPeer.PeerId))
+        {
+            return;
+        }
+
         var globalPrivacySettings = await privacyAppService.GetGlobalPrivacySettingsAsync(ownerUserId);
         if (!(globalPrivacySettings?.ArchiveAndMuteNewNoncontactPeers ?? false))
         {
             return;
         }
 
+        // Only skip when the sender IS in the recipient's contact list (Mutual or TargetUserIsMyContact).
+        // Checking ContactOfTargetUser was inverted and allowed any stranger who added us to bypass
+        // auto-archive while archiving our own one-way contacts.
         var contactType = await contactAppService.GetContactTypeAsync(ownerUserId, toPeer.PeerId);
-        if (contactType is ContactType.Mutual or ContactType.ContactOfTargetUser)
-        {
-            return;
-        }
-
-        // Service notifications are not a "non-contact peer" in the sense the setting means.
-        if (toPeer.PeerId == MyTelegramConsts.NotificationServiceUserId)
+        if (contactType is ContactType.Mutual or ContactType.TargetUserIsMyContact)
         {
             return;
         }
 
         var senderReadModel = await userAppService.GetAsync(toPeer.PeerId);
-        if (senderReadModel == null)
+        if (senderReadModel == null || senderReadModel.Bot || senderReadModel.Support)
         {
             return;
         }
@@ -92,5 +89,8 @@ public class AutoArchiveNonContactDomainEventHandler(
             silent: true,
             muteUntil: int.MaxValue,
             sound: string.Empty), cancellationToken);
+
+        await peerSettingsStateStore.MarkAutoarchivedAsync(ownerUserId, toPeer, DateTime.UtcNow.ToTimestamp());
+        await peerSettingsService.PushUpdateAsync(ownerUserId, toPeer);
     }
 }

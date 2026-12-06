@@ -54,6 +54,7 @@ public interface IUserReadModel : IReadModel
     DateTime? CreationTime { get; }
     int? ProfilePhotoUpdateDate { get; }
     int? UserNameUpdateDate { get; }
+    int? NameChangeDate => null;
     bool? IsDeleted { get; }
 
     // Telegram Business profile, see https://corefork.telegram.org/api/business. Stored under new names:

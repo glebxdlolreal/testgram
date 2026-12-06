@@ -6,6 +6,7 @@ public interface IPrivacyService
 {
     Task<List<IPrivacyRule>> GetPrivacyRulesAsync(long userId, PrivacyType type);
     Task SetPrivacyRulesAsync(long userId, PrivacyType type, List<PrivacyRuleEntry> rules);
+    Task<List<IPrivacyRule>> AddUserAllowExceptionAsync(long userId, PrivacyType type, long allowedUserId);
 }
 
 public class PrivacyService(IMongoDatabase mongoDatabase) : IPrivacyService, ISingletonDependency
@@ -30,7 +31,17 @@ public class PrivacyService(IMongoDatabase mongoDatabase) : IPrivacyService, ISi
     public static IPrivacyRule GetDefaultRule(PrivacyType type) => type switch
     {
         PrivacyType.PhoneNumber => new TPrivacyValueAllowContacts(),
+        // Paid-messages allowlist starts empty (nobody exempted until explicitly added).
+        // See https://corefork.telegram.org/api/paid-messages
+        PrivacyType.NoPaidMessages => new TPrivacyValueDisallowAll(),
         _ => new TPrivacyValueAllowAll()
+    };
+
+    public static PrivacyRuleEntry GetDefaultRuleEntry(PrivacyType type) => type switch
+    {
+        PrivacyType.PhoneNumber => new PrivacyRuleEntry { ValueType = PrivacyValueType.AllowContacts },
+        PrivacyType.NoPaidMessages => new PrivacyRuleEntry { ValueType = PrivacyValueType.DisallowAll },
+        _ => new PrivacyRuleEntry { ValueType = PrivacyValueType.AllowAll }
     };
 
     public async Task SetPrivacyRulesAsync(long userId, PrivacyType type, List<PrivacyRuleEntry> rules)
@@ -46,5 +57,53 @@ public class PrivacyService(IMongoDatabase mongoDatabase) : IPrivacyService, ISi
             p => p.UserId == userId && p.PrivacyType == type,
             doc,
             new ReplaceOptions { IsUpsert = true });
+    }
+
+    /// <summary>
+    /// Adds <paramref name="allowedUserId"/> to the explicit <c>AllowUsers</c> rule for
+    /// <paramref name="type"/> (and removes them from <c>DisallowUsers</c> if present), preserving
+    /// all other rules (or the key's default rule if none were saved yet).
+    /// Used by <c>contacts.addContact(add_phone_privacy_exception=true)</c> and
+    /// <c>contacts.acceptContact</c>.
+    /// </summary>
+    public async Task<List<IPrivacyRule>> AddUserAllowExceptionAsync(long userId, PrivacyType type, long allowedUserId)
+    {
+        var doc = await Collection.Find(p => p.UserId == userId && p.PrivacyType == type).FirstOrDefaultAsync();
+        var rules = doc?.Rules.Where(p => p.IsSupportedByEvaluator).ToList() ?? [];
+        if (rules.Count == 0)
+        {
+            rules.Add(GetDefaultRuleEntry(type));
+        }
+
+        // Remove from any explicit DisallowUsers rule so AllowUsers takes effect cleanly.
+        foreach (var rule in rules.Where(r => r.ValueType == PrivacyValueType.DisallowUsers).ToList())
+        {
+            rule.UserIds?.RemoveAll(id => id == allowedUserId);
+            if (rule.UserIds == null || rule.UserIds.Count == 0)
+            {
+                rules.Remove(rule);
+            }
+        }
+
+        var allowUsersRule = rules.FirstOrDefault(r => r.ValueType == PrivacyValueType.AllowUsers);
+        if (allowUsersRule == null)
+        {
+            rules.Insert(0, new PrivacyRuleEntry
+            {
+                ValueType = PrivacyValueType.AllowUsers,
+                UserIds = [allowedUserId]
+            });
+        }
+        else
+        {
+            allowUsersRule.UserIds ??= [];
+            if (!allowUsersRule.UserIds.Contains(allowedUserId))
+            {
+                allowUsersRule.UserIds.Add(allowedUserId);
+            }
+        }
+
+        await SetPrivacyRulesAsync(userId, type, rules);
+        return rules.Select(PrivacyMapper.ToTlRule).ToList();
     }
 }

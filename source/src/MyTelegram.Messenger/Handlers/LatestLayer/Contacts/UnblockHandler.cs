@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.ActionBar;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <summary>
@@ -14,13 +15,32 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class UnblockHandler(IPeerHelper peerHelper, IBlockCacheAppService blockCacheAppService, IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestUnblock, IBool>
+internal sealed class UnblockHandler(
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
+    IBlockCacheAppService blockCacheAppService,
+    IPeerSettingsService peerSettingsService,
+    IObjectMessageSender objectMessageSender)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestUnblock, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestUnblock obj)
     {
+        if (obj.Id is null or TInputPeerEmpty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Id);
         var target = peerHelper.GetPeer(obj.Id, input.UserId);
-        if (target == null || target.PeerId == input.UserId)
+        if (target == null || target.PeerId <= 0)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (target!.PeerType == PeerType.Self || target.PeerId == input.UserId)
+        {
             return new TBoolTrue();
+        }
 
         // Item 22: undo the persisted block and push the matching updatePeerBlocked so
         // other sessions of the blocker re-enable the chat UI immediately.
@@ -48,7 +68,12 @@ internal sealed class UnblockHandler(IPeerHelper peerHelper, IBlockCacheAppServi
         await objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, input.UserId),
             updates,
-            excludeAuthKeyId: input.AuthKeyId);
+            excludeAuthKeyId: input.PermAuthKeyId);
+
+        if (!obj.MyStoriesFrom)
+        {
+            await peerSettingsService.PushUpdateAsync(input.UserId, target, excludeAuthKeyId: input.PermAuthKeyId, layer: input.Layer);
+        }
 
         return new TBoolTrue();
     }

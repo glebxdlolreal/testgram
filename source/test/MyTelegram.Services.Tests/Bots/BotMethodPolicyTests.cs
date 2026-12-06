@@ -21,7 +21,25 @@ public class BotMethodPolicyTests
         new MyTelegram.Schema.Channels.RequestToggleAntiSpam(),
         new MyTelegram.Schema.Channels.RequestToggleSignatures(),
         new MyTelegram.Schema.Messages.RequestToggleNoForwards(),
-        new MyTelegram.Schema.Messages.LayerN.RequestToggleNoForwards()
+        new MyTelegram.Schema.Messages.LayerN.RequestToggleNoForwards(),
+        new MyTelegram.Schema.Messages.RequestGetPeerSettings(),
+        new MyTelegram.Schema.Messages.RequestHidePeerSettingsBar(),
+        new MyTelegram.Schema.Messages.RequestReportSpam(),
+        new MyTelegram.Schema.Account.RequestReportPeer(),
+        new MyTelegram.Schema.Contacts.RequestAcceptContact(),
+        new MyTelegram.Schema.Contacts.RequestAddContact(),
+        new MyTelegram.Schema.Contacts.RequestBlock(),
+        new MyTelegram.Schema.Contacts.RequestUnblock(),
+        new MyTelegram.Schema.Account.RequestToggleConnectedBotPaused(),
+        new MyTelegram.Schema.Account.RequestDisablePeerConnectedBot(),
+        new MyTelegram.Schema.Account.RequestToggleNoPaidMessagesException(),
+        new MyTelegram.Schema.Contacts.RequestGetLocated(),
+        new MyTelegram.Schema.Channels.RequestEditLocation(),
+        new MyTelegram.Schema.Messages.RequestGetSponsoredMessages(),
+        new MyTelegram.Schema.Messages.RequestViewSponsoredMessage(),
+        new MyTelegram.Schema.Messages.RequestClickSponsoredMessage(),
+        new MyTelegram.Schema.Messages.RequestReportSponsoredMessage(),
+        new MyTelegram.Schema.Account.RequestToggleSponsoredMessages()
     };
 
     [Theory]

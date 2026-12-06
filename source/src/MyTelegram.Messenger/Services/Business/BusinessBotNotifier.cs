@@ -197,12 +197,16 @@ public sealed class BusinessBotNotifier(
         }
 
         var peer = await userAppService.GetAsync(peerUserId);
-        if (peer == null || peer.Bot)
+        if (peer == null || peer.Bot || peer.IsDeleted == true)
         {
             return;
         }
 
         var bot = await userAppService.GetAsync(connection.BotId);
+        if (bot == null || bot.IsDeleted == true)
+        {
+            return;
+        }
         peerSettings.BusinessBotId = connection.BotId;
         peerSettings.BusinessBotManageUrl = bot?.UserName != null
             ? $"https://t.me/{bot.UserName}?start=bizChat{peerUserId}"

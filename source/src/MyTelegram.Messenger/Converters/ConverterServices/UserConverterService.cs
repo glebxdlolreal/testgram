@@ -106,10 +106,7 @@ public class UserConverterService(
 
         if (userReadModel.IsDeleted == true)
         {
-            userFull.Settings = new TPeerSettings
-            {
-                NeedContactsException = true
-            };
+            userFull.Settings = new TPeerSettings();
             userFull.NotifySettings = new TPeerNotifySettings();
 
             return userFull;

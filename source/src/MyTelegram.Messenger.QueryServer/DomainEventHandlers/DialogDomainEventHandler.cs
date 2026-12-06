@@ -1,4 +1,5 @@
 ﻿using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Services.Extensions;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
@@ -9,7 +10,9 @@ public class DialogDomainEventHandler(
     IIdGenerator idGenerator,
     IAckCacheService ackCacheService,
     IResponseCacheAppService responseCacheAppService,
-    ILayeredService<IDialogFilterConverter> dialogFilterLayeredService)
+    ILayeredService<IDialogFilterConverter> dialogFilterLayeredService,
+    IPeerSettingsStateStore peerSettingsStateStore,
+    IPeerSettingsService peerSettingsService)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<DialogAggregate, DialogId, ChannelHistoryClearedEvent>,
         ISubscribeSynchronousTo<DialogAggregate, DialogId, DialogPinChangedEvent>,
@@ -204,5 +207,26 @@ public class DialogDomainEventHandler(
             updates,
             excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId,
             pts: aggregateEvent.Pts);
+
+        // Unarchiving an auto-archived chat clears autoarchived, report_spam and block_contact
+        // while keeping add_contact (matching TDLib DialogActionBar::on_dialog_unarchived).
+        var now = DateTime.UtcNow.ToTimestamp();
+        foreach (var fp in aggregateEvent.FolderPeers)
+        {
+            if (fp.FolderId != 0)
+            {
+                continue;
+            }
+
+            var existingState = await peerSettingsStateStore.GetAsync(aggregateEvent.RequestInfo.UserId, fp.Peer);
+            if (existingState?.Autoarchived == true)
+            {
+                await peerSettingsStateStore.MarkUnarchivedAsync(aggregateEvent.RequestInfo.UserId, fp.Peer, now);
+                await peerSettingsService.PushUpdateAsync(
+                    aggregateEvent.RequestInfo.UserId,
+                    fp.Peer,
+                    layer: aggregateEvent.RequestInfo.Layer);
+            }
+        }
     }
 }

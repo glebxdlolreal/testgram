@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Business;
+using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Schema.Account;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
@@ -18,14 +19,20 @@ internal sealed class DisablePeerConnectedBotHandler(
     IAccessHashHelper2 accessHashHelper,
     IPeerHelper peerHelper,
     IBusinessConnectionStore connectionStore,
-    IBusinessBotNotifier notifier)
+    IBusinessBotNotifier notifier,
+    IPeerSettingsService peerSettingsService)
     : RpcResultObjectHandler<RequestDisablePeerConnectedBot, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestDisablePeerConnectedBot obj)
     {
+        if (obj.Peer is null or TInputPeerEmpty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
         await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer.PeerType != PeerType.User || peer.PeerId == input.UserId)
+        if (peer == null || peer.PeerType != PeerType.User || peer.PeerId <= 0 || peer.PeerId == input.UserId)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
@@ -36,7 +43,7 @@ internal sealed class DisablePeerConnectedBotHandler(
             RpcErrors.RpcErrors400.BotNotConnectedYet.ThrowRpcError();
         }
 
-        if (connection!.ExcludeUserIds.Contains(peer.PeerId))
+        if (connection!.ExcludeUserIds.Contains(peer!.PeerId))
         {
             RpcErrors.RpcErrors400.BotAlreadyDisabled.ThrowRpcError();
         }
@@ -54,6 +61,7 @@ internal sealed class DisablePeerConnectedBotHandler(
         await connectionStore.SaveAsync(updated);
         await connectionStore.SetPausedAsync(input.UserId, peer.PeerId, false);
         await notifier.NotifyConnectionAsync(updated, false);
+        await peerSettingsService.PushUpdateAsync(input.UserId, peer, layer: input.Layer);
 
         return new TBoolTrue();
     }

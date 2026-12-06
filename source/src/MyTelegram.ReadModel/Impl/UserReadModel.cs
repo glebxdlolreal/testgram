@@ -65,6 +65,7 @@ public class UserReadModel : IUserReadModel,
     public virtual byte[]? ProfilePhoto { get; private set; }
     public long? ProfilePhotoId { get; private set; }
     public int? ProfilePhotoUpdateDate { get; private set; }
+    public int? NameChangeDate { get; private set; }
     public List<long> RecentEmojiStatuses { get; private set; } = [];
     public virtual bool SensitiveCanChange { get; private set; }
     public virtual bool SensitiveEnabled { get; private set; }
@@ -185,7 +186,6 @@ public class UserReadModel : IUserReadModel,
         IDomainEvent<UserAggregate, UserId, UserProfilePhotoChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        ProfilePhotoId = domainEvent.AggregateEvent.PhotoId;
         if (domainEvent.AggregateEvent.Fallback)
         {
             FallbackPhotoId = domainEvent.AggregateEvent.PhotoId;
@@ -193,9 +193,12 @@ public class UserReadModel : IUserReadModel,
         else
         {
             ProfilePhotoId = domainEvent.AggregateEvent.PhotoId;
+            if (domainEvent.AggregateEvent.PhotoId.HasValue)
+            {
+                ProfilePhotoUpdateDate = domainEvent.AggregateEvent.Date;
+            }
         }
 
-        ProfilePhotoUpdateDate = domainEvent.AggregateEvent.Date;
         return Task.CompletedTask;
     }
 
@@ -203,10 +206,20 @@ public class UserReadModel : IUserReadModel,
         IDomainEvent<UserAggregate, UserId, UserProfileUpdatedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
+        var nameChanged = !string.Equals(FirstName, domainEvent.AggregateEvent.FirstName, StringComparison.Ordinal) ||
+                          !string.Equals(LastName ?? string.Empty, domainEvent.AggregateEvent.LastName ?? string.Empty, StringComparison.Ordinal);
+
         FirstName = domainEvent.AggregateEvent.FirstName;
         LastName = domainEvent.AggregateEvent.LastName;
+        if (nameChanged)
+        {
+            NameChangeDate = (int)domainEvent.Timestamp.ToUnixTimeSeconds();
+        }
 
-        About = domainEvent.AggregateEvent.About;
+        if (domainEvent.AggregateEvent.About != null)
+        {
+            About = domainEvent.AggregateEvent.About;
+        }
 
         return Task.CompletedTask;
     }
@@ -237,6 +250,7 @@ public class UserReadModel : IUserReadModel,
         else
         {
             ProfilePhotoId = domainEvent.AggregateEvent.PhotoId;
+            ProfilePhotoUpdateDate = domainEvent.AggregateEvent.Date;
         }
 
         return Task.CompletedTask;
@@ -373,6 +387,10 @@ public class UserReadModel : IUserReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserFirstNameUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
+        if (!string.Equals(FirstName, domainEvent.AggregateEvent.FirstName, StringComparison.Ordinal))
+        {
+            NameChangeDate = (int)domainEvent.Timestamp.ToUnixTimeSeconds();
+        }
         FirstName = domainEvent.AggregateEvent.FirstName;
 
         return Task.CompletedTask;
@@ -400,6 +418,7 @@ public class UserReadModel : IUserReadModel,
         PersonalPhotoId = null;
         FallbackPhotoId = null;
         ProfilePhotoUpdateDate = null;
+        NameChangeDate = null;
         VideoEmojiMarkup = null;
         EmojiStatusDocumentId = null;
         EmojiStatusValidUntil = null;

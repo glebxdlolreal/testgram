@@ -6,6 +6,7 @@ using MongoDB.Driver;
 using MongoDB.Bson;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.PaidMessages;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Sends a message to a chat
@@ -89,7 +90,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
+internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendMessage obj)
     {
@@ -179,54 +180,10 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             obj.QuickReplyShortcut != null);
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
         long? paidMessageStars = null;
-        if (toPeer.PeerType == PeerType.User)
+        if (toPeer.PeerType == PeerType.User && paidMessagesPolicyService != null)
         {
-            var targetGps = await privacyAppService.GetGlobalPrivacySettingsAsync(toPeer.PeerId);
-            var requiredStars = targetGps?.NoncontactPeersPaidStars ?? 0;
-            if (requiredStars > 0)
-            {
-                // Check if sender has exception (allowed to send without payment)
-                var exceptionsCol = mongoDatabase.GetCollection<BsonDocument>("paid_messages_exceptions");
-                var exceptionId = $"exception-{toPeer.PeerId}-{input.UserId}";
-                var exception = await exceptionsCol.Find(
-                    Builders<BsonDocument>.Filter.Eq("_id", exceptionId)
-                ).FirstOrDefaultAsync();
-
-                if (exception == null)
-                {
-                    // No exception - payment required
-                    if ((obj.AllowPaidStars ?? 0) < requiredStars)
-                        RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
-                    var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
-                    if (balance < requiredStars)
-                        RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-                    await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, requiredStars);
-                    await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, toPeer.PeerId, requiredStars);
-                    // Tag both legs with paidMessages so starsTransaction shows the
-                    // "paid message" row rather than a generic transfer.
-                    var paidMsgCount = (int)Math.Max(1, requiredStars);
-                    await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars, peerUserId: toPeer.PeerId, paidMessages: paidMsgCount);
-                    await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, toPeer.PeerId, requiredStars, peerUserId: input.UserId, paidMessages: paidMsgCount);
-                    await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
-                    await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, toPeer.PeerId);
-
-                    // Save to paid_messages_revenue collection
-                    var revenueCol = mongoDatabase.GetCollection<BsonDocument>("paid_messages_revenue");
-                    await revenueCol.InsertOneAsync(new BsonDocument
-                    {
-                        ["ReceiverUserId"] = toPeer.PeerId,
-                        ["SenderUserId"] = input.UserId,
-                        ["StarsAmount"] = requiredStars,
-                        ["MessageId"] = 0, // Will be updated after message is created
-                        ["Date"] = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                        ["Refunded"] = false,
-                        ["ParentPeerId"] = BsonNull.Value
-                    });
-
-                    paidMessageStars = requiredStars;
-                }
-                // else: exception exists - allow free message
-            }
+            paidMessageStars = await paidMessagesPolicyService.EnforceAndChargePrivateMessageAsync(
+                input.UserId, toPeer.PeerId, obj.AllowPaidStars);
         }
 
         if (isMonoforum && string.IsNullOrEmpty(obj.Message) && media == null)

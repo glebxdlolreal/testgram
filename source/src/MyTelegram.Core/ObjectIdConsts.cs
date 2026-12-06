@@ -33,6 +33,7 @@ public partial class ObjectIdConsts
       { 0xe894ad4d, "AcceptLoginTokenHandler"},
       { 0xcbc6d107, "AddChatUserHandler"},
       { 0xe8f463d0, "AddContactHandler"},
+      { 0xd9ba2e54, "AddContactHandler"},
       { 0x2e2e8734, "BlockHandler"},
       { 0xc1cbd5b6, "CancelPasswordEmailHandler"},
       { 0x70c32edb, "ChangePhoneHandler"},
@@ -237,5 +238,15 @@ public partial class ObjectIdConsts
       { 0xf5b5563f, "DeletePasskeyHandler"},
       { 0x518ad0b7, "InitPasskeyLoginHandler"},
       { 0x9857ad07, "FinishPasskeyLoginHandler"},
+      { 0xc5ba3d86, "ReportPeerHandler"},
+      { 0xcf1592db, "ReportSpamHandler"},
+      { 0x646e1097, "ToggleConnectedBotPausedHandler"},
+      { 0x5e437ed9, "DisablePeerConnectedBotHandler"},
+      { 0xfe2eda76, "ToggleNoPaidMessagesExceptionHandler"},
+      { 0xd348bc44, "GetLocatedHandler"},
+      { 0xb9d9a38d, "ToggleSponsoredMessagesHandler"},
+      { 0x269e3643, "ViewSponsoredMessageHandler"},
+      { 0x8235057e, "ClickSponsoredMessageHandler"},
+      { 0x12cbf0c4, "ReportSponsoredMessageHandler"},
     }.ToFrozenDictionary();
 }

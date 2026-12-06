@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.ActionBar;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <summary>
@@ -15,13 +16,56 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class BlockHandler(IPeerHelper peerHelper, IBlockCacheAppService blockCacheAppService, IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestBlock, IBool>
+internal sealed class BlockHandler(
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
+    IUserAppService userAppService,
+    IChannelAppService channelAppService,
+    IBlockCacheAppService blockCacheAppService,
+    IPeerSettingsService peerSettingsService,
+    IObjectMessageSender objectMessageSender)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestBlock, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestBlock obj)
     {
+        if (obj.Id is null or TInputPeerEmpty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Id);
         var target = peerHelper.GetPeer(obj.Id, input.UserId);
-        if (target == null || target.PeerType == PeerType.Self || target.PeerId == input.UserId)
+        if (target == null || target.PeerId <= 0)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (target!.PeerType == PeerType.Self || target.PeerId == input.UserId)
+        {
             return new TBoolTrue();
+        }
+
+        if (target.PeerType == PeerType.User)
+        {
+            var user = await userAppService.GetAsync(target.PeerId);
+            if (user == null)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
+
+            if (user!.IsDeleted == true)
+            {
+                RpcErrors.RpcErrors400.InputUserDeactivated.ThrowRpcError();
+            }
+        }
+        else if (target.PeerType is PeerType.Channel or PeerType.Chat)
+        {
+            var channel = await channelAppService.GetAsync(target.PeerId);
+            if (channel == null || channel.IsDeleted)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
+        }
 
         // Item 22: actually persist the block so SendMessage / SetTyping can refuse the
         // sender, and notify the blocker's other sessions via updatePeerBlocked so all
@@ -50,7 +94,12 @@ internal sealed class BlockHandler(IPeerHelper peerHelper, IBlockCacheAppService
         await objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, input.UserId),
             updates,
-            excludeAuthKeyId: input.AuthKeyId);
+            excludeAuthKeyId: input.PermAuthKeyId);
+
+        if (!obj.MyStoriesFrom)
+        {
+            await peerSettingsService.PushUpdateAsync(input.UserId, target, excludeAuthKeyId: input.PermAuthKeyId, layer: input.Layer);
+        }
 
         return new TBoolTrue();
     }

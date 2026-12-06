@@ -35,6 +35,24 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Channels.RequestToggleAntiSpam
             or MyTelegram.Schema.Channels.RequestToggleSignatures
             or MyTelegram.Schema.Messages.RequestToggleNoForwards
-            or MyTelegram.Schema.Messages.LayerN.RequestToggleNoForwards;
+            or MyTelegram.Schema.Messages.LayerN.RequestToggleNoForwards
+            or MyTelegram.Schema.Messages.RequestGetPeerSettings
+            or MyTelegram.Schema.Messages.RequestHidePeerSettingsBar
+            or MyTelegram.Schema.Messages.RequestReportSpam
+            or MyTelegram.Schema.Account.RequestReportPeer
+            or MyTelegram.Schema.Contacts.RequestAcceptContact
+            or MyTelegram.Schema.Contacts.RequestAddContact
+            or MyTelegram.Schema.Contacts.RequestBlock
+            or MyTelegram.Schema.Contacts.RequestUnblock
+            or MyTelegram.Schema.Account.RequestToggleConnectedBotPaused
+            or MyTelegram.Schema.Account.RequestDisablePeerConnectedBot
+            or MyTelegram.Schema.Account.RequestToggleNoPaidMessagesException
+            or MyTelegram.Schema.Contacts.RequestGetLocated
+            or MyTelegram.Schema.Channels.RequestEditLocation
+            or MyTelegram.Schema.Messages.RequestGetSponsoredMessages
+            or MyTelegram.Schema.Messages.RequestViewSponsoredMessage
+            or MyTelegram.Schema.Messages.RequestClickSponsoredMessage
+            or MyTelegram.Schema.Messages.RequestReportSponsoredMessage
+            or MyTelegram.Schema.Account.RequestToggleSponsoredMessages;
     }
 }

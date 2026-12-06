@@ -1,3 +1,6 @@
+using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Privacy;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <summary>
 /// Add an existing telegram user as contact.Use <a href="https://corefork.telegram.org/method/contacts.importContacts">contacts.importContacts</a> to add contacts by phone number, without knowing their Telegram ID.
@@ -12,14 +15,24 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class AddContactHandler(ICommandBus commandBus, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestAddContact, MyTelegram.Schema.IUpdates>
+internal sealed class AddContactHandler(
+    ICommandBus commandBus,
+    IQueryProcessor queryProcessor,
+    IAccessHashHelper2 accessHashHelper2,
+    IUserAppService userAppService,
+    IPrivacyService privacyService,
+    IPeerSettingsStateStore peerSettingsStateStore,
+    IPeerSettingsService peerSettingsService,
+    IObjectMessageSender objectMessageSender)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestAddContact, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestAddContact obj)
     {
         var peer = obj.Id.ToPeer(input.UserId);
         switch (obj.Id)
         {
-            case TInputUser inputUser:
+            case TInputUser:
+                await accessHashHelper2.CheckAccessHashAsync(input, obj.Id);
                 break;
             case TInputUserFromMessage inputUserFromMessage:
                 await ValidateSourceMessageAsync(input, inputUserFromMessage.Peer, inputUserFromMessage.MsgId);
@@ -30,7 +43,7 @@ internal sealed class AddContactHandler(ICommandBus commandBus, IQueryProcessor 
                 break;
         }
 
-        if (peer.PeerType != PeerType.User || peer.PeerId == input.UserId)
+        if (peer.PeerType != PeerType.User || peer.PeerId <= 0 || peer.PeerId == input.UserId)
         {
             RpcErrors.RpcErrors400.ContactIdInvalid.ThrowRpcError();
         }
@@ -47,9 +60,68 @@ internal sealed class AddContactHandler(ICommandBus commandBus, IQueryProcessor 
             RpcErrors.RpcErrors400.ContactIdInvalid.ThrowRpcError();
         }
 
-        var command = new AddContactCommand(ContactId.Create(input.UserId, peer.PeerId), input.ToRequestInfo(), input.UserId, peer.PeerId, obj.Phone, obj.FirstName, obj.LastName, obj.AddPhonePrivacyException);
+        var targetUser = await userAppService.GetAsync(peer.PeerId);
+        if (targetUser == null || targetUser.IsDeleted == true)
+        {
+            RpcErrors.RpcErrors400.ContactIdInvalid.ThrowRpcError();
+        }
+
+        // Honor add_phone_privacy_exception (requested when peerSettings.need_contacts_exception is true).
+        if (obj.AddPhonePrivacyException)
+        {
+            var tlRules = await privacyService.AddUserAllowExceptionAsync(
+                input.UserId, PrivacyType.PhoneNumber, peer.PeerId);
+            var privacyUpdates = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(new TUpdatePrivacy
+                {
+                    Key = new TPrivacyKeyPhoneNumber(),
+                    Rules = new TVector<IPrivacyRule>(tlRules)
+                }),
+                Users = new TVector<IUser>(),
+                Chats = new TVector<IChat>(),
+                Date = CurrentDate,
+                Seq = 0
+            };
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.User, input.UserId),
+                privacyUpdates,
+                excludeAuthKeyId: input.PermAuthKeyId);
+
+            var selfUser = await userAppService.GetAsync(input.UserId);
+            if (!string.IsNullOrEmpty(selfUser?.PhoneNumber))
+            {
+                await objectMessageSender.PushMessageToPeerAsync(
+                    new Peer(PeerType.User, peer.PeerId),
+                    new TUpdateShort
+                    {
+                        Update = new TUpdateUserPhone { UserId = input.UserId, Phone = selfUser.PhoneNumber },
+                        Date = CurrentDate
+                    });
+            }
+        }
+
+        // Per https://corefork.telegram.org/api/action-bar#share-phone-number:
+        // Adding a user WITHOUT a phone number activates the share_contact action bar for the other
+        // user whenever they have not already exposed their phone to us (and have no higher-priority bar).
+        var addedWithoutPhone = string.IsNullOrWhiteSpace(obj.Phone);
+        if (addedWithoutPhone && !await peerSettingsService.IsPhoneVisibleToAsync(peer.PeerId, input.UserId))
+        {
+            await peerSettingsStateStore.SetShareContactPendingAsync(peer.PeerId, input.UserId, true, CurrentDate);
+        }
+
+        var command = new AddContactCommand(
+            ContactId.Create(input.UserId, peer.PeerId),
+            input.ToRequestInfo(),
+            input.UserId,
+            peer.PeerId,
+            obj.Phone ?? string.Empty,
+            obj.FirstName,
+            obj.LastName,
+            obj.AddPhonePrivacyException);
         await commandBus.PublishAsync(command, default);
-        return null !;
+
+        return null!;
     }
 
     private async Task ValidateSourceMessageAsync(IRequestInput input, IInputPeer peer, int messageId)
@@ -58,6 +130,7 @@ internal sealed class AddContactHandler(ICommandBus commandBus, IQueryProcessor 
         if (ownerPeerId == null)
         {
             RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
+            return;
         }
 
         var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(ownerPeerId.Value, messageId).Value));

@@ -1,5 +1,5 @@
 ﻿using MyTelegram.Messenger.Services.Interfaces;
-using TPeerSettings = MyTelegram.Schema.TPeerSettings;
+using MyTelegram.Messenger.Services.ActionBar;
 using TPhoto = MyTelegram.Schema.Photos.TPhoto;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
@@ -11,7 +11,9 @@ public class ContactDomainEventHandler(
     IAckCacheService ackCacheService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    ILayeredService<IPhotoConverter> photoLayeredService
+    ILayeredService<IPhotoConverter> photoLayeredService,
+    IPeerSettingsService peerSettingsService,
+    IPeerSettingsStateStore peerSettingsStateStore
     )
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
@@ -25,53 +27,90 @@ public class ContactDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ContactAggregate, ContactId, ContactAddedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.TargetUserId,
+        var req = domainEvent.AggregateEvent.RequestInfo;
+        var targetUserId = domainEvent.AggregateEvent.TargetUserId;
+        var targetPeer = new Peer(PeerType.User, targetUserId);
+
+        var user = await userConverterService.GetUserAsync(req,
+            targetUserId,
             true,
             false,
-            domainEvent.AggregateEvent.RequestInfo.Layer
+            req.Layer
         );
         user.Contact = true;
         user.FirstName = domainEvent.AggregateEvent.FirstName;
         user.LastName = domainEvent.AggregateEvent.LastName;
 
+        var built = await peerSettingsService.BuildAsync(req, targetPeer, req.Layer);
+        var users = new List<IUser> { user };
+        foreach (var extra in built.Users)
+        {
+            if (extra is TUser tu && tu.Id != targetUserId)
+            {
+                users.Add(extra);
+            }
+        }
+
         var r = new TUpdates
         {
-            Chats = new TVector<IChat>(),
+            Chats = new TVector<IChat>(built.Chats),
             Date = DateTime.UtcNow.ToTimestamp(),
             Seq = 0,
             Updates = new TVector<IUpdate>(new TUpdatePeerSettings
             {
-                Peer = new TPeerUser { UserId = domainEvent.AggregateEvent.TargetUserId },
-                Settings = new TPeerSettings { NeedContactsException = false }
+                Peer = new TPeerUser { UserId = targetUserId },
+                Settings = built.Settings
             }),
-            Users = new TVector<IUser>(user)
+            Users = new TVector<IUser>(users)
         };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
+        await SendRpcMessageToClientAsync(req, r);
+        await PushMessageToPeerAsync(req.UserId.ToUserPeer(), r, excludeAuthKeyId: req.PermAuthKeyId);
+        await peerSettingsService.PushUpdateAsync(targetUserId, new Peer(PeerType.User, req.UserId));
     }
 
     public async Task HandleAsync(IDomainEvent<ContactAggregate, ContactId, ContactDeletedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.TargetUserId,
+        var req = domainEvent.AggregateEvent.RequestInfo;
+        var targetUserId = domainEvent.AggregateEvent.TargetUserId;
+        var targetPeer = new Peer(PeerType.User, targetUserId);
+
+        // If we had previously added them without phone, deleting the contact cancels any pending
+        // share_contact prompt on their side.
+        await peerSettingsStateStore.SetShareContactPendingAsync(
+            targetUserId, req.UserId, false, DateTime.UtcNow.ToTimestamp());
+
+        var user = await userConverterService.GetUserAsync(req,
+            targetUserId,
             true, false,
-            domainEvent.AggregateEvent.RequestInfo.Layer
+            req.Layer
         );
+
+        var built = await peerSettingsService.BuildAsync(req, targetPeer, req.Layer);
+        var users = new List<IUser> { user };
+        foreach (var extra in built.Users)
+        {
+            if (extra is TUser tu && tu.Id != targetUserId)
+            {
+                users.Add(extra);
+            }
+        }
 
         var r = new TUpdates
         {
-            Chats = new TVector<IChat>(),
+            Chats = new TVector<IChat>(built.Chats),
             Date = DateTime.UtcNow.ToTimestamp(),
             Seq = 0,
             Updates = new TVector<IUpdate>(new TUpdatePeerSettings
             {
-                Peer = new TPeerUser { UserId = domainEvent.AggregateEvent.TargetUserId },
-                Settings = new TPeerSettings()
+                Peer = new TPeerUser { UserId = targetUserId },
+                Settings = built.Settings
             }),
-            Users = new TVector<IUser>(user)
+            Users = new TVector<IUser>(users)
         };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
+        await SendRpcMessageToClientAsync(req, r);
+        await PushMessageToPeerAsync(req.UserId.ToUserPeer(), r, excludeAuthKeyId: req.PermAuthKeyId);
+        await peerSettingsService.PushUpdateAsync(targetUserId, new Peer(PeerType.User, req.UserId));
     }
 
     public async Task HandleAsync(
@@ -98,7 +137,7 @@ public class ContactDomainEventHandler(
         IPhotoReadModel? photoReadModel = null;
         if (newPhotoId != 0)
         {
-            await photoAppService.GetAsync(newPhotoId);
+            photoReadModel = await photoAppService.GetAsync(newPhotoId);
         }
         var photo = photoLayeredService.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
             .ToPhoto(photoReadModel);
@@ -115,12 +154,13 @@ public class ContactDomainEventHandler(
         IDomainEvent<ImportContactsSaga, ImportContactsSagaId, ImportContactsCompletedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
+        var req = domainEvent.AggregateEvent.RequestInfo;
         var importedContacts = domainEvent.AggregateEvent.PhoneContacts
             .Where(p => p.UserId > 0)
             .Select(p => new TImportedContact { ClientId = p.ClientId, UserId = p.UserId }).ToList();
-        var userIds = importedContacts.Select(p => p.UserId).ToList();
-        var users = await userConverterService.GetUserListAsync(domainEvent.AggregateEvent.RequestInfo,
-            userIds, true, false, domainEvent.AggregateEvent.RequestInfo.Layer
+        var userIds = importedContacts.Select(p => p.UserId).Distinct().ToList();
+        var users = await userConverterService.GetUserListAsync(req,
+            userIds, true, false, req.Layer
         );
 
         foreach (var layeredUser in users)
@@ -135,28 +175,37 @@ public class ContactDomainEventHandler(
             RetryContacts = new TVector<long>(),
             Users = new TVector<IUser>(users)
         };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
+        await SendRpcMessageToClientAsync(req, r);
 
         var updates = new List<IUpdate>();
+        var extraUsers = users.Cast<IUser>().ToList();
+        var seenUserIds = userIds.ToHashSet();
         foreach (var userId in userIds)
         {
-            var updatePeerSettings = new TUpdatePeerSettings
+            var built = await peerSettingsService.BuildAsync(req, new Peer(PeerType.User, userId), req.Layer);
+            updates.Add(new TUpdatePeerSettings
             {
-                Peer = new TPeerUser
+                Peer = new TPeerUser { UserId = userId },
+                Settings = built.Settings
+            });
+            foreach (var extra in built.Users)
+            {
+                if (extra is TUser tu && seenUserIds.Add(tu.Id))
                 {
-                    UserId = userId
-                },
-                Settings = new TPeerSettings()
-            };
-            updates.Add(updatePeerSettings);
+                    extraUsers.Add(extra);
+                }
+            }
         }
 
-        await PushMessageToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), new TUpdates
+        if (updates.Count > 0)
         {
-            Updates = new TVector<IUpdate>(updates),
-            Users = new TVector<IUser>(users),
-            Chats = [],
-            Date = DateTime.Now.ToTimestamp()
-        });
+            await PushMessageToPeerAsync(req.UserId.ToUserPeer(), new TUpdates
+            {
+                Updates = new TVector<IUpdate>(updates),
+                Users = new TVector<IUser>(extraUsers),
+                Chats = [],
+                Date = DateTime.UtcNow.ToTimestamp()
+            });
+        }
     }
 }

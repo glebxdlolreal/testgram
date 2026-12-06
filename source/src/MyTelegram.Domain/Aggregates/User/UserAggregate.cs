@@ -194,7 +194,10 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
+        // Optional TL fields in account.updateProfile mean "leave unchanged" when omitted (null);
+        // an explicit empty string clears last_name/about.
         firstName ??= _state.FirstName;
+        lastName ??= _state.LastName;
         Emit(new UserProfileUpdatedEvent(requestInfo,
             _state.UserId,
             firstName,

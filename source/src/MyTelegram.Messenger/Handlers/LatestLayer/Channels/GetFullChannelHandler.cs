@@ -129,6 +129,19 @@ internal sealed class GetFullChannelHandler(
             {
                 translatable.TranslationsDisabled = await peerTranslationSettings.IsDisabledAsync(
                     input.UserId, new Peer(PeerType.Channel, channelId));
+                if (channelReadModel.GeoPoint is { } geoPoint)
+                {
+                    translatable.Location = new TChannelLocation
+                    {
+                        GeoPoint = new TGeoPoint
+                        {
+                            Lat = geoPoint.Lat,
+                            Long = geoPoint.Long,
+                            AccuracyRadius = geoPoint.AccuracyRadius
+                        },
+                        Address = channelReadModel.Address ?? string.Empty
+                    };
+                }
             }
 
             IChat? linkedChannel = null;

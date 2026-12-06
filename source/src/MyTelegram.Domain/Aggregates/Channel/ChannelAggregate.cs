@@ -110,6 +110,27 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         Emit(new ChannelSponsoredMessagesRestrictedEvent(requestInfo, _state.ChannelId, restricted));
     }
 
+    /// <summary>
+    /// Updates the geolocation and address of a geogroup supergroup.
+    /// See https://corefork.telegram.org/method/channels.editLocation
+    /// </summary>
+    public void EditLocation(RequestInfo requestInfo, GeoPoint? geoPoint, string? address)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
+        if (_state.Broadcast)
+        {
+            RpcErrors.RpcErrors400.MegagroupRequired.ThrowRpcError();
+        }
+
+        CheckAdminRights(requestInfo, r => r.ChangeInfo);
+        Emit(new ChannelLocationEditedEvent(requestInfo, _state.ChannelId, geoPoint, address));
+    }
+
 
     /// <summary>
     /// Sets the reactions that are allowed in this channel/supergroup.

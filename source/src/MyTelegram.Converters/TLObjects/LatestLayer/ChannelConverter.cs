@@ -29,6 +29,7 @@ internal sealed class ChannelConverter : IChannelConverter, ITransientDependency
             .ToChatBannedRights();
 
         channel.HasLink = channelReadModel.HasLink;
+        channel.HasGeo = channelReadModel.GeoPoint != null;
         channel.Noforwards = channelReadModel.NoForwards;
         channel.Color = channelReadModel.Color.ToPeerColor();
         channel.ProfileColor = channelReadModel.ProfileColor.ToPeerColor();

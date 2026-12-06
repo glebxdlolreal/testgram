@@ -47,10 +47,12 @@ public class ChannelReadModel : IChannelReadModel,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelBoostLevelUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent>,
-    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelLocationEditedEvent>
 {
     public string? About { get; private set; }
     public long AccessHash { get; private set; }
+    public GeoPoint? GeoPoint { get; private set; }
     public string? Address { get; private set; }
     //public ChatAdminRights AdminRights { get; private set; }
     public virtual List<ChatAdmin> AdminList { get; protected set; } = new();
@@ -195,6 +197,7 @@ public class ChannelReadModel : IChannelReadModel,
         MegaGroup = aggregateEvent.MegaGroup;
         AccessHash = aggregateEvent.AccessHash;
         About = aggregateEvent.About;
+        GeoPoint = aggregateEvent.GeoPoint;
         Address = aggregateEvent.Address;
         Date = aggregateEvent.Date;
         ParticipantsCount = 1;
@@ -563,6 +566,13 @@ public class ChannelReadModel : IChannelReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent> domainEvent, CancellationToken cancellationToken)
     {
         RestrictedSponsored = domainEvent.AggregateEvent.Restricted;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelLocationEditedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        GeoPoint = domainEvent.AggregateEvent.GeoPoint;
+        Address = domainEvent.AggregateEvent.Address;
         return Task.CompletedTask;
     }
 }

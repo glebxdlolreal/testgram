@@ -57,6 +57,7 @@ namespace MyTelegram.Messenger.NativeAot;
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelBoostsToUnblockRestrictionsUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelEmojiStickersUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelSponsoredMessagesRestrictedEvent))]
+[JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelLocationEditedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelAntiSpamChangedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.ChannelMessageDeletionAcknowledgedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Sagas.DeleteChannelMessageAcknowledgedSagaEvent))]

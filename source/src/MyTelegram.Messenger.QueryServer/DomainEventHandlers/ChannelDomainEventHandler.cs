@@ -64,7 +64,8 @@ public class ChannelDomainEventHandler(
         ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelBoostLevelUpdatedEvent>,
         ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
         ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent>,
-        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>,
+        ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelLocationEditedEvent>
 {
     public Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelAboutEditedEvent> domainEvent,
         CancellationToken cancellationToken)
@@ -1027,5 +1028,16 @@ public class ChannelDomainEventHandler(
         channelAppService.InvalidateCache(channelId);
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
         await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo, channelId);
+    }
+
+    public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelLocationEditedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TBoolTrue());
+        var item = await GetChannelAndPhotoAsync(channelId);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
     }
 }
