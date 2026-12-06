@@ -1,4 +1,6 @@
-﻿namespace MyTelegram.ReadModel.MongoDB;
+﻿using MongoDB.Bson;
+
+namespace MyTelegram.ReadModel.MongoDB;
 
 public class MongoDbIndexesCreator(
     IMongoDatabase database,
@@ -168,6 +170,7 @@ public class MongoDbIndexesCreator(
         await CreateCallIndexesAsync();
         await CreateBusinessBotIndexesAsync();
         await CreateBotFatherIndexesAsync();
+        await CreatePrivateChatNoForwardsIndexesAsync();
     }
 
     /// <summary>
@@ -217,5 +220,24 @@ public class MongoDbIndexesCreator(
         await CreateRawIndexAsync(collection, "idx_ownerid", ["OwnerId"]);
         await CreateRawIndexAsync(collection, "idx_username", ["Username"], unique: true);
         await CreateRawIndexAsync(collection, "idx_botuserid", ["BotUserId"], unique: true);
+    }
+
+    private async Task CreatePrivateChatNoForwardsIndexesAsync()
+    {
+        const string collectionName = "private_chat_noforwards";
+        var collection = database.GetCollection<BsonDocument>(collectionName);
+        var canonicalKeys = Builders<BsonDocument>.IndexKeys.Combine(
+            Builders<BsonDocument>.IndexKeys.Ascending("UserId1"),
+            Builders<BsonDocument>.IndexKeys.Ascending("UserId2"));
+        var canonicalOptions = new CreateIndexOptions<BsonDocument>
+        {
+            Name = "idx_private_chat_noforwards_pair",
+            Unique = true,
+            PartialFilterExpression = Builders<BsonDocument>.Filter.Gt("UserId1", 0L)
+        };
+        await collection.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(canonicalKeys, canonicalOptions));
+
+        await CreateRawIndexAsync(collectionName, "idx_owner_peer_enabled",
+            ["OwnerUserId", "PeerUserId", "Enabled"]);
     }
 }

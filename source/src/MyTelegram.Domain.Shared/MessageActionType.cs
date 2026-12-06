@@ -48,4 +48,6 @@ public enum MessageActionType
     GiftCode = 43,
     PrizeStars = 44,
     PaymentRefunded = 45,
+    NoForwardsToggle = 46,
+    NoForwardsRequest = 47,
 }

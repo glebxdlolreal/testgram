@@ -17,5 +17,8 @@ internal static class MongoDbTestSerializers
         return true;
     });
 
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void Initialize() => EnsureRegistered();
+
     public static void EnsureRegistered() => _ = Registered.Value;
 }

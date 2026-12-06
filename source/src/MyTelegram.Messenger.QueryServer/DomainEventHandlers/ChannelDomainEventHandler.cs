@@ -197,19 +197,32 @@ public class ChannelDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelNoForwardsChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var updateChannel = new TUpdateChannel { ChannelId = domainEvent.AggregateEvent.ChannelId };
+        var requestInfo = domainEvent.AggregateEvent.RequestInfo;
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
 
-        var updates = new TUpdates
+        var channel = await chatConverterService.GetChannelAsync(requestInfo, channelId, false, false, requestInfo.Layer);
+        var now = DateTime.UtcNow.ToTimestamp();
+        var selfUpdates = new TUpdates
         {
-            Updates = new TVector<IUpdate>(updateChannel),
+            Updates = new TVector<IUpdate>(new TUpdateChannel { ChannelId = channelId }),
+            Chats = new TVector<IChat>(channel),
             Users = [],
-            Chats = [],
-            Date = DateTime.UtcNow.ToTimestamp()
+            Date = now
         };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
+        await SendRpcMessageToClientAsync(requestInfo, selfUpdates);
+        await PushUpdatesToPeerAsync(requestInfo.UserId.ToUserPeer(), selfUpdates,
+            excludeAuthKeyId: requestInfo.PermAuthKeyId);
 
-        await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo with { ReqMsgId = 0 },
-            domainEvent.AggregateEvent.ChannelId);
+        var bareUpdates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateChannel { ChannelId = channelId }),
+            Chats = [],
+            Users = [],
+            Date = now
+        };
+        await PushUpdatesToPeerAsync(channelId.ToChannelPeer(), bareUpdates,
+            excludeUserId: requestInfo.UserId);
     }
 
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelSignatureChangedEvent> domainEvent,

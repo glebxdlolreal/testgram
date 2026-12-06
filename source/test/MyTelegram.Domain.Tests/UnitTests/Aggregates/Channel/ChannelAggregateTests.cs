@@ -71,6 +71,86 @@ public class ChannelAggregateTests : TestsFor<ChannelAggregate>
     }
 
     [Fact]
+    public void Toggle_NoForwards_Creator_Can_Enable_And_Disable()
+    {
+        var aggregateEvent = A<ChannelCreatedEvent>();
+        var created = ADomainEvent<ChannelAggregate, ChannelId, ChannelCreatedEvent>(aggregateEvent, 1);
+        var enabledEvent = ADomainEvent<ChannelAggregate, ChannelId, ChannelNoForwardsChangedEvent>(
+            new ChannelNoForwardsChangedEvent(A<RequestInfo>() with { UserId = aggregateEvent.CreatorId }, aggregateEvent.ChannelId, true),
+            2);
+        Sut.ApplyEvents([created, enabledEvent]);
+
+        Sut.ToggleChannelNoForwards(A<RequestInfo>() with { UserId = aggregateEvent.CreatorId }, false);
+
+        var disabled = Sut.UncommittedEvents.Single().AggregateEvent
+            .ShouldBeOfType<ChannelNoForwardsChangedEvent>();
+        disabled.ChannelId.ShouldBe(aggregateEvent.ChannelId);
+        disabled.Enabled.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Toggle_NoForwards_By_Admin_Even_With_ChangeInfo_Throws_ChatAdminRequired()
+    {
+        var aggregateEvent = A<ChannelCreatedEvent>();
+        var adminUserId = aggregateEvent.CreatorId + 1;
+        var adminRights = new ChatAdminRights(
+            changeInfo: true,
+            postMessages: true,
+            editMessages: true,
+            deleteMessages: true,
+            banUsers: true,
+            inviteUsers: true,
+            pinMessages: true,
+            addAdmins: true,
+            anonymous: false,
+            manageCall: true,
+            other: true,
+            manageTopics: true,
+            postStories: true,
+            editStories: true,
+            deleteStories: true,
+            manageDirectMessages: true,
+            manageRanks: true);
+        var created = ADomainEvent<ChannelAggregate, ChannelId, ChannelCreatedEvent>(aggregateEvent, 1);
+        var adminPromoted = ADomainEvent<ChannelAggregate, ChannelId, ChannelAdminRightsEditedEvent>(
+            new ChannelAdminRightsEditedEvent(
+                A<RequestInfo>() with { UserId = aggregateEvent.CreatorId },
+                aggregateEvent.ChannelId,
+                aggregateEvent.CreatorId,
+                true,
+                adminUserId,
+                false,
+                true,
+                true,
+                adminRights,
+                string.Empty,
+                false,
+                100,
+                aggregateEvent.Broadcast,
+                false),
+            2);
+        Sut.ApplyEvents([created, adminPromoted]);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.ToggleChannelNoForwards(A<RequestInfo>() with { UserId = adminUserId }, true));
+
+        exception.RpcError.ShouldBe(RpcErrors.RpcErrors400.ChatAdminRequired);
+    }
+
+    [Fact]
+    public void Toggle_NoForwards_By_NonAdmin_Member_Throws_ChatAdminRequired()
+    {
+        var aggregateEvent = A<ChannelCreatedEvent>();
+        Sut.ApplyEvents([ADomainEvent<ChannelAggregate, ChannelId, ChannelCreatedEvent>(aggregateEvent, 1)]);
+        var nonAdminUserId = aggregateEvent.CreatorId + 99;
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.ToggleChannelNoForwards(A<RequestInfo>() with { UserId = nonAdminUserId }, true));
+
+        exception.RpcError.ShouldBe(RpcErrors.RpcErrors400.ChatAdminRequired);
+    }
+
+    [Fact]
     public void Toggle_NoForwards_With_Unchanged_Value_Throws_Exception()
     {
         var aggregateEvent = A<ChannelCreatedEvent>();
@@ -78,6 +158,22 @@ public class ChannelAggregateTests : TestsFor<ChannelAggregate>
 
         var exception = Assert.Throws<RpcException>(() =>
             Sut.ToggleChannelNoForwards(A<RequestInfo>() with { UserId = aggregateEvent.CreatorId }, false));
+
+        exception.RpcError.ShouldBe(RpcErrors.RpcErrors400.ChatNotModified);
+    }
+
+    [Fact]
+    public void Toggle_NoForwards_True_When_Already_True_Throws_ChatNotModified()
+    {
+        var aggregateEvent = A<ChannelCreatedEvent>();
+        var created = ADomainEvent<ChannelAggregate, ChannelId, ChannelCreatedEvent>(aggregateEvent, 1);
+        var enabledEvent = ADomainEvent<ChannelAggregate, ChannelId, ChannelNoForwardsChangedEvent>(
+            new ChannelNoForwardsChangedEvent(A<RequestInfo>() with { UserId = aggregateEvent.CreatorId }, aggregateEvent.ChannelId, true),
+            2);
+        Sut.ApplyEvents([created, enabledEvent]);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.ToggleChannelNoForwards(A<RequestInfo>() with { UserId = aggregateEvent.CreatorId }, true));
 
         exception.RpcError.ShouldBe(RpcErrors.RpcErrors400.ChatNotModified);
     }

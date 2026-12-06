@@ -88,6 +88,16 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         Emit(new MessageInvoiceReceiptUpdatedEvent(requestInfo, _state.MessageItem, receiptMsgId));
     }
 
+    [DoNotInheritRequestCommand]
+    public void ExpireNoForwardsRequest(RequestInfo requestInfo)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (!_state.IsDeleted && _state.MessageItem.MessageAction is TMessageActionNoForwardsRequest { Expired: false })
+        {
+            Emit(new MessageNoForwardsRequestExpiredEvent(requestInfo, _state.MessageItem));
+        }
+    }
+
     public void AddInboxItemsToOutboxMessage(List<InboxItem> inboxItems)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);

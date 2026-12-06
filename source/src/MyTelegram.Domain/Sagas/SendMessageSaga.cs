@@ -425,7 +425,19 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
                 // that peer, so its id must stay as it is - remapping it into this dialog's id space
                 // would make it point at an unrelated message.
                 case TInputReplyToMessage { ReplyToPeerId: null } inputReplyToMessage:
-                    inputReplyToMessage.ReplyToMsgId = replyToMsgId;
+                    replyTo = new TInputReplyToMessage
+                    {
+                        Flags = inputReplyToMessage.Flags,
+                        ReplyToMsgId = replyToMsgId,
+                        TopMsgId = inputReplyToMessage.TopMsgId,
+                        ReplyToPeerId = inputReplyToMessage.ReplyToPeerId,
+                        QuoteText = inputReplyToMessage.QuoteText,
+                        QuoteEntities = inputReplyToMessage.QuoteEntities,
+                        QuoteOffset = inputReplyToMessage.QuoteOffset,
+                        MonoforumPeerId = inputReplyToMessage.MonoforumPeerId,
+                        TodoItemId = inputReplyToMessage.TodoItemId,
+                        PollOption = inputReplyToMessage.PollOption
+                    };
                     break;
                 // A story reply carries the story id, which is the same for every recipient; it must not
                 // be rewritten to the per-recipient inbox message id.

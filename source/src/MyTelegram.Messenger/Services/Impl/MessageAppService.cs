@@ -1,6 +1,4 @@
 ﻿using System.Text;
-using MongoDB.Bson;
-using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Entities;
@@ -24,7 +22,7 @@ public class MessageAppService(
 	IDataEncryptionHelper dataEncryptionHelper,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     IIdGenerator idGenerator,
-    IMongoDatabase mongoDatabase,
+    IPrivateChatNoForwardsService privateChatNoForwardsService,
     IObjectMessageSender objectMessageSender,
     IScheduledMessageStore scheduledMessageStore,
     IVideoProcessingService videoProcessingService,
@@ -815,18 +813,8 @@ public class MessageAppService(
 
         //await CheckSendAsAsync(input);
         await CheckGlobalPrivacySettingsAsync(input);
+        await ValidateReplyToAsync(input.SenderUserId, input.ToPeer, input.InputReplyTo);
         var channelReadModel = await CheckChannelBannedRightsAsync(input);
-        var targetNoForwards = channelReadModel?.NoForwards == true;
-        if (!targetNoForwards && input.ToPeer.PeerType == PeerType.Chat)
-        {
-            targetNoForwards = (await channelAppService.GetAsync(input.ToPeer.PeerId))?.NoForwards == true;
-        }
-        if (!targetNoForwards &&
-            input.ToPeer.PeerType == PeerType.User &&
-            input.ToPeer.PeerId != input.SenderUserId)
-        {
-            targetNoForwards = await IsPrivateChatNoForwardsEnabledAsync(input.SenderUserId, input.ToPeer.PeerId);
-        }
 
         var entityResult = await ProcessMessageEntitiesAsync(input.Message, input.Entities, input.ToPeer);
         var entities = entityResult.Entities;
@@ -861,6 +849,8 @@ public class MessageAppService(
             TMessageActionPaymentSentMe => MessageActionType.PaymentSentMe,
             TMessageActionPaymentSent => MessageActionType.PaymentSent,
             TMessageActionPaymentRefunded => MessageActionType.PaymentRefunded,
+            TMessageActionNoForwardsToggle => MessageActionType.NoForwardsToggle,
+            TMessageActionNoForwardsRequest => MessageActionType.NoForwardsRequest,
             _ => MessageActionType.None
         };
         var post = channelReadModel?.Broadcast ?? false;
@@ -945,6 +935,10 @@ public class MessageAppService(
                     dataEncryptionHelper.Encrypt(_keyConfig.Id, _encryptionKey, input.ToPeer.PeerId, input.Message);
             }
         }
+        var canSetMessageNoForwards = input.NoForwards &&
+            (peerHelper.IsBotUser(input.SenderUserId) ||
+             (input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId).HasValue ||
+             (await userAppService.GetAsync((long?)input.SenderUserId))?.Bot == true);
         var messageItem = new MessageItem(
             input.ToPeer with { PeerId = ownerPeerId /*, AccessHash = 0 */ },
             input.ToPeer,
@@ -996,7 +990,7 @@ public class MessageAppService(
             PaidSuggestedPostStars: input.SuggestedPost?.Price is TStarsAmount,
             PaidSuggestedPostTon: input.SuggestedPost?.Price is TStarsTonAmount,
             TtlPeriod: quickReplyItem != null ? null : input.TtlPeriod,
-            NoForwards: quickReplyItem == null && (input.NoForwards || targetNoForwards),
+            NoForwards: quickReplyItem == null && canSetMessageNoForwards,
             QuickReplyItem: quickReplyItem,
             IsBusinessAutoReply: input.IsBusinessAutoReply,
             ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId
@@ -1037,15 +1031,60 @@ public class MessageAppService(
         return topMsgId;
     }
 
-    private async Task<bool> IsPrivateChatNoForwardsEnabledAsync(long ownerUserId, long peerUserId)
+    public async Task ValidateReplyToAsync(long senderUserId, Peer toPeer, IInputReplyTo? inputReplyTo)
     {
-        var collection = mongoDatabase.GetCollection<PrivateChatNoForwardsDocument>("private_chat_noforwards");
-        var filter = Builders<PrivateChatNoForwardsDocument>.Filter.And(
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.OwnerUserId, ownerUserId),
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.PeerUserId, peerUserId),
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.Enabled, true));
+        if (inputReplyTo is not TInputReplyToMessage { ReplyToPeerId: not null } replyTo ||
+            senderUserId == MyTelegramConsts.RepliesServiceUserId)
+        {
+            return;
+        }
 
-        return await collection.Find(filter).AnyAsync();
+        var replyToPeer = peerHelper.GetPeer(replyTo.ReplyToPeerId, senderUserId);
+        if (replyToPeer == null)
+        {
+            return;
+        }
+
+        var normalizedReplyPeerType = replyToPeer.PeerType == PeerType.Self ? PeerType.User : replyToPeer.PeerType;
+        var normalizedToPeerType = toPeer.PeerType == PeerType.Self ? PeerType.User : toPeer.PeerType;
+        if (normalizedReplyPeerType == normalizedToPeerType && replyToPeer.PeerId == toPeer.PeerId)
+        {
+            return;
+        }
+
+        if (replyToPeer.PeerType is PeerType.Channel or PeerType.Chat)
+        {
+            var replyChannel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(replyToPeer.PeerId));
+            if (replyChannel?.NoForwards == true)
+            {
+                RpcErrors.RpcErrors400.ChatForwardsRestricted.ThrowRpcError();
+            }
+        }
+        else if (replyToPeer.PeerType == PeerType.User && replyToPeer.PeerId != senderUserId)
+        {
+            if (await privateChatNoForwardsService.IsProtectedAsync(senderUserId, replyToPeer.PeerId))
+            {
+                RpcErrors.RpcErrors400.ChatForwardsRestricted.ThrowRpcError();
+            }
+        }
+
+        IMessageReadModel? repliedMsg = replyToPeer.PeerType switch
+        {
+            PeerType.Channel => await queryProcessor.ProcessAsync(
+                new GetMessageByIdQuery(MessageId.Create(replyToPeer.PeerId, replyTo.ReplyToMsgId).Value)),
+            PeerType.Chat => await queryProcessor.ProcessAsync(
+                    new GetMessageByIdQuery(MessageId.Create(replyToPeer.PeerId, replyTo.ReplyToMsgId).Value))
+                ?? await queryProcessor.ProcessAsync(
+                    new GetMessageByIdQuery(MessageId.Create(senderUserId, replyTo.ReplyToMsgId).Value)),
+            PeerType.User or PeerType.Self => await queryProcessor.ProcessAsync(
+                new GetMessageByIdQuery(MessageId.Create(senderUserId, replyTo.ReplyToMsgId).Value)),
+            _ => null
+        };
+
+        if (repliedMsg?.NoForwards == true)
+        {
+            RpcErrors.RpcErrors400.ChatForwardsRestricted.ThrowRpcError();
+        }
     }
 
     public List<string> GetHashtags(string? message)
@@ -1107,6 +1146,12 @@ public class MessageAppService(
 
     private async Task CheckGlobalPrivacySettingsAsync(SendMessageInput input)
     {
+        if (input.SendMessageType == SendMessageType.MessageService &&
+            input.MessageAction is TMessageActionNoForwardsToggle or TMessageActionNoForwardsRequest)
+        {
+            return;
+        }
+
         if (input.ToPeer.PeerType == PeerType.User && input.RequestInfo.UserId != input.ToPeer.PeerId)
         {
             var globalPrivacySettings = await privacyAppService.GetGlobalPrivacySettingsAsync(input.ToPeer.PeerId);

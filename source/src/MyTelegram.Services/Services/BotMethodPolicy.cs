@@ -33,6 +33,8 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Channels.RequestGetAdminLog
             or MyTelegram.Schema.Channels.RequestDeleteParticipantHistory
             or MyTelegram.Schema.Channels.RequestToggleAntiSpam
-            or MyTelegram.Schema.Channels.RequestToggleSignatures;
+            or MyTelegram.Schema.Channels.RequestToggleSignatures
+            or MyTelegram.Schema.Messages.RequestToggleNoForwards
+            or MyTelegram.Schema.Messages.LayerN.RequestToggleNoForwards;
     }
 }

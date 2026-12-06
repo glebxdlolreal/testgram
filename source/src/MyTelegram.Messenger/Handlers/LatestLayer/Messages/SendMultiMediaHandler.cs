@@ -102,6 +102,17 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
             ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(toPeerForPaid.PeerId))
             : null;
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
+        await messageAppService.ValidateReplyToAsync(input.UserId, toPeerForPaid, obj.ReplyTo);
+
+        var prevalidatedStoryMedia = new IMessageMedia?[obj.MultiMedia.Count];
+        for (var i = 0; i < obj.MultiMedia.Count; i++)
+        {
+            if (obj.MultiMedia[i].Media is TInputMediaStory)
+            {
+                prevalidatedStoryMedia[i] = await mediaHelper.SaveMediaAsync(obj.MultiMedia[i].Media, input.UserId);
+            }
+        }
+
         long? paidMessageStars = null;
         if (toPeerForPaid.PeerType == PeerType.User)
         {
@@ -175,12 +186,13 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         }
 
         var inputs = new List<SendMessageInput>();
-        foreach (var inputSingleMedia in obj.MultiMedia)
+        for (var i = 0; i < obj.MultiMedia.Count; i++)
         {
+            var inputSingleMedia = obj.MultiMedia[i];
             // upload_max_fileparts_default / _premium: 2 GB, or 4 GB with Premium.
             // See https://corefork.telegram.org/api/premium#doubled-limits
             await premiumLimitGuard.EnsureUploadPartsAsync(input.UserId, inputSingleMedia.Media);
-            var media = await mediaHelper.SaveMediaAsync(inputSingleMedia.Media);
+            var media = prevalidatedStoryMedia[i] ?? await mediaHelper.SaveMediaAsync(inputSingleMedia.Media, input.UserId);
 
             // Same GIF handling as the single-media path: convert to MPEG4 when needed and add the
             // result to the sender's saved GIFs.

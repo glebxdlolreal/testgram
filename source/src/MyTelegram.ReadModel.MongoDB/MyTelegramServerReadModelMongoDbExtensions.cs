@@ -1,4 +1,5 @@
-﻿using MongoDB.Bson.Serialization;
+﻿using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Conventions;
 using MyTelegram.Domain.Aggregates.Language;
 using MyTelegram.Domain.Aggregates.PeerNotifySetting;
@@ -37,10 +38,9 @@ public static class MyTelegramServerReadModelMongoDbExtensions
         var baseType = typeof(IObject);
 
         var objectSerializer = new ObjectSerializer(type => type.IsAssignableTo(baseType));
-        //var guidSerializer = new GuidSerializer(GuidRepresentation.Standard);
 
         try { BsonSerializer.RegisterSerializer(objectSerializer); } catch (Exception) { }
-        //BsonSerializer.RegisterSerializer(guidSerializer);
+        try { BsonSerializer.TryRegisterSerializer(new GuidSerializer(GuidRepresentation.Standard)); } catch (BsonSerializationException) { }
 
         var asm = baseType.Assembly;
 

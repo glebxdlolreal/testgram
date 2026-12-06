@@ -18,7 +18,8 @@ public class MediaHelper(
     ICommandBus commandBus,
     ILogger<MediaHelper> logger,
     IFileReferenceHelper fileReferenceHelper,
-    IMongoDatabase mongoDatabase)
+    IMongoDatabase mongoDatabase,
+    IStoryAccessService storyAccessService)
     : IMediaHelper, ITransientDependency
 {
     public MessageType GeMessageType(IMessageMedia? media)
@@ -73,7 +74,12 @@ public class MediaHelper(
 
     public Task<IMessageMedia?> SaveMediaAsync(IInputMedia? media)
     {
-        return SaveMediaCoreAsync(media);
+        return SaveMediaCoreAsync(media, 0);
+    }
+
+    public Task<IMessageMedia?> SaveMediaAsync(IInputMedia? media, long selfUserId)
+    {
+        return SaveMediaCoreAsync(media, selfUserId);
     }
 
     private async Task CreatePhotoAsync(long userId, IPhoto photo, bool hasVideo, int size, bool isProfilePhoto)
@@ -403,9 +409,9 @@ public class MediaHelper(
     /// the client renders an "expired story" placeholder.
     /// </para>
     /// </summary>
-    private async Task<IMessageMedia> CreateMediaStoryAsync(TInputMediaStory inputMediaStory)
+    private async Task<IMessageMedia> CreateMediaStoryAsync(TInputMediaStory inputMediaStory, long selfUserId)
     {
-        var (ownerPeerId, ownerPeerType) = StoryHelper.ResolvePeer(inputMediaStory.Peer, 0);
+        var (ownerPeerId, ownerPeerType) = StoryHelper.ResolvePeer(inputMediaStory.Peer, selfUserId);
 
         var storyCollection = mongoDatabase.GetCollection<StoryDocument>("stories");
         var story = await storyCollection
@@ -414,6 +420,30 @@ public class MediaHelper(
                        s.StoryId == inputMediaStory.Id &&
                        !s.Deleted)
             .FirstOrDefaultAsync();
+
+        if (story != null)
+        {
+            if (selfUserId > 0)
+            {
+                if (ownerPeerType == StoryHelper.PeerTypeChannel)
+                {
+                    await storyAccessService.ResolveReadablePeerAsync(inputMediaStory.Peer, selfUserId);
+                }
+                else if (ownerPeerType == StoryHelper.PeerTypeUser)
+                {
+                    var viewerContext = await storyAccessService.GetViewerContextAsync(selfUserId, [ownerPeerId]);
+                    if (!StoryHelper.CanViewStory(story, selfUserId, viewerContext))
+                    {
+                        RpcErrors.RpcErrors400.StoryIdInvalid.ThrowRpcError();
+                    }
+                }
+            }
+
+            if (story.NoForwards)
+            {
+                RpcErrors.RpcErrors400.ChatForwardsRestricted.ThrowRpcError();
+            }
+        }
 
         return new TMessageMediaStory
         {
@@ -454,7 +484,7 @@ public class MediaHelper(
         throw new NotImplementedException();
     }
 
-    private async Task<IMessageMedia?> SaveMediaCoreAsync(IInputMedia? media)
+    private async Task<IMessageMedia?> SaveMediaCoreAsync(IInputMedia? media, long selfUserId)
     {
         switch (media)
         {
@@ -494,7 +524,7 @@ public class MediaHelper(
             case TInputMediaPoll inputMediaPoll:
                 return CreateMediaPoll(inputMediaPoll);
             case TInputMediaStory inputMediaStory:
-                return await CreateMediaStoryAsync(inputMediaStory);
+                return await CreateMediaStoryAsync(inputMediaStory, selfUserId);
             case TInputMediaVenue inputMediaVenue:
                 return CreateMediaVenue(inputMediaVenue);
             case TInputMediaWebPage inputMediaWebPage:

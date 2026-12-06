@@ -83,6 +83,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency
         SetConfig("starref_connect_allowed", new TJsonBool { Value = true });
         SetConfig("starref_min_commission_permille", new TJsonNumber { Value = 10 });
         SetConfig("starref_max_commission_permille", new TJsonNumber { Value = 500 });
+        SetConfig("no_forwards_request_expire_period", new TJsonNumber { Value = MyTelegramConsts.NoForwardsRequestExpirePeriod });
     }
 
     private void RemoveConfig(string key)

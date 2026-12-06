@@ -38,7 +38,8 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
     IApply<InboxMessageEditedEventV2>,
     IApply<MessageReactionsUpdatedEvent>,
     IApply<MessageTodoUpdatedEvent>,
-    IApply<MessageInvoiceReceiptUpdatedEvent>
+    IApply<MessageInvoiceReceiptUpdatedEvent>,
+    IApply<MessageNoForwardsRequestExpiredEvent>
 {
     public int EditDate { get; private set; }
     //public bool EditHide { get; private set; }
@@ -300,5 +301,21 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
         {
             Media = InvoiceMediaFactory.WithReceipt(MessageItem.Media, aggregateEvent.ReceiptMsgId)
         };
+    }
+
+    public void Apply(MessageNoForwardsRequestExpiredEvent aggregateEvent)
+    {
+        if (MessageItem.MessageAction is TMessageActionNoForwardsRequest req)
+        {
+            MessageItem = MessageItem with
+            {
+                MessageAction = new TMessageActionNoForwardsRequest
+                {
+                    Expired = true,
+                    PrevValue = req.PrevValue,
+                    NewValue = req.NewValue
+                }
+            };
+        }
     }
 }

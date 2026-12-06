@@ -145,6 +145,13 @@ public class MyTelegramConsts
     public const int ChatInviteRecentRequesterMaxCount = 10;
     public const int ChatReadMarkExpirePeriod = 604800;
 
+    /// <summary>
+    /// Lifetime of a pending <c>messageActionNoForwardsRequest</c> in seconds (24 hours),
+    /// advertised via <c>appConfig.no_forwards_request_expire_period</c>.
+    /// See https://corefork.telegram.org/api/content-protection#for-users
+    /// </summary>
+    public const int NoForwardsRequestExpirePeriod = 86400;
+
     public const string BlockedCuckooFilterKey = "MyTelegarm.CuckooFilter.Blocked";
     public const string UserNameCuckooFilterKey = "MyTelegarm.CuckooFilter.UserName";
     public const string ChannelMessageViewsBloomFilterKey = "MyTelegarm.BloomFilter.ChannelMessageViews";

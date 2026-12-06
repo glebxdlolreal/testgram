@@ -72,7 +72,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
     public async Task<IUpdates> HandleAsync(IRequestInput input, RequestForwardMessages obj)
     {
@@ -160,20 +160,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         }
 
         MonoforumCompatibilityHelper.ValidateSuggestedPostOrThrow(obj.SuggestedPost, isMonoforum);
-        var targetNoForwards = targetChannelReadModel?.NoForwards == true;
-        if (!targetNoForwards && toPeer.PeerType == PeerType.Chat)
-        {
-            targetNoForwards = (await channelAppService.GetAsync(toPeer.PeerId))?.NoForwards == true;
-        }
-        if (!targetNoForwards && toPeer.PeerType == PeerType.User)
-        {
-            targetNoForwards = await IsPrivateChatNoForwardsEnabledAsync(input.UserId, toPeer.PeerId);
-        }
 
-        // Loaded before charging for paid messages: the voice-note privacy check below can
-        // reject the whole request, and doing that after stars have been deducted would
+        // Loaded before charging for paid messages: all message/peer/protection/limiter checks below
+        // can reject the whole request, and doing that after stars have been deducted would
         // leave the sender paying for a forward that never happened.
-        var ownerPeerId = fromPeer.PeerType == PeerType.User ? input.UserId : fromPeer.PeerId;
+        var ownerPeerId = fromPeer.PeerType is PeerType.User or PeerType.Self ? input.UserId : fromPeer.PeerId;
         var messagesToCheck = await queryProcessor.ProcessAsync(new GetMessagesQuery(
             ownerPeerId,
             MessageType.Unknown,
@@ -194,6 +185,50 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             null,
             0
         ));
+
+        if (obj.Id.Count == 0 || messagesToCheck.Count == 0)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        foreach (var msg in messagesToCheck)
+        {
+            if (msg.SendMessageType == SendMessageType.MessageService)
+            {
+                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            }
+        }
+
+        if (fromPeer.PeerType is PeerType.User or PeerType.Self)
+        {
+            if (fromPeer.PeerType == PeerType.Self || fromPeer.PeerId == input.UserId)
+            {
+                foreach (var msg in messagesToCheck)
+                {
+                    if (msg.ToPeerId != input.UserId || msg.ToPeerType is not (PeerType.Self or PeerType.User))
+                    {
+                        RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+                    }
+                }
+            }
+            else
+            {
+                foreach (var msg in messagesToCheck)
+                {
+                    if (msg.ToPeerType != PeerType.User || msg.ToPeerId != fromPeer.PeerId)
+                    {
+                        RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+                    }
+                }
+            }
+        }
+
+        await ThrowIfForwardingRestrictedAsync(input.UserId, fromPeer, messagesToCheck);
+
+        // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip). Checked before
+        // Stars deduction and before the paths split: the saga path returns without reaching the tail below.
+        await botBroadcastLimiter.CheckAsync(input.UserId, obj.Id.Count, obj.AllowPaidFloodskip);
+        await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
 
         // privacyKeyVoiceMessages was enforced on the send paths only, so forwarding was a
         // way to deliver a voice note to someone who disallowed them.
@@ -229,29 +264,19 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
         }
 
-
-        foreach (var msg in messagesToCheck)
-        {
-            if (msg.SendMessageType == SendMessageType.MessageService)
-            {
-                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-            }
-        }
-
-        await ThrowIfForwardingRestrictedAsync(input.UserId, fromPeer, messagesToCheck);
-
         var fromNames = await BuildAnonymousFromNamesAsync(input.UserId, messagesToCheck);
-
-        // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip). Checked before
-        // the paths split: the saga path returns without reaching the code below.
-        await botBroadcastLimiter.CheckAsync(input.UserId, obj.Id.Count, obj.AllowPaidFloodskip);
+        var requestInfo = input.ToRequestInfo();
+        var botNoForwards = obj.Noforwards &&
+            (peerHelper.IsBotUser(input.UserId) ||
+             requestInfo.BusinessBotId.HasValue ||
+             (await userAppService.GetAsync((long?)input.UserId))?.Bot == true);
 
         // The forward saga has no notion of a schedule queue, so a scheduled forward is built here and
         // handed to the same path a scheduled sendMessage takes.
         // See https://corefork.telegram.org/api/scheduled-messages
         if (!isMonoforum && !obj.ScheduleDate.HasValue)
         {
-            var command = new StartForwardMessagesCommand(TempId.New, input.ToRequestInfo(), obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, obj.Noforwards || targetNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames);
+            var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames);
             await commandBus.PublishAsync(command);
             await RecordForwardUsageAsync(input, toPeer);
 
@@ -313,7 +338,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
             var fwdHeader = obj.DropAuthor ? null : BuildForwardHeader(fromPeer, sourceMessage, sourceMessageId);
             var sendInput = new SendMessageInput(
-                input.ToRequestInfo(),
+                requestInfo,
                 input.UserId,
                 toPeer,
                 messageText,
@@ -340,7 +365,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 views: MessageForwardViewsHelper.ResolveForwardedViews(post, fwdHeader),
                 pollId: sourceMessage.PollId,
                 invertMedia: sourceMessage.InvertMedia,
-                noForwards: obj.Noforwards || targetNoForwards
+                noForwards: botNoForwards
             );
             inputs.Add(sendInput);
         }
@@ -428,9 +453,21 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         }
 
         if (fromPeer.PeerType == PeerType.User &&
-            await IsPrivateChatForwardingRestrictedAsync(selfUserId, fromPeer.PeerId, messages))
+            fromPeer.PeerId != selfUserId &&
+            await privateChatNoForwardsService.IsProtectedAsync(selfUserId, fromPeer.PeerId))
         {
             RpcErrors.RpcErrors406.ChatForwardsRestricted.ThrowRpcError();
+        }
+
+        foreach (var peerUserId in messages
+            .Where(m => m.ToPeerType == PeerType.User && m.ToPeerId != selfUserId)
+            .Select(m => m.ToPeerId)
+            .Distinct())
+        {
+            if (await privateChatNoForwardsService.IsProtectedAsync(selfUserId, peerUserId))
+            {
+                RpcErrors.RpcErrors406.ChatForwardsRestricted.ThrowRpcError();
+            }
         }
 
         if (fromPeer.PeerType is not (PeerType.Channel or PeerType.Chat))
@@ -438,39 +475,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             return;
         }
 
-        var sourceChannel = await channelAppService.GetAsync(fromPeer.PeerId);
+        var sourceChannel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(fromPeer.PeerId));
         if (sourceChannel?.NoForwards == true)
         {
             RpcErrors.RpcErrors406.ChatForwardsRestricted.ThrowRpcError();
         }
-    }
-
-    private async Task<bool> IsPrivateChatForwardingRestrictedAsync(
-        long selfUserId,
-        long otherUserId,
-        IReadOnlyCollection<IMessageReadModel> messages)
-    {
-        foreach (var senderUserId in messages.Select(x => x.SenderPeerId).Distinct())
-        {
-            var peerUserId = senderUserId == selfUserId ? otherUserId : selfUserId;
-            if (await IsPrivateChatNoForwardsEnabledAsync(senderUserId, peerUserId))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private async Task<bool> IsPrivateChatNoForwardsEnabledAsync(long ownerUserId, long peerUserId)
-    {
-        var collection = mongoDatabase.GetCollection<PrivateChatNoForwardsDocument>("private_chat_noforwards");
-        var filter = Builders<PrivateChatNoForwardsDocument>.Filter.And(
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.OwnerUserId, ownerUserId),
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.PeerUserId, peerUserId),
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.Enabled, true));
-
-        return await collection.Find(filter).AnyAsync();
     }
 
     private async Task<Peer?> ResolveMonoforumSavedPeerAsync(Peer toPeer, IInputReplyTo? replyTo, long selfUserId)

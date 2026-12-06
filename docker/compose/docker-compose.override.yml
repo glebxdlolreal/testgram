@@ -6,8 +6,8 @@
 services:
   # File-server and session-server are external services (built/published separately).
   session-server:
-    # Vendor session-server with payments.botCancelStarsSubscription removed from its user-only
-    # table, so bots can call it; built by build/docker/10.build-session-server-patched.sh.
+    # Patched vendor session-server (UserOnlyHandlers overrides + legacy toggleNoForwards#b11eafa2);
+    # built by build/docker/10.build-session-server-patched.sh.
     image: ${MyTelegramRegistry}/mytelegram-session-server-patched:latest
 
   file-server:

@@ -77,6 +77,28 @@ internal sealed class SendStoryHandler(
             }
         }
 
+        var storyDocument = new StoryDocument
+        {
+            Id = ObjectId.GenerateNewId(),
+            OwnerPeerId = ownerPeerId,
+            OwnerPeerType = ownerPeerType,
+            Date = currentDate,
+            ExpireDate = expireDate,
+            Caption = obj.Caption,
+            Pinned = obj.Pinned,
+            // Every story is archived on creation; `pinned` additionally keeps it on the profile.
+            Archived = true,
+            NoForwards = obj.Noforwards,
+            RandomId = obj.RandomId,
+            Period = period,
+            AlbumIds = obj.Albums?.Distinct().ToList() ?? [],
+            ViewsCount = 0,
+            ForwardsCount = 0,
+            ReactionsCount = 0
+        };
+
+        var sourceStory = await ValidateAndApplyForwardSourceAsync(storyDocument, obj, input.UserId);
+
         // Story ids are per owner peer, so a channel's stories are numbered by the channel and not by
         // whichever admin happened to post them.
         var storyId = await idGenerator.NextIdAsync(IdType.StoryId, ownerPeerId);
@@ -98,48 +120,35 @@ internal sealed class SendStoryHandler(
                 }))
             .Entities;
 
-        var storyDocument = new StoryDocument
-        {
-            Id = ObjectId.GenerateNewId(),
-            OwnerPeerId = ownerPeerId,
-            OwnerPeerType = ownerPeerType,
-            StoryId = storyId,
-            Date = currentDate,
-            ExpireDate = expireDate,
-            Caption = obj.Caption,
-            Pinned = obj.Pinned,
-            // Every story is archived on creation; `pinned` additionally keeps it on the profile.
-            Archived = true,
-            NoForwards = obj.Noforwards,
-            RandomId = obj.RandomId,
-            Period = period,
-            MediaType = media.MediaType,
-            MediaFileId = media.FileId,
-            MediaAccessHash = media.AccessHash,
-            MediaFileReference = media.FileReference,
-            MediaDcId = media.DcId,
-            MediaSize = media.Size,
-            MediaMimeType = media.MimeType,
-            VideoWidth = media.VideoWidth,
-            VideoHeight = media.VideoHeight,
-            VideoDuration = media.VideoDuration,
-            StrippedThumbBytes = media.StrippedThumbBytes,
-            PrivacyRules = privacyRules,
-            CloseFriends = privacyRules.Any(r => r.Type == StoryPrivacyRuleType.AllowCloseFriends),
-            MediaAreas = StoryMediaAreaHelper.Parse(obj.MediaAreas),
-            Entities = StoryHelper.SerializeEntities(captionEntities),
-            Hashtags = hashtags,
-            HashtagTokens = BuildHashtagTokens(hashtags),
-            AlbumIds = obj.Albums?.Distinct().ToList() ?? [],
-            ViewsCount = 0,
-            ForwardsCount = 0,
-            ReactionsCount = 0
-        };
+        storyDocument.StoryId = storyId;
+        storyDocument.MediaType = media.MediaType;
+        storyDocument.MediaFileId = media.FileId;
+        storyDocument.MediaAccessHash = media.AccessHash;
+        storyDocument.MediaFileReference = media.FileReference;
+        storyDocument.MediaDcId = media.DcId;
+        storyDocument.MediaSize = media.Size;
+        storyDocument.MediaMimeType = media.MimeType;
+        storyDocument.VideoWidth = media.VideoWidth;
+        storyDocument.VideoHeight = media.VideoHeight;
+        storyDocument.VideoDuration = media.VideoDuration;
+        storyDocument.StrippedThumbBytes = media.StrippedThumbBytes;
+        storyDocument.PrivacyRules = privacyRules;
+        storyDocument.CloseFriends = privacyRules.Any(r => r.Type == StoryPrivacyRuleType.AllowCloseFriends);
+        storyDocument.MediaAreas = StoryMediaAreaHelper.Parse(obj.MediaAreas);
+        storyDocument.Entities = StoryHelper.SerializeEntities(captionEntities);
+        storyDocument.Hashtags = hashtags;
+        storyDocument.HashtagTokens = BuildHashtagTokens(hashtags);
 
         ApplyMusic(storyDocument, obj.Music);
-        ApplyForwardSource(storyDocument, obj, input.UserId);
 
         await _storyCollection.InsertOneAsync(storyDocument);
+
+        if (sourceStory != null)
+        {
+            await _storyCollection.UpdateOneAsync(
+                s => s.Id == sourceStory.Id,
+                Builders<StoryDocument>.Update.Inc(s => s.ForwardsCount, 1));
+        }
 
         foreach (var albumId in storyDocument.AlbumIds)
         {
@@ -254,19 +263,55 @@ internal sealed class SendStoryHandler(
         }
     }
 
-    private static void ApplyForwardSource(StoryDocument storyDocument, RequestSendStory obj, long selfUserId)
+    private async Task<StoryDocument?> ValidateAndApplyForwardSourceAsync(
+        StoryDocument storyDocument,
+        RequestSendStory obj,
+        long selfUserId)
     {
         if (obj.FwdFromId == null || !obj.FwdFromStory.HasValue)
         {
-            return;
+            return null;
         }
 
-        var (fwdPeerId, fwdPeerType) = StoryHelper.ResolvePeer(obj.FwdFromId, selfUserId);
+        var (fwdPeerId, fwdPeerType) = await storyAccessService.ResolveReadablePeerAsync(obj.FwdFromId, selfUserId);
+
+        var sourceStory = await _storyCollection
+            .Find(s => s.OwnerPeerId == fwdPeerId &&
+                       s.OwnerPeerType == fwdPeerType &&
+                       s.StoryId == obj.FwdFromStory.Value &&
+                       !s.Deleted)
+            .FirstOrDefaultAsync();
+
+        if (sourceStory == null)
+        {
+            RpcErrors.RpcErrors400.StoryIdInvalid.ThrowRpcError();
+        }
+
+        var viewerContext = await storyAccessService.GetViewerContextAsync(
+            selfUserId,
+            fwdPeerType == StoryHelper.PeerTypeUser ? [fwdPeerId] : null);
+
+        if (!StoryHelper.CanViewStory(sourceStory!, selfUserId, viewerContext))
+        {
+            RpcErrors.RpcErrors400.StoryIdInvalid.ThrowRpcError();
+        }
+
+        if (sourceStory!.NoForwards)
+        {
+            RpcErrors.RpcErrors400.ChatForwardsRestricted.ThrowRpcError();
+        }
+
+        if (sourceStory.IsLive)
+        {
+            RpcErrors.RpcErrors400.StoryIdInvalid.ThrowRpcError();
+        }
 
         storyDocument.FwdFromPeerId = fwdPeerId;
         storyDocument.FwdFromPeerType = fwdPeerType;
         storyDocument.FwdFromStoryId = obj.FwdFromStory.Value;
         storyDocument.FwdModified = obj.FwdModified;
+
+        return sourceStory;
     }
 
     private async Task RecordStatsAsync(StoryDocument storyDocument, long ownerPeerId, int ownerPeerType, int storyId)

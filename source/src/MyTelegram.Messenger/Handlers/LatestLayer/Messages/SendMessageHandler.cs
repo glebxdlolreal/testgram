@@ -140,6 +140,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             : null;
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
         MonoforumCompatibilityHelper.ValidateSuggestedPostOrThrow(obj.SuggestedPost, isMonoforum);
+        await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
         long? paidMessageStars = null;
         if (toPeer.PeerType == PeerType.User)
         {

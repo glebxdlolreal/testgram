@@ -735,6 +735,8 @@ public sealed class FakeMessageAppService : IMessageAppService
 
     public Task<bool> IsValidSendAsPeerAsync(long requestUserId, Peer toPeer, Peer? sendAsPeer) => Task.FromResult(true);
 
+    public Task ValidateReplyToAsync(long senderUserId, Peer toPeer, IInputReplyTo? inputReplyTo) => Task.CompletedTask;
+
     public List<string> GetHashtags(string? message) => new();
 
     public Task<MessageEntityProcessingResult> ProcessMessageEntitiesAsync(string? message,

@@ -33,7 +33,8 @@ public class MessageReadModel : IMessageReadModel,
     IAmReadModelFor<MessageAggregate, MessageId, MessageViewsIncrementedEvent2>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageReactionsUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageTodoUpdatedEvent>,
-    IAmReadModelFor<MessageAggregate, MessageId, MessageInvoiceReceiptUpdatedEvent>
+    IAmReadModelFor<MessageAggregate, MessageId, MessageInvoiceReceiptUpdatedEvent>,
+    IAmReadModelFor<MessageAggregate, MessageId, MessageNoForwardsRequestExpiredEvent>
 {
     public Task ApplyAsync(IReadModelContext context,
         IDomainEvent<AntiSpamCompletionAggregate, AntiSpamCompletionId, AntiSpamCompletionCreatedEvent> domainEvent,
@@ -651,6 +652,42 @@ public class MessageReadModel : IMessageReadModel,
         // Media2 takes precedence over the legacy serialized Media column when mapping to TL
         // (see MessageMapper: source.Media2 ?? source.Media), so the stale blob must be dropped.
         Media = null;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(
+        IReadModelContext context,
+        IDomainEvent<MessageAggregate, MessageId, MessageNoForwardsRequestExpiredEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(Id))
+        {
+            return Task.CompletedTask;
+        }
+
+        var currentAction = MessageAction;
+        if (currentAction == null && !string.IsNullOrEmpty(MessageActionData))
+        {
+            var hex = MessageActionData
+                .Replace(" ", string.Empty)
+                .Replace("\r\n", string.Empty)
+                .Replace("\n", string.Empty)
+                .Replace("-", string.Empty);
+            currentAction = Convert.FromHexString(hex).ToTObject<IMessageAction>();
+        }
+
+        currentAction ??= domainEvent.AggregateEvent.MessageItem.MessageAction;
+        if (currentAction is TMessageActionNoForwardsRequest req)
+        {
+            MessageAction = new TMessageActionNoForwardsRequest
+            {
+                Expired = true,
+                PrevValue = req.PrevValue,
+                NewValue = req.NewValue
+            };
+            MessageActionData = null;
+        }
 
         return Task.CompletedTask;
     }

@@ -15,7 +15,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
 /// Returns extended user info by ID.
 /// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
 /// </summary>
-internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerSettingsConverter> peerSettingsLayeredService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IContactHelper contactHelper, IPeerSettingsAppService peerSettingsAppService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IBusinessBotNotifier businessBotNotifier, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
+internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerSettingsConverter> peerSettingsLayeredService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IContactHelper contactHelper, IPeerSettingsAppService peerSettingsAppService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IBusinessBotNotifier businessBotNotifier, IPrivateChatNoForwardsService privateChatNoForwardsService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
 {
     protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
     {
@@ -73,7 +73,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         await SetUserStoriesAsync(targetUserId, userFull, input.UserId);
         await SetSavedMusicAsync(targetUserId, userFull, input.UserId);
         await SetChatThemeAsync(input.UserId, targetUserId, userFull);
-        await SetNoForwardsAsync(input.UserId, targetUserId, userFull);
+        await SetNoForwardsAsync(input.UserId, targetUserId, userReadModel, userFull);
         await SetStarRefProgramAsync(targetUserId, userFull);
         await SetPinnedMsgIdAsync(input.UserId, targetUserId, userFull);
         await SetBotCanManageEmojiStatusAsync(input.UserId, targetUserId, userReadModel, userFull);
@@ -733,21 +733,20 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         userFull.WallpaperOverridden = overridden;
     }
 
-    private async Task SetNoForwardsAsync(long selfUserId, long targetUserId, IUserFull userFull)
+    private async Task SetNoForwardsAsync(long selfUserId, long targetUserId, IUserReadModel userReadModel, IUserFull userFull)
     {
-        var collection = mongoDatabase.GetCollection<PrivateChatNoForwardsDocument>("private_chat_noforwards");
-        var enabledFilter = Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.Enabled, true);
+        if (selfUserId == targetUserId ||
+            PeerKindHelper.IsBotOrSystem(userReadModel) ||
+            peerHelper.IsBotUser(targetUserId) ||
+            MyTelegramConsts.IsReservedSystemBotUserId(targetUserId) ||
+            userReadModel.Support ||
+            userReadModel.IsDeleted == true)
+        {
+            return;
+        }
 
-        var myFilter = Builders<PrivateChatNoForwardsDocument>.Filter.And(
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.OwnerUserId, selfUserId),
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.PeerUserId, targetUserId),
-            enabledFilter);
-        userFull.NoforwardsMyEnabled = await collection.Find(myFilter).AnyAsync();
-
-        var peerFilter = Builders<PrivateChatNoForwardsDocument>.Filter.And(
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.OwnerUserId, targetUserId),
-            Builders<PrivateChatNoForwardsDocument>.Filter.Eq(x => x.PeerUserId, selfUserId),
-            enabledFilter);
-        userFull.NoforwardsPeerEnabled = await collection.Find(peerFilter).AnyAsync();
+        var state = await privateChatNoForwardsService.GetStateAsync(selfUserId, targetUserId);
+        userFull.NoforwardsMyEnabled = state.Enabled && state.EnabledByUserId == selfUserId;
+        userFull.NoforwardsPeerEnabled = state.Enabled && state.EnabledByUserId == targetUserId;
     }
 }

@@ -180,6 +180,14 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             : null;
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
         MonoforumCompatibilityHelper.ValidateSuggestedPostOrThrow(obj.SuggestedPost, isMonoforum);
+        await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
+
+        IMessageMedia? prevalidatedStoryMedia = null;
+        if (obj.Media is TInputMediaStory)
+        {
+            prevalidatedStoryMedia = await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
+        }
+
         long? paidMessageStars = null;
         if (toPeer.PeerType == PeerType.User)
         {
@@ -247,7 +255,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         }
         else
         {
-            media = await mediaHelper.SaveMediaAsync(obj.Media);
+            media = prevalidatedStoryMedia ?? await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
 
             // An animation is converted to MPEG4 here if it is not one already, and the result is
             // added to the sender's saved GIFs — "Uploading a GIF will automatically add it to the
@@ -430,7 +438,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             // Android paid-media previews render only stripped/path thumbs here; regular
             // photoSize points to a downloadable file and is ignored while media is locked.
             var strippedThumb = await PaidMediaHelper.TryCreatePreviewThumbFromUploadAsync(mongoDatabase, userId, item);
-            var saved = await mediaHelper.SaveMediaAsync(item);
+            var saved = await mediaHelper.SaveMediaAsync(item, userId);
             if (saved is not TMessageMediaPhoto and not TMessageMediaDocument)
                 RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
 

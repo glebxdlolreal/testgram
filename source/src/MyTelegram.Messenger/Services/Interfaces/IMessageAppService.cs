@@ -37,4 +37,5 @@ public interface IMessageAppService
         Peer toPeer);
     List<string> GetHashtags(string? message);
     Task<bool> IsValidSendAsPeerAsync(long requestUserId, Peer toPeer, Peer? sendAsPeer);
+    Task ValidateReplyToAsync(long senderUserId, Peer toPeer, IInputReplyTo? inputReplyTo);
 }

@@ -186,6 +186,7 @@ public partial class ObjectIdConsts
       { 0x4c2985b6, "ToggleJoinRequestHandler"},
       { 0xe4cb9580, "ToggleJoinToSendHandler"},
       { 0xb11eafa2, "ToggleNoForwardsHandler"},
+      { 0xb2081a35, "ToggleNoForwardsHandler"},
       { 0x6a6e7854, "ToggleParticipantsHiddenHandler"},
       { 0x9a75a1ef, "TogglePinnedHandler"},
       { 0x0b297e9b, "TogglePinnedToTopHandler"},

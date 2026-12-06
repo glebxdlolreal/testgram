@@ -66,6 +66,16 @@ public class MessageConverterService(
             case SendMessageType.MessageService:
                 {
                     var m = messageServiceLayeredService.GetConverter(layer).ToMessage(readModel);
+                    if (m.Action is TMessageActionNoForwardsRequest { Expired: false } req &&
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= readModel.Date + MyTelegramConsts.NoForwardsRequestExpirePeriod)
+                    {
+                        m.Action = new TMessageActionNoForwardsRequest
+                        {
+                            Expired = true,
+                            PrevValue = req.PrevValue,
+                            NewValue = req.NewValue
+                        };
+                    }
                     if (readModel.ToPeerType == PeerType.Channel)
                     {
                         if (

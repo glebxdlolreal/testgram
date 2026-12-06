@@ -9,6 +9,8 @@ public interface IMediaHelper
 
     Task<IMessageMedia?> SaveMediaAsync(IInputMedia? media);
 
+    Task<IMessageMedia?> SaveMediaAsync(IInputMedia? media, long selfUserId);
+
     Task<SavePhotoResult> SavePhotoAsync(long reqMsgId,
         long userId,
         long fileId,

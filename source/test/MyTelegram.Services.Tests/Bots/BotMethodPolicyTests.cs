@@ -19,7 +19,9 @@ public class BotMethodPolicyTests
         new MyTelegram.Schema.Channels.RequestGetAdminLog(),
         new MyTelegram.Schema.Channels.RequestDeleteParticipantHistory(),
         new MyTelegram.Schema.Channels.RequestToggleAntiSpam(),
-        new MyTelegram.Schema.Channels.RequestToggleSignatures()
+        new MyTelegram.Schema.Channels.RequestToggleSignatures(),
+        new MyTelegram.Schema.Messages.RequestToggleNoForwards(),
+        new MyTelegram.Schema.Messages.LayerN.RequestToggleNoForwards()
     };
 
     [Theory]

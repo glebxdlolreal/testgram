@@ -420,6 +420,7 @@ internal sealed class SendMessageConverterService(
     private bool ShouldCreateFullMessageUpdates(MessageItem item)
     {
         if (
+            item.NoForwards ||
             item.Media != null ||
             item.MessageSubType == MessageSubType.ForwardMessage ||
             item.SendMessageType == SendMessageType.MessageService ||

@@ -376,7 +376,7 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
     public void ToggleChannelNoForwards(RequestInfo requestInfo, bool enabled)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        CheckAdminRights(requestInfo, rights => rights.ChangeInfo);
+        CheckAdminRights(requestInfo.UserId, _ => false, RpcErrors.RpcErrors400.ChatAdminRequired);
         if (_state.NoForwards == enabled)
         {
             RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();

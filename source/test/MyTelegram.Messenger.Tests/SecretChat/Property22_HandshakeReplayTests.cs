@@ -669,4 +669,7 @@ internal sealed class StubMessageAppService : IMessageAppService
 
     public Task<bool> IsValidSendAsPeerAsync(long requestUserId, Peer toPeer, Peer? sendAsPeer) =>
         throw new NotSupportedException();
+
+    public Task ValidateReplyToAsync(long senderUserId, Peer toPeer, IInputReplyTo? inputReplyTo) =>
+        Task.CompletedTask;
 }
