@@ -148,6 +148,7 @@ namespace MyTelegram.Messenger.NativeAot;
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessageInvoiceReceiptUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessageNoForwardsRequestExpiredEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessageServiceActionUpdatedEvent))]
+[JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessageSuggestedPostUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessageForwardedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessagePinnedUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Messaging.MessageReactionsUpdatedEvent))]

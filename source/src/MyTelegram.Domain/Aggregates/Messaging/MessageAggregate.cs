@@ -106,6 +106,24 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         Emit(new MessageServiceActionUpdatedEvent(requestInfo, _state.MessageItem, messageAction));
     }
 
+    /// <summary>
+    /// Updates the <see cref="ISuggestedPost"/> state (accepted/rejected/schedule_date) of a
+    /// monoforum suggestion message after <c>messages.toggleSuggestedPostApproval</c>, without
+    /// bumping <c>edit_date</c> or enforcing <see cref="MyTelegramConsts.EditTimeLimit"/>.
+    /// See https://corefork.telegram.org/api/suggested-posts
+    /// </summary>
+    [DoNotInheritRequestCommand]
+    public void UpdateSuggestedPost(RequestInfo requestInfo, ISuggestedPost suggestedPost)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            return;
+        }
+
+        Emit(new MessageSuggestedPostUpdatedEvent(requestInfo, _state.MessageItem, suggestedPost));
+    }
+
     [DoNotInheritRequestCommand]
     public void ExpireNoForwardsRequest(RequestInfo requestInfo)
     {

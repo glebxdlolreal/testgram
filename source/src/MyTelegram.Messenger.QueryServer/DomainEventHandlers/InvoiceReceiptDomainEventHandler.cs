@@ -49,7 +49,8 @@ public class InvoiceReceiptDomainEventHandler(
         }
 
         var ownerPeer = oldMessageItem.OwnerPeer;
-        var pts = await ptsHelper.IncrementPtsAsync(ownerPeer.PeerId, 1);
+        var pts = await idGenerator.NextIdAsync(IdType.Pts, ownerPeer.PeerId, cancellationToken: cancellationToken);
+        await ptsHelper.IncrementPtsAsync(ownerPeer.PeerId, pts);
         var newMessageItem = oldMessageItem with
         {
             Media = updatedMedia,

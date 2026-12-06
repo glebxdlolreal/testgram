@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Updates;
 /// <summary>
 /// Returns the difference between the current state of updates of a certain channel and transmitted.
@@ -124,6 +126,17 @@ internal sealed class GetChannelDifferenceHandler(IMessageAppService messageAppS
             }
 
             var allUpdateList = StoredUpdateNormalizer.Normalize(updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? [])).ToList();
+            // Monoforum topic isolation: non-admins only receive messages and edits for their own topic.
+            if (channelReadModel?.IsMonoforum == true &&
+                !await MonoforumAccessHelper.CanManageAllTopicsAsync(channelReadModel, input.UserId, channelAppService))
+            {
+                dto.MessageList = dto.MessageList
+                    .Where(m => m.SavedPeerId?.PeerId == input.UserId)
+                    .ToList();
+                allUpdateList = allUpdateList
+                    .Where(u => IsAllowedMonoforumUpdateForUser(u, input.UserId))
+                    .ToList();
+            }
             // Recheck after materializing the response: a reservation may have begun during reads.
             // If it cleared again, its update is already durable before the ceiling can advance.
             if (await channelPtsAllocator.GetReadablePtsCeilingAsync(channelId) != null)
@@ -137,9 +150,14 @@ internal sealed class GetChannelDifferenceHandler(IMessageAppService messageAppS
             {
                 // A Pts projection can be newer than the updates snapshot read above. Without
                 // an actual delivered update, advancing to it would hide a concurrently saved delete.
+                // Exception: when monoforum topic filtering stripped materialized other-topic rows,
+                // advance to maxPts from those materialized rows so the caller does not loop forever.
+                var emptyPts = channelReadModel?.IsMonoforum == true && maxPts > obj.Pts
+                    ? maxPts
+                    : obj.Pts;
                 return new MyTelegram.Schema.Updates.TChannelDifferenceEmpty
                 {
-                    Pts = obj.Pts, Final = true, Timeout = 30
+                    Pts = emptyPts, Final = true, Timeout = 30
                 };
             }
             var r = differenceConverterService.ToChannelDifference(input, dto, isChannelMember, allUpdateList, maxPts, layer: input.Layer);
@@ -153,6 +171,30 @@ internal sealed class GetChannelDifferenceHandler(IMessageAppService messageAppS
 
         RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
         return null!;
+    }
+
+    private static bool IsAllowedMonoforumUpdateForUser(IUpdate update, long userId)
+    {
+        IMessage? msg = update switch
+        {
+            TUpdateNewChannelMessage u => u.Message,
+            TUpdateEditChannelMessage u => u.Message,
+            _ => null
+        };
+
+        if (msg == null)
+        {
+            return true;
+        }
+
+        IPeer? savedPeer = msg switch
+        {
+            TMessage m => m.SavedPeerId,
+            TMessageService ms => ms.SavedPeerId,
+            _ => null
+        };
+
+        return savedPeer is TPeerUser peerUser && peerUser.UserId == userId;
     }
 
     private async Task ValidateSourceMessageAsync(IRequestInput input, IInputPeer peer, int messageId)

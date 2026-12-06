@@ -34,11 +34,14 @@ internal sealed class GetStarsRevenueStatsHandler(
         var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
 
         long current;
+        int currentNanos = 0;
         long overall;
+        int overallNanos = 0;
         IStatsGraph graph;
         if (wallet.Kind == StarsWalletKind.Channel)
         {
-            (current, overall) = await ChannelRevenueHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId, currency);
+            (current, currentNanos, overall, overallNanos) =
+                await ChannelRevenueHelper.GetBalanceWithNanosAsync(mongoDatabase, wallet.PeerId, currency);
             graph = await BuildRevenueGraphAsync(wallet.PeerId, currency, obj.Dark, nowUnix);
         }
         else
@@ -56,9 +59,9 @@ internal sealed class GetStarsRevenueStatsHandler(
         {
             Status = new TStarsRevenueStatus
             {
-                CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current),
-                AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current),
-                OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall),
+                CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current, currentNanos),
+                AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current, currentNanos),
+                OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall, overallNanos),
                 // Withdrawals go through Fragment, which this server is not connected to, so
                 // payments.getStarsRevenueWithdrawalUrl cannot succeed; advertising it would only
                 // show a button that always fails.

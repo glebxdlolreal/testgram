@@ -99,15 +99,15 @@ internal sealed class DeleteMessagesHandler(
                 }
 
                 // Refund any approved-but-not-settled suggested posts that are being deleted now.
-                // The published post lives in the broadcast channel; settlements are keyed by it.
-                await SuggestedPostRefundHelper.TryRefundOnDeleteAsync(
+                // The published post lives in the broadcast channel; settlements are keyed by PublishedChannelMsgId.
+                await SuggestedPostRefundHelper.TryRefundOnPublishedDeleteAsync(
                     mongoDatabase,
                     messageAppService,
+                    queryProcessor,
                     broadcastChannelId: inputChannel.ChannelId,
-                    msgIds: ids,
+                    publishedMsgIds: ids,
                     actorUserId: input.UserId,
-                    objectMessageSender: objectMessageSender,
-                    channelOwnerUserId: channelReadModel.CreatorId);
+                    objectMessageSender: objectMessageSender);
 
                 // Pass null for messagesToLog - will read from deleted_messages_temp instead
                 var command = new StartDeleteChannelMessagesCommand(

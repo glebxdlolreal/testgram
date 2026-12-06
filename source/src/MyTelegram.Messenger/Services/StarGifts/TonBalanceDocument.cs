@@ -35,4 +35,6 @@ public class TonTransactionDocument
     public long? PeerChannelId { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
+    /// <summary><c>starsTransaction.paid_messages</c>: set to 1 for suggested-post TON payments so TDLib classifies them properly.</summary>
+    public int? PaidMessages { get; set; }
 }

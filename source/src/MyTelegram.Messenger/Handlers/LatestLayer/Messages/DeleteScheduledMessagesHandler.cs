@@ -1,3 +1,5 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.Scheduled;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -16,7 +18,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class DeleteScheduledMessagesHandler(
     IPeerHelper peerHelper,
     IScheduledMessageStore scheduledMessageStore,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IMongoDatabase mongoDatabase,
+    IMessageAppService messageAppService,
+    IQueryProcessor queryProcessor)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeleteScheduledMessages, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
@@ -34,6 +39,25 @@ internal sealed class DeleteScheduledMessagesHandler(
         // Deleting an entry that already left the queue (it fired a moment ago, or another session
         // removed it) is not an error: the client only has to learn that it is gone.
         await scheduledMessageStore.DeleteAsync(documents.Select(p => p.Id));
+
+        // If any deleted scheduled post in a broadcast channel was a paid suggested post, refund
+        // the payer from escrow immediately and emit messageActionSuggestedPostRefund.
+        if (peer.PeerType == PeerType.Channel &&
+            documents.Any(d => d.Item.PaidSuggestedPostStars || d.Item.PaidSuggestedPostTon))
+        {
+            var paidScheduledIds = documents
+                .Where(d => d.Item.PaidSuggestedPostStars || d.Item.PaidSuggestedPostTon)
+                .Select(d => d.ScheduledMessageId)
+                .ToList();
+            await SuggestedPostRefundHelper.TryRefundOnScheduledDeleteAsync(
+                mongoDatabase,
+                messageAppService,
+                queryProcessor,
+                broadcastChannelId: peer.PeerId,
+                scheduledMsgIds: paidScheduledIds,
+                actorUserId: input.UserId,
+                objectMessageSender: objectMessageSender);
+        }
 
         var updates = scheduledMessageStore.BuildDeleteScheduledUpdates(peer, obj.Id.ToList());
 

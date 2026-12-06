@@ -179,7 +179,42 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(toPeer.PeerId))
             : null;
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
-        MonoforumCompatibilityHelper.ValidateSuggestedPostOrThrow(obj.SuggestedPost, isMonoforum);
+        var linkedBroadcastChannel = isMonoforum && obj.SuggestedPost != null
+            ? await MonoforumAccessHelper.GetLinkedBroadcastChannelAsync(channelForMonoforum!, queryProcessor)
+            : null;
+        var sanitizedSuggestedPost = SuggestedPostHelper.ValidateAndSanitizeForSend(
+            obj.SuggestedPost,
+            channelForMonoforum,
+            linkedBroadcastChannel,
+            obj.ScheduleDate,
+            CurrentDate,
+            obj.QuickReplyShortcut != null);
+        if (sanitizedSuggestedPost != null)
+        {
+            SuggestedPostHelper.ValidateInputMediaOrThrow(obj.Media);
+        }
+
+        int? topMsgId = null;
+        Peer? savedPeerId = null;
+        if (obj.ReplyTo is TInputReplyToMessage earlyReplyToMessage)
+        {
+            topMsgId = earlyReplyToMessage.TopMsgId;
+            if (earlyReplyToMessage.MonoforumPeerId != null)
+            {
+                savedPeerId = await ResolveMonoforumSavedPeerAsync(input, toPeer, earlyReplyToMessage.MonoforumPeerId);
+                topMsgId = null;
+            }
+        }
+        else if (obj.ReplyTo is TInputReplyToMonoForum earlyMonoForumReply)
+        {
+            savedPeerId = await ResolveMonoforumSavedPeerAsync(input, toPeer, earlyMonoForumReply.MonoforumPeerId);
+        }
+
+        if (isMonoforum && savedPeerId != null)
+        {
+            await MonoforumAccessHelper.EnsureCanWriteTopicAsync(channelForMonoforum!, savedPeerId, input.UserId, queryProcessor);
+        }
+
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
 
         IMessageMedia? prevalidatedStoryMedia = null;
@@ -282,26 +317,10 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
                 preallocatedMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId);
             }
         }
-        int? topMsgId = null;
-        Peer? savedPeerId = null;
-        if (obj.ReplyTo is TInputReplyToMessage replyToMessage)
-        {
-            topMsgId = replyToMessage.TopMsgId;
-            if (replyToMessage.MonoforumPeerId != null)
-            {
-                savedPeerId = await ResolveMonoforumSavedPeerAsync(toPeer, replyToMessage.MonoforumPeerId);
-                topMsgId = null;
-            }
-        }
-        else if (obj.ReplyTo is TInputReplyToMonoForum monoForumReply)
-        {
-            savedPeerId = await ResolveMonoforumSavedPeerAsync(toPeer, monoForumReply.MonoforumPeerId);
-        }
-
         if (toPeer.PeerType == PeerType.Channel)
         {
             var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase);
+                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
@@ -327,7 +346,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         }
 
         var sendMessageInput = new SendMessageInput(input.ToRequestInfo(), input.UserId, peerHelper.GetPeer(obj.Peer, input.UserId), message, obj.RandomId, clearDraft: obj.ClearDraft, entities: entities, media: media, //replyToMsgId: replyToMsgId,
- inputReplyTo: obj.ReplyTo, sendMessageType: SendMessageType.Media, messageType: mediaHelper.GeMessageType(media), pollId: pollId, topMsgId: topMsgId, sendAs: peerHelper.GetPeer(obj.SendAs, input.UserId), effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, replyMarkup: replyMarkup, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, savedPeerId: savedPeerId, messageId: preallocatedMessageId, suggestedPost: obj.SuggestedPost, noForwards: obj.Noforwards);
+ inputReplyTo: obj.ReplyTo, sendMessageType: SendMessageType.Media, messageType: mediaHelper.GeMessageType(media), pollId: pollId, topMsgId: topMsgId, sendAs: peerHelper.GetPeer(obj.SendAs, input.UserId), effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, replyMarkup: replyMarkup, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, savedPeerId: savedPeerId, messageId: preallocatedMessageId, suggestedPost: sanitizedSuggestedPost, noForwards: obj.Noforwards);
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip).
         await botBroadcastLimiter.CheckAsync(input.UserId, 1, obj.AllowPaidFloodskip);
 
@@ -418,7 +437,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         }
     }
 
-    private async Task<Peer> ResolveMonoforumSavedPeerAsync(Peer toPeer, IInputPeer monoforumPeerId)
+    private async Task<Peer> ResolveMonoforumSavedPeerAsync(IRequestInput input, Peer toPeer, IInputPeer monoforumPeerId)
     {
         if (toPeer.PeerType != PeerType.Channel)
             RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
@@ -427,7 +446,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         if (monoforum == null || !monoforum.IsMonoforum)
             RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
 
-        var savedPeer = peerHelper.GetPeer(monoforumPeerId);
+        var savedPeer = peerHelper.GetPeer(monoforumPeerId, input.UserId);
         if (savedPeer is not { PeerType: PeerType.User })
             RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
 

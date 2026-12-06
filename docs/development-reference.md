@@ -2145,6 +2145,26 @@ from `FragmentUsernameBottomSheet` when a non-editable username or an 888 number
 
 ---
 
+## Suggested Posts
+
+See https://corefork.telegram.org/api/suggested-posts.
+
+### Direct-messages monoforum & topic isolation
+- `channels.updatePaidMessagesPrice` (`UpdatePaidMessagesPriceHandler`) creates or reuses the linked monoforum (`IsMonoforum = true`, `LinkedMonoforumId = broadcastChannelId`), runs internal EventFlow commands with detached `ReqMsgId = 0`, broadcasts `ChannelCacheInvalidatedEvent` to drop stale caches across both messenger servers, and returns a single `TUpdates` carrying both `TChannel`s.
+- Every monoforum topic is private between the topic owner (`SavedPeerId`) and broadcast channel admins with `ManageDirectMessages` (plus creator): `MonoforumAccessHelper` enforces topic write access, `MessageDomainEventHandler` and `SuggestedPostDomainEventHandler` push live updates strictly to `GetTopicAudienceUserIdsAsync`, and `GetHistoryHandler` / `GetMessagesHandler` / `GetChannelDifferenceHandler` filter non-admin reads by `SavedPeerId == selfUserId`.
+- `MessageConverterService.ComputeChannelMessageOut` computes `out = true` for channel admins viewing channel-authored monoforum messages (`SendAs == broadcastChannel`) and `out = false` for the topic owner.
+
+### Validation, approval, escrow, refunds & settlement
+- `SuggestedPostHelper` centralizes all bounds matching `AppConfigHelper.g.cs` (`stars_suggested_post_amount_min/max`, `ton_suggested_post_amount_min/max`, `stars_suggested_post_future_min/max`, `stars_suggested_post_commission_permille = 850`, `stars_suggested_post_age_min = 86400`), strips client-supplied `accepted`/`rejected`, forbids combining `sendMessage.schedule_date` with `suggested_post`, and rejects unsupported media types across `SendMessage`, `SendMedia`, `SendMultiMedia`, `ForwardMessages`, and `SaveDraft`.
+- `paid_suggested_post_stars` / `paid_suggested_post_ton` are set **only** on published/scheduled broadcast channel posts (`post = true`), never on monoforum suggestions.
+- `ToggleSuggestedPostApprovalHandler` enforces directionality (sender cannot self-approve/decline; user suggestion requires `ManageDirectMessages` + `PostMessages` to approve and `ManageDirectMessages` to decline; channel counter-proposal is approved/declined only by the topic owner and published as an admin/creator), rejects `reject_comment > 128` chars or stale `schedule_date < now - 86400`, atomically claims the `suggested_post_settlements` document, debits the payer into escrow (with `title = "Suggested Post"`, `paid_messages = 1`, shared `TransactionId`, no premature channel credit; emits `balance_too_low` and stays pending if short), publishes or schedules to the broadcast channel, updates the original suggestion via `UpdateSuggestedPostCommand` (`MessageSuggestedPostUpdatedEvent` -> `SuggestedPostDomainEventHandler` pushes `updateEditChannelMessage`), and emits `messageActionSuggestedPostApproval`.
+- `ScheduledMessageDispatcher` transitions scheduled paid posts from `scheduled` -> `published` on flush and sets `SettleAt = PublishedAt + age_min`.
+- `SuggestedPostRefundHelper` refunds 100% gross on early delete of scheduled (`DeleteScheduledMessagesHandler`) or published (`DeleteMessagesHandler`) posts before settlement, using the original `TransactionId` with `refund = true`, `title = "Suggested Post"`, `paid_messages = 1`, and emitting `messageActionSuggestedPostRefund`.
+- `SuggestedPostSettlementProcessor` (hosted by `SuggestedPostSettlementBackgroundService` on command-server) settles due `published` posts after `age_min`, verifies the broadcast post still exists (refunding if deleted), credits net proceeds + nanostars (`ChannelRevenueHelper` folds nanostars at `1_000_000_000` and sets `paid_messages = 1`, `title = "Suggested Post"`), pushes revenue status, and emits `messageActionSuggestedPostSuccess` with `from_id = broadcastChannel` and net price.
+- `EditMessageHandler` blocks editing published/scheduled `paid_suggested_post_*` posts and finalized (`accepted`/`rejected`) suggestions; `SendScheduledMessagesHandler` blocks forcing early send of paid suggested posts.
+
+---
+
 ## Skills
 
 | Skill | Purpose |

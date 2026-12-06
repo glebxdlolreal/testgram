@@ -163,6 +163,11 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
 
         if (isMonoforum)
         {
+            if (savedPeerId != null)
+            {
+                await MonoforumAccessHelper.EnsureCanWriteTopicAsync(channelForMonoforum!, savedPeerId, input.UserId, queryProcessor);
+            }
+
             foreach (var media in obj.MultiMedia)
             {
                 if (media.Media is TInputMediaPoll)
@@ -171,10 +176,14 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
                 }
             }
         }
+        else if (savedPeerId != null)
+        {
+            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
+        }
         if (toPeerForPaid.PeerType == PeerType.Channel)
         {
             var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input, toPeerForPaid, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase);
+                input, toPeerForPaid, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 

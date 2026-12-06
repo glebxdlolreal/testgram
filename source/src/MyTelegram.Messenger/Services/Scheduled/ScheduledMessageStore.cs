@@ -330,17 +330,22 @@ public class ScheduledMessageStore(
             postAuthor: item.PostAuthor,
             views: item.Views,
             noForwards: item.NoForwards,
-            fromScheduled: true);
+            fromScheduled: true)
+        {
+            PaidSuggestedPostStars = item.PaidSuggestedPostStars,
+            PaidSuggestedPostTon = item.PaidSuggestedPostTon
+        };
     }
 
-    public async Task ValidateAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize)
+    public async Task ValidateAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
+        bool bypassBotCheck = false)
     {
         var now = DateTime.UtcNow.ToTimestamp();
         ScheduledMessageRules.ValidateDate(scheduleDate, now);
         ScheduledMessageRules.ValidateRepeatPeriod(repeatPeriod, batchSize);
 
-        // Bots cannot schedule messages at all.
-        if (peerHelper.IsBotUser(senderUserId))
+        // Bots cannot schedule messages directly, except when the server queues an approved suggested post.
+        if (!bypassBotCheck && peerHelper.IsBotUser(senderUserId))
         {
             RpcErrors.RpcErrors400.ScheduleBotNotAllowed.ThrowRpcError();
         }

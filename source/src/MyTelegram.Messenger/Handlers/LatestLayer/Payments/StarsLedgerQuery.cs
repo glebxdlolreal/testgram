@@ -117,8 +117,9 @@ internal static class StarsLedgerQuery
     {
         if (wallet.Kind == StarsWalletKind.Channel)
         {
-            var (current, _) = await ChannelRevenueHelper.GetBalanceAsync(db, wallet.PeerId, wallet.ChannelCurrency);
-            return ChannelRevenueHelper.BuildAmount(wallet.ChannelCurrency, current);
+            var (current, currentNanos, _, _) =
+                await ChannelRevenueHelper.GetBalanceWithNanosAsync(db, wallet.PeerId, wallet.ChannelCurrency);
+            return ChannelRevenueHelper.BuildAmount(wallet.ChannelCurrency, current, currentNanos);
         }
 
         return wallet.Ton

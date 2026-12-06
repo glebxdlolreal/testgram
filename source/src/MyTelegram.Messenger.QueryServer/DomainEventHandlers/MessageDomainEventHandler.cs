@@ -1,4 +1,5 @@
-﻿using MyTelegram.Messenger.Services.Caching;
+﻿using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.PaidMedia;
@@ -149,11 +150,38 @@ public partial class MessageDomainEventHandler(
             }
             else
             {
-                var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+                var editChannelReadModel = await channelAppService.GetAsync((long?)editedItem.ToPeer.PeerId);
+                if (editChannelReadModel?.IsMonoforum == true)
+                {
+                    var topicUserId = editedItem.SavedPeerId?.PeerType == PeerType.User
+                        ? editedItem.SavedPeerId.PeerId
+                        : (long?)null;
+                    var audience = await MonoforumAccessHelper.GetTopicAudienceUserIdsAsync(
+                        editChannelReadModel, topicUserId, channelAppService);
+                    foreach (var recipientUserId in audience)
+                    {
+                        var recipientEditUpdates = editMessageConverterService.ToEditMessageUpdates(
+                            recipientUserId, domainEvent.AggregateEvent, 0);
+                        var excludeAuthKey = recipientUserId == domainEvent.AggregateEvent.RequestInfo.UserId
+                            ? domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId
+                            : (long?)null;
+                        await PushUpdatesToPeerAsync(
+                            recipientUserId.ToUserPeer(),
+                            recipientEditUpdates,
+                            excludeAuthKeyId: excludeAuthKey,
+                            pts: editedItem.Pts,
+                            updatesType: UpdatesType.Updates,
+                            skipSaveUpdates: true);
+                    }
+                }
+                else
+                {
+                    var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
 
-                await PushUpdatesToPeerAsync(editedItem.ToPeer,
-                    channelEditUpdates,
-                    pts: editedItem.Pts);
+                    await PushUpdatesToPeerAsync(editedItem.ToPeer,
+                        channelEditUpdates,
+                        pts: editedItem.Pts);
+                }
             }
         }
     }
@@ -705,18 +733,58 @@ public partial class MessageDomainEventHandler(
 
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
         var layer = aggregateEvent.RequestInfo.Layer;
+        IChannelReadModel? linkedBroadcastChannel = null;
+        IPhotoReadModel? linkedBroadcastPhoto = null;
+        ILayeredUser? monoforumTopicUser = null;
+        var monoforumTopicUserId = channelReadModel.IsMonoforum && item.SavedPeerId?.PeerType == PeerType.User
+            ? item.SavedPeerId.PeerId
+            : (long?)null;
+        if (channelReadModel.IsMonoforum)
+        {
+            linkedBroadcastChannel = await MonoforumAccessHelper.GetLinkedBroadcastChannelAsync(
+                channelReadModel, channelAppService);
+            linkedBroadcastPhoto = linkedBroadcastChannel != null
+                ? await photoAppService.GetAsync(linkedBroadcastChannel.PhotoId)
+                : null;
+            if (monoforumTopicUserId.HasValue)
+            {
+                monoforumTopicUser = await userConverterService.GetUserAsync(
+                    RequestInfo.Empty, monoforumTopicUserId.Value, false, false, 0);
+            }
+        }
 
         SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, channelReadModel, photoReadModel, layer);
         SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, sendAsReadModel, sendAsPhotoReadModel, layer);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, layer);
         SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, layer);
 
         SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, channelReadModel, photoReadModel, 0);
         SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
         SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
 
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, channelReadModel, photoReadModel, 0);
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
+        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+
+        if (monoforumTopicUser != null)
+        {
+            if (selfUpdates is TUpdates selfMonoforumUpdates && selfMonoforumUpdates.Users.All(u => u.Id != monoforumTopicUser.Id))
+            {
+                selfMonoforumUpdates.Users.Add(monoforumTopicUser);
+            }
+
+            if (selfOtherDeviceUpdates is TUpdates otherMonoforumUpdates && otherMonoforumUpdates.Users.All(u => u.Id != monoforumTopicUser.Id))
+            {
+                otherMonoforumUpdates.Users.Add(monoforumTopicUser);
+            }
+
+            if (channelMemberUpdates is TUpdates memberMonoforumUpdates && memberMonoforumUpdates.Users.All(u => u.Id != monoforumTopicUser.Id))
+            {
+                memberMonoforumUpdates.Users.Add(monoforumTopicUser);
+            }
+        }
 
         ILayeredUser? user = null;
         if (item.FwdHeader?.FromId?.PeerType == PeerType.User)
@@ -809,6 +877,50 @@ public partial class MessageDomainEventHandler(
                 var targetedPush = mentionPush is null ? null : mentionPush with { UserId = mentionedUserId };
                 await PushUpdatesToPeerAsync(mentionedUserId.ToUserPeer(), mentionedUpdates, pushData: targetedPush);
             }
+        }
+
+        if (channelReadModel.IsMonoforum)
+        {
+            // A monoforum topic is private between the topic owner (SavedPeerId) and the linked
+            // broadcast channel's direct-messages admins. Never broadcast to item.ToPeer (which
+            // contains every unrelated user who ever messaged the channel).
+            var topicAudience = await MonoforumAccessHelper.GetTopicAudienceUserIdsAsync(
+                channelReadModel, monoforumTopicUserId, channelAppService);
+
+            foreach (var recipientUserId in topicAudience)
+            {
+                if (recipientUserId == aggregateEvent.RequestInfo.UserId)
+                {
+                    continue;
+                }
+
+                var recipientUpdates = updatesConverterService.ToChannelMessageUpdates(recipientUserId, aggregateEvent, 0);
+                var reqForRecipient = RequestInfo.Empty with { UserId = recipientUserId };
+                SetChannelInfo(reqForRecipient, recipientUpdates, channelReadModel, photoReadModel, 0);
+                SetChannelInfo(reqForRecipient, recipientUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
+                SetChannelInfo(reqForRecipient, recipientUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
+                SetChannelInfo(reqForRecipient, recipientUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+                if (recipientUpdates is TUpdates recipientTUpdates)
+                {
+                    if (user != null && recipientTUpdates.Users.All(u => u.Id != user.Id))
+                    {
+                        recipientTUpdates.Users.Add(user);
+                    }
+
+                    if (monoforumTopicUser != null && recipientTUpdates.Users.All(u => u.Id != monoforumTopicUser.Id))
+                    {
+                        recipientTUpdates.Users.Add(monoforumTopicUser);
+                    }
+                }
+
+                await PushUpdatesToPeerAsync(
+                    recipientUserId.ToUserPeer(),
+                    recipientUpdates,
+                    updatesType: updatesType,
+                    skipSaveUpdates: true);
+            }
+
+            return;
         }
 
         // Bots in group privacy mode do not get messages that are not meant for them.

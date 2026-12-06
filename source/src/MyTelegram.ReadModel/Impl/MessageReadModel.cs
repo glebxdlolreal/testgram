@@ -35,7 +35,8 @@ public class MessageReadModel : IMessageReadModel,
     IAmReadModelFor<MessageAggregate, MessageId, MessageTodoUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageInvoiceReceiptUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageNoForwardsRequestExpiredEvent>,
-    IAmReadModelFor<MessageAggregate, MessageId, MessageServiceActionUpdatedEvent>
+    IAmReadModelFor<MessageAggregate, MessageId, MessageServiceActionUpdatedEvent>,
+    IAmReadModelFor<MessageAggregate, MessageId, MessageSuggestedPostUpdatedEvent>
 {
     public Task ApplyAsync(IReadModelContext context,
         IDomainEvent<AntiSpamCompletionAggregate, AntiSpamCompletionId, AntiSpamCompletionCreatedEvent> domainEvent,
@@ -709,6 +710,20 @@ public class MessageReadModel : IMessageReadModel,
 
         MessageAction = domainEvent.AggregateEvent.MessageAction;
         MessageActionData = null;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(
+        IReadModelContext context,
+        IDomainEvent<MessageAggregate, MessageId, MessageSuggestedPostUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(Id))
+        {
+            return Task.CompletedTask;
+        }
+
+        SuggestedPost = domainEvent.AggregateEvent.SuggestedPost;
         return Task.CompletedTask;
     }
 

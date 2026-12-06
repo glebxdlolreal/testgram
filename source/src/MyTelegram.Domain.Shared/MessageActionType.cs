@@ -50,4 +50,6 @@ public enum MessageActionType
     PaymentRefunded = 45,
     NoForwardsToggle = 46,
     NoForwardsRequest = 47,
+    SuggestedPostSuccess = 48,
+    SuggestedPostRefund = 49,
 }

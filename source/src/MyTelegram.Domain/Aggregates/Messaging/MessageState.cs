@@ -40,7 +40,8 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
     IApply<MessageTodoUpdatedEvent>,
     IApply<MessageInvoiceReceiptUpdatedEvent>,
     IApply<MessageNoForwardsRequestExpiredEvent>,
-    IApply<MessageServiceActionUpdatedEvent>
+    IApply<MessageServiceActionUpdatedEvent>,
+    IApply<MessageSuggestedPostUpdatedEvent>
 {
     public int EditDate { get; private set; }
     //public bool EditHide { get; private set; }
@@ -323,5 +324,10 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
     public void Apply(MessageServiceActionUpdatedEvent aggregateEvent)
     {
         MessageItem = MessageItem with { MessageAction = aggregateEvent.MessageAction };
+    }
+
+    public void Apply(MessageSuggestedPostUpdatedEvent aggregateEvent)
+    {
+        MessageItem = MessageItem with { SuggestedPost = aggregateEvent.SuggestedPost };
     }
 }

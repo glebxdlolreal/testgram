@@ -457,10 +457,13 @@ public class MessageAppService(
             input.SavedPeerId.PeerId != input.SenderUserId)
         {
             var linkedChannelReadModel = channelReadModel.LinkedMonoforumId.HasValue
-                ? await channelAppService.GetAsync(channelReadModel.LinkedMonoforumId.Value)
+                ? await channelAppService.GetAsync((long?)channelReadModel.LinkedMonoforumId.Value)
                 : null;
-            var admin = linkedChannelReadModel?.AdminList.FirstOrDefault(p => p.UserId == input.SenderUserId);
-            if (admin == null || !admin.AdminRights.ManageDirectMessages)
+            var canManageDirect = linkedChannelReadModel != null &&
+                                  (linkedChannelReadModel.CreatorId == input.SenderUserId ||
+                                   linkedChannelReadModel.AdminList.Any(p =>
+                                       p.UserId == input.SenderUserId && p.AdminRights.ManageDirectMessages));
+            if (!canManageDirect)
             {
                 RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
             }
@@ -742,12 +745,25 @@ public class MessageAppService(
         if (input.ToPeer.PeerType == PeerType.Channel)
         {
             var monoforumReadModel = await channelAppService.GetAsync(input.ToPeer.PeerId);
-            if (monoforumReadModel?.IsMonoforum == true &&
-                input.SavedPeerId != null &&
-                input.SavedPeerId.PeerId != input.SenderUserId &&
-                monoforumReadModel.LinkedMonoforumId.HasValue)
+            if (monoforumReadModel?.IsMonoforum == true)
             {
-                return monoforumReadModel.LinkedMonoforumId.Value.ToChannelPeer();
+                // Respect explicit SendAs on server-emitted monoforum service messages (e.g.
+                // messageActionSuggestedPostSuccess / Refund sent as the linked broadcast channel).
+                if (input.SendMessageType == SendMessageType.MessageService &&
+                    input.SendAs is { PeerType: PeerType.Channel } explicitChannelSendAs &&
+                    monoforumReadModel.LinkedMonoforumId == explicitChannelSendAs.PeerId)
+                {
+                    return explicitChannelSendAs;
+                }
+
+                if (input.SavedPeerId != null &&
+                    input.SavedPeerId.PeerId != input.SenderUserId &&
+                    monoforumReadModel.LinkedMonoforumId.HasValue)
+                {
+                    return monoforumReadModel.LinkedMonoforumId.Value.ToChannelPeer();
+                }
+
+                return null;
             }
         }
 
@@ -864,6 +880,20 @@ public class MessageAppService(
         var mentionedUserIds = entityResult.MentionedUserIds;
         var ownerPeerId = input.ToPeer.PeerType == PeerType.Channel ? input.ToPeer.PeerId : input.SenderUserId;
         var replyToMsgId = input.InputReplyTo.ToReplyToMsgId();
+        var effectiveSavedPeerId = input.SavedPeerId ?? (channelReadModel?.IsMonoforum == true ? new Peer(PeerType.User, input.SenderUserId) : null);
+        if (channelReadModel?.IsMonoforum == true &&
+            replyToMsgId is > 0 &&
+            effectiveSavedPeerId != null)
+        {
+            var repliedMonoforumMessage = await queryProcessor.ProcessAsync(
+                new GetMessageByIdQuery(MessageId.Create(ownerPeerId, replyToMsgId.Value).Value));
+            if (repliedMonoforumMessage?.SavedPeerId != null &&
+                repliedMonoforumMessage.SavedPeerId.PeerId != effectiveSavedPeerId.PeerId)
+            {
+                RpcErrors.RpcErrors400.ReplyMessageIdInvalid.ThrowRpcError();
+            }
+        }
+
         await ClearTodoItemIdIfNotChecklistAsync(input, ownerPeerId, replyToMsgId);
         var topMsgId = await ResolveThreadRootAsync(input, ownerPeerId);
 
@@ -885,6 +915,8 @@ public class MessageAppService(
             TMessageActionConferenceCall => MessageActionType.PhoneCall,
             TMessageActionPaidMessagesPrice => MessageActionType.PaidMessagesPriceUpdated,
             TMessageActionSuggestedPostApproval => MessageActionType.ToggleSuggestedPostApproval,
+            TMessageActionSuggestedPostSuccess => MessageActionType.SuggestedPostSuccess,
+            TMessageActionSuggestedPostRefund => MessageActionType.SuggestedPostRefund,
             TMessageActionGiftStars => MessageActionType.GiftStars,
             TMessageActionPaidMessage => MessageActionType.PaidMessage,
             TMessageActionGiftCode => MessageActionType.GiftCode,
@@ -945,7 +977,7 @@ public class MessageAppService(
             reply = new MessageReply(linkedChannelId, 0, 0, 0, []);
         }
 
-        var messageId = input.MessageId ?? await idGenerator.NextIdAsync(idType, ownerPeerId);
+        var messageId = input.MessageId ?? input.ScheduledMessageId ?? await idGenerator.NextIdAsync(idType, ownerPeerId);
         //var messageId = 0;
         int? scheduleMessageId = null;
         if (scheduleDate.HasValue)
@@ -953,9 +985,10 @@ public class MessageAppService(
             // The id inside the schedule queue comes from the same per peer sequence as real message ids:
             // clients address a queued message with a plain message id (messages.editMessage,
             // messages.deleteScheduledMessages), so the two id spaces must never overlap.
-            scheduleMessageId = input.MessageId.HasValue
-                ? await idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId)
-                : messageId;
+            scheduleMessageId = input.ScheduledMessageId
+                ?? (input.MessageId.HasValue
+                    ? await idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId)
+                    : messageId);
         }
 
         // An imported message keeps the timestamp it had in the chat it came from, so the history
@@ -1030,8 +1063,8 @@ public class MessageAppService(
             SavedPeerId: input.SavedPeerId ?? (channelReadModel?.IsMonoforum == true ? new Peer(PeerType.User, input.SenderUserId) : null),
             PaidMessageStars: input.PaidMessageStars,
             SuggestedPost: input.SuggestedPost,
-            PaidSuggestedPostStars: input.SuggestedPost?.Price is TStarsAmount,
-            PaidSuggestedPostTon: input.SuggestedPost?.Price is TStarsTonAmount,
+            PaidSuggestedPostStars: post && input.PaidSuggestedPostStars,
+            PaidSuggestedPostTon: post && input.PaidSuggestedPostTon,
             TtlPeriod: quickReplyItem != null ? null : input.TtlPeriod,
             NoForwards: quickReplyItem == null && canSetMessageNoForwards,
             QuickReplyItem: quickReplyItem,
@@ -1160,7 +1193,7 @@ public class MessageAppService(
         foreach (var userId in audience)
         {
             await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), updates,
-                excludeAuthKeyId: userId == requestInfo.UserId ? requestInfo.AuthKeyId : null);
+                excludeAuthKeyId: requestInfo.ReqMsgId != 0 && userId == requestInfo.UserId ? requestInfo.AuthKeyId : null);
         }
     }
 
@@ -1183,7 +1216,8 @@ public class MessageAppService(
             }
 
             await scheduledMessageStore.ValidateAsync(input.SenderUserId, input.ToPeer, input.ScheduleDate.Value,
-                input.ScheduleRepeatPeriod, scheduledInputs.Count);
+                input.ScheduleRepeatPeriod, scheduledInputs.Count,
+                bypassBotCheck: input.IsServerScheduledSuggestedPost);
         }
     }
 

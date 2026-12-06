@@ -160,7 +160,27 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
         }
 
-        MonoforumCompatibilityHelper.ValidateSuggestedPostOrThrow(obj.SuggestedPost, isMonoforum);
+        var linkedBroadcastChannel = isMonoforum && obj.SuggestedPost != null
+            ? await MonoforumAccessHelper.GetLinkedBroadcastChannelAsync(targetChannelReadModel!, channelAppService)
+            : null;
+        var sanitizedSuggestedPost = SuggestedPostHelper.ValidateAndSanitizeForSend(
+            obj.SuggestedPost,
+            targetChannelReadModel,
+            linkedBroadcastChannel,
+            obj.ScheduleDate,
+            CurrentDate,
+            obj.QuickReplyShortcut != null);
+
+        Peer? earlyMonoforumSavedPeerId = null;
+        if (isMonoforum)
+        {
+            earlyMonoforumSavedPeerId = await ResolveMonoforumSavedPeerAsync(toPeer, obj.ReplyTo, input.UserId);
+            if (earlyMonoforumSavedPeerId != null)
+            {
+                await MonoforumAccessHelper.EnsureCanWriteTopicAsync(
+                    targetChannelReadModel!, earlyMonoforumSavedPeerId, input.UserId, channelAppService);
+            }
+        }
 
         // Loaded before charging for paid messages: all message/peer/protection/limiter checks below
         // can reject the whole request, and doing that after stars have been deducted would
@@ -294,17 +314,17 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             return null!;
         }
 
-        Peer? savedPeerId = null;
+        Peer? savedPeerId = earlyMonoforumSavedPeerId;
         if (isMonoforum)
         {
-            savedPeerId = await ResolveMonoforumSavedPeerAsync(toPeer, obj.ReplyTo, input.UserId);
             var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
                 input,
                 toPeer,
                 savedPeerId,
                 obj.AllowPaidStars,
                 queryProcessor,
-                mongoDatabase);
+                mongoDatabase,
+                objectMessageSender);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
@@ -331,6 +351,10 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
 
             var media = sourceMessage.Media2 ?? sourceMessage.Media?.ToTObject<IMessageMedia>();
+            if (sanitizedSuggestedPost != null)
+            {
+                SuggestedPostHelper.ValidateMessageMediaOrThrow(media);
+            }
             var messageText = obj.DropMediaCaptions ? string.Empty : sourceMessage.Message;
             if (!obj.DropMediaCaptions &&
                 string.IsNullOrEmpty(messageText) &&
@@ -369,7 +393,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 scheduleRepeatPeriod: obj.Id.Count == 1 ? obj.ScheduleRepeatPeriod : null,
                 paidMessageStars: paidMessageStars,
                 savedPeerId: savedPeerId,
-                suggestedPost: inputs.Count == 0 ? obj.SuggestedPost : null,
+                suggestedPost: inputs.Count == 0 ? sanitizedSuggestedPost : null,
                 fwdHeader: fwdHeader,
                 messageSubType: MessageSubType.ForwardMessage,
                 postAuthor: sourceMessage.PostAuthor,

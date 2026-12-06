@@ -62,7 +62,7 @@ public static class TonBalanceHelper
         }
     }
 
-    public static async Task AddTransactionAsync(IMongoDatabase db,
+    public static async Task<string> AddTransactionAsync(IMongoDatabase db,
         long userId,
         long amountNanos,
         bool gift = false,
@@ -70,12 +70,15 @@ public static class TonBalanceHelper
         long? peerUserId = null,
         long? peerChannelId = null,
         string? title = null,
-        string? description = null)
+        string? description = null,
+        int? paidMessages = null,
+        string? transactionId = null)
     {
-        var transactionId = Guid.NewGuid().ToString("N");
+        var rowId = Guid.NewGuid().ToString("N");
+        transactionId ??= rowId;
         await db.GetCollection<TonTransactionDocument>(TransactionCollection).InsertOneAsync(new TonTransactionDocument
         {
-            Id = transactionId,
+            Id = rowId,
             TransactionId = transactionId,
             UserId = userId,
             Amount = amountNanos,
@@ -86,7 +89,9 @@ public static class TonBalanceHelper
             PeerChannelId = peerChannelId,
             Title = title,
             Description = description,
+            PaidMessages = paidMessages,
         });
+        return transactionId;
     }
 
     public static TStarsTransaction ToTl(TonTransactionDocument doc)
@@ -107,6 +112,7 @@ public static class TonBalanceHelper
             Refund = doc.Refund,
             Title = doc.Title,
             Description = doc.Description,
+            PaidMessages = doc.PaidMessages,
         };
     }
 
@@ -121,6 +127,9 @@ public static class TonBalanceHelper
         var refund = doc.Contains("Refund") && doc["Refund"].AsBoolean;
         var title = doc.Contains("Title") && !doc["Title"].IsBsonNull ? doc["Title"].AsString : null;
         var description = doc.Contains("Description") && !doc["Description"].IsBsonNull ? doc["Description"].AsString : null;
+        int? paidMessages = doc.Contains("PaidMessages") && !doc["PaidMessages"].IsBsonNull
+            ? doc["PaidMessages"].ToInt32()
+            : null;
 
         long? peerUserId = doc.Contains("PeerUserId") && !doc["PeerUserId"].IsBsonNull
             ? doc["PeerUserId"].AsInt64
@@ -145,6 +154,7 @@ public static class TonBalanceHelper
             Refund = refund,
             Title = title,
             Description = description,
+            PaidMessages = paidMessages,
         };
     }
 }

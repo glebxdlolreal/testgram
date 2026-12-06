@@ -31,6 +31,7 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
         await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, userId);
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : userId;
+        Peer? monoforumSavedPeerId = null;
         if (peer.PeerType == PeerType.Channel)
         {
             var channelMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(peer.PeerId, input.UserId));
@@ -51,6 +52,13 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
             {
                 return null!;
             }
+
+            // In a monoforum, non-administrators may only ever see their own topic (SavedPeerId == self).
+            if (channelReadModel?.IsMonoforum == true &&
+                !await MonoforumAccessHelper.CanManageAllTopicsAsync(channelReadModel, userId, channelAppService))
+            {
+                monoforumSavedPeerId = new Peer(PeerType.User, userId);
+            }
         }
 
         int channelHistoryMinId;
@@ -64,7 +72,7 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
         // value meant "no limit at all" and returned the whole history in one response.
         var limit = obj.Limit is <= 0 or > MaxHistoryLimit ? MaxHistoryLimit : obj.Limit;
 
-        var r = await messageAppService.GetHistoryAsync(new GetHistoryInput { OwnerPeerId = ownerPeerId, SelfUserId = userId, AddOffset = obj.AddOffset, Limit = limit, MaxId = obj.MaxId, MinId = obj.MinId, OffsetId = obj.OffsetId, Peer = peerHelper.GetPeer(obj.Peer, userId), ChannelHistoryMinId = channelHistoryMinId });
+        var r = await messageAppService.GetHistoryAsync(new GetHistoryInput { OwnerPeerId = ownerPeerId, SelfUserId = userId, AddOffset = obj.AddOffset, Limit = limit, MaxId = obj.MaxId, MinId = obj.MinId, OffsetId = obj.OffsetId, Peer = peerHelper.GetPeer(obj.Peer, userId), ChannelHistoryMinId = channelHistoryMinId, SavedPeerId = monoforumSavedPeerId });
         return getHistoryConverterService.ToMessages(input, r, input.Layer);
     }
 }

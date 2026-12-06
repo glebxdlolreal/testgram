@@ -2,6 +2,7 @@ using System.Reflection;
 using EventFlow;
 using EventFlow.Aggregates.ExecutionResults;
 using EventFlow.Commands;
+using EventFlow.Queries;
 using Moq;
 using MyTelegram.Domain.Aggregates.Dialog;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -187,8 +188,10 @@ public class SaveDraftHandlerTests
                     It.IsAny<Peer?>(), It.IsAny<MessageEntityProcessingOptions?>()))
                 .ReturnsAsync(MessageEntityProcessingResult.Empty);
 
+            var queryProcessor = new Mock<IQueryProcessor>(MockBehavior.Loose);
+
             _handler = new SaveDraftHandler(commandBus.Object, peerHelper.Object,
-                effectService.Object, entityService.Object);
+                effectService.Object, entityService.Object, queryProcessor.Object);
         }
 
         public Task InvokeAsync(RequestSaveDraft request)

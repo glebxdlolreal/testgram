@@ -20,7 +20,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// would make a draft whose target has since been deleted impossible to save at all — clients retry
 /// the same request on every keystroke and cannot recover from it.</para>
 /// </remarks>
-internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerHelper, IMessageEffectAppService messageEffectAppService, IMessageEntityService messageEntityService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSaveDraft, IBool>
+internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerHelper, IMessageEffectAppService messageEffectAppService, IMessageEntityService messageEntityService, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSaveDraft, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSaveDraft obj)
     {
@@ -57,6 +57,19 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
 
         var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, peer.PeerType);
 
+        ISuggestedPost? sanitizedSuggestedPost = null;
+        if (obj.SuggestedPost != null)
+        {
+            var isMonoforum = false;
+            if (peer.PeerType == PeerType.Channel)
+            {
+                var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(peer.PeerId));
+                isMonoforum = channel?.IsMonoforum == true;
+            }
+
+            sanitizedSuggestedPost = SuggestedPostHelper.ValidateAndSanitizeForDraft(obj.SuggestedPost, isMonoforum);
+        }
+
         // The media is echoed back to the clients as the InputMedia they sent (draftMessage.media is an
         // InputMedia), so there is nothing to save: registering it on the file server, as this used to
         // do, uploaded and resolved media on every keystroke for a value nothing ever read.
@@ -66,7 +79,7 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
             effect: effect,
             media2: obj.Media,
             replyTo: obj.ReplyTo,
-            suggestedPost: obj.SuggestedPost,
+            suggestedPost: sanitizedSuggestedPost,
             savedPeerId: savedPeerId);
 
         await commandBus.PublishAsync(new SaveDraftCommand(dialogId, input.ToRequestInfo(), input.UserId, peer, draft));

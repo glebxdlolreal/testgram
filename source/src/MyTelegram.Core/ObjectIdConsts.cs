@@ -194,6 +194,8 @@ public partial class ObjectIdConsts
       { 0x418d549c, "ToggleSignaturesHandler"},
       { 0xedd49ef0, "ToggleSlowModeHandler"},
       { 0x9738bb15, "ToggleViewForumAsMessagesHandler"},
+      { 0x8107455c, "ToggleSuggestedPostApprovalHandler"},
+      { 0x4b12327b, "UpdatePaidMessagesPriceHandler"},
       { 0xb550d328, "UnblockHandler"},
       { 0xee22b9a8, "UnpinAllMessagesHandler"},
       { 0xf025bc8b, "UnpinAllMessagesHandler"},

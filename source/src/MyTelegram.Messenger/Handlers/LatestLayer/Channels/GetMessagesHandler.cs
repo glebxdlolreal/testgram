@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Get <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a> messages
@@ -20,13 +22,19 @@ internal sealed class GetMessagesHandler(IMessageAppService messageAppService, I
     protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetMessages obj)
     {
         long channelId = 0;
+        IChannelReadModel? channelReadModel = null;
         if (obj.Channel is TInputChannel inputChannel)
         {
             channelId = inputChannel.ChannelId;
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
+            channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
             if (channelReadModel == null)
             {
                 RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
+            }
+
+            if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel!))
+            {
+                return null!;
             }
         }
         else
@@ -44,6 +52,14 @@ internal sealed class GetMessagesHandler(IMessageAppService messageAppService, I
         }
 
         var getMessageOutput = await messageAppService.GetMessagesAsync(new GetMessagesInput(input.UserId, channelId, idList, new Peer(PeerType.Channel, channelId)) { Limit = 50 });
+        if (channelReadModel?.IsMonoforum == true &&
+            !await MonoforumAccessHelper.CanManageAllTopicsAsync(channelReadModel, input.UserId, channelAppService))
+        {
+            getMessageOutput.MessageList = getMessageOutput.MessageList
+                .Where(m => m.SavedPeerId?.PeerId == input.UserId)
+                .ToList();
+        }
+
         return getHistoryConverterService.ToMessages(input, getMessageOutput, input.Layer);
     }
 }

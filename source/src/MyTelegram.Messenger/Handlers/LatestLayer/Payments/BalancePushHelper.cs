@@ -56,12 +56,13 @@ public static class BalancePushHelper
     {
         try
         {
-            var (current, overall) = await ChannelRevenueHelper.GetBalanceAsync(db, peerId, currency);
+            var (current, currentNanos, overall, overallNanos) =
+                await ChannelRevenueHelper.GetBalanceWithNanosAsync(db, peerId, currency);
             var status = new TStarsRevenueStatus
             {
-                CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current),
-                AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current),
-                OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall),
+                CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current, currentNanos),
+                AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current, currentNanos),
+                OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall, overallNanos),
                 WithdrawalEnabled = ChannelRevenueHelper.WithdrawalEnabled,
             };
             IPeer peerTl = peerType == PeerType.Channel

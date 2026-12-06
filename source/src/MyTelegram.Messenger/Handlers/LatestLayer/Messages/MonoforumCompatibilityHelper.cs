@@ -155,15 +155,7 @@ internal static class MonoforumCompatibilityHelper
         if (!isMonoforum)
             RpcErrors.RpcErrors400.SuggestedPostPeerInvalid.ThrowRpcError();
 
-        switch (suggestedPost.Price)
-        {
-            case TStarsAmount stars when stars.Amount < StarsSuggestedPostAmountMin || stars.Amount > StarsSuggestedPostAmountMax:
-                RpcErrors.RpcErrors400.SuggestedPostAmountInvalid.ThrowRpcError();
-                break;
-            case TStarsTonAmount ton when ton.Amount < TonSuggestedPostAmountMin || ton.Amount > TonSuggestedPostAmountMax:
-                RpcErrors.RpcErrors400.SuggestedPostAmountInvalid.ThrowRpcError();
-                break;
-        }
+        SuggestedPostHelper.ValidatePriceOrThrow(suggestedPost.Price);
     }
 
     public static TMessageActionSuggestedPostApproval CreateApprovalAction(
@@ -173,13 +165,11 @@ internal static class MonoforumCompatibilityHelper
         string? rejectComment,
         int? scheduleDateOverride)
     {
-        return new TMessageActionSuggestedPostApproval
-        {
-            Rejected = rejected,
-            BalanceTooLow = balanceTooLow,
-            RejectComment = string.IsNullOrWhiteSpace(rejectComment) ? null : rejectComment,
-            ScheduleDate = scheduleDateOverride ?? (suggestedPost as TSuggestedPost)?.ScheduleDate,
-            Price = (suggestedPost as TSuggestedPost)?.Price
-        };
+        return SuggestedPostHelper.BuildApprovalAction(
+            suggestedPost,
+            rejected,
+            balanceTooLow,
+            rejectComment,
+            scheduleDateOverride ?? (suggestedPost as TSuggestedPost)?.ScheduleDate);
     }
 }

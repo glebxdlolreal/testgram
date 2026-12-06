@@ -1,15 +1,14 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
-/// Authorization for <a href="https://corefork.telegram.org/api/monoforum">monoforum topic</a> reads.
+/// Authorization and audience resolution for <a href="https://corefork.telegram.org/api/monoforum">monoforum topics</a>.
 /// <para>
-/// A monoforum channel holds one topic per user, each topic being that user's private conversation with
-/// the channel. The topic peer arrives in the request, so resolving it alone is not enough: without an
-/// ownership check a caller can name any third party as the topic peer and read that person's private
-/// conversation. Only the topic owner and the admins of the linked broadcast channel may read a topic.
+/// A monoforum channel holds one private topic per user (keyed by <c>saved_peer_id</c>). Only the topic
+/// owner and admins of the linked broadcast channel who hold <c>ManageDirectMessages</c> (plus the creator)
+/// may read, write, or receive updates for that topic.
 /// </para>
 /// </summary>
-internal static class MonoforumAccessHelper
+public static class MonoforumAccessHelper
 {
     /// <summary>
     /// Throws <c>CHAT_ADMIN_REQUIRED</c> unless the caller owns <paramref name="topicPeer"/> or holds the
@@ -21,13 +20,11 @@ internal static class MonoforumAccessHelper
         long userId,
         IChannelAppService channelAppService)
     {
-        // A topic is keyed by a user peer; anything else cannot own one.
         if (topicPeer.PeerType is not (PeerType.User or PeerType.Self))
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        // The caller reading their own conversation with the channel.
         if (topicPeer.PeerId == userId)
         {
             return;
@@ -40,8 +37,76 @@ internal static class MonoforumAccessHelper
     }
 
     /// <summary>
-    /// Throws <c>CHAT_ADMIN_REQUIRED</c> unless the caller may see every topic of the monoforum. Used by
-    /// the listing methods, which return all topics rather than one named topic.
+    /// Throws <c>CHAT_ADMIN_REQUIRED</c> unless the caller owns <paramref name="topicPeer"/> or holds
+    /// <c>ManageDirectMessages</c> on the linked broadcast channel (used before any write/upload/charge
+    /// side effects in send/forward handlers).
+    /// </summary>
+    public static async Task EnsureCanWriteTopicAsync(
+        IChannelReadModel monoforum,
+        Peer topicPeer,
+        long userId,
+        IChannelAppService channelAppService)
+    {
+        if (topicPeer.PeerType is not (PeerType.User or PeerType.Self))
+        {
+            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
+        }
+
+        if (topicPeer.PeerId == userId)
+        {
+            return;
+        }
+
+        if (!await CanManageDirectMessagesAsync(monoforum, userId, channelAppService))
+        {
+            RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
+        }
+    }
+
+    public static async Task EnsureCanWriteTopicAsync(
+        IChannelReadModel monoforum,
+        Peer topicPeer,
+        long userId,
+        IQueryProcessor queryProcessor)
+    {
+        if (topicPeer.PeerType is not (PeerType.User or PeerType.Self))
+        {
+            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
+        }
+
+        if (topicPeer.PeerId == userId)
+        {
+            return;
+        }
+
+        if (monoforum.CreatorId == userId)
+        {
+            return;
+        }
+
+        var linkedChannel = monoforum.LinkedMonoforumId.HasValue
+            ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(monoforum.LinkedMonoforumId.Value))
+            : null;
+        if (!CanManageDirectMessages(linkedChannel, userId))
+        {
+            RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
+        }
+    }
+
+    public static async Task<IChannelReadModel?> GetLinkedBroadcastChannelAsync(
+        IChannelReadModel monoforum,
+        IQueryProcessor queryProcessor)
+    {
+        if (!monoforum.LinkedMonoforumId.HasValue)
+        {
+            return null;
+        }
+
+        return await queryProcessor.ProcessAsync(new GetChannelByIdQuery(monoforum.LinkedMonoforumId.Value));
+    }
+
+    /// <summary>
+    /// Throws <c>CHAT_ADMIN_REQUIRED</c> unless the caller may see every topic of the monoforum.
     /// </summary>
     public static async Task EnsureCanReadAllTopicsAsync(
         IChannelReadModel monoforum,
@@ -55,7 +120,7 @@ internal static class MonoforumAccessHelper
     }
 
     /// <summary>
-    /// Non-throwing form of <see cref="EnsureCanReadAllTopicsAsync"/>, for the listing methods that
+    /// Non-throwing form of <see cref="EnsureCanReadAllTopicsAsync"/>, for the listing/history methods that
     /// narrow their scope to the caller's own topic instead of failing outright.
     /// </summary>
     public static Task<bool> CanManageAllTopicsAsync(
@@ -74,12 +139,119 @@ internal static class MonoforumAccessHelper
                && topicPeer.PeerId == userId;
     }
 
+    public static async Task<IChannelReadModel?> GetLinkedBroadcastChannelAsync(
+        IChannelReadModel monoforum,
+        IChannelAppService channelAppService)
+    {
+        if (!monoforum.LinkedMonoforumId.HasValue)
+        {
+            return null;
+        }
+
+        return await channelAppService.GetAsync((long?)monoforum.LinkedMonoforumId.Value);
+    }
+
     /// <summary>
-    /// True when the caller is the creator of, or holds <c>ManageDirectMessages</c> on, the broadcast
-    /// channel the monoforum is attached to. The rights live on the broadcast side, so
-    /// <c>LinkedMonoforumId</c> is followed back before they are read — matching
-    /// <see cref="ToggleSuggestedPostApprovalHandler"/>.
+    /// True when <paramref name="userId"/> is the creator of <paramref name="broadcastChannel"/> or holds
+    /// <c>ManageDirectMessages</c> on it.
     /// </summary>
+    public static bool CanManageDirectMessages(IChannelReadModel? broadcastChannel, long userId)
+    {
+        if (broadcastChannel == null)
+        {
+            return false;
+        }
+
+        if (broadcastChannel.CreatorId == userId)
+        {
+            return true;
+        }
+
+        var admin = broadcastChannel.AdminList.FirstOrDefault(p => p.UserId == userId);
+        return admin?.AdminRights.ManageDirectMessages == true;
+    }
+
+    /// <summary>
+    /// True when <paramref name="userId"/> may approve a user-suggested post on <paramref name="broadcastChannel"/>:
+    /// creator, or an admin holding both <c>ManageDirectMessages</c> and <c>PostMessages</c>
+    /// (matching TDLib <c>MessagesManager::can_approve_message</c>).
+    /// </summary>
+    public static bool CanApproveSuggestedPost(IChannelReadModel? broadcastChannel, long userId)
+    {
+        if (broadcastChannel == null)
+        {
+            return false;
+        }
+
+        if (broadcastChannel.CreatorId == userId)
+        {
+            return true;
+        }
+
+        var admin = broadcastChannel.AdminList.FirstOrDefault(p => p.UserId == userId);
+        return admin is { AdminRights: { ManageDirectMessages: true, PostMessages: true } };
+    }
+
+    /// <summary>
+    /// True when <paramref name="userId"/> may post to <paramref name="broadcastChannel"/>.
+    /// </summary>
+    public static bool CanPostToBroadcastChannel(IChannelReadModel? broadcastChannel, long userId)
+    {
+        if (broadcastChannel == null)
+        {
+            return false;
+        }
+
+        if (broadcastChannel.CreatorId == userId)
+        {
+            return true;
+        }
+
+        var admin = broadcastChannel.AdminList.FirstOrDefault(p => p.UserId == userId);
+        return admin?.AdminRights.PostMessages == true;
+    }
+
+    /// <summary>
+    /// Returns every user id that may receive live updates for a monoforum topic:
+    /// the topic owner (<paramref name="topicUserId"/>), the broadcast channel creator, and every admin
+    /// holding <c>ManageDirectMessages</c>.
+    /// </summary>
+    public static async Task<HashSet<long>> GetTopicAudienceUserIdsAsync(
+        IChannelReadModel monoforum,
+        long? topicUserId,
+        IChannelAppService channelAppService)
+    {
+        var audience = new HashSet<long>();
+        if (topicUserId is > 0)
+        {
+            audience.Add(topicUserId.Value);
+        }
+
+        if (monoforum.CreatorId > 0)
+        {
+            audience.Add(monoforum.CreatorId);
+        }
+
+        var linkedChannel = await GetLinkedBroadcastChannelAsync(monoforum, channelAppService);
+        if (linkedChannel != null)
+        {
+            if (linkedChannel.CreatorId > 0)
+            {
+                audience.Add(linkedChannel.CreatorId);
+            }
+
+            foreach (var admin in linkedChannel.AdminList)
+            {
+                if (admin.AdminRights.ManageDirectMessages)
+                {
+                    audience.Add(admin.UserId);
+                }
+            }
+        }
+
+        return audience;
+    }
+
     private static async Task<bool> CanManageDirectMessagesAsync(
         IChannelReadModel monoforum,
         long userId,
@@ -90,20 +262,7 @@ internal static class MonoforumAccessHelper
             return true;
         }
 
-        var linkedChannel = monoforum.LinkedMonoforumId.HasValue
-            ? await channelAppService.GetAsync(monoforum.LinkedMonoforumId.Value)
-            : null;
-        if (linkedChannel == null)
-        {
-            return false;
-        }
-
-        if (linkedChannel.CreatorId == userId)
-        {
-            return true;
-        }
-
-        var admin = linkedChannel.AdminList.FirstOrDefault(p => p.UserId == userId);
-        return admin?.AdminRights.ManageDirectMessages == true;
+        var linkedChannel = await GetLinkedBroadcastChannelAsync(monoforum, channelAppService);
+        return CanManageDirectMessages(linkedChannel, userId);
     }
 }

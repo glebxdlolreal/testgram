@@ -1,4 +1,8 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.PaidMedia;
+using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Services.Scheduled;
 
@@ -9,6 +13,7 @@ public class ScheduledMessageDispatcher(
     IIdGenerator idGenerator,
     IObjectMessageSender objectMessageSender,
     IPaidMediaService paidMediaService,
+    IMongoDatabase mongoDatabase,
     ILogger<ScheduledMessageDispatcher> logger)
     : IScheduledMessageDispatcher, ITransientDependency
 {
@@ -41,6 +46,17 @@ public class ScheduledMessageDispatcher(
             }
 
             await messageAppService.SendMessageAsync(inputs);
+
+            // Start the stars_suggested_post_age_min escrow clock now that the scheduled paid
+            // suggested post has actually been published on the broadcast channel.
+            var publishedNow = DateTime.UtcNow.ToTimestamp();
+            foreach (var document in groupDocuments)
+            {
+                if (document.Item.PaidSuggestedPostStars || document.Item.PaidSuggestedPostTon)
+                {
+                    await MarkSuggestedPostPublishedAsync(document, sentMessageIds[document.Id], publishedNow);
+                }
+            }
         }
 
         foreach (var peerGroup in documents.GroupBy(p => new { p.SenderUserId, p.PeerId, p.PeerType }))
@@ -163,6 +179,43 @@ public class ScheduledMessageDispatcher(
             RequestId: Guid.NewGuid(),
             Layer: document.Layer,
             Date: DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    }
+
+    private async Task MarkSuggestedPostPublishedAsync(
+        ScheduledMessageDocument document,
+        int publishedChannelMsgId,
+        int publishedAt)
+    {
+        try
+        {
+            var col = mongoDatabase.GetCollection<SuggestedPostSettlementDocument>(
+                SuggestedPostRefundHelper.SettlementsCollection);
+            var b = Builders<SuggestedPostSettlementDocument>.Filter;
+            var filter = b.Eq(x => x.Status, SuggestedPostSettlementDocument.StatusScheduled) &
+                         b.Eq(x => x.BroadcastChannelId, document.PeerId) &
+                         b.Eq(x => x.ScheduledChannelMsgId, (int?)document.ScheduledMessageId);
+
+            var settlement = await col.Find(filter).FirstOrDefaultAsync();
+            if (settlement == null)
+            {
+                return;
+            }
+
+            var ageMin = settlement.AgeMinSeconds > 0 ? settlement.AgeMinSeconds : SuggestedPostHelper.AgeMinSeconds;
+            await col.UpdateOneAsync(
+                b.Eq(x => x.Id, settlement.Id) & b.Eq(x => x.Status, SuggestedPostSettlementDocument.StatusScheduled),
+                Builders<SuggestedPostSettlementDocument>.Update
+                    .Set(x => x.Status, SuggestedPostSettlementDocument.StatusPublished)
+                    .Set(x => x.PublishedChannelMsgId, publishedChannelMsgId)
+                    .Set(x => x.PublishedAt, publishedAt)
+                    .Set(x => x.SettleAt, publishedAt + ageMin));
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "Failed to transition scheduled suggested post settlement for channel {ChannelId} scheduledMsgId {ScheduledMsgId}",
+                document.PeerId, document.ScheduledMessageId);
+        }
     }
 
     private static IUpdates BuildUpdates(TVector<IUpdate> updates)

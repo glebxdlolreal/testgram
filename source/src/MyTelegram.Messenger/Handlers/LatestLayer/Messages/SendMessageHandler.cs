@@ -139,7 +139,20 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(toPeer.PeerId))
             : null;
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
-        MonoforumCompatibilityHelper.ValidateSuggestedPostOrThrow(obj.SuggestedPost, isMonoforum);
+        if (isMonoforum && savedPeerId != null)
+        {
+            await MonoforumAccessHelper.EnsureCanWriteTopicAsync(channelForMonoforum!, savedPeerId, input.UserId, channelAppService);
+        }
+        var linkedBroadcastChannel = isMonoforum && obj.SuggestedPost != null
+            ? await MonoforumAccessHelper.GetLinkedBroadcastChannelAsync(channelForMonoforum!, channelAppService)
+            : null;
+        var sanitizedSuggestedPost = SuggestedPostHelper.ValidateAndSanitizeForSend(
+            obj.SuggestedPost,
+            channelForMonoforum,
+            linkedBroadcastChannel,
+            obj.ScheduleDate,
+            CurrentDate,
+            obj.QuickReplyShortcut != null);
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
         long? paidMessageStars = null;
         if (toPeer.PeerType == PeerType.User)
@@ -224,7 +237,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
 
         var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
 
-        var sendMessageInput = new SendMessageInput(input.ToRequestInfo(), input.UserId, toPeer, obj.Message, obj.RandomId, obj.Entities, obj.ReplyTo, obj.ClearDraft, media: media, replyMarkup: obj.ReplyMarkup, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, ttlPeriod: ttlPeriod, savedPeerId: savedPeerId, suggestedPost: obj.SuggestedPost, noForwards: obj.Noforwards);
+        var sendMessageInput = new SendMessageInput(input.ToRequestInfo(), input.UserId, toPeer, obj.Message, obj.RandomId, obj.Entities, obj.ReplyTo, obj.ClearDraft, media: media, replyMarkup: obj.ReplyMarkup, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, ttlPeriod: ttlPeriod, savedPeerId: savedPeerId, suggestedPost: sanitizedSuggestedPost, noForwards: obj.Noforwards);
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip).
         await botBroadcastLimiter.CheckAsync(input.UserId, 1, obj.AllowPaidFloodskip);
         await messageAppService.SendMessageAsync([sendMessageInput]);

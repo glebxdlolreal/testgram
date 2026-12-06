@@ -123,13 +123,16 @@ internal sealed class MessageMapper
         //destination.MediaUnread = source.MediaUnread;
         destination.Silent = source.Silent;
         destination.Post = source.Post;
-        //destination.FromScheduled = source.FromScheduled;
+        destination.FromScheduled = source.FromScheduled;
         //destination.Legacy = source.Legacy;
         destination.EditHide = source.EditHide;
         destination.Pinned = source.Pinned;
         destination.Noforwards = source.NoForwards;
         destination.InvertMedia = source.InvertMedia;
         if (source.PaidMessageStars > 0) destination.PaidMessageStars = source.PaidMessageStars;
+        destination.SuggestedPost = source.SuggestedPost;
+        destination.PaidSuggestedPostStars = source.PaidSuggestedPostStars;
+        destination.PaidSuggestedPostTon = source.PaidSuggestedPostTon;
         //destination.Offline = source.Offline;
         //destination.VideoProcessingPending = source.VideoProcessingPending;
         destination.Id = source.MessageId;

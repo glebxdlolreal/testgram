@@ -96,7 +96,7 @@ public class MessageConverterService(
                     }
 
                     m.FromId = fromId;
-                    m.Out = readModel.SenderPeerId == selfUserId;
+                    m.Out = ComputeChannelMessageOut(selfUserId, readModel.ToPeerType, readModel.SenderPeerId, readModel.SavedPeerId, readModel.SendAs);
 
                     if (readModel.MentionedUserIds?.Contains(selfUserId) ?? false)
                     {
@@ -139,7 +139,7 @@ public class MessageConverterService(
                     media = RevealPaidMediaIfPurchased(media, selfUserId, readModel, paidMediaDocs, adminChannelIds);
 
                     m.Media = messageMediaResponseService.ToLayeredData(media, layer);
-                    m.Out = readModel.SenderPeerId == selfUserId;
+                    m.Out = ComputeChannelMessageOut(selfUserId, readModel.ToPeerType, readModel.SenderPeerId, readModel.SavedPeerId, readModel.SendAs);
                     m.FromId = fromId;
                     if (readModel.FwdHeader != null)
                     {
@@ -312,6 +312,29 @@ public class MessageConverterService(
         return messages;
     }
 
+    /// <summary>
+    /// Computes <c>message.out</c>, accounting for monoforum admin messages sent on behalf of the
+    /// broadcast channel (<c>SendAs</c> is a channel peer and <c>SavedPeerId</c> is the topic owner):
+    /// any channel admin viewing that topic sees channel-authored messages as outgoing (<c>out = true</c>),
+    /// whereas the topic owner sees them as incoming (<c>out = false</c>).
+    /// </summary>
+    private static bool ComputeChannelMessageOut(
+        long selfUserId,
+        PeerType toPeerType,
+        long senderPeerId,
+        Peer? savedPeerId,
+        Peer? sendAs)
+    {
+        if (toPeerType == PeerType.Channel &&
+            savedPeerId is { PeerType: PeerType.User } &&
+            sendAs is { PeerType: PeerType.Channel })
+        {
+            return selfUserId > 0 && selfUserId != savedPeerId.PeerId;
+        }
+
+        return senderPeerId == selfUserId;
+    }
+
     public IMessage ToMessage(
         long selfUserId,
         MessageItem item,
@@ -325,7 +348,7 @@ public class MessageConverterService(
 
         if (item.ToPeer.PeerType == PeerType.Channel /*&& selfUserId != 0*/)
         {
-            isOut = item.SenderPeer.PeerId == selfUserId;
+            isOut = ComputeChannelMessageOut(selfUserId, item.ToPeer.PeerType, item.SenderPeer.PeerId, item.SavedPeerId, item.SendAs);
         }
 
         switch (item.SendMessageType)

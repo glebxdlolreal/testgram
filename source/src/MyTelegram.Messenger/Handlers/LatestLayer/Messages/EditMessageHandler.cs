@@ -165,6 +165,18 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
+        if (messageReadModel.PaidSuggestedPostStars || messageReadModel.PaidSuggestedPostTon)
+        {
+            // TDLib MessagesManager::can_edit_message: published paid suggested posts cannot be edited.
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        if (SuggestedPostHelper.IsSuggestionFinalized(messageReadModel.SuggestedPost))
+        {
+            // TDLib MessagesManager::can_edit_message: accepted or rejected suggestions cannot be edited.
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
         if (messageReadModel.SenderUserId != input.UserId)
         {
             switch (messageReadModel.ToPeerType)
@@ -362,6 +374,13 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         if (document == null)
         {
             return null;
+        }
+
+        if (document.Item.PaidSuggestedPostStars || document.Item.PaidSuggestedPostTon)
+        {
+            // TDLib MessagesManager::can_edit_message & can_edit_message_scheduling_state:
+            // scheduled paid suggested posts cannot be edited or rescheduled.
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
         if (document.SenderUserId != input.UserId)

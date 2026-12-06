@@ -18,8 +18,12 @@ public class ChannelRevenueDocument
     public string Currency { get; set; } = "stars";
     /// <summary>Current available balance (in stars or nanotons).</summary>
     public long CurrentBalance { get; set; }
+    /// <summary>Fractional nanostars (0..999_999_999) for <c>stars</c> currency.</summary>
+    public int CurrentBalanceNanos { get; set; }
     /// <summary>Total revenue ever received (never decreases by withdrawal).</summary>
     public long OverallRevenue { get; set; }
+    /// <summary>Fractional nanostars (0..999_999_999) for <c>stars</c> currency overall revenue.</summary>
+    public int OverallRevenueNanos { get; set; }
 }
 
 public class ChannelRevenueTransactionDocument
@@ -32,10 +36,14 @@ public class ChannelRevenueTransactionDocument
     public string Currency { get; set; } = "stars";
     /// <summary>Positive = incoming, negative = outgoing (withdrawal/refund).</summary>
     public long Amount { get; set; }
+    /// <summary>Fractional nanostars for <c>stars</c> currency (same sign as <see cref="Amount"/> or positive when whole is 0).</summary>
+    public int Nanos { get; set; }
     public int Date { get; set; }
     public bool Refund { get; set; }
     /// <summary><c>starsTransaction.reaction</c>: proceeds of a paid reaction.</summary>
     public bool Reaction { get; set; }
+    /// <summary><c>starsTransaction.paid_messages</c>: paid messages / suggested-post proceeds count.</summary>
+    public int? PaidMessages { get; set; }
     public long? SourceUserId { get; set; }
     public long? SourceChannelId { get; set; }
     public string? Title { get; set; }

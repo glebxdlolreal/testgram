@@ -137,6 +137,30 @@ public record SendMessageInput
     public Peer? SavedPeerId { get; }
     public int? MessageId { get; }
     public ISuggestedPost? SuggestedPost { get; }
+
+    /// <summary>
+    /// Set ONLY on the published/scheduled broadcast channel post produced by approving a paid
+    /// suggested post (never on the monoforum suggestion message itself).
+    /// </summary>
+    public bool PaidSuggestedPostStars { get; init; }
+
+    /// <summary>
+    /// Set ONLY on the published/scheduled broadcast channel post produced by approving a TON-paid
+    /// suggested post (never on the monoforum suggestion message itself).
+    /// </summary>
+    public bool PaidSuggestedPostTon { get; init; }
+
+    /// <summary>
+    /// Preallocated scheduled message id when the server queues a suggested post into the broadcast
+    /// channel's schedule queue so the settlement document can track it immediately.
+    /// </summary>
+    public int? ScheduledMessageId { get; init; }
+
+    /// <summary>
+    /// True when the server itself queues a suggested post on behalf of a channel (e.g. approved by a
+    /// bot admin or by the user accepting a channel's offer), bypassing <c>SCHEDULE_BOT_NOT_ALLOWED</c>.
+    /// </summary>
+    public bool IsServerScheduledSuggestedPost { get; init; }
     public MessageFwdHeader? FwdHeader { get; }
     public MessageSubType MessageSubType { get; }
     public string? PostAuthor { get; }

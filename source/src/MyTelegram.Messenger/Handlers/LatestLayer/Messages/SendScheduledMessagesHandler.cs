@@ -35,6 +35,12 @@ internal sealed class SendScheduledMessagesHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
+        if (documents.Any(d => d.Item.PaidSuggestedPostStars || d.Item.PaidSuggestedPostTon))
+        {
+            // Paid suggested posts have a mutually agreed publishing time and cannot be forced early.
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
         // The messages themselves are delivered by the send pipeline (updateNewMessage with the
         // from_scheduled flag); this answer only reports that the queue was flushed.
         return await scheduledMessageDispatcher.FlushAsync(documents, input.ToRequestInfo());

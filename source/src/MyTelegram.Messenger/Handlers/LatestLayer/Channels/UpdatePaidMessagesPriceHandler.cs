@@ -1,4 +1,11 @@
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MyTelegram.EventBus;
+using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.StarsSubscriptions;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 internal sealed class UpdatePaidMessagesPriceHandler(
     ICommandBus commandBus,
     IIdGenerator idGenerator,
@@ -6,116 +13,199 @@ internal sealed class UpdatePaidMessagesPriceHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
     IMessageAppService messageAppService,
-    IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice, MyTelegram.Schema.IUpdates>
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IChannelAppService channelAppService,
+    IChatConverterService chatConverterService,
+    IMongoDatabase mongoDatabase,
+    IEventBus eventBus)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice obj)
     {
         await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
 
         var channelPeer = peerHelper.GetChannel(obj.Channel);
         var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelPeer.PeerId));
         if (channelReadModel == null || !channelReadModel.Broadcast)
+        {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
 
         if (channelReadModel!.IsMonoforum)
-            RpcErrors.RpcErrors400.ChannelMonoforumUnsupported.ThrowRpcError();
-
-        try
         {
-            if (obj.BroadcastMessagesAllowed && !channelReadModel.BroadcastMessagesAllowed)
+            RpcErrors.RpcErrors400.ChannelMonoforumUnsupported.ThrowRpcError();
+        }
+
+        if (obj.SendPaidMessagesStars < 0)
+        {
+            RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+        }
+
+        long? activeMonoforumId = channelReadModel.LinkedMonoforumId;
+        var baseCreateChannelReq = input.ToRequestInfo() with { ReqMsgId = 0 };
+        RequestInfo DetachedMonoforumReq() => StarsSubscriptionJoinUpdates.Detached(input.ToRequestInfo());
+
+        if (obj.BroadcastMessagesAllowed && !channelReadModel.BroadcastMessagesAllowed)
+        {
+            // Reuse an existing monoforum linked to this broadcast channel if direct messages were
+            // previously disabled and are now being re-enabled, preserving prior topic history.
+            var existingMonoforumId = activeMonoforumId ?? await FindExistingMonoforumIdAsync(channelPeer.PeerId);
+            long monoforumId;
+            if (existingMonoforumId.HasValue)
             {
-                var monoforumId = await idGenerator.NextLongIdAsync(IdType.ChannelId);
+                monoforumId = existingMonoforumId.Value;
+            }
+            else
+            {
+                monoforumId = await idGenerator.NextLongIdAsync(IdType.ChannelId);
                 var accessHash = randomHelper.NextInt64();
                 var date = DateTime.UtcNow.ToTimestamp();
                 var title = channelReadModel.Title;
-                var req = input.ToRequestInfo();
 
                 await commandBus.PublishAsync(new CreateChannelCommand(
                     ChannelId.Create(monoforumId),
-                    req,
+                    baseCreateChannelReq with { RequestId = Guid.NewGuid() },
                     monoforumId, input.UserId, false, true, title, string.Empty,
                     null, null, accessHash, date, randomHelper.NextInt64(),
                     new TMessageActionChannelCreate { Title = title },
                     null, false, null, null, null));
+            }
 
+            await commandBus.PublishAsync(new EnableMonoforumCommand(
+                ChannelId.Create(monoforumId),
+                DetachedMonoforumReq(),
+                monoforumId, isMonoforum: true, broadcastMessagesAllowed: false,
+                linkedMonoforumId: channelPeer.PeerId,
+                sendPaidMessagesStars: obj.SendPaidMessagesStars));
+
+            await commandBus.PublishAsync(new EnableMonoforumCommand(
+                ChannelId.Create(channelPeer.PeerId),
+                DetachedMonoforumReq(),
+                channelPeer.PeerId, isMonoforum: false, broadcastMessagesAllowed: true,
+                linkedMonoforumId: monoforumId,
+                sendPaidMessagesStars: obj.SendPaidMessagesStars));
+
+            activeMonoforumId = monoforumId;
+            await SendPaidMessagesPriceServiceMessageAsync(input, channelPeer.PeerId, broadcastMessagesAllowed: true, stars: obj.SendPaidMessagesStars);
+        }
+        else if (!obj.BroadcastMessagesAllowed && channelReadModel.BroadcastMessagesAllowed)
+        {
+            await commandBus.PublishAsync(new EnableMonoforumCommand(
+                ChannelId.Create(channelPeer.PeerId),
+                DetachedMonoforumReq(),
+                channelPeer.PeerId, isMonoforum: false, broadcastMessagesAllowed: false,
+                linkedMonoforumId: null,
+                sendPaidMessagesStars: 0));
+
+            if (channelReadModel.LinkedMonoforumId.HasValue)
+            {
                 await commandBus.PublishAsync(new EnableMonoforumCommand(
-                    ChannelId.Create(monoforumId),
-                    req with { ReqMsgId = req.ReqMsgId + 1, RequestId = Guid.NewGuid() },
-                    monoforumId, isMonoforum: true, broadcastMessagesAllowed: false,
+                    ChannelId.Create(channelReadModel.LinkedMonoforumId.Value),
+                    DetachedMonoforumReq(),
+                    channelReadModel.LinkedMonoforumId.Value, isMonoforum: true, broadcastMessagesAllowed: false,
+                    linkedMonoforumId: channelPeer.PeerId,
+                    sendPaidMessagesStars: 0));
+            }
+
+            activeMonoforumId = null;
+            await SendPaidMessagesPriceServiceMessageAsync(input, channelPeer.PeerId, broadcastMessagesAllowed: false, stars: 0);
+        }
+        else if (obj.BroadcastMessagesAllowed && channelReadModel.BroadcastMessagesAllowed)
+        {
+            await commandBus.PublishAsync(new EnableMonoforumCommand(
+                ChannelId.Create(channelPeer.PeerId),
+                DetachedMonoforumReq(),
+                channelPeer.PeerId, isMonoforum: false, broadcastMessagesAllowed: true,
+                linkedMonoforumId: channelReadModel.LinkedMonoforumId,
+                sendPaidMessagesStars: obj.SendPaidMessagesStars));
+
+            if (channelReadModel.LinkedMonoforumId.HasValue)
+            {
+                await commandBus.PublishAsync(new EnableMonoforumCommand(
+                    ChannelId.Create(channelReadModel.LinkedMonoforumId.Value),
+                    DetachedMonoforumReq(),
+                    channelReadModel.LinkedMonoforumId.Value, isMonoforum: true, broadcastMessagesAllowed: false,
                     linkedMonoforumId: channelPeer.PeerId,
                     sendPaidMessagesStars: obj.SendPaidMessagesStars));
-
-                await commandBus.PublishAsync(new EnableMonoforumCommand(
-                    ChannelId.Create(channelPeer.PeerId),
-                    req with { ReqMsgId = req.ReqMsgId + 2, RequestId = Guid.NewGuid() },
-                    channelPeer.PeerId, isMonoforum: false, broadcastMessagesAllowed: true,
-                    linkedMonoforumId: monoforumId,
-                    sendPaidMessagesStars: obj.SendPaidMessagesStars));
-
-                // Send service message to channel
-                await SendPaidMessagesPriceServiceMessageAsync(input, channelPeer.PeerId, broadcastMessagesAllowed: true, stars: obj.SendPaidMessagesStars);
             }
-            else if (!obj.BroadcastMessagesAllowed && channelReadModel.BroadcastMessagesAllowed)
-            {
-                await commandBus.PublishAsync(new EnableMonoforumCommand(
-                    ChannelId.Create(channelPeer.PeerId),
-                    input.ToRequestInfo(),
-                    channelPeer.PeerId, isMonoforum: false, broadcastMessagesAllowed: false,
-                    linkedMonoforumId: null,
-                    sendPaidMessagesStars: 0));
 
-                if (channelReadModel.LinkedMonoforumId.HasValue)
-                {
-                    await commandBus.PublishAsync(new EnableMonoforumCommand(
-                        ChannelId.Create(channelReadModel.LinkedMonoforumId.Value),
-                        input.ToRequestInfo() with { RequestId = Guid.NewGuid() },
-                        channelReadModel.LinkedMonoforumId.Value, isMonoforum: true, broadcastMessagesAllowed: false,
-                        linkedMonoforumId: channelPeer.PeerId,
-                        sendPaidMessagesStars: 0));
-                }
-
-                // Send service message to channel
-                await SendPaidMessagesPriceServiceMessageAsync(input, channelPeer.PeerId, broadcastMessagesAllowed: false, stars: 0);
-            }
-            else if (obj.BroadcastMessagesAllowed && channelReadModel.BroadcastMessagesAllowed)
-            {
-                // Price changed
-                await commandBus.PublishAsync(new EnableMonoforumCommand(
-                    ChannelId.Create(channelPeer.PeerId),
-                    input.ToRequestInfo(),
-                    channelPeer.PeerId, isMonoforum: false, broadcastMessagesAllowed: true,
-                    linkedMonoforumId: channelReadModel.LinkedMonoforumId,
-                    sendPaidMessagesStars: obj.SendPaidMessagesStars));
-
-                if (channelReadModel.LinkedMonoforumId.HasValue)
-                {
-                    await commandBus.PublishAsync(new EnableMonoforumCommand(
-                        ChannelId.Create(channelReadModel.LinkedMonoforumId.Value),
-                        input.ToRequestInfo() with { RequestId = Guid.NewGuid() },
-                        channelReadModel.LinkedMonoforumId.Value, isMonoforum: true, broadcastMessagesAllowed: false,
-                        linkedMonoforumId: channelPeer.PeerId,
-                        sendPaidMessagesStars: obj.SendPaidMessagesStars));
-                }
-
-                await SendPaidMessagesPriceServiceMessageAsync(input, channelPeer.PeerId, broadcastMessagesAllowed: true, stars: obj.SendPaidMessagesStars);
-            }
+            await SendPaidMessagesPriceServiceMessageAsync(input, channelPeer.PeerId, broadcastMessagesAllowed: true, stars: obj.SendPaidMessagesStars);
         }
-        catch (Exception ex) when (ex.GetType().Name == "DuplicateOperationException")
+
+        // Drop local and remote cached copies of both the broadcast channel and monoforum so
+        // CommandServer/QueryServer immediately see updated BroadcastMessagesAllowed/LinkedMonoforumId.
+        var invalidatedMonoforumId = activeMonoforumId ?? channelReadModel.LinkedMonoforumId;
+        channelAppService.InvalidateCache(channelPeer.PeerId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelPeer.PeerId));
+        if (invalidatedMonoforumId.HasValue)
         {
-            // Idempotent retry — already processed
+            channelAppService.InvalidateCache(invalidatedMonoforumId.Value);
+            await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(invalidatedMonoforumId.Value));
         }
 
-        return new TUpdates { Chats = new TVector<IChat>(), Updates = new TVector<IUpdate>(), Users = new TVector<IUser>(), Date = DateTime.UtcNow.ToTimestamp() };
+        // Return a single authoritative TUpdates carrying both the updated broadcast channel and
+        // its linked monoforum so clients immediately cache linked_monoforum_id and monoforum flags.
+        var updates = new TVector<IUpdate> { new TUpdateChannel { ChannelId = channelPeer.PeerId } };
+        var chats = new TVector<IChat>();
+
+        var updatedBroadcast = await chatConverterService.GetChannelAsync(
+            input, channelPeer.PeerId, checkChannelMember: true, channelMemberIsLeft: null, layer: input.Layer, throwIfNotFound: false);
+        if (updatedBroadcast != null)
+        {
+            chats.Add(updatedBroadcast);
+        }
+
+        if (activeMonoforumId.HasValue)
+        {
+            updates.Add(new TUpdateChannel { ChannelId = activeMonoforumId.Value });
+            var monoforumChat = await chatConverterService.GetChannelAsync(
+                input, activeMonoforumId.Value, checkChannelMember: true, channelMemberIsLeft: null, layer: input.Layer, throwIfNotFound: false);
+            if (monoforumChat != null)
+            {
+                chats.Add(monoforumChat);
+            }
+        }
+
+        return new TUpdates
+        {
+            Updates = updates,
+            Chats = chats,
+            Users = new TVector<IUser>(),
+            Date = DateTime.UtcNow.ToTimestamp(),
+            Seq = 0
+        };
     }
 
-    private async Task SendPaidMessagesPriceServiceMessageAsync(IRequestInput input, long channelId, bool broadcastMessagesAllowed, long stars)
+    private async Task<long?> FindExistingMonoforumIdAsync(long broadcastChannelId)
+    {
+        var col = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
+        var filter = Builders<BsonDocument>.Filter.Eq("IsMonoforum", true) &
+                     Builders<BsonDocument>.Filter.Eq("LinkedMonoforumId", broadcastChannelId);
+        var doc = await col.Find(filter)
+            .Project(Builders<BsonDocument>.Projection.Include("ChannelId"))
+            .FirstOrDefaultAsync();
+        if (doc != null && doc.TryGetValue("ChannelId", out var val) && !val.IsBsonNull)
+        {
+            return val.ToInt64();
+        }
+
+        return null;
+    }
+
+    private async Task SendPaidMessagesPriceServiceMessageAsync(
+        IRequestInput input,
+        long channelId,
+        bool broadcastMessagesAllowed,
+        long stars)
     {
         var sendInput = new SendMessageInput(
-            input.ToRequestInfo(),
+            input.ToRequestInfo() with { ReqMsgId = 0, RequestId = Guid.NewGuid() },
             senderUserId: input.UserId,
             toPeer: new Peer(PeerType.Channel, channelId),
             message: string.Empty,
-            randomId: new Random().NextInt64(),
+            randomId: Random.Shared.NextInt64(),
             messageAction: new TMessageActionPaidMessagesPrice
             {
                 BroadcastMessagesAllowed = broadcastMessagesAllowed,

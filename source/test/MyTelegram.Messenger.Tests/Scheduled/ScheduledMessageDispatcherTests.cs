@@ -128,6 +128,7 @@ public class ScheduledMessageDispatcherTests
         return new ScheduledMessageDispatcher(store, messageAppService, idGenerator.Object,
             objectMessageSender.Object,
             Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>(),
+            Mock.Of<MongoDB.Driver.IMongoDatabase>(),
             NullLogger<ScheduledMessageDispatcher>.Instance);
     }
 }
