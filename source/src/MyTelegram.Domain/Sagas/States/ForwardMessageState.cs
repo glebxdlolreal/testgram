@@ -21,6 +21,7 @@ public class ForwardMessageState : AggregateState<ForwardMessageSaga, ForwardMes
     public bool DropAuthor { get; private set; }
     public bool DropMediaCaptions { get; private set; }
     public bool NoForwards { get; private set; }
+    public Dictionary<int, int> SourceToNewMessageId { get; private set; } = new();
     public void Apply(ForwardMessageSagaStartedSagaEvent aggregateEvent)
     {
         RequestInfo = aggregateEvent.RequestInfo;
@@ -36,6 +37,7 @@ public class ForwardMessageState : AggregateState<ForwardMessageSaga, ForwardMes
         DropAuthor = aggregateEvent.DropAuthor;
         DropMediaCaptions = aggregateEvent.DropMediaCaptions;
         NoForwards = aggregateEvent.NoForwards;
+        SourceToNewMessageId = aggregateEvent.SourceToNewMessageId ?? new();
     }
 
     public void Apply(ForwardSingleMessageSuccessSagaEvent aggregateEvent)

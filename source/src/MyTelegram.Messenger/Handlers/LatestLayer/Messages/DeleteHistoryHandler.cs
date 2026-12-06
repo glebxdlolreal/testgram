@@ -1,3 +1,6 @@
+using MongoDB.Bson;
+using MongoDB.Driver;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Deletes communication history.
@@ -18,7 +21,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelper randomHelper,
- IPeerHelper peerHelper, IQueryProcessor queryProcessor, IPtsHelper ptsHelper ) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeleteHistory, MyTelegram.Schema.Messages.IAffectedHistory>
+ IPeerHelper peerHelper, IQueryProcessor queryProcessor, IPtsHelper ptsHelper, IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeleteHistory, MyTelegram.Schema.Messages.IAffectedHistory>
 {
     protected override async Task<IAffectedHistory> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestDeleteHistory obj)
     {
@@ -42,7 +45,28 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
             };
         }
 
-        var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false);
+        var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
+        int? newTopMessageId = null;
+        var hasSavedReactionTags = false;
+        if (isSavedMessages)
+        {
+            var deletingIds = messageItemsToBeDeleted
+                .Where(p => p.OwnerUserId == input.UserId)
+                .Select(p => p.MessageId)
+                .ToList();
+            newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(input.UserId, deletingIds, input.UserId));
+            var fb = Builders<BsonDocument>.Filter;
+            hasSavedReactionTags = await mongoDatabase
+                .GetCollection<BsonDocument>("eventflow-messagereadmodel")
+                .Find(fb.And(
+                    fb.Eq("OwnerPeerId", input.UserId),
+                    fb.In("MessageId", deletingIds),
+                    fb.Exists("Reactions.0")))
+                .Limit(1)
+                .AnyAsync();
+        }
+
+        var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false, newTopMessageId, isLastBatch: false, isSavedMessages: isSavedMessages, hasSavedReactionTags: hasSavedReactionTags);
         await commandBus.PublishAsync(command);
         return null !;
     }

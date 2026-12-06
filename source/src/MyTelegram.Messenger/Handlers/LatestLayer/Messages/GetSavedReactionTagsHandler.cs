@@ -1,6 +1,5 @@
-using MyTelegram.Messenger.Helpers;
-
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Fetch the full list of <a href="https://corefork.telegram.org/api/saved-messages#tags">saved message tags</a> created by the user.
 /// Possible errors
@@ -13,26 +12,25 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class GetSavedReactionTagsHandler(
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
     ISavedReactionTagAppService savedReactionTagAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetSavedReactionTags, MyTelegram.Schema.Messages.ISavedReactionTags>
 {
     protected override async Task<MyTelegram.Schema.Messages.ISavedReactionTags> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetSavedReactionTags obj)
     {
-        // The optional peer selects a single saved dialog; tags themselves are owned by the user,
-        // so it only needs validating.
-        if (obj.Peer != null)
+        Peer? savedPeer = null;
+        if (obj.Peer != null && obj.Peer is not TInputPeerEmpty)
         {
-            _ = peerHelper.GetPeer(obj.Peer, input.UserId);
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+            savedPeer = peerHelper.GetPeer(obj.Peer, input.UserId);
+            if (savedPeer == null || savedPeer.PeerType == PeerType.Empty)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
         }
 
-        var tags = await savedReactionTagAppService.GetTagsAsync(input.UserId);
-
-        var hash = TelegramHashHelper.GetVectorHash(tags.SelectMany(t => new[]
-        {
-            t.Reaction.GetReactionId(),
-            t.Title == null ? 0L : TelegramHashHelper.GetStringNumber(t.Title),
-            t.Count
-        }));
+        var tags = await savedReactionTagAppService.GetTagsAsync(input.UserId, savedPeer);
+        var hash = savedReactionTagAppService.ComputeTagsHash(tags);
 
         if (obj.Hash != 0 && obj.Hash == hash)
         {

@@ -1,6 +1,7 @@
 using EventFlow.Exceptions;
 using MyTelegram.Domain.Aggregates.UserConfig;
 using MyTelegram.Messenger.Extensions;
+using MyTelegram.Messenger.Services.Impl;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -23,7 +24,6 @@ internal sealed class SendReactionHandler(
     IUserAppService userAppService,
     IChannelAppService channelAppService,
     IAppConfigHelper appConfigHelper,
-    ISavedReactionTagAppService savedReactionTagAppService,
     IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendReaction, MyTelegram.Schema.IUpdates>
 {
@@ -58,8 +58,14 @@ internal sealed class SendReactionHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
+        var previousOwnReactions = messageReadModel!.RecentReactions2?
+            .Where(r => r.SenderUserId == input.UserId && r.Reaction is not TReactionPaid)
+            .Select(r => r.Reaction)
+            .ToList() ?? [];
+
         var newUserReactions = ParseRequestedReactions(obj);
-        await ValidateAsync(input, peer, messageReadModel!, newUserReactions);
+        var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
+        await ValidateAsync(input, peer, isSavedMessages, messageReadModel!, previousOwnReactions, newUserReactions);
 
         // Only this user's reactions are carried; the aggregate keeps everyone else's from its
         // authoritative state so a concurrent reaction by another user is never clobbered.
@@ -68,11 +74,6 @@ internal sealed class SendReactionHandler(
         var ownPaidReactions = messageReadModel!.RecentReactions2?
             .Where(r => r.SenderUserId == input.UserId && r.Reaction is TReactionPaid)
             .Select(r => new Reaction(r.SenderUserId, null, null, r.Date, IsPaid: true))
-            .ToList() ?? [];
-
-        var previousOwnReactions = messageReadModel.RecentReactions2?
-            .Where(r => r.SenderUserId == input.UserId && r.Reaction is not TReactionPaid)
-            .Select(r => r.Reaction)
             .ToList() ?? [];
 
         var ownReactions = new List<Reaction>(ownPaidReactions);
@@ -87,19 +88,14 @@ internal sealed class SendReactionHandler(
         await PublishReactionsAsync(messageId, input, ownReactions);
 
         // For PM inbox messages, also update the outbox copy at the sender's side
-        if (peer.PeerType == PeerType.User && !messageReadModel.Out && messageReadModel.SenderMessageId > 0)
+        if (!isSavedMessages && peer.PeerType == PeerType.User && !messageReadModel.Out && messageReadModel.SenderMessageId > 0)
         {
             var outboxMessageId = MessageId.Create(messageReadModel.SenderUserId, messageReadModel.SenderMessageId);
             await PublishReactionsAsync(outboxMessageId, input, ownReactions);
         }
 
-        // Reactions on Saved Messages act as tags, so keep the per-tag message counters in sync.
-        if (peer.PeerType == PeerType.User && peer.PeerId == input.UserId)
-        {
-            await savedReactionTagAppService.UpdateTagCountsAsync(input.UserId, previousOwnReactions, newUserReactions);
-        }
-
-        if (obj.AddToRecent && newUserReactions.Count > 0)
+        // Saved Messages tags must not pollute recent_reactions (matches TDLib MessagesManager).
+        if (!isSavedMessages && obj.AddToRecent && newUserReactions.Count > 0)
         {
             await UpdateRecentReactionsAsync(input, newUserReactions);
         }
@@ -115,6 +111,7 @@ internal sealed class SendReactionHandler(
             return reactions;
         }
 
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var reaction in obj.Reaction)
         {
             switch (reaction)
@@ -125,10 +122,21 @@ internal sealed class SendReactionHandler(
                         RpcErrors.RpcErrors400.ReactionEmpty.ThrowRpcError();
                     }
 
-                    reactions.Add(emoji);
+                    if (seenKeys.Add(SavedReactionTagAppService.GetCanonicalKey(emoji)))
+                    {
+                        reactions.Add(emoji);
+                    }
                     break;
                 case TReactionCustomEmoji custom:
-                    reactions.Add(custom);
+                    if (custom.DocumentId <= 0)
+                    {
+                        RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+                    }
+
+                    if (seenKeys.Add(SavedReactionTagAppService.GetCanonicalKey(custom)))
+                    {
+                        reactions.Add(custom);
+                    }
                     break;
                 case TReactionEmpty:
                     // reactionEmpty inside the vector means "remove all", handled by an empty list.
@@ -146,8 +154,8 @@ internal sealed class SendReactionHandler(
     /// Enforces the client configuration limits documented at
     /// https://corefork.telegram.org/api/config#client-configuration plus the per-chat reaction whitelist.
     /// </summary>
-    private async Task ValidateAsync(IRequestInput input, Peer peer, MessageReadModel messageReadModel,
-        List<IReaction> newUserReactions)
+    private async Task ValidateAsync(IRequestInput input, Peer peer, bool isSavedMessages, MessageReadModel messageReadModel,
+        List<IReaction> previousOwnReactions, List<IReaction> newUserReactions)
     {
         if (newUserReactions.Count == 0)
         {
@@ -162,6 +170,26 @@ internal sealed class SendReactionHandler(
         }
 
         var isPremium = user!.Premium;
+
+        if (isSavedMessages)
+        {
+            var prevKeys = previousOwnReactions
+                .Select(SavedReactionTagAppService.GetCanonicalKey)
+                .ToHashSet(StringComparer.Ordinal);
+            var isAddingNewTag = newUserReactions.Any(r => !prevKeys.Contains(SavedReactionTagAppService.GetCanonicalKey(r)));
+
+            // Adding any new tag on Saved Messages requires Telegram Premium; removing tags or
+            // keeping a subset of existing tags remains allowed after Premium expires.
+            if (!isAddingNewTag)
+            {
+                return;
+            }
+
+            if (!isPremium)
+            {
+                RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
+            }
+        }
 
         var userMax = isPremium
             ? appConfigHelper.GetInt32Value("reactions_user_max_premium", 3)

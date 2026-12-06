@@ -3,6 +3,7 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Obtain information about specific <a href="https://corefork.telegram.org/api/saved-messages#saved-message-dialogs">saved message dialogs »</a> or <a href="https://corefork.telegram.org/api/monoforum">monoforum topics »</a>.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.getSavedDialogsByID"/> </c></para>
@@ -13,22 +14,52 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class GetSavedDialogsByIDHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
     IMessageAppService messageAppService,
     IGetHistoryConverterService getHistoryConverterService,
     IChannelAppService channelAppService,
     IDraftConverterService draftConverterService,
+    ISavedDialogAppService savedDialogAppService,
     IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetSavedDialogsByID, MyTelegram.Schema.Messages.ISavedDialogs>
-
 {
     protected override async Task<MyTelegram.Schema.Messages.ISavedDialogs> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetSavedDialogsByID obj)
     {
         if (obj.ParentPeer == null)
-            return new TSavedDialogs { Chats = new TVector<IChat>(), Dialogs = [], Messages = new TVector<IMessage>(), Users = new TVector<IUser>() };
+        {
+            var peers = new List<Peer>(obj.Ids.Count);
+            foreach (var id in obj.Ids)
+            {
+                if (id is TInputPeerEmpty)
+                {
+                    continue;
+                }
 
-        var monoforumPeer = peerHelper.GetPeer(obj.ParentPeer);
+                await accessHashHelper.CheckAccessHashAsync(input, id);
+                var peer = peerHelper.GetPeer(id, input.UserId);
+                if (peer != null && peer.PeerType != PeerType.Empty)
+                {
+                    peers.Add(peer);
+                }
+            }
+
+            var summaries = await savedDialogAppService.GetSavedDialogsByPeersAsync(input.UserId, peers);
+            return await GetSavedDialogsHandler.BuildSavedDialogsResponseAsync(
+                input,
+                summaries,
+                summaries.Count,
+                asSlice: false,
+                queryProcessor,
+                messageAppService,
+                getHistoryConverterService);
+        }
+
+        await accessHashHelper.CheckAccessHashAsync(input, obj.ParentPeer);
+        var monoforumPeer = peerHelper.GetPeer(obj.ParentPeer, input.UserId);
         var monoforumReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(monoforumPeer.PeerId));
         if (monoforumReadModel == null || !monoforumReadModel.IsMonoforum)
+        {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
 
         var canManage = await MonoforumAccessHelper.CanManageAllTopicsAsync(
             monoforumReadModel!, input.UserId, channelAppService);
@@ -36,6 +67,12 @@ internal sealed class GetSavedDialogsByIDHandler(
         var topMessages = new List<IMessageReadModel>();
         foreach (var id in obj.Ids)
         {
+            if (id is TInputPeerEmpty)
+            {
+                continue;
+            }
+
+            await accessHashHelper.CheckAccessHashAsync(input, id);
             var topicPeer = peerHelper.GetPeer(id, input.UserId);
 
             // A monoforum topic is a private conversation between one user and the channel. Without
@@ -45,6 +82,7 @@ internal sealed class GetSavedDialogsByIDHandler(
             {
                 continue;
             }
+
             var history = await messageAppService.GetHistoryAsync(new GetHistoryInput
             {
                 OwnerPeerId = monoforumPeer.PeerId,
@@ -62,7 +100,9 @@ internal sealed class GetSavedDialogsByIDHandler(
         }
 
         if (topMessages.Count == 0)
+        {
             return new TSavedDialogs { Chats = new TVector<IChat>(), Dialogs = [], Messages = new TVector<IMessage>(), Users = new TVector<IUser>() };
+        }
 
         var output = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(
             input.UserId,
@@ -90,7 +130,7 @@ internal sealed class GetSavedDialogsByIDHandler(
             var unreadCount = (int)await messageCollection.CountDocumentsAsync(
                 Builders<BsonDocument>.Filter.And(
                     Builders<BsonDocument>.Filter.Eq("OwnerPeerId", monoforumPeer.PeerId),
-                    Builders<BsonDocument>.Filter.Eq("SavedPeerId.PeerType", m.SavedPeerId!.PeerType.ToString()),
+                    Builders<BsonDocument>.Filter.Eq("SavedPeerId.PeerType", (int)m.SavedPeerId!.PeerType),
                     Builders<BsonDocument>.Filter.Eq("SavedPeerId.PeerId", m.SavedPeerId.PeerId),
                     Builders<BsonDocument>.Filter.Gt("MessageId", readInboxMaxId),
                     Builders<BsonDocument>.Filter.Ne("SenderUserId", input.UserId)));

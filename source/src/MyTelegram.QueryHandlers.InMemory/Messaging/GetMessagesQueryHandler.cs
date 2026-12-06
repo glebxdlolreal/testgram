@@ -62,8 +62,10 @@ public class
                 .WhereIf(query.FilterSenderUserId > 0, p => p.SenderUserId == query.FilterSenderUserId)
                 .WhereIf(query.SavedPeerId != null,
                     p => p.SavedPeerId != null &&
-                         p.SavedPeerId.PeerType == query.SavedPeerId!.PeerType &&
-                         p.SavedPeerId.PeerId == query.SavedPeerId.PeerId)
+                         p.SavedPeerId.PeerId == query.SavedPeerId!.PeerId &&
+                         (p.SavedPeerId.PeerType == query.SavedPeerId.PeerType ||
+                          ((query.SavedPeerId.PeerType == PeerType.Self || query.SavedPeerId.PeerType == PeerType.User) &&
+                           (p.SavedPeerId.PeerType == PeerType.Self || p.SavedPeerId.PeerType == PeerType.User))))
             ;
 
         // Since the message IDs are not continuous, for example (1,2,3,100,101,102,1001,1002), it is unable to get the correct min/max message ID here.

@@ -602,6 +602,9 @@ public partial class MessageDomainEventHandler(
         var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent, layer);
         var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent, 0);
 
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
+
         var updatesType = UpdatesType.Updates;
         if (item.MessageSubType == MessageSubType.Normal ||
             item.MessageSubType == MessageSubType.ForwardMessage)
@@ -651,7 +654,7 @@ public partial class MessageDomainEventHandler(
         }
 
 
-        long? excludeAuthKeyId = aggregateEvent.RequestInfo.AuthKeyId;
+        long? excludeAuthKeyId = aggregateEvent.RequestInfo.PermAuthKeyId;
         if (item.MessageActionType == MessageActionType.SetChatTheme)
         {
             excludeAuthKeyId = null;
@@ -1279,6 +1282,86 @@ public partial class MessageDomainEventHandler(
                 case TMessageActionPrizeStars { BoostPeer: TPeerChannel prizeCh }:
                     extraChannelIds.Add(prizeCh.ChannelId);
                     break;
+            }
+        }
+
+        if (extraChannelIds.Count > 0)
+        {
+            var existingChatIds = tUpdates.Chats.Select(c => c.Id).ToHashSet();
+            var missingChannelIds = extraChannelIds.Where(id => id > 0 && !existingChatIds.Contains(id)).ToList();
+            if (missingChannelIds.Count > 0)
+            {
+                var channels = await channelAppService.GetListAsync(missingChannelIds);
+                var photos = await photoAppService.GetPhotosAsync(channels);
+                var photoMap = photos.ToDictionary(p => p.PhotoId);
+                foreach (var ch in channels)
+                {
+                    photoMap.TryGetValue(ch.PhotoId ?? 0, out var photo);
+                    SetChannelInfo(request, tUpdates, ch, photo, layer);
+                }
+            }
+        }
+
+        if (extraUserIds.Count > 0)
+        {
+            var existingUserIds = tUpdates.Users.Select(u => u.Id).ToHashSet();
+            var missingUserIds = extraUserIds.Where(id => id > 0 && !existingUserIds.Contains(id)).ToList();
+            if (missingUserIds.Count > 0)
+            {
+                var users = await userConverterService.GetUserListAsync(request, missingUserIds, layer: layer);
+                if (users != null)
+                {
+                    foreach (var u in users)
+                    {
+                        if (tUpdates.Users.All(existing => existing.Id != u.Id))
+                        {
+                            tUpdates.Users.Add(u);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private async Task EnrichSavedAndForwardedPeersAsync(
+        IReadOnlyCollection<MessageItem> items,
+        IRequestWithAccessHashKeyId request,
+        IUpdates updates,
+        int layer)
+    {
+        if (updates is not TUpdates tUpdates || items.Count == 0)
+        {
+            return;
+        }
+
+        var extraUserIds = new HashSet<long>();
+        var extraChannelIds = new HashSet<long>();
+
+        void AddPeer(Peer? peer)
+        {
+            if (peer == null || peer.PeerId <= 0)
+            {
+                return;
+            }
+
+            if (peer.PeerType == PeerType.Channel)
+            {
+                extraChannelIds.Add(peer.PeerId);
+            }
+            else if (peer.PeerType is PeerType.User or PeerType.Self)
+            {
+                extraUserIds.Add(peer.PeerId);
+            }
+        }
+
+        foreach (var item in items)
+        {
+            AddPeer(item.SavedPeerId);
+            if (item.FwdHeader != null)
+            {
+                AddPeer(item.FwdHeader.FromId);
+                AddPeer(item.FwdHeader.SavedFromPeer);
+                AddPeer(item.FwdHeader.SavedFromId);
             }
         }
 

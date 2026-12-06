@@ -1,4 +1,6 @@
-﻿namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
+﻿using MyTelegram.Messenger.Services.Interfaces;
+
+namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
 public class DeleteMessagesEventHandler(
     IObjectMessageSender objectMessageSender,
@@ -6,7 +8,8 @@ public class DeleteMessagesEventHandler(
     IIdGenerator idGenerator,
     IAckCacheService ackCacheService,
     IUpdatesConverterService updatesConverterService,
-    IQueryProcessor queryProcessor)
+    IQueryProcessor queryProcessor,
+    ISavedDialogAppService savedDialogAppService)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<DeleteMessagesSaga4, DeleteMessagesSaga4Id, DeleteSelfMessagesCompletedSagaEvent>,
         ISubscribeSynchronousTo<DeleteMessagesSaga4, DeleteMessagesSaga4Id,
@@ -40,7 +43,9 @@ public class DeleteMessagesEventHandler(
         IDomainEvent<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId, DeleteChannelHistoryCompletedSagaEvent>
             domainEvent, CancellationToken cancellationToken)
     {
-        var nextMaxId = domainEvent.AggregateEvent.MessageIds.Min();
+        var nextMaxId = !domainEvent.AggregateEvent.IsLastBatch && domainEvent.AggregateEvent.MessageIds.Count > 0
+            ? domainEvent.AggregateEvent.MessageIds.Min()
+            : 0;
         var r = new TAffectedHistory
         {
             Pts = domainEvent.AggregateEvent.Pts,
@@ -99,7 +104,7 @@ public class DeleteMessagesEventHandler(
         await PushUpdatesToChannelMemberAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(),
             channelId.ToChannelPeer(),
             updates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
             skipSaveUpdates: true
         );
     }
@@ -159,14 +164,22 @@ public class DeleteMessagesEventHandler(
             };
         }
 
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
+        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r,
+            domainEvent.AggregateEvent.RequestInfo.UserId, domainEvent.AggregateEvent.Pts);
         var selfOtherDeviceUpdates = updatesConverterService.ToDeleteMessagesUpdates(PeerType.User,
             new DeletedBoxItem(domainEvent.AggregateEvent.RequestInfo.UserId, domainEvent.AggregateEvent.Pts,
                 domainEvent.AggregateEvent.PtsCount, domainEvent.AggregateEvent.MessageIds),
             DateTime.UtcNow.ToTimestamp());
 
         await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), selfOtherDeviceUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId);
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId, pts: domainEvent.AggregateEvent.Pts);
+
+        if (domainEvent.AggregateEvent.IsSavedMessages)
+        {
+            await HandleSavedMessagesDeletedSideEffectsAsync(
+                domainEvent.AggregateEvent.RequestInfo.UserId,
+                domainEvent.AggregateEvent.HasSavedReactionTags);
+        }
     }
 
     public async Task HandleAsync(
@@ -187,7 +200,43 @@ public class DeleteMessagesEventHandler(
                 domainEvent.AggregateEvent.PtsCount, domainEvent.AggregateEvent.MessageIds),
             DateTime.UtcNow.ToTimestamp());
         await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), selfOtherDeviceUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId, pts: domainEvent.AggregateEvent.Pts);
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId, pts: domainEvent.AggregateEvent.Pts);
+
+        if (domainEvent.AggregateEvent.IsSavedMessages)
+        {
+            await HandleSavedMessagesDeletedSideEffectsAsync(
+                domainEvent.AggregateEvent.RequestInfo.UserId,
+                domainEvent.AggregateEvent.HasSavedReactionTags);
+        }
+    }
+
+    private async Task HandleSavedMessagesDeletedSideEffectsAsync(long userId, bool hasSavedReactionTags)
+    {
+        var now = DateTime.UtcNow.ToTimestamp();
+        var unpinnedPeers = await savedDialogAppService.PruneEmptyPinnedPeersAsync(userId);
+        foreach (var peer in unpinnedPeers)
+        {
+            var unpinUpdate = new TUpdateShort
+            {
+                Update = new TUpdateSavedDialogPinned
+                {
+                    Pinned = false,
+                    Peer = new TDialogPeer { Peer = peer.ToPeer() }
+                },
+                Date = now
+            };
+            await PushMessageToPeerAsync(userId.ToUserPeer(), unpinUpdate);
+        }
+
+        if (hasSavedReactionTags)
+        {
+            var tagUpdate = new TUpdateShort
+            {
+                Update = new TUpdateSavedReactionTags(),
+                Date = now
+            };
+            await PushMessageToPeerAsync(userId.ToUserPeer(), tagUpdate);
+        }
     }
 
     public async Task HandleAsync(IDomainEvent<DialogAggregate, DialogId, ChannelHistoryClearedEvent> domainEvent,
@@ -209,6 +258,6 @@ public class DeleteMessagesEventHandler(
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
 
         await PushMessageToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId);
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
     }
 }

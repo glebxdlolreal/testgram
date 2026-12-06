@@ -1,4 +1,5 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Get pinned <a href="https://corefork.telegram.org/api/saved-messages">saved dialogs, see here »</a> for more info.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.getPinnedSavedDialogs"/> </c></para>
@@ -6,10 +7,24 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetPinnedSavedDialogsHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPinnedSavedDialogs, MyTelegram.Schema.Messages.ISavedDialogs>
+internal sealed class GetPinnedSavedDialogsHandler(
+    IQueryProcessor queryProcessor,
+    IMessageAppService messageAppService,
+    IGetHistoryConverterService getHistoryConverterService,
+    ISavedDialogAppService savedDialogAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPinnedSavedDialogs, MyTelegram.Schema.Messages.ISavedDialogs>
 {
-    protected override Task<MyTelegram.Schema.Messages.ISavedDialogs> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetPinnedSavedDialogs obj)
+    protected override async Task<MyTelegram.Schema.Messages.ISavedDialogs> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetPinnedSavedDialogs obj)
     {
-        return Task.FromResult<MyTelegram.Schema.Messages.ISavedDialogs>(new TSavedDialogs { Dialogs = [], Chats = new TVector<IChat>(), Messages = new TVector<IMessage>(), Users = new TVector<IUser>() });
+        var pinned = await savedDialogAppService.GetPinnedSavedDialogsAsync(input.UserId);
+        return await GetSavedDialogsHandler.BuildSavedDialogsResponseAsync(
+            input,
+            pinned,
+            pinned.Count,
+            asSlice: false,
+            queryProcessor,
+            messageAppService,
+            getHistoryConverterService);
     }
 }

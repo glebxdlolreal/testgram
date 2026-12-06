@@ -343,10 +343,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
-        var messageMap = messagesToCheck.ToDictionary(m => m.SenderMessageId == 0 ? int.Parse(m.Id.Split('-', StringSplitOptions.RemoveEmptyEntries).Last()) : m.SenderMessageId);
+        var messageMap = messagesToCheck.ToDictionary(m => m.MessageId);
         var inputs = new List<SendMessageInput>();
         var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
         var seenMessageIds = new HashSet<int>();
+        var scheduledGroupIdMap = new Dictionary<long, long>();
         for (var i = 0; i < obj.Id.Count; i++)
         {
             var sourceMessageId = obj.Id[i];
@@ -386,7 +387,39 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 continue;
             }
 
-            var fwdHeader = obj.DropAuthor ? null : BuildForwardHeader(fromPeer, sourceMessage, sourceMessageId);
+            var shaped = SavedMessagesHelper.BuildForwardHeaderAndSavedPeer(
+                selfUserId: input.UserId,
+                fromPeer: fromPeer,
+                toPeer: toPeer,
+                originalToPeer: new Peer(sourceMessage.ToPeerType, sourceMessage.ToPeerId),
+                originalSenderPeer: peerHelper.GetPeer(sourceMessage.SenderPeerId),
+                originalSenderUserId: sourceMessage.SenderUserId,
+                originalMessageId: sourceMessageId,
+                originalDate: sourceMessage.Date,
+                originalPost: sourceMessage.Post,
+                originalPostAuthor: sourceMessage.PostAuthor,
+                originalSendAs: sourceMessage.SendAs,
+                originalFwdHeader: sourceMessage.FwdHeader,
+                forwardFromLinkedChannel: false,
+                dropAuthor: obj.DropAuthor,
+                requestedSendAs: isMonoforum ? null : sendAs,
+                hiddenAuthorNames: fromNames);
+
+            var fwdHeader = shaped.FwdHeader;
+            var itemSavedPeerId = isMonoforum ? savedPeerId : shaped.SavedPeerId;
+
+            long? itemGroupId = null;
+            if (sourceMessage.GroupedId is > 0)
+            {
+                if (!scheduledGroupIdMap.TryGetValue(sourceMessage.GroupedId.Value, out var mappedGid))
+                {
+                    mappedGid = Random.Shared.NextInt64(1, long.MaxValue);
+                    scheduledGroupIdMap[sourceMessage.GroupedId.Value] = mappedGid;
+                }
+
+                itemGroupId = mappedGid;
+            }
+
             var sendInput = new SendMessageInput(
                 requestInfo,
                 input.UserId,
@@ -396,10 +429,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 sourceMessage.Entities2,
                 obj.ReplyTo,
                 media: media,
+                groupId: itemGroupId,
                 sendMessageType: media == null ? SendMessageType.Text : SendMessageType.Media,
                 messageType: sourceMessage.MessageType,
                 topMsgId: obj.TopMsgId,
-                sendAs: isMonoforum ? null : sendAs,
+                sendAs: shaped.SendAs,
                 inputQuickReplyShortcut: obj.QuickReplyShortcut,
                 effect: effect,
                 silent: obj.Silent,
@@ -407,7 +441,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 // "schedule_repeat_period can only be used when sending/forwarding a single message"
                 scheduleRepeatPeriod: obj.Id.Count == 1 ? obj.ScheduleRepeatPeriod : null,
                 paidMessageStars: paidMessageStars,
-                savedPeerId: savedPeerId,
+                savedPeerId: itemSavedPeerId,
                 suggestedPost: inputs.Count == 0 ? sanitizedSuggestedPost : null,
                 fwdHeader: fwdHeader,
                 messageSubType: MessageSubType.ForwardMessage,
@@ -459,7 +493,16 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         IReadOnlyCollection<IMessageReadModel> messages)
     {
         var senderUserIds = messages
-            .Select(p => p.SenderUserId)
+            .SelectMany(p =>
+            {
+                var ids = new List<long> { p.SenderUserId };
+                if (p.FwdHeader?.FromId is { PeerType: PeerType.User } origFrom)
+                {
+                    ids.Add(origFrom.PeerId);
+                }
+
+                return ids;
+            })
             .Where(p => p > 0 && p != selfUserId)
             .Distinct()
             .ToList();

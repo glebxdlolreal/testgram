@@ -11,6 +11,7 @@ public class MessengerEventHandler(
     IFileDownloadLaneRouter fileDownloadLaneRouter,
     IUserAccessHashKeyCache userAccessHashKeyCache,
     IPushOnlineFilter pushOnlineFilter,
+    IEventBus eventBus,
     ILogger<MessengerEventHandler> logger)
     :
         IEventHandler<MessengerQueryDataReceivedEvent>,
@@ -20,6 +21,9 @@ public class MessengerEventHandler(
         ITransientDependency
 {
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
+    // messages.deleteSavedHistory mutates MessageAggregate/DialogAggregate and allocates Pts, so it
+    // must run on CommandServer (which owns the user/channel Pts allocator) instead of QueryServer.
+    private const uint DeleteSavedHistoryConstructorId = 0x4dc5085f;
 
     public async Task HandleEventAsync(MessengerQueryDataReceivedEvent eventData)
     {
@@ -28,6 +32,29 @@ public class MessengerEventHandler(
         {
             try { await pushOnlineFilter.MarkOnlineAsync(eventData.PermAuthKeyId); } catch { }
         }
+
+        if (eventData.ObjectId == DeleteSavedHistoryConstructorId)
+        {
+            await eventBus.PublishAsync(new MessengerCommandDataReceivedEvent(
+                eventData.ConnectionId,
+                eventData.ConnectionType,
+                eventData.RequestId,
+                eventData.ObjectId,
+                eventData.UserId,
+                eventData.ReqMsgId,
+                eventData.SeqNumber,
+                eventData.AuthKeyId,
+                eventData.PermAuthKeyId,
+                eventData.Data,
+                eventData.Layer,
+                eventData.Date,
+                eventData.DeviceType,
+                eventData.ClientIp,
+                eventData.SessionId,
+                eventData.AccessHashKeyId));
+            return;
+        }
+
         processor.Enqueue(eventData, eventData.PermAuthKeyId);
     }
 

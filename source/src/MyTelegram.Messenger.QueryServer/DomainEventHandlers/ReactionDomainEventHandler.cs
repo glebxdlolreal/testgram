@@ -34,9 +34,11 @@ public class ReactionDomainEventHandler(
         }
 
         // Reactions on your own Saved Messages double as tags.
-        var reactionsAsTags = messageItem.OwnerPeer.PeerType == PeerType.User
-                              && messageItem.ToPeer.PeerType == PeerType.User
-                              && messageItem.OwnerPeer.PeerId == messageItem.ToPeer.PeerId;
+        var reactionsAsTags = SavedMessagesHelper.IsSavedMessagesChatMessage(
+            messageItem.OwnerPeer.PeerId,
+            messageItem.ToPeer.PeerType,
+            messageItem.ToPeer.PeerId,
+            messageItem.QuickReplyItem != null);
 
         // chosen_order, my and unread are per-viewer, so the payload is rebuilt for each recipient
         // rather than sharing one object across the broadcast.
@@ -95,19 +97,39 @@ public class ReactionDomainEventHandler(
 
         var ownerPeer = messageItem.OwnerPeer;
         var pts = await ptsHelper.IncrementPtsAsync(ownerPeer.PeerId, 1);
-        
-        var senderPeer = messageItem.SenderUserId == 0 ? ownerPeer : new Peer(PeerType.User, messageItem.SenderUserId);
+
+        Peer responsePeer;
+        if (reactionsAsTags)
+        {
+            responsePeer = new Peer(PeerType.User, ownerPeer.PeerId);
+        }
+        else if (messageItem.ToPeer.PeerType is PeerType.Channel or PeerType.Chat)
+        {
+            responsePeer = messageItem.ToPeer;
+        }
+        else
+        {
+            responsePeer = messageItem.IsOut
+                ? messageItem.ToPeer
+                : (messageItem.SenderUserId == 0 ? ownerPeer : new Peer(PeerType.User, messageItem.SenderUserId));
+        }
 
         var updateReactions = new TUpdateMessageReactions
         {
-            Peer = senderPeer.ToPeer(),
+            Peer = responsePeer.ToPeer(),
             MsgId = messageItem.MessageId,
             Reactions = messageReactions
         };
 
+        var updateItems = new TVector<IUpdate>(updateReactions);
+        if (reactionsAsTags)
+        {
+            updateItems.Add(new TUpdateSavedReactionTags());
+        }
+
         var updates = new TUpdates
         {
-            Updates = new TVector<IUpdate>(updateReactions),
+            Updates = updateItems,
             Users = new TVector<IUser>(),
             Chats = new TVector<IChat>(),
             Date = DateTime.UtcNow.ToTimestamp(),
@@ -115,6 +137,16 @@ public class ReactionDomainEventHandler(
         };
 
         await SendRpcMessageToClientAsync(e.RequestInfo, updates, ownerPeer.PeerId, pts, ownerPeer.PeerType);
+
+        if (reactionsAsTags)
+        {
+            await PushUpdatesToPeerAsync(
+                new Peer(PeerType.User, ownerPeer.PeerId),
+                updates,
+                excludeAuthKeyId: e.RequestInfo.PermAuthKeyId,
+                pts: pts);
+            return;
+        }
 
         await TryIncrementUnreadReactionsAsync(e, messageItem, isChannel);
         await NotifyBotsAsync(e, messageItem, isChannel);

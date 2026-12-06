@@ -7,6 +7,7 @@ public sealed record PremiumLimit(string Key, int DefaultFallback, int PremiumFa
     // Fallbacks are real Telegram's values (appConfig measured 2026-10-31), used only if the key is missing.
     public static readonly PremiumLimit DialogsPinned = new("dialogs_pinned_limit", 5, 10);
     public static readonly PremiumLimit DialogsFolderPinned = new("dialogs_folder_pinned_limit", 100, 200);
+    public static readonly PremiumLimit SavedDialogsPinned = new("saved_dialogs_pinned_limit", 5, 100);
     public static readonly PremiumLimit AboutLength = new("about_length_limit", 70, 140);
     public static readonly PremiumLimit Channels = new("channels_limit", 500, 1000);
     public static readonly PremiumLimit ChannelsPublic = new("channels_public_limit", 10, 20);

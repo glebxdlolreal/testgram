@@ -231,12 +231,15 @@ public class MessageAppService(
             return output;
         }
 
-        var emoticons = savedReactions.OfType<TReactionEmoji>().Select(p => p.Emoticon).ToHashSet(StringComparer.Ordinal);
+        var emoticons = savedReactions
+            .OfType<TReactionEmoji>()
+            .Select(p => SavedReactionTagAppService.RemoveEmojiSelectors(p.Emoticon))
+            .ToHashSet(StringComparer.Ordinal);
         var customEmojiIds = savedReactions.OfType<TReactionCustomEmoji>().Select(p => p.DocumentId).ToHashSet();
 
         output.MessageList = output.MessageList
             .Where(p => p.Reactions?.Any(r =>
-                (r.Emoticon != null && emoticons.Contains(r.Emoticon)) ||
+                (r.Emoticon != null && emoticons.Contains(SavedReactionTagAppService.RemoveEmojiSelectors(r.Emoticon))) ||
                 (r.CustomEmojiDocumentId.HasValue && customEmojiIds.Contains(r.CustomEmojiDocumentId.Value))) == true)
             .ToList();
 
@@ -1142,7 +1145,14 @@ public class MessageAppService(
             Views: views,
 			EncryptedData: encryptedData,
             InboxMessageEncryptedData: inboxMessageEncryptedData,
-            SavedPeerId: input.SavedPeerId ?? (channelReadModel?.IsMonoforum == true ? new Peer(PeerType.User, input.SenderUserId) : null),
+            SavedPeerId: input.SavedPeerId ??
+                (channelReadModel?.IsMonoforum == true
+                    ? new Peer(PeerType.User, input.SenderUserId)
+                    : quickReplyItem == null &&
+                      input.SendMessageType != SendMessageType.MessageService &&
+                      SavedMessagesHelper.IsSavedMessagesPeer(input.ToPeer, input.SenderUserId)
+                        ? new Peer(PeerType.User, input.SenderUserId)
+                        : null),
             PaidMessageStars: input.PaidMessageStars,
             SuggestedPost: input.SuggestedPost,
             PaidSuggestedPostStars: post && input.PaidSuggestedPostStars,
@@ -1349,14 +1359,58 @@ public class MessageAppService(
         return GetMessagesInternalAsync(query);
     }
 
+    public Task<GetMessageOutput> BuildMessageOutputAsync(
+        long selfUserId,
+        IReadOnlyCollection<IMessageReadModel> messageList,
+        int limit,
+        IReadOnlyCollection<long>? extraUserIds = null,
+        IReadOnlyCollection<long>? extraChannelIds = null,
+        int pts = 0,
+        bool? hasMoreData = null)
+    {
+        return BuildMessageOutputInternalAsync(
+            selfUserId,
+            messageList,
+            limit,
+            isSearchGlobal: false,
+            pts: pts,
+            offsetInfo: null,
+            users: extraUserIds,
+            chats: extraChannelIds,
+            hasMoreData: hasMoreData);
+    }
+
     private async Task<GetMessageOutput> GetMessagesInternalAsync(GetMessagesQuery query,
         IReadOnlyCollection<long>? users = null,
         IReadOnlyCollection<long>? chats = null)
     {
         var messageList = await queryProcessor.ProcessAsync(query);
+        return await BuildMessageOutputInternalAsync(
+            query.SelfUserId,
+            messageList,
+            query.Limit,
+            query.IsSearchGlobal,
+            query.Pts,
+            query.Offset,
+            users,
+            chats,
+            hasMoreData: null);
+    }
+
+    private async Task<GetMessageOutput> BuildMessageOutputInternalAsync(
+        long selfUserId,
+        IReadOnlyCollection<IMessageReadModel> messageList,
+        int limit,
+        bool isSearchGlobal,
+        int pts,
+        OffsetInfo? offsetInfo,
+        IReadOnlyCollection<long>? users = null,
+        IReadOnlyCollection<long>? chats = null,
+        bool? hasMoreData = null)
+    {
         HashSet<long> userIds = users?.ToHashSet() ?? [];
         HashSet<long> channelIds = chats?.ToHashSet() ?? [];
-        userIds.Add(query.SelfUserId);
+        userIds.Add(selfUserId);
 
         AddExtraPeerIds(messageList, userIds, channelIds);
         var userIdList = userIds.ToList();
@@ -1368,7 +1422,7 @@ public class MessageAppService(
             : await channelAppService.GetListAsync(channelIds);
 
         var contactList = await queryProcessor
-            .ProcessAsync(new GetContactListQuery(query.SelfUserId, userIdList));
+            .ProcessAsync(new GetContactListQuery(selfUserId, userIdList));
 
         var photoIds = new List<long>();
         photoIds.AddRange(channelList.Select(p => p.PhotoId ?? 0));
@@ -1384,7 +1438,7 @@ public class MessageAppService(
         if (channelIds.Count > 0)
         {
             joinedChannelIdList = await queryProcessor
-                .ProcessAsync(new GetJoinedChannelIdListQuery(query.SelfUserId, [.. channelIds]));
+                .ProcessAsync(new GetJoinedChannelIdListQuery(selfUserId, [.. channelIds]));
         }
 
         var privacyList = await privacyAppService.GetPrivacyListAsync(userIdList);
@@ -1393,10 +1447,9 @@ public class MessageAppService(
         {
             channelMemberList = await queryProcessor
                 .ProcessAsync(
-                    new GetChannelMemberListByChannelIdListQuery(query.SelfUserId, joinedChannelIdList.ToList()));
+                    new GetChannelMemberListByChannelIdListQuery(selfUserId, joinedChannelIdList.ToList()));
         }
 
-        var pts = query.Pts;
         if (pts == 0 && messageList.Count > 0)
         {
             pts = messageList.Max(p => p.Pts);
@@ -1410,7 +1463,7 @@ public class MessageAppService(
         {
             pollReadModels = await queryProcessor.ProcessAsync(new GetPollsQuery(pollIdList));
             chosenOptions = await queryProcessor
-                .ProcessAsync(new GetChosenVoteAnswersQuery(pollIdList, query.SelfUserId));
+                .ProcessAsync(new GetChosenVoteAnswersQuery(pollIdList, selfUserId));
         }
 
         return new GetMessageOutput(channelList,
@@ -1425,12 +1478,12 @@ public class MessageAppService(
             pollReadModels,
             chosenOptions,
             [],
-            query.Limit == messageList.Count,
-            query.IsSearchGlobal,
+            hasMoreData ?? (limit == messageList.Count),
+            isSearchGlobal,
             pts,
-            query.SelfUserId,
-            query.Limit,
-            query.Offset
+            selfUserId,
+            limit,
+            offsetInfo
         );
     }
 
@@ -1465,6 +1518,18 @@ public class MessageAppService(
         {
             AddPeerIdIfNeeded(messageReadModel.SendAs);
             AddPeerIdIfNeeded(messageReadModel.SavedPeerId);
+            if (SavedMessagesHelper.IsSavedMessagesMessage(
+                    messageReadModel.OwnerPeerId,
+                    messageReadModel.ToPeerType,
+                    messageReadModel.ToPeerId,
+                    messageReadModel.IsQuickReplyMessage,
+                    messageReadModel.SendMessageType))
+            {
+                AddPeerIdIfNeeded(SavedMessagesHelper.ResolveEffectiveSavedPeer(
+                    messageReadModel.OwnerPeerId,
+                    messageReadModel.SavedPeerId,
+                    messageReadModel.FwdHeader));
+            }
             AddPeerIdIfNeeded(messageReadModel.FwdHeader?.SavedFromPeer);
 
             var fwd = messageReadModel.FwdHeader;

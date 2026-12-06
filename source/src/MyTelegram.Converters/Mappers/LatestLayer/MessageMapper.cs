@@ -42,7 +42,22 @@ internal sealed class MessageMapper
         //destination.FromId = source.FromId;
         destination.FromBoostsApplied = source.FromBoostsApplied is > 0 ? source.FromBoostsApplied : null;
         destination.PeerId = new Peer(source.ToPeerType, source.ToPeerId).ToPeer();
-        destination.SavedPeerId = source.SavedPeerId.ToPeer();
+        var effectiveSavedPeer = source.SavedPeerId;
+        if (effectiveSavedPeer == null &&
+            SavedMessagesHelper.IsSavedMessagesMessage(
+                source.OwnerPeerId,
+                source.ToPeerType,
+                source.ToPeerId,
+                source.IsQuickReplyMessage,
+                source.SendMessageType))
+        {
+            effectiveSavedPeer = SavedMessagesHelper.ResolveEffectiveSavedPeer(
+                source.OwnerPeerId,
+                source.SavedPeerId,
+                source.FwdHeader);
+        }
+
+        destination.SavedPeerId = effectiveSavedPeer.ToPeer();
         //destination.FwdFrom = source.FwdFrom;
         //destination.ViaBotId = source.ViaBotId;
         destination.ViaBusinessBotId = source.ViaBusinessBotId;
@@ -88,9 +103,11 @@ internal sealed class MessageMapper
                     : new TVector<IMessagePeerReaction>(),
                 TopReactors = ToTopReactors(source.TopReactors),
                 // Reactions on your own Saved Messages double as tags.
-                ReactionsAsTags = source.OwnerPeerId == source.SenderUserId
-                                  && source.ToPeerType == PeerType.User
-                                  && source.ToPeerId == source.OwnerPeerId,
+                ReactionsAsTags = SavedMessagesHelper.IsSavedMessagesChatMessage(
+                    source.OwnerPeerId,
+                    source.ToPeerType,
+                    source.ToPeerId,
+                    source.IsQuickReplyMessage),
                 CanSeeList = true
             };
         }
@@ -139,7 +156,22 @@ internal sealed class MessageMapper
         //destination.FromId = source.FromId;
         destination.FromBoostsApplied = source.FromBoostsApplied is > 0 ? source.FromBoostsApplied : null;
         destination.PeerId = source.ToPeer.ToPeer();
-        destination.SavedPeerId = source.SavedPeerId.ToPeer();
+        var effectiveItemSavedPeer = source.SavedPeerId;
+        if (effectiveItemSavedPeer == null &&
+            SavedMessagesHelper.IsSavedMessagesMessage(
+                source.OwnerPeer.PeerId,
+                source.ToPeer.PeerType,
+                source.ToPeer.PeerId,
+                source.QuickReplyItem != null,
+                source.SendMessageType))
+        {
+            effectiveItemSavedPeer = SavedMessagesHelper.ResolveEffectiveSavedPeer(
+                source.OwnerPeer.PeerId,
+                source.SavedPeerId,
+                source.FwdHeader);
+        }
+
+        destination.SavedPeerId = effectiveItemSavedPeer.ToPeer();
         //destination.FwdFrom = source.FwdFrom;
         //destination.ViaBotId = source.ViaBotId;
         destination.ViaBusinessBotId = source.ViaBusinessBotId;

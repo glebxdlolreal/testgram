@@ -752,6 +752,14 @@ public sealed class FakeMessageAppService : IMessageAppService
     public Task<GetMessageOutput> GetHistoryAsync(GetHistoryInput input) => throw NotUsed();
     public Task<GetMessageOutput> GetMessagesAsync(GetMessagesInput input) => throw NotUsed();
     public Task<GetMessageOutput> GetRepliesAsync(GetRepliesInput input) => throw NotUsed();
+    public Task<GetMessageOutput> BuildMessageOutputAsync(
+        long selfUserId,
+        IReadOnlyCollection<IMessageReadModel> messageList,
+        int limit,
+        IReadOnlyCollection<long>? extraUserIds = null,
+        IReadOnlyCollection<long>? extraChannelIds = null,
+        int pts = 0,
+        bool? hasMoreData = null) => throw NotUsed();
     public Task<GetMessageOutput> SearchAsync(SearchInput input) => throw NotUsed();
     public Task<GetMessageOutput> SearchGlobalAsync(SearchGlobalInput input) => throw NotUsed();
     public Task<SearchPostsResult> SearchPostsAsync(long selfUserId, SearchPostsQuery searchPostsQuery) => throw NotUsed();

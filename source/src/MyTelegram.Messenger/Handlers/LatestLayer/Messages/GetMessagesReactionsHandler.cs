@@ -90,9 +90,10 @@ internal sealed class GetMessagesReactionsHandler(
             if (!isChannel)
                 allUserIds.AddRange(nonPaidReactions.Select(r => r.SenderUserId));
 
+            var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
             updates.Add(new TUpdateMessageReactions
             {
-                Peer = peer.ToPeer(),
+                Peer = isSavedMessages ? new TPeerUser { UserId = input.UserId } : peer.ToPeer(),
                 MsgId = msgId,
                 Reactions = new TMessageReactions
                 {
@@ -100,7 +101,7 @@ internal sealed class GetMessagesReactionsHandler(
                     RecentReactions = recentReactions.Count > 0 ? new TVector<IMessagePeerReaction>(recentReactions) : null,
                     TopReactors = TopReactorsConverter.ToTl(msg.TopReactors, input.UserId),
                     // Reactions on your own Saved Messages double as tags.
-                    ReactionsAsTags = peer.PeerType == PeerType.User && peer.PeerId == input.UserId,
+                    ReactionsAsTags = isSavedMessages,
                     CanSeeList = !isChannel
                 }
             });

@@ -647,6 +647,15 @@ internal sealed class StubMessageAppService : IMessageAppService
 
     public Task<GetMessageOutput> GetRepliesAsync(GetRepliesInput input) => throw new NotSupportedException();
 
+    public Task<GetMessageOutput> BuildMessageOutputAsync(
+        long selfUserId,
+        IReadOnlyCollection<IMessageReadModel> messageList,
+        int limit,
+        IReadOnlyCollection<long>? extraUserIds = null,
+        IReadOnlyCollection<long>? extraChannelIds = null,
+        int pts = 0,
+        bool? hasMoreData = null) => throw new NotSupportedException();
+
     public Task<GetMessageOutput> SearchAsync(SearchInput input) => throw new NotSupportedException();
 
     public Task<GetMessageOutput> SearchGlobalAsync(SearchGlobalInput input) => throw new NotSupportedException();

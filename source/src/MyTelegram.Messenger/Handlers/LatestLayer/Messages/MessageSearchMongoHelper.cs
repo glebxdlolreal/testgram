@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Impl;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
@@ -57,17 +58,71 @@ internal static class MessageSearchMongoHelper
     {
         var builder = Builders<BsonDocument>.Filter;
         var (peer, savedPeer, ownerPeerId) = ResolveScope(peerHelper, input, peerInput, savedPeerInput);
-        var filterDef = builder.And(
-            builder.Eq("OwnerPeerId", ownerPeerId),
-            // Enums are persisted as their numeric value, not as their name.
-            builder.Eq("ToPeerType", (int)peer.PeerType),
-            builder.Eq("ToPeerId", peer.PeerId)
-        );
+        var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
+        var filterDef = isSavedMessages
+            ? SavedDialogAppService.BuildSavedMessagesMongoFilter(input.UserId)
+            : builder.And(
+                builder.Eq("OwnerPeerId", ownerPeerId),
+                builder.Ne("IsQuickReplyMessage", true),
+                // Enums are persisted as their numeric value, not as their name.
+                builder.Eq("ToPeerType", (int)peer.PeerType),
+                builder.Eq("ToPeerId", peer.PeerId)
+            );
 
         if (savedPeer != null)
         {
-            filterDef &= builder.Eq("SavedPeerId.PeerType", (int)savedPeer.PeerType);
-            filterDef &= builder.Eq("SavedPeerId.PeerId", savedPeer.PeerId);
+            var normalizedSaved = SavedMessagesHelper.NormalizeSavedPeer(savedPeer, input.UserId);
+            if (isSavedMessages)
+            {
+                var explicitMatch = normalizedSaved.PeerType == PeerType.User && normalizedSaved.PeerId == input.UserId
+                    ? builder.And(
+                        builder.In("SavedPeerId.PeerType", new[] { (int)PeerType.User, (int)PeerType.Self }),
+                        builder.Eq("SavedPeerId.PeerId", normalizedSaved.PeerId))
+                    : builder.And(
+                        builder.Eq("SavedPeerId.PeerType", (int)normalizedSaved.PeerType),
+                        builder.Eq("SavedPeerId.PeerId", normalizedSaved.PeerId));
+
+                FilterDefinition<BsonDocument> legacyNullMatch;
+                if (normalizedSaved.PeerType == PeerType.User && normalizedSaved.PeerId == input.UserId)
+                {
+                    legacyNullMatch = builder.And(
+                        builder.Eq("SavedPeerId", BsonNull.Value),
+                        builder.Or(
+                            builder.Eq("FwdHeader", BsonNull.Value),
+                            builder.And(
+                                builder.Eq("FwdHeader.SavedFromPeer", BsonNull.Value),
+                                builder.Eq("FwdHeader.SavedFromName", BsonNull.Value),
+                                builder.Or(
+                                    builder.Ne("FwdHeader.FromId", BsonNull.Value),
+                                    builder.Eq("FwdHeader.FromName", BsonNull.Value)))));
+                }
+                else if (normalizedSaved.PeerType == PeerType.User && normalizedSaved.PeerId == MyTelegramConsts.AnonymousUserId)
+                {
+                    legacyNullMatch = builder.And(
+                        builder.Eq("SavedPeerId", BsonNull.Value),
+                        builder.Ne("FwdHeader", BsonNull.Value),
+                        builder.Eq("FwdHeader.SavedFromPeer", BsonNull.Value),
+                        builder.Or(
+                            builder.Ne("FwdHeader.SavedFromName", BsonNull.Value),
+                            builder.And(
+                                builder.Eq("FwdHeader.FromId", BsonNull.Value),
+                                builder.Ne("FwdHeader.FromName", BsonNull.Value))));
+                }
+                else
+                {
+                    legacyNullMatch = builder.And(
+                        builder.Eq("SavedPeerId", BsonNull.Value),
+                        builder.Eq("FwdHeader.SavedFromPeer.PeerType", (int)normalizedSaved.PeerType),
+                        builder.Eq("FwdHeader.SavedFromPeer.PeerId", normalizedSaved.PeerId));
+                }
+
+                filterDef &= builder.Or(explicitMatch, legacyNullMatch);
+            }
+            else
+            {
+                filterDef &= builder.Eq("SavedPeerId.PeerType", (int)normalizedSaved.PeerType);
+                filterDef &= builder.Eq("SavedPeerId.PeerId", normalizedSaved.PeerId);
+            }
         }
         else if (topMsgId.HasValue)
         {

@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services.Impl;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Update the <a href="https://corefork.telegram.org/api/saved-messages#tags">description of a saved message tag »</a>.
 /// Possible errors
@@ -16,7 +19,7 @@ internal sealed class UpdateSavedReactionTagHandler(
     IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestUpdateSavedReactionTag, IBool>
 {
-    private const int TagTitleMaxLength = 12;
+    private const int TagTitleMaxRunes = 12;
 
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestUpdateSavedReactionTag obj)
     {
@@ -26,6 +29,11 @@ internal sealed class UpdateSavedReactionTagHandler(
         }
 
         if (obj.Reaction is TReactionEmoji { Emoticon: null or "" })
+        {
+            RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+        }
+
+        if (obj.Reaction is TReactionCustomEmoji { DocumentId: <= 0 })
         {
             RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
         }
@@ -42,23 +50,20 @@ internal sealed class UpdateSavedReactionTagHandler(
             RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
         }
 
-        var title = obj.Title;
-        if (title != null && title.Length > TagTitleMaxLength)
+        var cleanedTitle = SavedReactionTagAppService.CleanTitle(obj.Title);
+        if (cleanedTitle != null && SavedReactionTagAppService.CountRunes(cleanedTitle) > TagTitleMaxRunes)
         {
             RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
         }
 
         // An absent or empty title clears the tag name.
-        await savedReactionTagAppService.SetTitleAsync(input.UserId, obj.Reaction, title);
+        await savedReactionTagAppService.SetTitleAsync(input.UserId, obj.Reaction, cleanedTitle);
 
         // Tell the user's other sessions to refetch the tag list.
-        var updates = new TUpdates
+        var updates = new TUpdateShort
         {
-            Updates = new TVector<IUpdate>(new TUpdateSavedReactionTags()),
-            Users = new TVector<IUser>(),
-            Chats = new TVector<IChat>(),
-            Date = CurrentDate,
-            Seq = 0
+            Update = new TUpdateSavedReactionTags(),
+            Date = CurrentDate
         };
         await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, input.UserId), updates,
             excludeAuthKeyId: input.PermAuthKeyId);

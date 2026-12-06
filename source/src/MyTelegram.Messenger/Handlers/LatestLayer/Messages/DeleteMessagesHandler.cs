@@ -63,12 +63,15 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
             int? newTopMessageIdForOtherParticipant = null;
 
             // Not set top message id for group chat
+            var ownItems = messageItemsToBeDeletedList.Where(p => p.OwnerUserId == input.UserId).ToList();
+            var isSavedMessages = ownItems.Any(p => p.ToPeerId == input.UserId && p.ToPeerType is PeerType.Self or PeerType.User);
+            var firstOwnUserOrSelf = ownItems.FirstOrDefault(p => p.ToPeerType is PeerType.User or PeerType.Self);
 
-            if (messageItemsToBeDeletedList.Any(p => p.ToPeerType == PeerType.User))
+            if (firstOwnUserOrSelf != null)
 
             {
 
-                newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(input.UserId, messageIds));
+                newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(input.UserId, messageIds, firstOwnUserOrSelf.ToPeerId));
 
                 if (obj.Revoke)
 
@@ -82,12 +85,31 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
 
                         var toPeerMessageIds = messageItemsToBeDeletedList.Where(p => p.OwnerUserId != input.UserId).Select(p => p.MessageId).ToList();
 
-                        newTopMessageIdForOtherParticipant = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(toPeerMessageItem.OwnerUserId, toPeerMessageIds));
+                        newTopMessageIdForOtherParticipant = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(toPeerMessageItem.OwnerUserId, toPeerMessageIds, toPeerMessageItem.ToPeerId));
 
                     }
 
                 }
 
+            }
+
+            var hasSavedReactionTags = false;
+            if (isSavedMessages)
+            {
+                var savedDeletingIds = ownItems
+                    .Where(p => p.ToPeerId == input.UserId && p.ToPeerType is PeerType.Self or PeerType.User)
+                    .Select(p => p.MessageId)
+                    .ToList();
+                var fb = Builders<BsonDocument>.Filter;
+                var tagFilter = fb.And(
+                    fb.Eq("OwnerPeerId", input.UserId),
+                    fb.In("MessageId", savedDeletingIds),
+                    fb.Exists("Reactions.0"));
+                hasSavedReactionTags = await mongoDatabase
+                    .GetCollection<BsonDocument>("eventflow-messagereadmodel")
+                    .Find(tagFilter)
+                    .Limit(1)
+                    .AnyAsync();
             }
 
 
@@ -103,7 +125,7 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
             // mentioned in them have to be settled while the messages still exist.
             await ClearMentionsAsync(messageItemsToBeDeletedList);
 
-            var command = new StartDeleteMessagesCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeletedList, obj.Revoke, obj.Revoke, newTopMessageId, newTopMessageIdForOtherParticipant);
+            var command = new StartDeleteMessagesCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeletedList, obj.Revoke, obj.Revoke, newTopMessageId, newTopMessageIdForOtherParticipant, isSavedMessages, hasSavedReactionTags);
 
             await commandBus.PublishAsync(command);
 

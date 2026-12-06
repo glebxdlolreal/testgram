@@ -8,7 +8,10 @@ public class DeleteMessageSaga4StartedEvent(RequestInfo requestInfo,
     bool isDeleteHistory,
     int? newTopMessageId,
     int? newTopMessageIdForOtherParticipant,
-    bool isDeletePhoneCallHistory
+    bool isDeletePhoneCallHistory,
+    bool isLastBatch = false,
+    bool isSavedMessages = false,
+    bool hasSavedReactionTags = false
     ) : AggregateEvent<DeleteMessagesSaga4, DeleteMessagesSaga4Id>
 {
     public bool DeleteGroupMessagesForEveryone { get; } = deleteGroupMessagesForEveryone;
@@ -17,6 +20,9 @@ public class DeleteMessageSaga4StartedEvent(RequestInfo requestInfo,
     public int? NewTopMessageIdForOtherParticipant { get; } = newTopMessageIdForOtherParticipant;
 
     public bool IsDeletePhoneCallHistory { get; } = isDeletePhoneCallHistory;
+    public bool IsLastBatch { get; } = isLastBatch;
+    public bool IsSavedMessages { get; } = isSavedMessages;
+    public bool HasSavedReactionTags { get; } = hasSavedReactionTags;
 
     //public List<int> MessageIds { get; } = messageIds;
     public RequestInfo RequestInfo { get; } = requestInfo;
@@ -85,7 +91,10 @@ public class
             domainEvent.AggregateEvent.DeleteGroupMessagesForEveryone, false,
             domainEvent.AggregateEvent.NewTopMessageId,
             domainEvent.AggregateEvent.NewTopMessageIdForOtherParticipant,
-            false
+            false,
+            false,
+            domainEvent.AggregateEvent.IsSavedMessages,
+            domainEvent.AggregateEvent.HasSavedReactionTags
             );
 
         //foreach (var item in domainEvent.AggregateEvent.MessageItems)
@@ -105,9 +114,12 @@ public class
             domainEvent.AggregateEvent.Revoke,
             domainEvent.AggregateEvent.DeleteGroupMessagesForEveryone,
             true,
+            domainEvent.AggregateEvent.NewTopMessageId,
             null,
-            null,
-            domainEvent.AggregateEvent.IsDeletePhoneCallHistory
+            domainEvent.AggregateEvent.IsDeletePhoneCallHistory,
+            domainEvent.AggregateEvent.IsLastBatch,
+            domainEvent.AggregateEvent.IsSavedMessages,
+            domainEvent.AggregateEvent.HasSavedReactionTags
             );
 
         return Task.CompletedTask;
@@ -177,17 +189,20 @@ public class
                 {
                     if (_state.IsDeleteHistory)
                     {
+                        var offset = _state.IsLastBatch ? 0 : item.MessageIds.Min();
                         Emit(new DeleteSelfHistoryCompletedSagaEvent(_state.RequestInfo,
                             pts,
                             item.MessageIds.Count,
-                            item.MessageIds.Min(),
+                            offset,
                             item.MessageIds,
-                            _state.IsDeletePhoneCallHistory
+                            _state.IsDeletePhoneCallHistory,
+                            _state.IsSavedMessages,
+                            _state.HasSavedReactionTags
                             ));
                     }
                     else
                     {
-                        Emit(new DeleteSelfMessagesCompletedSagaEvent(_state.RequestInfo, pts, item.MessageIds.Count, item.MessageIds));
+                        Emit(new DeleteSelfMessagesCompletedSagaEvent(_state.RequestInfo, pts, item.MessageIds.Count, item.MessageIds, _state.IsSavedMessages, _state.HasSavedReactionTags));
                     }
                 }
                 else
@@ -223,10 +238,13 @@ public class
         bool isDeleteHistory,
         int? newTopMessageId,
         int? newTopMessageIdForOtherParticipant,
-        bool isDeletePhoneCallHistory
+        bool isDeletePhoneCallHistory,
+        bool isLastBatch,
+        bool isSavedMessages,
+        bool hasSavedReactionTags
         )
     {
-        Emit(new DeleteMessageSaga4StartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, isDeleteHistory, newTopMessageId, newTopMessageIdForOtherParticipant, isDeletePhoneCallHistory));
+        Emit(new DeleteMessageSaga4StartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, isDeleteHistory, newTopMessageId, newTopMessageIdForOtherParticipant, isDeletePhoneCallHistory, isLastBatch, isSavedMessages, hasSavedReactionTags));
         foreach (var item in messageItems)
         {
             var command = new DeleteMessageCommand(
@@ -286,6 +304,9 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
     public int DeletedCount { get; private set; }
     public Dictionary<long, int> UserIdToPts = new();
     public bool IsDeletePhoneCallHistory { get; private set; }
+    public bool IsLastBatch { get; private set; }
+    public bool IsSavedMessages { get; private set; }
+    public bool HasSavedReactionTags { get; private set; }
 
     public void Apply(DeleteMessageSaga4StartedEvent aggregateEvent)
     {
@@ -296,6 +317,9 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
         NewTopMessageId = aggregateEvent.NewTopMessageId;
         NewTopMessageIdForOtherParticipant = aggregateEvent.NewTopMessageIdForOtherParticipant;
         IsDeletePhoneCallHistory = aggregateEvent.IsDeletePhoneCallHistory;
+        IsLastBatch = aggregateEvent.IsLastBatch;
+        IsSavedMessages = aggregateEvent.IsSavedMessages;
+        HasSavedReactionTags = aggregateEvent.HasSavedReactionTags;
         //UserIdToDeletedItems.TryAdd(aggregateEvent.RequestInfo.UserId, new DeletedItem
         //{
         //    TotalCount = aggregateEvent.MessageItems.Count,
@@ -306,7 +330,9 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
         var item = aggregateEvent.MessageItems.FirstOrDefault(p => p.OwnerUserId == aggregateEvent.RequestInfo.UserId);
         if (item != null)
         {
-            ToPeer = new Peer(item.ToPeerType, item.ToPeerId);
+            ToPeer = aggregateEvent.IsSavedMessages
+                ? new Peer(PeerType.Self, aggregateEvent.RequestInfo.UserId)
+                : new Peer(item.ToPeerType, item.ToPeerId);
         }
     }
 
@@ -359,22 +385,26 @@ public class DeleteOtherParticipantMessagesCompletedSagaEvent(long userId, int p
     public long UserId { get; } = userId;
 }
 
-public class DeleteSelfHistoryCompletedSagaEvent(RequestInfo requestInfo, int pts, int ptsCount, int offset, List<int> messageIds, bool isDeletePhoneCallHistory)
+public class DeleteSelfHistoryCompletedSagaEvent(RequestInfo requestInfo, int pts, int ptsCount, int offset, List<int> messageIds, bool isDeletePhoneCallHistory, bool isSavedMessages = false, bool hasSavedReactionTags = false)
     : RequestAggregateEvent2<DeleteMessagesSaga4, DeleteMessagesSaga4Id>(requestInfo)
 {
     public int Offset { get; } = offset;
     public List<int> MessageIds { get; } = messageIds;
     public bool IsDeletePhoneCallHistory { get; } = isDeletePhoneCallHistory;
+    public bool IsSavedMessages { get; } = isSavedMessages;
+    public bool HasSavedReactionTags { get; } = hasSavedReactionTags;
     public int Pts { get; } = pts;
     public int PtsCount { get; } = ptsCount;
 }
 
-public class DeleteSelfMessagesCompletedSagaEvent(RequestInfo requestInfo, int pts, int ptsCount, List<int> messageIds)
+public class DeleteSelfMessagesCompletedSagaEvent(RequestInfo requestInfo, int pts, int ptsCount, List<int> messageIds, bool isSavedMessages = false, bool hasSavedReactionTags = false)
     : RequestAggregateEvent2<DeleteMessagesSaga4, DeleteMessagesSaga4Id>(requestInfo)
 {
     public int Pts { get; } = pts;
     public int PtsCount { get; } = ptsCount;
     public List<int> MessageIds { get; } = messageIds;
+    public bool IsSavedMessages { get; } = isSavedMessages;
+    public bool HasSavedReactionTags { get; } = hasSavedReactionTags;
 }
 
 public class DeleteMessagePtsIncrementedSagaEvent(

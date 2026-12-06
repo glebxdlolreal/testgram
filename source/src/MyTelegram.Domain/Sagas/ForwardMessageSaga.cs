@@ -19,6 +19,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
     private readonly IMessageEncryptionHelper _encryptionHelper;
     private readonly IForwardedReplyMarkupProvider _forwardedReplyMarkupProvider;
     private readonly ForwardMessageState _state = new();
+    private readonly Dictionary<long, long> _sourceToNewGroupId = new();
 
     public ForwardMessageSaga(ForwardMessageSagaId id, IEventStore eventStore, IIdGenerator idGenerator, IMessageEncryptionHelper encryptionHelper,
         IForwardedReplyMarkupProvider forwardedReplyMarkupProvider) : base(id, eventStore)
@@ -45,24 +46,49 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
     }
 
 
-    public Task HandleAsync(IDomainEvent<TempAggregate, TempId, ForwardMessagesStartedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
+    public async Task HandleAsync(IDomainEvent<TempAggregate, TempId, ForwardMessagesStartedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        Emit(new ForwardMessageSagaStartedSagaEvent(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.FromPeer,
-            domainEvent.AggregateEvent.ToPeer,
-            domainEvent.AggregateEvent.MessageIds,
-            domainEvent.AggregateEvent.RandomIds,
-            domainEvent.AggregateEvent.ForwardFromLinkedChannel,
-            domainEvent.AggregateEvent.Post,
-            domainEvent.AggregateEvent.TtlPeriod,
-            domainEvent.AggregateEvent.FromNames,
-            domainEvent.AggregateEvent.SendAs,
-            domainEvent.AggregateEvent.DropAuthor,
-            domainEvent.AggregateEvent.DropMediaCaptions,
-            domainEvent.AggregateEvent.NoForwards
+        var e = domainEvent.AggregateEvent;
+        var targetOwnerPeerId = e.ToPeer.PeerType == PeerType.Channel
+            ? e.ToPeer.PeerId
+            : e.RequestInfo.UserId;
+
+        // Pre-allocate destination message IDs in batch order so intra-batch replies
+        // (B replying to A in the same forward call) map reliably regardless of dispatch order.
+        var sourceToNewMessageId = new Dictionary<int, int>();
+        var idx = 0;
+        foreach (var srcMessageId in e.MessageIds)
+        {
+            if (idx >= e.RandomIds.Count)
+            {
+                idx++;
+                continue;
+            }
+
+            if (!sourceToNewMessageId.ContainsKey(srcMessageId))
+            {
+                sourceToNewMessageId[srcMessageId] = await _idGenerator.NextIdAsync(IdType.MessageId, targetOwnerPeerId);
+            }
+
+            idx++;
+        }
+
+        Emit(new ForwardMessageSagaStartedSagaEvent(e.RequestInfo,
+            e.FromPeer,
+            e.ToPeer,
+            e.MessageIds,
+            e.RandomIds,
+            e.ForwardFromLinkedChannel,
+            e.Post,
+            e.TtlPeriod,
+            e.FromNames,
+            e.SendAs,
+            e.DropAuthor,
+            e.DropMediaCaptions,
+            e.NoForwards,
+            sourceToNewMessageId
         ));
-        ForwardMessage(domainEvent.AggregateEvent);
-        return Task.CompletedTask;
+        ForwardMessage(e);
     }
 
     private void ForwardMessage(ForwardMessagesStartedEvent aggregateEvent)
@@ -102,134 +128,51 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
     private async Task<int> SendMessageToTargetPeerAsync(MessageForwardedEvent aggregateEvent)
     {
         var item = aggregateEvent.OriginalMessageItem;
-        var isForwardToSavedMessages = _state.ToPeer.PeerId == _state.RequestInfo.UserId;
-        long? postChannelId = null;
-        int? postMessageId = null;
-        Peer? savedPeerId = null;
-        Peer? sendAs = _state.SendAs;
-        var isOut = true;
-        string? fromName = null;
-        _state.FromNames?.TryGetValue(item.SenderUserId, out fromName);
-
-        var fwd = new MessageFwdHeader
-        {
-            Imported = false,
-            SavedOut = false,
-            FromName = fromName,
-            SavedDate = null,
-            PsaType = null,
-            Date = item.Date
-        };
-
-        if (_state.ForwardFromLinkedChannel)
-        {
-            fwd.ChannelPost = item.MessageId;
-            fwd.PostAuthor = item.PostAuthor;
-            fwd.SavedFromPeer = item.ToPeer;
-            fwd.SavedFromMsgId = item.MessageId;
-            fwd.FromId = item.ToPeer;
-
-            fwd.ForwardFromLinkedChannel = true;
-
-            postChannelId = item.ToPeer.PeerId;
-            postMessageId = item.MessageId;
-            savedPeerId = _state.FromPeer;
-            isOut = false;
-        }
-        else
-        {
-            switch (item.ToPeer.PeerType)
-            {
-                case PeerType.Channel:
-                    fwd.FromId = item.SenderPeer;
-                    fwd.SavedFromMsgId = item.MessageId;
-                    fwd.SavedFromPeer = item.OwnerPeer;
-                    fwd.PostAuthor = item.PostAuthor;
-                    if (item.Post)
-                    {
-                        fwd.FromId = item.ToPeer;
-                        fwd.ChannelPost = item.MessageId;
-                    }
-
-                    if (item.SendAs != null)
-                    {
-                        // When item.SendAs in a message is not null, it indicates that the message comes from a channel post or a discussion group admin.
-                        // In this case, fwd.FromId should be set to the channel's ID or the discussion group's ID.
-                        fwd.FromId = item.ToPeer;
-                    }
-
-                    if (item.IsForwardFromChannelPost)
-                    {
-                        fwd.FromId = item.ToPeer;
-                        fwd.ChannelPost = item.FwdHeader?.ChannelPost;
-
-                        if (item.FwdHeader != null)
-                        {
-                            fwd.FromId = item.FwdHeader.FromId;
-                            fwd.ChannelPost = item.FwdHeader.ChannelPost;
-                            fwd.SavedFromMsgId = item.FwdHeader.SavedFromMsgId;
-                            fwd.SavedFromPeer = item.OwnerPeer;
-                        }
-                    }
-
-                    if (item.FwdHeader != null)
-                    {
-                        fwd.ChannelPost = item.FwdHeader.ChannelPost;
-                    }
-
-                    break;
-
-                case PeerType.User:
-                    fwd.FromId = item.SenderPeer;
-                    break;
-            }
-
-            if (isForwardToSavedMessages)
-            {
-                fwd.SavedOut = item.SenderUserId == aggregateEvent.RequestInfo.UserId;
-                fwd.SavedFromMsgId = item.MessageId;
-                fwd.SavedFromPeer = _state.FromPeer;
-
-                sendAs = aggregateEvent.OriginalMessageItem.SendAs;
-                savedPeerId = _state.FromPeer;
-            }
-            else
-            {
-                fwd.SavedFromPeer = null;
-                fwd.SavedFromMsgId = null;
-            }
-            // Unlike a forward anonymised by privacy settings, a forward of an imported message stays
-            // attached to the chat it was imported into, so it keeps the saved peer it was given above.
-            var isImported = MessageFwdHeaderRules.TryApplyImportedOrigin(fwd, item.FwdHeader, item.SenderPeer);
-
-            if (!isImported && !string.IsNullOrEmpty(fwd.FromName))
-            {
-                fwd.FromId = null;
-                savedPeerId = MyTelegramConsts.AnonymousUserId.ToUserPeer();
-            }
-        }
-
         var selfUserId = _state.RequestInfo.UserId;
+
+        var shaped = SavedMessagesHelper.BuildForwardHeaderAndSavedPeer(
+            selfUserId: selfUserId,
+            fromPeer: _state.FromPeer,
+            toPeer: _state.ToPeer,
+            originalToPeer: item.ToPeer,
+            originalSenderPeer: item.SenderPeer,
+            originalSenderUserId: item.SenderUserId,
+            originalMessageId: item.MessageId,
+            originalDate: item.Date,
+            originalPost: item.Post,
+            originalPostAuthor: item.PostAuthor,
+            originalSendAs: item.SendAs,
+            originalFwdHeader: item.FwdHeader,
+            forwardFromLinkedChannel: _state.ForwardFromLinkedChannel,
+            dropAuthor: _state.DropAuthor,
+            requestedSendAs: _state.SendAs,
+            hiddenAuthorNames: _state.FromNames);
+
+        var fwd = shaped.FwdHeader;
+        var savedPeerId = shaped.SavedPeerId;
+        var sendAs = shaped.SendAs;
+        var isOut = shaped.IsOut;
+        var postChannelId = shaped.PostChannelId;
+        var postMessageId = shaped.PostMessageId;
+
         var ownerPeerId = _state.ToPeer.PeerType == PeerType.Channel
             ? _state.ToPeer.PeerId
             : selfUserId;
-        var senderPeer = new Peer(PeerType.User, _state.RequestInfo.UserId);
+        var senderPeer = new Peer(PeerType.User, selfUserId);
         if (_state.ForwardFromLinkedChannel)
         {
             senderPeer = item.ToPeer;
         }
-        var outMessageId = await _idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId);
+
+        var outMessageId = _state.SourceToNewMessageId.TryGetValue(item.MessageId, out var preAllocatedId)
+            ? preAllocatedId
+            : await _idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId);
 
         var ownerPeer = _state.ToPeer.PeerType == PeerType.Channel
             ? _state.ToPeer
             : senderPeer;
         var toPeer = _state.ToPeer;
-        string message = item.Message;
-
-        if (_state.DropAuthor)
-        {
-            fwd = null;
-        }
+        var message = item.Message;
 
         if (_state.DropMediaCaptions)
         {
@@ -248,24 +191,53 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             return outMessageId;
         }
 
+        // Preserve intra-batch reply links (e.g., forwarding messages A and B where B replies to A).
+        IInputReplyTo? mappedReplyTo = null;
+        if (item.InputReplyTo is TInputReplyToMessage origReply &&
+            _state.SourceToNewMessageId.TryGetValue(origReply.ReplyToMsgId, out var newReplyToMsgId))
+        {
+            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = newReplyToMsgId };
+        }
+
+        // Preserve album grouping with a fresh GroupId per original album in this batch.
+        long? mappedGroupId = null;
+        if (item.GroupId is > 0)
+        {
+            if (!_sourceToNewGroupId.TryGetValue(item.GroupId.Value, out var newGroupId))
+            {
+                newGroupId = Random.Shared.NextInt64(1, long.MaxValue);
+                _sourceToNewGroupId[item.GroupId.Value] = newGroupId;
+            }
+
+            mappedGroupId = newGroupId;
+        }
+
+        var sendMessageType = item.Media != null
+            ? SendMessageType.Media
+            : item.SendMessageType == SendMessageType.MessageService
+                ? SendMessageType.Text
+                : item.SendMessageType;
+        var messageType = item.MessageType;
+
         var replyMarkup = await _forwardedReplyMarkupProvider.GetForwardedReplyMarkupAsync(item);
 
         var messageItem = new MessageItem(
             ownerPeer,
             toPeer,
             senderPeer,
-            aggregateEvent.OriginalMessageItem.SenderUserId,
+            _state.ForwardFromLinkedChannel ? item.SenderUserId : selfUserId,
             outMessageId,
             message,
             DateTime.UtcNow.ToTimestamp(),
             aggregateEvent.RandomId,
             isOut,
-            SendMessageType.Text,
-            MessageType.Text,
+            sendMessageType,
+            messageType,
             MessageSubType.ForwardMessage,
-            //InputReplyTo: item.InputReplyTo,
+            InputReplyTo: mappedReplyTo,
             Entities: item.Entities,
             Media: item.Media,
+            GroupId: mappedGroupId,
             FwdHeader: fwd,
             Views: MessageForwardViewsHelper.ResolveForwardedViews(_state.Post, fwd),
             PollId: item.PollId,
@@ -281,6 +253,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             Silent: aggregateEvent.OriginalMessageItem.Silent,
             SavedPeerId: savedPeerId,
             PostAuthor: aggregateEvent.OriginalMessageItem.PostAuthor,
+            InvertMedia: item.InvertMedia,
             EncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) ? _encryptionHelper.Encrypt(ownerPeerId, message) : null,
             InboxMessageEncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) && _state.ToPeer.PeerType == PeerType.User
                 ? _encryptionHelper.Encrypt(_state.ToPeer.PeerId, message)

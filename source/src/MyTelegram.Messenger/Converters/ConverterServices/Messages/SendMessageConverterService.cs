@@ -422,6 +422,8 @@ internal sealed class SendMessageConverterService(
         if (
             item.NoForwards ||
             item.Media != null ||
+            item.SavedPeerId != null ||
+            SavedMessagesHelper.IsSavedMessagesPeer(item.ToPeer, item.OwnerPeer.PeerId) ||
             item.MessageSubType == MessageSubType.ForwardMessage ||
             item.SendMessageType == SendMessageType.MessageService ||
             item.Effect.HasValue ||

@@ -18,6 +18,14 @@ public interface IMessageAppService
     Task<GetMessageOutput> GetHistoryAsync(GetHistoryInput input);
     Task<GetMessageOutput> GetMessagesAsync(GetMessagesInput input);
     Task<GetMessageOutput> GetRepliesAsync(GetRepliesInput input);
+    Task<GetMessageOutput> BuildMessageOutputAsync(
+        long selfUserId,
+        IReadOnlyCollection<IMessageReadModel> messageList,
+        int limit,
+        IReadOnlyCollection<long>? extraUserIds = null,
+        IReadOnlyCollection<long>? extraChannelIds = null,
+        int pts = 0,
+        bool? hasMoreData = null);
 
     Task<GetMessageOutput> SearchAsync(SearchInput input);
     Task<GetMessageOutput> SearchGlobalAsync(SearchGlobalInput input);

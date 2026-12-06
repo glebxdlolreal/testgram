@@ -203,6 +203,7 @@ public class DeleteChannelMessagesSagaState : AggregateState<DeleteChannelMessag
     public HashSet<int> AcknowledgedMessageIds { get; } = new();
     public List<int> ActuallyDeletedMessageIds { get; } = new();
     public bool IsDeleteHistory { get; private set; }
+    public bool IsLastBatch { get; private set; }
 
     public long? DiscussionGroupChannelId { get; private set; }
     public List<int>? RepliesMessageIds { get; private set; }
@@ -219,6 +220,7 @@ public class DeleteChannelMessagesSagaState : AggregateState<DeleteChannelMessag
         MessageIds = aggregateEvent.MessageIds.Distinct().ToList();
         TotalCount = MessageIds.Count;
         IsDeleteHistory = aggregateEvent.IsDeleteHistory;
+        IsLastBatch = aggregateEvent.IsLastBatch;
         DiscussionGroupChannelId = aggregateEvent.DiscussionGroupChannelId;
         RepliesMessageIds = aggregateEvent.RepliesMessageIds?.ToList() ?? null;
         NewTopMessageId = aggregateEvent.NewTopMessageId;
@@ -360,7 +362,7 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
             }
             else if (_state.IsDeleteHistory)
             {
-                Emit(new DeleteChannelHistoryCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId));
+                Emit(new DeleteChannelHistoryCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId, _state.IsLastBatch));
             }
             else
             {
@@ -399,7 +401,7 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
             domainEvent.AggregateEvent.MessageIds,
             domainEvent.AggregateEvent.NewTopMessageId,
             null,
-            true, null, null, null));
+            true, null, null, null, domainEvent.AggregateEvent.IsLastBatch));
         foreach (var messageId in domainEvent.AggregateEvent.MessageIds)
         {
             var command = new DeleteChannelMessageCommand(MessageId.Create(domainEvent.AggregateEvent.ChannelId, messageId),
@@ -430,7 +432,7 @@ public class DeleteChannelMessagesCompletedSagaEvent(RequestInfo requestInfo, lo
 }
 
 public class DeleteChannelHistoryCompletedSagaEvent(RequestInfo requestInfo, long channelId, int pts, int ptsCount,
-        List<int> messageIds,int newTopMessageId)
+        List<int> messageIds, int newTopMessageId, bool isLastBatch = false)
     : RequestAggregateEvent2<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>(requestInfo)
 {
     public long ChannelId { get; } = channelId;
@@ -438,6 +440,7 @@ public class DeleteChannelHistoryCompletedSagaEvent(RequestInfo requestInfo, lon
     public int PtsCount { get; } = ptsCount;
     public List<int> MessageIds { get; } = messageIds;
     public int NewTopMessageId { get; } = newTopMessageId;
+    public bool IsLastBatch { get; } = isLastBatch;
 }
 
 public class DeleteChannelMessagePtsIncrementedSagaEvent(long channelId, int pts) : AggregateEvent<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>
@@ -451,7 +454,8 @@ public class
         int newTopMessageId,
         int? newTopMessageIdForDiscussionGroup,
         bool isDeleteHistory, long? discussionGroupChannelId, IReadOnlyCollection<int>? repliesMessageIds,
-        IReadOnlyList<MyTelegram.Schema.IMessage>? messagesToLog)
+        IReadOnlyList<MyTelegram.Schema.IMessage>? messagesToLog,
+        bool isLastBatch = false)
     : AggregateEvent<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>
 {
     public RequestInfo RequestInfo { get; } = requestInfo;
@@ -463,4 +467,5 @@ public class
     public long? DiscussionGroupChannelId { get; } = discussionGroupChannelId;
     public IReadOnlyCollection<int>? RepliesMessageIds { get; } = repliesMessageIds;
     public IReadOnlyList<MyTelegram.Schema.IMessage>? MessagesToLog { get; } = messagesToLog;
+    public bool IsLastBatch { get; } = isLastBatch;
 }
