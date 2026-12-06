@@ -37,9 +37,13 @@ internal sealed class UploadMediaHandler(
 {
     protected override async Task<IMessageMedia> HandleCoreAsync(IRequestInput input, RequestUploadMedia obj)
     {
-        // There is nothing to pre-upload for a dice, and answering with one would hand the client a value
-        // rolled before the message even exists.
+        // There is nothing to pre-upload for a dice or paid media wrapper: paid media items are
+        // pre-uploaded individually as photos/videos and then wrapped in inputMediaPaidMedia on sendMedia.
         DiceMediaGuard.ThrowIfDice(obj.Media);
+        if (obj.Media is TInputMediaPaidMedia)
+        {
+            RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
+        }
 
         // upload_max_fileparts_default / _premium: 2 GB, or 4 GB with Premium.
         // See https://corefork.telegram.org/api/premium#doubled-limits

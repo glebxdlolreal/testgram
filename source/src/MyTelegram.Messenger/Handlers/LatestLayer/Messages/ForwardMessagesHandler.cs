@@ -2,6 +2,7 @@ using MyTelegram.Services.Services;
 using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
 using StackExchange.Redis;
@@ -225,6 +226,16 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
         await ThrowIfForwardingRestrictedAsync(input.UserId, fromPeer, messagesToCheck);
 
+        // Copying paid media without attribution (drop_author = true) strips the forward header that
+        // links the copy back to the original channel/bot post. TDLib's can_copy_message_content is
+        // false for PaidMedia; refuse it here rather than creating an unpayable orphan copy.
+        if (obj.DropAuthor && messagesToCheck.Any(IsPaidMediaMessage))
+        {
+            RpcErrors.RpcErrors406.ChatForwardsRestricted.ThrowRpcError();
+        }
+
+        await RecordPaidMediaForwardAnchorsAsync(input.UserId, fromPeer, obj.Id, obj.RandomId, messagesToCheck);
+
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip). Checked before
         // Stars deduction and before the paths split: the saga path returns without reaching the tail below.
         await botBroadcastLimiter.CheckAsync(input.UserId, obj.Id.Count, obj.AllowPaidFloodskip);
@@ -440,6 +451,59 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         }
 
         return fromNames.Count == 0 ? null : fromNames;
+    }
+
+    private async Task RecordPaidMediaForwardAnchorsAsync(
+        long selfUserId,
+        Peer fromPeer,
+        IList<int> messageIds,
+        IList<long> randomIds,
+        IReadOnlyCollection<IMessageReadModel> messages)
+    {
+        if (!messages.Any(IsPaidMediaMessage))
+        {
+            return;
+        }
+
+        var messageById = messages.ToDictionary(m => m.MessageId);
+        var count = Math.Min(messageIds.Count, randomIds.Count);
+        for (var i = 0; i < count; i++)
+        {
+            var srcId = messageIds[i];
+            if (!messageById.TryGetValue(srcId, out var src) || !IsPaidMediaMessage(src))
+            {
+                continue;
+            }
+
+            var resolved = await PaidMediaHelper.ResolveMessageAsync(mongoDatabase, fromPeer, selfUserId, srcId);
+            if (resolved != null)
+            {
+                await PaidMediaHelper.SaveForwardAnchorAsync(mongoDatabase, randomIds[i], resolved.Document.Id);
+            }
+        }
+    }
+
+    private static bool IsPaidMediaMessage(IMessageReadModel msg)
+    {
+        if (msg.Media2 is TMessageMediaPaidMedia)
+        {
+            return true;
+        }
+
+        if (msg.Media is { Length: > 0 } bytes)
+        {
+            try
+            {
+                var buffer = new ReadOnlyMemory<byte>(bytes);
+                return buffer.Read<IMessageMedia>() is TMessageMediaPaidMedia;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private async Task ThrowIfForwardingRestrictedAsync(

@@ -555,8 +555,9 @@ public class MessageAppService(
     {
         return media switch
         {
-            TMessageMediaPhoto or TMessageMediaPaidMedia =>
+            TMessageMediaPhoto =>
                 bannedRights.SendPhotos ? RpcErrors.RpcErrors403.ChatSendPhotosForbidden : null,
+            TMessageMediaPaidMedia paidMedia => GetPaidMediaBannedRightsError(paidMedia, bannedRights),
             TMessageMediaDocument document => GetDocumentBannedRightsError(document, bannedRights),
             TMessageMediaGame =>
                 bannedRights.SendGames ? RpcErrors.RpcErrors403.ChatSendGameForbidden : null,
@@ -568,6 +569,48 @@ public class MessageAppService(
                 bannedRights.SendStickers ? RpcErrors.RpcErrors403.ChatSendStickersForbidden : null,
             _ => null
         };
+    }
+
+    private static RpcError? GetPaidMediaBannedRightsError(TMessageMediaPaidMedia paidMedia, ChatBannedRights bannedRights)
+    {
+        var hasVideo = false;
+        var hasPhoto = false;
+        if (paidMedia.ExtendedMedia is { Count: > 0 })
+        {
+            foreach (var item in paidMedia.ExtendedMedia)
+            {
+                var isVideo = item switch
+                {
+                    TMessageExtendedMediaPreview preview => preview.VideoDuration.HasValue,
+                    TMessageExtendedMedia { Media: TMessageMediaDocument } => true,
+                    _ => false
+                };
+                if (isVideo)
+                {
+                    hasVideo = true;
+                }
+                else
+                {
+                    hasPhoto = true;
+                }
+            }
+        }
+        else
+        {
+            hasPhoto = true;
+        }
+
+        if (hasPhoto && bannedRights.SendPhotos)
+        {
+            return RpcErrors.RpcErrors403.ChatSendPhotosForbidden;
+        }
+
+        if (hasVideo && bannedRights.SendVideos)
+        {
+            return RpcErrors.RpcErrors403.ChatSendVideosForbidden;
+        }
+
+        return null;
     }
 
     /// <summary>

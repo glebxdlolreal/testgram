@@ -9,6 +9,7 @@ using SixLabors.ImageSharp.Processing;
 
 namespace MyTelegram.Messenger.Services.PaidMedia;
 
+[BsonIgnoreExtraElements]
 public sealed class PaidMediaDocument
 {
     [BsonId]
@@ -23,21 +24,63 @@ public sealed class PaidMediaDocument
     public List<byte[]> ExtendedMedia { get; set; } = [];
     public List<long> BuyerUserIds { get; set; } = [];
     public int Date { get; set; }
+
+    /// <summary>Destination peer type where this paid media was originally sent.</summary>
+    public PeerType? ToPeerType { get; set; }
+
+    /// <summary>Destination peer id where this paid media was originally sent.</summary>
+    public long? ToPeerId { get; set; }
+
+    /// <summary>
+    /// True when posted to a broadcast channel (proceeds go to the channel's revenue balance, even if
+    /// posted by a bot admin). Null on legacy rows written before bot non-channel support, which were
+    /// exclusively broadcast channel posts.
+    /// </summary>
+    public bool? IsBroadcastChannel { get; set; }
+
+    [BsonIgnore]
+    public bool IsChannelPost => IsBroadcastChannel ?? (ChannelId != 0 && OwnerPeerId == ChannelId);
+
+    [BsonIgnore]
+    public long EffectiveSellerUserId => SellerUserId > 0 ? SellerUserId : SenderUserId;
+}
+
+/// <summary>
+/// Links a forwarded paid-media message (especially a bot's non-channel paid media, whose
+/// <c>MessageFwdHeader</c> carries no <c>channel_post</c> id) back to its canonical
+/// <see cref="PaidMediaDocument"/>.
+/// </summary>
+[BsonIgnoreExtraElements]
+public sealed class PaidMediaForwardDocument
+{
+    [BsonId]
+    public string Id { get; set; } = string.Empty;
+    public string PaidMediaId { get; set; } = string.Empty;
+    public int Date { get; set; }
 }
 
 public sealed record PaidMediaInvoiceContext(PaidMediaDocument Document, Peer DisplayPeer, int DisplayMsgId);
 
 public static class PaidMediaHelper
 {
-    public const long MaxStarsAmount = 2500;
+    public const long DefaultMaxStarsAmount = 25000;
+    public const long MaxStarsAmount = DefaultMaxStarsAmount;
+    public const int MaxExtendedMediaCount = 10;
+    public const int MaxPayloadBytes = 128;
     public const string CollectionName = "paid-media";
-    private static readonly byte[] PaidMediaFallbackPathThumb =
+    public const string ForwardCollectionName = "paid-media-forwards";
+    public const string ForwardAnchorCollectionName = "paid-media-forward-anchors";
+
+    /// <summary>
+    /// Minimal valid Telegram stripped JPEG thumbnail (type "i").
+    /// TDLib (<c>MessageExtendedMedia.cpp</c>), Telegram-iOS (<c>TelegramExtendedMedia.swift</c>),
+    /// tdesktop (<c>data_media_types.cpp</c>) and tweb (<c>generatePhotoForExtendedMediaPreview.ts</c>)
+    /// only accept <c>photoStrippedSize</c> on <c>messageExtendedMediaPreview.thumb</c>; TDLib logs
+    /// an error on <c>photoPathSize</c>.
+    /// </summary>
+    private static readonly byte[] PaidMediaFallbackStrippedThumb =
     [
-        // SvgHelper.decompress() on Android prepends "M" and appends "z".
-        // These bytes produce: M0,0H512V512H0z.  The paid-media client accepts
-        // photoPathSize/stripped thumbs for hidden previews, but not regular
-        // photoSize objects that point to downloadable files.
-        0, 128, 0, 199, 5, 1, 2, 213, 5, 1, 2, 199, 0
+        1, 24, 30, 197, 162, 138, 40, 0, 162, 138, 40, 0, 162, 138, 40, 0, 162, 138, 40, 3
     ];
 
     public static string MakeId(long ownerPeerId, int msgId) => $"{ownerPeerId}-{msgId}";
@@ -63,36 +106,134 @@ public static class PaidMediaHelper
         }).ToList());
     }
 
-    private static IMessageMedia PreparePurchasedMedia(IMessageMedia media)
+    public static IMessageMedia PreparePurchasedMedia(IMessageMedia media)
     {
-        // Paid media has its own locked/unlocked presentation.  If the original
-        // uploaded photo/video had the regular Telegram spoiler flag, Desktop
-        // keeps drawing the already purchased media as a spoiler unless we strip
-        // that flag from the revealed payload.  Keep the stored bytes untouched;
-        // sanitize only the object returned to clients and transaction history.
+        // Paid media has its own locked/unlocked presentation. If the original
+        // uploaded photo/video carried a spoiler or TTL flag, Desktop keeps drawing
+        // the already purchased media as a spoiler unless we strip those flags from
+        // the revealed payload. Keep the stored bytes untouched; sanitize only the
+        // object returned to clients and transaction history.
         switch (media)
         {
             case TMessageMediaPhoto photo:
                 photo.Spoiler = false;
-                photo.Flags &= ~(1 << 3);
+                photo.TtlSeconds = null;
+                photo.ComputeFlag();
                 break;
             case TMessageMediaDocument document:
                 document.Spoiler = false;
-                document.Flags &= ~(1 << 4);
+                document.TtlSeconds = null;
+                document.ComputeFlag();
                 break;
         }
 
         return media;
     }
 
-    public static bool IsAllowedInputMedia(IInputMedia media)
+    /// <summary>
+    /// Pre-upload validation of each entry in <c>inputMediaPaidMedia.extended_media</c>.
+    /// Only photos and plain videos (no TTL, stickers, audio, voice, round video notes or animated GIFs)
+    /// are permitted. Saved media is validated again by <see cref="IsAllowedSavedMedia"/> once the
+    /// file-server resolves existing photo/document references.
+    /// </summary>
+    public static bool IsAllowedInputMedia(IInputMedia? media)
     {
-        return media is TInputMediaPhoto
-            or TInputMediaUploadedPhoto
-            or TInputMediaPhotoExternal
-            or TInputMediaDocument
-            or TInputMediaUploadedDocument
-            or TInputMediaDocumentExternal;
+        switch (media)
+        {
+            case TInputMediaPhoto photo:
+                return !photo.TtlSeconds.HasValue;
+            case TInputMediaUploadedPhoto uploadedPhoto:
+                return !uploadedPhoto.TtlSeconds.HasValue;
+            case TInputMediaPhotoExternal photoExternal:
+                return !photoExternal.TtlSeconds.HasValue;
+            case TInputMediaDocument document:
+                return !document.TtlSeconds.HasValue;
+            case TInputMediaDocumentExternal documentExternal:
+                return !documentExternal.TtlSeconds.HasValue;
+            case TInputMediaUploadedDocument uploadedDoc:
+                if (uploadedDoc.TtlSeconds.HasValue || uploadedDoc.ForceFile)
+                {
+                    return false;
+                }
+
+                var attrs = uploadedDoc.Attributes;
+                if (attrs != null)
+                {
+                    foreach (var attr in attrs)
+                    {
+                        if (attr is TDocumentAttributeAnimated
+                            or TDocumentAttributeSticker
+                            or TDocumentAttributeCustomEmoji
+                            or TDocumentAttributeAudio)
+                        {
+                            return false;
+                        }
+
+                        if (attr is TDocumentAttributeVideo { RoundMessage: true })
+                        {
+                            return false;
+                        }
+                    }
+
+                    if (attrs.Any(a => a is TDocumentAttributeVideo))
+                    {
+                        return true;
+                    }
+                }
+
+                return uploadedDoc.NosoundVideo
+                       || (!string.IsNullOrEmpty(uploadedDoc.MimeType) &&
+                           uploadedDoc.MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase));
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Post-save validation of each resolved <see cref="IMessageMedia"/> item inside paid media.
+    /// Matches TDLib <c>MessageExtendedMedia::init_from_media</c> and <c>tweb/paidMediaGif.test.ts</c>:
+    /// only photos and non-round, non-animated videos are allowed.
+    /// </summary>
+    public static bool IsAllowedSavedMedia(IMessageMedia? media)
+    {
+        switch (media)
+        {
+            case TMessageMediaPhoto { Photo: TPhoto, TtlSeconds: null }:
+                return true;
+
+            case TMessageMediaDocument { Document: TDocument doc, TtlSeconds: null, Voice: false, Round: false } mediaDoc:
+                var attrs = doc.Attributes;
+                if (attrs != null)
+                {
+                    foreach (var attr in attrs)
+                    {
+                        if (attr is TDocumentAttributeAnimated
+                            or TDocumentAttributeSticker
+                            or TDocumentAttributeCustomEmoji
+                            or TDocumentAttributeAudio)
+                        {
+                            return false;
+                        }
+
+                        if (attr is TDocumentAttributeVideo { RoundMessage: true })
+                        {
+                            return false;
+                        }
+                    }
+
+                    if (attrs.Any(a => a is TDocumentAttributeVideo))
+                    {
+                        return true;
+                    }
+                }
+
+                return mediaDoc.Video
+                       && !string.IsNullOrEmpty(doc.MimeType)
+                       && doc.MimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase);
+
+            default:
+                return false;
+        }
     }
 
     public static IMessageExtendedMedia ToPreview(IMessageMedia media, byte[]? strippedThumb = null)
@@ -102,12 +243,18 @@ public static class PaidMediaHelper
 
         if (media is TMessageMediaPhoto { Photo: TPhoto photo })
         {
-            var size = photo.Sizes?.OfType<TPhotoSize>().OrderByDescending(x => x.W * x.H).FirstOrDefault();
+            var size = photo.Sizes?.OfType<TPhotoSize>()
+                .Where(x => x.W > 0 && x.H > 0)
+                .OrderByDescending(x => (long)x.W * x.H)
+                .FirstOrDefault();
             if (size != null)
             {
                 preview.W = size.W;
                 preview.H = size.H;
             }
+
+            // VideoDuration MUST remain null for photos so flags.2 is 0.
+            preview.VideoDuration = null;
             thumbs = photo.Sizes;
         }
         else if (media is TMessageMediaDocument { Document: TDocument doc })
@@ -115,30 +262,45 @@ public static class PaidMediaHelper
             var video = doc.Attributes?.OfType<TDocumentAttributeVideo>().FirstOrDefault();
             if (video != null)
             {
-                preview.W = video.W;
-                preview.H = video.H;
-                preview.VideoDuration = (int)Math.Ceiling(video.Duration);
+                if (video.W > 0 && video.H > 0)
+                {
+                    preview.W = video.W;
+                    preview.H = video.H;
+                }
+
+                // Always set VideoDuration >= 0 for videos so flags.2 is 1 (Android MessageObject.isExtendedVideo).
+                preview.VideoDuration = Math.Max(0, (int)Math.Ceiling(video.Duration));
             }
+            else
+            {
+                preview.VideoDuration = 0;
+            }
+
             thumbs = doc.Thumbs;
         }
 
         preview.Thumb = strippedThumb is { Length: > 3 }
             ? new TPhotoStrippedSize { Type = "i", Bytes = strippedThumb }
             : GetPaidMediaPreviewThumb(thumbs);
+        preview.ComputeFlag();
         return preview;
     }
 
     private static IPhotoSize GetPaidMediaPreviewThumb(IEnumerable<IPhotoSize>? sizes)
     {
-        return sizes?.OfType<TPhotoStrippedSize>().FirstOrDefault()
-            ?? (IPhotoSize?)sizes?.OfType<TPhotoPathSize>().FirstOrDefault()
-            ?? new TPhotoPathSize
-            {
-                Type = "j",
-                Bytes = PaidMediaFallbackPathThumb
-            };
-    }
+        var existingStripped = sizes?.OfType<TPhotoStrippedSize>()
+            .FirstOrDefault(s => s.Bytes.Length > 3);
+        if (existingStripped != null)
+        {
+            return existingStripped;
+        }
 
+        return new TPhotoStrippedSize
+        {
+            Type = "i",
+            Bytes = PaidMediaFallbackStrippedThumb
+        };
+    }
 
     public static async Task<byte[]?> TryCreatePreviewThumbFromUploadAsync(IMongoDatabase db, long userId, IInputMedia media)
     {
@@ -156,7 +318,6 @@ public static class PaidMediaHelper
         var uploadBytes = await UploadedFileReader.ReadAsync(db, userId, file);
         return uploadBytes == null ? null : TryCreateStrippedThumb(uploadBytes);
     }
-
 
     public static async Task<byte[]?> TryCreatePreviewThumbFromStoredMediaAsync(IMongoDatabase db, IMessageMedia media)
     {
@@ -199,11 +360,6 @@ public static class PaidMediaHelper
     /// <summary>
     /// Byte length of a stored media object, or null when it cannot be fetched.
     /// </summary>
-    /// <remarks>
-    /// Compared against the size the read model declares, this separates a real upload from a
-    /// placeholder without decrypting or decoding anything: a genuine object matches its declaration
-    /// exactly, while a stand-in is a few hundred bytes behind a declaration of any size.
-    /// </remarks>
     public static async Task<long?> TryGetStoredObjectLengthAsync(long fileId, string sizeType)
     {
         try
@@ -236,10 +392,6 @@ public static class PaidMediaHelper
     /// <summary>
     /// Pixel dimensions of a stored media object, or null when it cannot be read or decoded.
     /// </summary>
-    /// <remarks>
-    /// Lets callers tell a real image from a placeholder: the declared size in the read model is not
-    /// evidence, since a 1x1 stand-in can sit behind a declaration of any dimensions.
-    /// </remarks>
     public static async Task<(int Width, int Height)?> TryGetStoredImageDimensionsAsync(
         IMongoDatabase db,
         IMessageMedia media)
@@ -308,7 +460,6 @@ public static class PaidMediaHelper
             return null;
         }
     }
-
 
     private static async Task<byte[]?> TryReadStoredFileBytesAsync(IMongoDatabase db, long fileId, string? sizeType)
     {
@@ -456,11 +607,141 @@ public static class PaidMediaHelper
         return jpegBytes[scanStart..end];
     }
 
+    public static async Task<PaidMediaDocument?> FindByIdAsync(IMongoDatabase db, string id)
+    {
+        if (string.IsNullOrEmpty(id))
+            return null;
+
+        return await db.GetCollection<PaidMediaDocument>(CollectionName)
+            .Find(x => x.Id == id)
+            .FirstOrDefaultAsync();
+    }
+
     public static async Task<PaidMediaDocument?> FindAsync(IMongoDatabase db, long ownerPeerId, int msgId)
     {
-        return await db.GetCollection<PaidMediaDocument>(CollectionName)
-            .Find(x => x.Id == MakeId(ownerPeerId, msgId))
+        return await FindByIdAsync(db, MakeId(ownerPeerId, msgId));
+    }
+
+    public static async Task<PaidMediaForwardDocument?> FindForwardAliasAsync(IMongoDatabase db, long ownerPeerId, int msgId)
+    {
+        var id = MakeId(ownerPeerId, msgId);
+        return await db.GetCollection<PaidMediaForwardDocument>(ForwardCollectionName)
+            .Find(x => x.Id == id)
             .FirstOrDefaultAsync();
+    }
+
+    public static async Task SaveForwardAliasAsync(IMongoDatabase db, long ownerPeerId, int msgId, string paidMediaId)
+    {
+        var id = MakeId(ownerPeerId, msgId);
+        if (id == paidMediaId)
+            return;
+
+        await db.GetCollection<PaidMediaForwardDocument>(ForwardCollectionName).ReplaceOneAsync(
+            x => x.Id == id,
+            new PaidMediaForwardDocument
+            {
+                Id = id,
+                PaidMediaId = paidMediaId,
+                Date = DateTime.UtcNow.ToTimestamp()
+            },
+            new ReplaceOptions { IsUpsert = true });
+    }
+
+    /// <summary>
+    /// Stores a short-lived mapping from a forward request's <c>random_id</c> to the canonical
+    /// <see cref="PaidMediaDocument.Id"/> so the query server can anchor forwarded copies of
+    /// non-channel (bot) paid media whose <c>MessageFwdHeader</c> carries no <c>channel_post</c>.
+    /// </summary>
+    public static async Task SaveForwardAnchorAsync(IMongoDatabase db, long randomId, string paidMediaId)
+    {
+        if (randomId == 0 || string.IsNullOrEmpty(paidMediaId))
+            return;
+
+        var col = db.GetCollection<BsonDocument>(ForwardAnchorCollectionName);
+        await col.ReplaceOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", randomId),
+            new BsonDocument
+            {
+                ["_id"] = randomId,
+                ["PaidMediaId"] = paidMediaId,
+                ["CreatedAt"] = DateTime.UtcNow
+            },
+            new ReplaceOptions { IsUpsert = true });
+    }
+
+    public static async Task<string?> FindForwardAnchorAsync(IMongoDatabase db, long randomId)
+    {
+        if (randomId == 0)
+            return null;
+
+        var doc = await db.GetCollection<BsonDocument>(ForwardAnchorCollectionName)
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", randomId))
+            .FirstOrDefaultAsync();
+
+        return doc != null && doc.TryGetValue("PaidMediaId", out var val) && val.IsString
+            ? val.AsString
+            : null;
+    }
+
+    /// <summary>
+    /// Synchronously resolves the subset of <paramref name="channelIds"/> where <paramref name="userId"/>
+    /// is the creator or an administrator, in a single batched MongoDB query.
+    /// </summary>
+    public static HashSet<long> LoadAdminChannelIds(
+        IMongoDatabase db,
+        long userId,
+        IEnumerable<long> channelIds)
+    {
+        var result = new HashSet<long>();
+        if (userId <= 0)
+            return result;
+
+        var distinct = channelIds.Where(id => id > 0).Distinct().ToList();
+        if (distinct.Count == 0)
+            return result;
+
+        try
+        {
+            var col = db.GetCollection<BsonDocument>("eventflow-channelreadmodel");
+            var projection = Builders<BsonDocument>.Projection
+                .Include("ChannelId")
+                .Include("CreatorId")
+                .Include("AdminList");
+            var docs = col.Find(Builders<BsonDocument>.Filter.In("ChannelId", distinct))
+                .Project(projection)
+                .ToList();
+
+            foreach (var doc in docs)
+            {
+                var channelId = GetInt64(doc, "ChannelId") ?? 0;
+                if (channelId <= 0)
+                    continue;
+
+                if (GetInt64(doc, "CreatorId") == userId)
+                {
+                    result.Add(channelId);
+                    continue;
+                }
+
+                if (doc.TryGetValue("AdminList", out var adminListVal) && adminListVal.IsBsonArray)
+                {
+                    foreach (var entry in adminListVal.AsBsonArray)
+                    {
+                        if (entry.IsBsonDocument && GetInt64(entry.AsBsonDocument, "UserId") == userId)
+                        {
+                            result.Add(channelId);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Do not break message rendering if channel admin lookup fails on mocked DBs.
+        }
+
+        return result;
     }
 
     public static async Task<PaidMediaInvoiceContext?> ResolveInvoiceAsync(
@@ -485,6 +766,14 @@ public static class PaidMediaHelper
         if (direct != null)
             return new PaidMediaInvoiceContext(direct, displayPeer, msgId);
 
+        var directAlias = await FindForwardAliasAsync(db, ownerPeerId, msgId);
+        if (directAlias != null)
+        {
+            var aliasedDoc = await FindByIdAsync(db, directAlias.PaidMediaId);
+            if (aliasedDoc != null)
+                return new PaidMediaInvoiceContext(aliasedDoc, displayPeer, msgId);
+        }
+
         var messageDoc = await FindMessageDocumentAsync(db, displayPeer, currentUserId, msgId);
         if (messageDoc == null || !IsPaidMediaMessage(messageDoc))
             return null;
@@ -494,14 +783,252 @@ public static class PaidMediaHelper
             var doc = await FindAsync(db, candidate.PeerId, candidate.MsgId);
             if (doc != null)
                 return new PaidMediaInvoiceContext(doc, displayPeer, msgId);
+
+            var alias = await FindForwardAliasAsync(db, candidate.PeerId, candidate.MsgId);
+            if (alias != null)
+            {
+                var aliasedDoc = await FindByIdAsync(db, alias.PaidMediaId);
+                if (aliasedDoc != null)
+                    return new PaidMediaInvoiceContext(aliasedDoc, displayPeer, msgId);
+            }
         }
 
         return null;
     }
 
-    private static long GetReadModelOwnerPeerId(Peer peer, long currentUserId)
+    /// <summary>
+    /// Synchronously resolves all paid-media documents for a batch of <see cref="IMessageReadModel"/> rows
+    /// in at most two batched MongoDB queries (zero N+1 lookups).
+    /// Keyed by <c>MakeId(readModel.OwnerPeerId, readModel.MessageId)</c>.
+    /// </summary>
+    public static Dictionary<string, PaidMediaDocument> ResolveBatchForReadModels(
+        IMongoDatabase db,
+        IReadOnlyCollection<IMessageReadModel> readModels)
     {
-        return peer.PeerType == PeerType.Self ? currentUserId : peer.PeerId;
+        var result = new Dictionary<string, PaidMediaDocument>(StringComparer.Ordinal);
+        if (readModels.Count == 0)
+            return result;
+
+        var candidateMap = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var allCandidateIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var rm in readModels)
+        {
+            if (!IsPaidMediaReadModel(rm))
+                continue;
+
+            var key = MakeId(rm.OwnerPeerId, rm.MessageId);
+            var candidates = GetCandidateIds(rm);
+            candidateMap[key] = candidates;
+            foreach (var c in candidates)
+            {
+                allCandidateIds.Add(c);
+            }
+        }
+
+        if (allCandidateIds.Count == 0)
+            return result;
+
+        var paidMediaCol = db.GetCollection<PaidMediaDocument>(CollectionName);
+        var directDocs = paidMediaCol
+            .Find(Builders<PaidMediaDocument>.Filter.In(x => x.Id, allCandidateIds))
+            .ToList()
+            .ToDictionary(x => x.Id, StringComparer.Ordinal);
+
+        var unresolvedCandidateIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (key, candidates) in candidateMap)
+        {
+            PaidMediaDocument? matched = null;
+            foreach (var c in candidates)
+            {
+                if (directDocs.TryGetValue(c, out matched))
+                    break;
+            }
+
+            if (matched != null)
+            {
+                result[key] = matched;
+            }
+            else
+            {
+                foreach (var c in candidates)
+                {
+                    unresolvedCandidateIds.Add(c);
+                }
+            }
+        }
+
+        if (unresolvedCandidateIds.Count > 0)
+        {
+            var aliasMap = db.GetCollection<PaidMediaForwardDocument>(ForwardCollectionName)
+                .Find(Builders<PaidMediaForwardDocument>.Filter.In(x => x.Id, unresolvedCandidateIds))
+                .ToList()
+                .ToDictionary(x => x.Id, x => x.PaidMediaId, StringComparer.Ordinal);
+
+            var missingCanonicalIds = aliasMap.Values
+                .Where(id => !directDocs.ContainsKey(id))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+
+            if (missingCanonicalIds.Count > 0)
+            {
+                var extraDocs = paidMediaCol
+                    .Find(Builders<PaidMediaDocument>.Filter.In(x => x.Id, missingCanonicalIds))
+                    .ToList();
+                foreach (var doc in extraDocs)
+                {
+                    directDocs[doc.Id] = doc;
+                }
+            }
+
+            foreach (var (key, candidates) in candidateMap)
+            {
+                if (result.ContainsKey(key))
+                    continue;
+
+                foreach (var c in candidates)
+                {
+                    if (aliasMap.TryGetValue(c, out var canonicalId) &&
+                        directDocs.TryGetValue(canonicalId, out var doc))
+                    {
+                        result[key] = doc;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Synchronously resolves the canonical <see cref="PaidMediaDocument"/> for a live <see cref="MessageItem"/>
+    /// (used when rendering immediate updates, edits, forwards, and scheduled posts).
+    /// </summary>
+    public static PaidMediaDocument? ResolveForMessageItem(IMongoDatabase db, MessageItem item)
+    {
+        var candidates = GetCandidateIds(item);
+        if (candidates.Count == 0)
+            return null;
+
+        var paidMediaCol = db.GetCollection<PaidMediaDocument>(CollectionName);
+        var docs = paidMediaCol
+            .Find(Builders<PaidMediaDocument>.Filter.In(x => x.Id, candidates))
+            .ToList()
+            .ToDictionary(x => x.Id, StringComparer.Ordinal);
+
+        foreach (var c in candidates)
+        {
+            if (docs.TryGetValue(c, out var doc))
+                return doc;
+        }
+
+        var alias = db.GetCollection<PaidMediaForwardDocument>(ForwardCollectionName)
+            .Find(Builders<PaidMediaForwardDocument>.Filter.In(x => x.Id, candidates))
+            .FirstOrDefault();
+
+        if (alias != null)
+        {
+            return paidMediaCol.Find(x => x.Id == alias.PaidMediaId).FirstOrDefault();
+        }
+
+        return null;
+    }
+
+    public static List<string> GetCandidateIds(IMessageReadModel readModel)
+    {
+        var list = new List<string>(6);
+        AddUnique(list, readModel.OwnerPeerId, readModel.MessageId);
+
+        if (readModel.SenderPeerId > 0 && readModel.SenderMessageId > 0)
+            AddUnique(list, readModel.SenderPeerId, readModel.SenderMessageId);
+
+        if (readModel.PostChannelId is > 0 && readModel.PostMessageId is > 0)
+            AddUnique(list, readModel.PostChannelId.Value, readModel.PostMessageId.Value);
+
+        if (readModel.FwdHeader != null)
+        {
+            if (readModel.FwdHeader.SavedFromPeer is { PeerId: > 0 } savedPeer &&
+                readModel.FwdHeader.SavedFromMsgId is > 0)
+            {
+                AddUnique(list, savedPeer.PeerId, readModel.FwdHeader.SavedFromMsgId.Value);
+            }
+
+            if (readModel.FwdHeader.FromId is { PeerId: > 0 } fromPeer &&
+                readModel.FwdHeader.ChannelPost is > 0)
+            {
+                AddUnique(list, fromPeer.PeerId, readModel.FwdHeader.ChannelPost.Value);
+            }
+        }
+
+        return list;
+    }
+
+    public static List<string> GetCandidateIds(MessageItem item)
+    {
+        var list = new List<string>(6);
+        AddUnique(list, item.OwnerPeer.PeerId, item.MessageId);
+
+        if (item.PostChannelId is > 0 && item.PostMessageId is > 0)
+            AddUnique(list, item.PostChannelId.Value, item.PostMessageId.Value);
+
+        if (item.FwdHeader != null)
+        {
+            if (item.FwdHeader.SavedFromPeer is { PeerId: > 0 } savedPeer &&
+                item.FwdHeader.SavedFromMsgId is > 0)
+            {
+                AddUnique(list, savedPeer.PeerId, item.FwdHeader.SavedFromMsgId.Value);
+            }
+
+            if (item.FwdHeader.FromId is { PeerId: > 0 } fromPeer &&
+                item.FwdHeader.ChannelPost is > 0)
+            {
+                AddUnique(list, fromPeer.PeerId, item.FwdHeader.ChannelPost.Value);
+            }
+        }
+
+        return list;
+    }
+
+    private static void AddUnique(List<string> list, long peerId, int msgId)
+    {
+        if (peerId == 0 || msgId <= 0)
+            return;
+
+        var id = MakeId(peerId, msgId);
+        if (!list.Contains(id, StringComparer.Ordinal))
+            list.Add(id);
+    }
+
+    private static bool IsPaidMediaReadModel(IMessageReadModel readModel)
+    {
+        if (readModel.Media2 is TMessageMediaPaidMedia)
+            return true;
+
+        if (readModel.Media is { Length: > 0 } bytes)
+        {
+            try
+            {
+                var buffer = new ReadOnlyMemory<byte>(bytes);
+                return buffer.Read<IMessageMedia>() is TMessageMediaPaidMedia;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// In MyTelegram, only channel/supergroup messages are stored under <c>OwnerPeerId = channelId</c>.
+    /// Private chats, Saved Messages and basic groups store each participant's copy under
+    /// <c>OwnerPeerId = currentUserId</c> (matching <c>BotInvoiceHelper.ResolveMessageAsync</c>).
+    /// </summary>
+    public static long GetReadModelOwnerPeerId(Peer peer, long currentUserId)
+    {
+        return peer.PeerType == PeerType.Channel ? peer.PeerId : currentUserId;
     }
 
     private static async Task<BsonDocument?> FindMessageDocumentAsync(IMongoDatabase db, Peer displayPeer, long currentUserId, int msgId)
@@ -510,43 +1037,61 @@ public static class PaidMediaHelper
         var messageIdFilter = Builders<BsonDocument>.Filter.Eq("MessageId", msgId);
         var ownerPeerId = GetReadModelOwnerPeerId(displayPeer, currentUserId);
 
-        var peerFilter = displayPeer.PeerType switch
+        if (displayPeer.PeerType == PeerType.Channel)
         {
-            PeerType.User or PeerType.Self => Builders<BsonDocument>.Filter.Eq("OwnerPeerId", ownerPeerId),
-            PeerType.Channel or PeerType.Chat => Builders<BsonDocument>.Filter.Or(
+            var channelFilter = Builders<BsonDocument>.Filter.Or(
                 Builders<BsonDocument>.Filter.Eq("OwnerPeerId", ownerPeerId),
-                Builders<BsonDocument>.Filter.Eq("ToPeerId", ownerPeerId)),
-            _ => Builders<BsonDocument>.Filter.Or(
-                Builders<BsonDocument>.Filter.Eq("OwnerPeerId", ownerPeerId),
-                Builders<BsonDocument>.Filter.Eq("ToPeerId", ownerPeerId))
-        };
+                Builders<BsonDocument>.Filter.Eq("ToPeerId", ownerPeerId));
+            return await collection.Find(Builders<BsonDocument>.Filter.And(messageIdFilter, channelFilter))
+                .FirstOrDefaultAsync();
+        }
 
-        return await collection.Find(Builders<BsonDocument>.Filter.And(messageIdFilter, peerFilter)).FirstOrDefaultAsync();
+        var ownCopy = await collection.Find(Builders<BsonDocument>.Filter.And(
+                messageIdFilter,
+                Builders<BsonDocument>.Filter.Eq("OwnerPeerId", ownerPeerId)))
+            .FirstOrDefaultAsync();
+        if (ownCopy != null)
+            return ownCopy;
+
+        if (displayPeer.PeerType == PeerType.Chat)
+        {
+            return await collection.Find(Builders<BsonDocument>.Filter.And(
+                    messageIdFilter,
+                    Builders<BsonDocument>.Filter.Eq("OwnerPeerId", displayPeer.PeerId)))
+                .FirstOrDefaultAsync();
+        }
+
+        return null;
     }
 
     private static IEnumerable<(long PeerId, int MsgId)> GetOriginalMessageCandidates(BsonDocument messageDoc)
     {
-        var savedPeerId = GetInt64(messageDoc, "SavedFromPeerId");
-        var savedMsgId = GetInt32(messageDoc, "SavedFromMsgId");
-        if (savedPeerId.HasValue && savedMsgId.HasValue)
-            yield return (savedPeerId.Value, savedMsgId.Value);
+        var senderPeerId = GetInt64(messageDoc, "SenderPeerId");
+        var senderMessageId = GetInt32(messageDoc, "SenderMessageId");
+        if (senderPeerId is > 0 && senderMessageId is > 0)
+            yield return (senderPeerId.Value, senderMessageId.Value);
 
         var postChannelId = GetInt64(messageDoc, "PostChannelId");
         var postMessageId = GetInt32(messageDoc, "PostMessageId");
-        if (postChannelId.HasValue && postMessageId.HasValue)
+        if (postChannelId is > 0 && postMessageId is > 0)
             yield return (postChannelId.Value, postMessageId.Value);
+
+        var savedPeerId = GetInt64(messageDoc, "SavedFromPeerId");
+        var savedMsgId = GetInt32(messageDoc, "SavedFromMsgId");
+        if (savedPeerId is > 0 && savedMsgId is > 0)
+            yield return (savedPeerId.Value, savedMsgId.Value);
 
         if (messageDoc.TryGetValue("FwdHeader", out var fwdHeaderValue) && fwdHeaderValue.IsBsonDocument)
         {
             var fwdHeader = fwdHeaderValue.AsBsonDocument;
             var savedFromPeer = GetNestedPeerId(fwdHeader, "SavedFromPeer");
             var savedFromMsgId = GetInt32(fwdHeader, "SavedFromMsgId");
-            if (savedFromPeer.HasValue && savedFromMsgId.HasValue)
+            if (savedFromPeer is > 0 && savedFromMsgId is > 0)
                 yield return (savedFromPeer.Value, savedFromMsgId.Value);
 
             var fromPeer = GetNestedPeerId(fwdHeader, "FromId");
             var channelPost = GetInt32(fwdHeader, "ChannelPost");
-            if (fromPeer.HasValue && channelPost.HasValue)
+            if (fromPeer is > 0 && channelPost is > 0)
                 yield return (fromPeer.Value, channelPost.Value);
         }
     }
@@ -609,7 +1154,39 @@ public static class PaidMediaHelper
 
     public static bool IsPurchasedBy(PaidMediaDocument doc, long userId)
     {
-        return doc.SenderUserId == userId || doc.BuyerUserIds.Contains(userId);
+        if (userId <= 0)
+            return false;
+
+        return doc.SenderUserId == userId
+               || doc.SellerUserId == userId
+               || doc.BuyerUserIds.Contains(userId);
+    }
+
+    /// <summary>
+    /// Atomically adds <paramref name="userId"/> to <c>BuyerUserIds</c> only if not already present.
+    /// Returns false when the user already owns this paid media (prevents double-spend races).
+    /// </summary>
+    public static async Task<bool> TryClaimPurchaseAsync(IMongoDatabase db, string paidMediaId, long userId)
+    {
+        var filter = Builders<PaidMediaDocument>.Filter.And(
+            Builders<PaidMediaDocument>.Filter.Eq(x => x.Id, paidMediaId),
+            Builders<PaidMediaDocument>.Filter.Ne(x => x.SenderUserId, userId),
+            Builders<PaidMediaDocument>.Filter.Ne(x => x.SellerUserId, userId),
+            Builders<PaidMediaDocument>.Filter.Not(
+                Builders<PaidMediaDocument>.Filter.AnyEq(x => x.BuyerUserIds, userId)));
+
+        var result = await db.GetCollection<PaidMediaDocument>(CollectionName).UpdateOneAsync(
+            filter,
+            Builders<PaidMediaDocument>.Update.AddToSet(x => x.BuyerUserIds, userId));
+
+        return result.ModifiedCount > 0;
+    }
+
+    public static async Task ReleasePurchaseClaimAsync(IMongoDatabase db, string paidMediaId, long userId)
+    {
+        await db.GetCollection<PaidMediaDocument>(CollectionName).UpdateOneAsync(
+            x => x.Id == paidMediaId,
+            Builders<PaidMediaDocument>.Update.Pull(x => x.BuyerUserIds, userId));
     }
 
     public static async Task MarkPurchasedAsync(IMongoDatabase db, PaidMediaDocument doc, long userId)
@@ -617,15 +1194,5 @@ public static class PaidMediaHelper
         await db.GetCollection<PaidMediaDocument>(CollectionName).UpdateOneAsync(
             x => x.Id == doc.Id,
             Builders<PaidMediaDocument>.Update.AddToSet(x => x.BuyerUserIds, userId));
-    }
-
-    public static async Task<int> NextQtsAsync(IMongoDatabase db, long userId)
-    {
-        var counters = db.GetCollection<BsonDocument>("counters");
-        var result = await counters.FindOneAndUpdateAsync(
-            Builders<BsonDocument>.Filter.Eq("_id", $"qts_{userId}"),
-            Builders<BsonDocument>.Update.Inc("seq", 1),
-            new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After });
-        return result["seq"].AsInt32;
     }
 }

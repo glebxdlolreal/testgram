@@ -54,7 +54,9 @@ public class MessageConverterService(
         IReadOnlyDictionary<string, IFactCheck>? factChecks = null,
         IReadOnlyDictionary<string, int>? threadReadMaxIds = null,
         IReadOnlyDictionary<string, string>? fromRanks = null,
-        IReadOnlyDictionary<string, MentionReadStateDocument>? mentionReadStates = null
+        IReadOnlyDictionary<string, MentionReadStateDocument>? mentionReadStates = null,
+        IReadOnlyDictionary<string, PaidMediaDocument>? paidMediaDocs = null,
+        IReadOnlySet<long>? adminChannelIds = null
     )
     {
         threadReadMaxIds ??= LoadThreadReadMaxIds(selfUserId, [readModel]);
@@ -134,7 +136,7 @@ public class MessageConverterService(
 
                     // Enrich documents in media with Attributes2 from database
                     media = EnrichMediaDocuments(media);
-                    media = RevealPaidMediaIfPurchased(media, selfUserId, readModel);
+                    media = RevealPaidMediaIfPurchased(media, selfUserId, readModel, paidMediaDocs, adminChannelIds);
 
                     m.Media = messageMediaResponseService.ToLayeredData(media, layer);
                     m.Out = readModel.SenderPeerId == selfUserId;
@@ -279,6 +281,8 @@ public class MessageConverterService(
         var threadReadMaxIds = LoadThreadReadMaxIds(selfUserId, messageReadModels);
         var fromRanks = LoadFromRanks(ToFromRankKeys(messageReadModels));
         var mentionReadStates = LoadMentionReadStates(selfUserId, messageReadModels);
+        var paidMediaDocs = LoadPaidMediaBatch(messageReadModels);
+        var adminChannelIds = LoadPaidMediaAdminChannels(selfUserId, paidMediaDocs.Values);
 
         foreach (var readModel in messageReadModels)
         {
@@ -302,7 +306,7 @@ public class MessageConverterService(
             }
 
             messages.Add(ToMessage(selfUserId, readModel, media, null, layer, factChecks, threadReadMaxIds,
-                fromRanks, mentionReadStates));
+                fromRanks, mentionReadStates, paidMediaDocs, adminChannelIds));
         }
 
         return messages;
@@ -358,6 +362,7 @@ public class MessageConverterService(
                 {
                     // Enrich documents in media with Attributes2 from database
                     var enrichedMedia = EnrichMediaDocuments(item.Media);
+                    enrichedMedia = RevealPaidMediaForItem(enrichedMedia, selfUserId, item);
                     var media = messageMediaResponseService.ToLayeredData(enrichedMedia, layer);
                     var m = messageLayeredService.GetConverter(layer).ToMessage(item);
 
@@ -772,27 +777,120 @@ public class MessageConverterService(
         }
     }
 
-    private IMessageMedia? RevealPaidMediaIfPurchased(IMessageMedia? media, long selfUserId, IMessageReadModel readModel)
+    private IReadOnlyDictionary<string, PaidMediaDocument> LoadPaidMediaBatch(
+        IReadOnlyCollection<IMessageReadModel> messageReadModels)
     {
-        if (media is not TMessageMediaPaidMedia paidMedia)
+        try
+        {
+            return PaidMediaHelper.ResolveBatchForReadModels(mongoDatabase, messageReadModels);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to batch-load paid media documents");
+            return new Dictionary<string, PaidMediaDocument>(StringComparer.Ordinal);
+        }
+    }
+
+    private IReadOnlySet<long> LoadPaidMediaAdminChannels(
+        long selfUserId,
+        IEnumerable<PaidMediaDocument> paidMediaDocs)
+    {
+        if (selfUserId <= 0)
+        {
+            return new HashSet<long>();
+        }
+
+        var channelIds = paidMediaDocs
+            .Where(d => d.IsChannelPost && d.ChannelId > 0 && !PaidMediaHelper.IsPurchasedBy(d, selfUserId))
+            .Select(d => d.ChannelId)
+            .Distinct()
+            .ToList();
+
+        return channelIds.Count == 0
+            ? new HashSet<long>()
+            : PaidMediaHelper.LoadAdminChannelIds(mongoDatabase, selfUserId, channelIds);
+    }
+
+    private IMessageMedia? RevealPaidMediaIfPurchased(
+        IMessageMedia? media,
+        long selfUserId,
+        IMessageReadModel readModel,
+        IReadOnlyDictionary<string, PaidMediaDocument>? paidMediaDocs = null,
+        IReadOnlySet<long>? adminChannelIds = null)
+    {
+        if (media is not TMessageMediaPaidMedia paidMedia || selfUserId <= 0)
             return media;
 
         try
         {
-            var doc = mongoDatabase.GetCollection<PaidMediaDocument>(PaidMediaHelper.CollectionName)
-                .Find(x => x.Id == PaidMediaHelper.MakeId(readModel.OwnerPeerId, readModel.MessageId))
-                .FirstOrDefault();
-            if (doc == null || !PaidMediaHelper.IsPurchasedBy(doc, selfUserId))
+            PaidMediaDocument? doc = null;
+            if (paidMediaDocs != null)
+            {
+                paidMediaDocs.TryGetValue(PaidMediaHelper.MakeId(readModel.OwnerPeerId, readModel.MessageId), out doc);
+            }
+            else
+            {
+                var batch = PaidMediaHelper.ResolveBatchForReadModels(mongoDatabase, [readModel]);
+                batch.TryGetValue(PaidMediaHelper.MakeId(readModel.OwnerPeerId, readModel.MessageId), out doc);
+            }
+
+            if (doc == null)
                 return media;
 
-            paidMedia.ExtendedMedia = PaidMediaHelper.ToRevealedExtendedMedia(doc.ExtendedMedia);
+            var canView = PaidMediaHelper.IsPurchasedBy(doc, selfUserId);
+            if (!canView && doc.IsChannelPost && doc.ChannelId > 0)
+            {
+                canView = adminChannelIds != null
+                    ? adminChannelIds.Contains(doc.ChannelId)
+                    : PaidMediaHelper.LoadAdminChannelIds(mongoDatabase, selfUserId, [doc.ChannelId]).Contains(doc.ChannelId);
+            }
+
+            if (!canView)
+                return media;
+
+            // Never mutate paidMedia in-place: read-model media instances can be shared across calls.
+            return new TMessageMediaPaidMedia
+            {
+                StarsAmount = paidMedia.StarsAmount,
+                ExtendedMedia = PaidMediaHelper.ToRevealedExtendedMedia(doc.ExtendedMedia)
+            };
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to reveal paid media: ownerPeerId={OwnerPeerId}, msgId={MsgId}", readModel.OwnerPeerId, readModel.MessageId);
+            return media;
         }
+    }
 
-        return paidMedia;
+    private IMessageMedia? RevealPaidMediaForItem(IMessageMedia? media, long selfUserId, MessageItem item)
+    {
+        if (media is not TMessageMediaPaidMedia paidMedia || selfUserId <= 0)
+            return media;
+
+        try
+        {
+            var doc = PaidMediaHelper.ResolveForMessageItem(mongoDatabase, item);
+            if (doc == null)
+                return media;
+
+            var canView = PaidMediaHelper.IsPurchasedBy(doc, selfUserId)
+                          || (doc.IsChannelPost && doc.ChannelId > 0 &&
+                              PaidMediaHelper.LoadAdminChannelIds(mongoDatabase, selfUserId, [doc.ChannelId])
+                                  .Contains(doc.ChannelId));
+            if (!canView)
+                return media;
+
+            return new TMessageMediaPaidMedia
+            {
+                StarsAmount = paidMedia.StarsAmount,
+                ExtendedMedia = PaidMediaHelper.ToRevealedExtendedMedia(doc.ExtendedMedia)
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to reveal paid media for item: ownerPeerId={OwnerPeerId}, msgId={MsgId}", item.OwnerPeer.PeerId, item.MessageId);
+            return media;
+        }
     }
 
     private IMessageMedia? EnrichMediaDocuments(IMessageMedia? media)

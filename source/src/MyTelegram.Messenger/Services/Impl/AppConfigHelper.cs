@@ -28,6 +28,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency
         SetConfig("stars_paid_messages_available", new TJsonBool { Value = true });
         SetConfig("stars_paid_reactions_available", new TJsonBool { Value = true });
         SetConfig("stars_paid_message_amount_max", new TJsonNumber { Value = 10000 });
+        SetConfig("stars_paid_post_amount_max", new TJsonNumber { Value = 25000 });
         SetConfig("hidden_members_group_size_min", new TJsonNumber { Value = 10 });
         SetConfig("stargifts_blocked", new TJsonBool { Value = false });
         SetConfig("stars_gifts_enabled", new TJsonBool { Value = true });

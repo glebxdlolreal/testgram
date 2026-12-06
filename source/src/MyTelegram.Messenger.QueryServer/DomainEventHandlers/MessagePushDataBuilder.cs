@@ -31,7 +31,7 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
 
         var senderName = await GetDisplayNameAsync(item.SenderUserId);
         var locKey = ResolvePersonalLocKey(item);
-        var locArgs = BuildArgs(locKey, senderName, item.Message);
+        var locArgs = BuildArgs(locKey, senderName, item.Message, item.Media);
         var isMention = item.MentionedUserIds?.Count > 0;
 
         var custom = new PushNotificationCustomData
@@ -68,7 +68,7 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
     {
         var senderName = await GetDisplayNameAsync(item.SenderUserId);
         var locKey = ResolveChannelLocKey(item);
-        var locArgs = BuildArgs(locKey, chatName, item.Message);
+        var locArgs = BuildChannelArgs(locKey, senderName, chatName, item.Message, item.Media);
         var isMention = item.MentionedUserIds?.Count > 0;
 
         var custom = new PushNotificationCustomData
@@ -177,10 +177,14 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         };
         ApplyPeerToCustom(custom, reactedMessage.ToPeer);
 
-        // PM react keys take {name, reaction}; group react keys take {name, chatName, reaction}.
-        var locArgs = isGroup
-            ? new[] { reactorName, chatName ?? string.Empty, reaction }
-            : new[] { reactorName, reaction };
+        // PM react keys take {name, reaction}; group react keys take {name, chatName, reaction},
+        // and CHAT_REACT_PAID_MEDIA takes {name, chatName, reaction, stars}.
+        var locArgs = locKey == PushNotificationTypes.ChatReactPaidMedia &&
+                      reactedMessage.Media is TMessageMediaPaidMedia paidReactionMedia
+            ? new[] { reactorName, chatName ?? string.Empty, reaction, paidReactionMedia.StarsAmount.ToString() }
+            : isGroup
+                ? new[] { reactorName, chatName ?? string.Empty, reaction }
+                : new[] { reactorName, reaction };
 
         return new PushData(
             LocKey: locKey,
@@ -203,6 +207,11 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
                 return isGroup ? PushNotificationTypes.ChatReactNotext : PushNotificationTypes.ReactNotext;
             }
             return isGroup ? PushNotificationTypes.ChatReactText : PushNotificationTypes.ReactText;
+        }
+
+        if (item.Media is TMessageMediaPaidMedia)
+        {
+            return isGroup ? PushNotificationTypes.ChatReactPaidMedia : PushNotificationTypes.ReactPhoto;
         }
 
         return item.MessageType switch
@@ -313,6 +322,11 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             return string.IsNullOrWhiteSpace(item.Message) ? PushNotificationTypes.MessageNotext : PushNotificationTypes.MessageText;
         }
 
+        if (item.Media is TMessageMediaPaidMedia)
+        {
+            return PushNotificationTypes.MessagePaidMedia;
+        }
+
         return item.MessageType switch
         {
             MessageType.Photo => PushNotificationTypes.MessagePhoto,
@@ -336,6 +350,12 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         {
             return string.IsNullOrWhiteSpace(item.Message) ? PushNotificationTypes.ChannelMessageNotext : PushNotificationTypes.ChannelMessageText;
         }
+
+        if (item.Media is TMessageMediaPaidMedia)
+        {
+            return item.Post ? PushNotificationTypes.ChannelMessagePaidMedia : PushNotificationTypes.ChatMessagePaidMedia;
+        }
+
         return item.MessageType switch
         {
             MessageType.Photo => PushNotificationTypes.ChannelMessagePhoto,
@@ -354,8 +374,13 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
     /// Assembles loc_args. Most keys take {sender, body}; media-without-text keys take just
     /// {sender}; counters (e.g. albums) would take more. We keep it conservative here.
     /// </summary>
-    private static string[] BuildArgs(string locKey, string name, string body)
+    private static string[] BuildArgs(string locKey, string name, string body, IMessageMedia? media = null)
     {
+        if (locKey == PushNotificationTypes.MessagePaidMedia && media is TMessageMediaPaidMedia paidMedia)
+        {
+            return [name, paidMedia.StarsAmount.ToString()];
+        }
+
         // Text keys carry two args: {name, body}. Everything else (media) takes only {name}.
         if (locKey == PushNotificationTypes.MessageText
             || locKey == PushNotificationTypes.ChannelMessageText
@@ -364,5 +389,23 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             return [name, body];
         }
         return [name];
+    }
+
+    private static string[] BuildChannelArgs(string locKey, string senderName, string chatName, string body, IMessageMedia? media)
+    {
+        if (media is TMessageMediaPaidMedia paidMedia)
+        {
+            if (locKey == PushNotificationTypes.ChannelMessagePaidMedia)
+            {
+                return [chatName, paidMedia.StarsAmount.ToString()];
+            }
+
+            if (locKey == PushNotificationTypes.ChatMessagePaidMedia)
+            {
+                return [senderName, chatName, paidMedia.StarsAmount.ToString()];
+            }
+        }
+
+        return BuildArgs(locKey, chatName, body, media);
     }
 }

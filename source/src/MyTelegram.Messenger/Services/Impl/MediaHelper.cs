@@ -538,39 +538,11 @@ public class MediaHelper(
 
     private static IMessageMedia CreateMediaPaidMedia(TInputMediaPaidMedia inputMediaPaidMedia)
     {
-        if (inputMediaPaidMedia.StarsAmount <= 0)
-        {
-            RpcErrors.RpcErrors400.ExtendedMediaAmountInvalid.ThrowRpcError();
-        }
-
-        var extendedMedia = inputMediaPaidMedia.ExtendedMedia;
-        if (extendedMedia == null || extendedMedia.Count == 0)
-        {
-            RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
-            return null!;
-        }
-
-        if (extendedMedia.Any(p => !IsAllowedPaidMediaItem(p)))
-        {
-            RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
-        }
-
-        return new TMessageMediaPaidMedia
-        {
-            StarsAmount = inputMediaPaidMedia.StarsAmount,
-            ExtendedMedia = new TVector<IMessageExtendedMedia>(
-                extendedMedia.Select(_ => (IMessageExtendedMedia)new TMessageExtendedMediaPreview()))
-        };
-    }
-
-    private static bool IsAllowedPaidMediaItem(IInputMedia media)
-    {
-        return media is TInputMediaPhoto
-            or TInputMediaUploadedPhoto
-            or TInputMediaPhotoExternal
-            or TInputMediaDocument
-            or TInputMediaUploadedDocument
-            or TInputMediaDocumentExternal;
+        // Paid media requires server-side persistence (PaidMediaDocument) and preview generation in
+        // IPaidMediaService; allowing a fallback through MediaHelper would produce broken messages
+        // with empty previews and no backing record.
+        RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
+        return null!;
     }
 
     /// <summary>

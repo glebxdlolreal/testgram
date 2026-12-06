@@ -95,6 +95,32 @@ public class UpdatesResponseService(
         switch (update)
         {
             case TUpdateMessageExtendedMedia updateMessageExtendedMedia:
+                if (updateMessageExtendedMedia.ExtendedMedia is { Count: > 0 })
+                {
+                    var layeredExtended = new TVector<IMessageExtendedMedia>();
+                    foreach (var item in updateMessageExtendedMedia.ExtendedMedia)
+                    {
+                        if (item is TMessageExtendedMedia revealed)
+                        {
+                            layeredExtended.Add(new TMessageExtendedMedia
+                            {
+                                Media = messageMediaResponseService.ToLayeredData(revealed.Media, layer) ?? revealed.Media
+                            });
+                        }
+                        else
+                        {
+                            layeredExtended.Add(item);
+                        }
+                    }
+
+                    updateMessageExtendedMedia = new TUpdateMessageExtendedMedia
+                    {
+                        Peer = updateMessageExtendedMedia.Peer,
+                        MsgId = updateMessageExtendedMedia.MsgId,
+                        ExtendedMedia = layeredExtended
+                    };
+                }
+
                 return updateMessageExtendedMediaLayeredService.GetConverter(layer)
                     .ToLayeredData(updateMessageExtendedMedia);
 

@@ -219,7 +219,11 @@ public class ScheduledMessageStore(
 
     public IMessage Render(ScheduledMessageDocument document, long selfUserId, int layer)
     {
-        var message = messageConverterService.ToMessage(selfUserId, document.Item, layer: layer);
+        var renderItem = document.PreallocatedMessageId.HasValue &&
+                         document.Item.MessageId != document.PreallocatedMessageId.Value
+            ? document.Item with { MessageId = document.PreallocatedMessageId.Value }
+            : document.Item;
+        var message = messageConverterService.ToMessage(selfUserId, renderItem, layer: layer);
         message.Id = document.ScheduledMessageId;
 
         // The message in the queue is dated at the moment it will be sent, not at the moment it was

@@ -5,9 +5,12 @@ internal sealed class EditMessageConverterService(IMessageConverterService messa
 {
     public IUpdates ToEditMessageUpdates(InboxMessageEditCompletedSagaEvent data)
     {
+        var viewerUserId = data.NewMessageItem.OwnerPeer.PeerType == PeerType.User
+            ? data.NewMessageItem.OwnerPeer.PeerId
+            : 0;
         var update = new TUpdateEditMessage
         {
-            Message = messageConverterService.ToMessage(0, data.NewMessageItem),
+            Message = messageConverterService.ToMessage(viewerUserId, data.NewMessageItem),
             Pts = data.NewMessageItem.Pts,
             PtsCount = 1
         };

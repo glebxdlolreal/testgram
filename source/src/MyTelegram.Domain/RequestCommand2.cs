@@ -11,6 +11,7 @@ public abstract class RequestCommand2<TAggregate, TIdentity, TExecutionResult>(
 
     protected override IEnumerable<byte[]> GetSourceIdComponents()
     {
+        yield return System.Text.Encoding.UTF8.GetBytes(GetType().Name);
         yield return BitConverter.GetBytes(RequestInfo.ReqMsgId);
     }
 }

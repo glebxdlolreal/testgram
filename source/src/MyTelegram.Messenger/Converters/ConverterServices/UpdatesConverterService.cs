@@ -432,9 +432,10 @@ public class UpdatesConverterService(
     private IUpdates ToInboxForwardMessageUpdates(MessageItem item,
         int pts)
     {
+        var viewerUserId = item.OwnerPeer.PeerType == PeerType.User ? item.OwnerPeer.PeerId : 0;
         var updateNewMessage =
             new TUpdateNewMessage
-            { Message = messageConverterService.ToMessage(0, item), Pts = pts, PtsCount = 1 };
+            { Message = messageConverterService.ToMessage(viewerUserId, item), Pts = pts, PtsCount = 1 };
         return new TUpdates
         {
             Chats = [],

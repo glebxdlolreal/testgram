@@ -1,6 +1,7 @@
 ﻿using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.StarGifts;
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
@@ -78,21 +79,82 @@ public partial class MessageDomainEventHandler(
                 domainEvent.AggregateEvent.NewMessageItem.ToPeer.PeerType
             );
         }
-        await PushUpdatesToPeerAsync(
-            domainEvent.AggregateEvent.NewMessageItem.SenderUserId.ToUserPeer(),
-            updatesForOtherParticipant,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
-            pts: domainEvent.AggregateEvent.NewMessageItem.Pts,
-            updatesType: UpdatesType.Updates);
+        if (!(domainEvent.AggregateEvent.NewMessageItem.ToPeer.PeerType == PeerType.Channel &&
+              domainEvent.AggregateEvent.NewMessageItem.Media is TMessageMediaPaidMedia))
+        {
+            await PushUpdatesToPeerAsync(
+                domainEvent.AggregateEvent.NewMessageItem.SenderUserId.ToUserPeer(),
+                updatesForOtherParticipant,
+                domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
+                pts: domainEvent.AggregateEvent.NewMessageItem.Pts,
+                updatesType: UpdatesType.Updates);
+        }
 
         // Channel message shares the same message,edit out message should notify channel member
         if (domainEvent.AggregateEvent.NewMessageItem.ToPeer.PeerType == PeerType.Channel)
         {
-            var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+            var editedItem = domainEvent.AggregateEvent.NewMessageItem;
+            if (editedItem.Media is TMessageMediaPaidMedia)
+            {
+                var channelReadModel = await channelAppService.GetAsync(editedItem.ToPeer.PeerId);
+                var privilegedUsers = new HashSet<long>();
+                if (channelReadModel != null)
+                {
+                    if (channelReadModel.CreatorId > 0)
+                    {
+                        privilegedUsers.Add(channelReadModel.CreatorId);
+                    }
 
-            await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.NewMessageItem.ToPeer,
-                channelEditUpdates,
-                pts: domainEvent.AggregateEvent.NewMessageItem.Pts);
+                    foreach (var admin in channelReadModel.AdminList)
+                    {
+                        privilegedUsers.Add(admin.UserId);
+                    }
+                }
+
+                var paidDoc = PaidMediaHelper.ResolveForMessageItem(mongoDatabase, editedItem);
+                if (paidDoc != null)
+                {
+                    if (paidDoc.SenderUserId > 0)
+                    {
+                        privilegedUsers.Add(paidDoc.SenderUserId);
+                    }
+
+                    foreach (var buyerId in paidDoc.BuyerUserIds)
+                    {
+                        privilegedUsers.Add(buyerId);
+                    }
+                }
+
+                foreach (var privilegedUserId in privilegedUsers)
+                {
+                    var revealedUpdates = editMessageConverterService.ToEditMessageUpdates(privilegedUserId, domainEvent.AggregateEvent, 0);
+                    var excludeAuthKey = privilegedUserId == domainEvent.AggregateEvent.RequestInfo.UserId
+                        ? domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId
+                        : (long?)null;
+                    await PushUpdatesToPeerAsync(
+                        privilegedUserId.ToUserPeer(),
+                        revealedUpdates,
+                        excludeAuthKeyId: excludeAuthKey,
+                        pts: editedItem.Pts,
+                        updatesType: UpdatesType.Updates);
+                }
+
+                var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+                await PushMessageToPeerAsync(
+                    editedItem.ToPeer,
+                    channelEditUpdates,
+                    excludeUserId: domainEvent.AggregateEvent.RequestInfo.UserId,
+                    pts: editedItem.Pts,
+                    excludeUserIds: privilegedUsers.ToList());
+            }
+            else
+            {
+                var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+
+                await PushUpdatesToPeerAsync(editedItem.ToPeer,
+                    channelEditUpdates,
+                    pts: editedItem.Pts);
+            }
         }
     }
 
@@ -113,7 +175,9 @@ public partial class MessageDomainEventHandler(
         {
             //var message = messageLayeredService.Converter.ToMessage(messageReadModel, null, null, 0);
 
-            var message = messageConverterService.ToMessage(messageReadModel.SenderUserId, messageReadModel);
+            // Rendered with selfUserId = 0 because this update is broadcast to all channel subscribers;
+            // passing SenderUserId would leak revealed paid media and out=true to non-buyers.
+            var message = messageConverterService.ToMessage(0, messageReadModel);
             if (message is TMessage tMessage)
             {
                 tMessage.EditDate = DateTime.UtcNow.ToTimestamp();
@@ -263,6 +327,7 @@ public partial class MessageDomainEventHandler(
     private async Task HandleForwardMessageAsync(ReceiveInboxMessageCompletedSagaEvent aggregateEvent)
     {
         var item = aggregateEvent.MessageItem;
+        await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
 
         var updates = updatesConverterService.ToInboxForwardMessageUpdates(aggregateEvent);
         if (aggregateEvent.MessageItem.FwdHeader?.FromId?.PeerType == PeerType.Channel)
@@ -331,6 +396,7 @@ public partial class MessageDomainEventHandler(
 
     private async Task HandleReceiveMessageAsync(ReceiveInboxMessageCompletedSagaEvent aggregateEvent)
     {
+        await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
         var updates = sendMessageConverterService.ToUpdates(aggregateEvent);
         var item = aggregateEvent.MessageItems.Last();
 
@@ -494,6 +560,8 @@ public partial class MessageDomainEventHandler(
             return;
         }
 
+        await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
+
         var layer = aggregateEvent.RequestInfo.Layer;
         if (aggregateEvent.RequestInfo.ReqMsgId == 0 || item.MessageSubType == MessageSubType.PhoneCall)
         {
@@ -610,11 +678,11 @@ public partial class MessageDomainEventHandler(
 
     private async Task HandleSendMessageToChannelAsync(SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
+        await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
         var item = aggregateEvent.MessageItem;
         var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent, aggregateEvent.RequestInfo.Layer);
         var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent, 0);
         //var channelUpdates = updatesConverterService.ToChannelMessageUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent, aggregateEvent.RequestInfo.Layer);
-        var channelAdminUpdates = updatesConverterService.ToChannelMessageUpdates(-1, aggregateEvent, 0);
         var channelMemberUpdates = updatesConverterService.ToChannelMessageUpdates(-1, aggregateEvent, 0);
         var channelReadModel = await channelAppService.GetAsync(item.ToPeer.PeerId);
         IChannelReadModel? sendAsReadModel = null;
@@ -667,7 +735,7 @@ public partial class MessageDomainEventHandler(
                 tUpdates2.Users.Add(user);
             }
 
-            if (channelAdminUpdates is TUpdates tUpdates3)
+            if (channelMemberUpdates is TUpdates tUpdates3)
             {
                 tUpdates3.Users.Add(user);
             }
@@ -746,11 +814,15 @@ public partial class MessageDomainEventHandler(
         // Bots in group privacy mode do not get messages that are not meant for them.
         var privacyExcludedBotIds = await botGroupPrivacyFilter.GetExcludedBotIdsAsync(channelReadModel, item,
             aggregateEvent.MentionedUserIds);
-        var excludedMemberIds = (aggregateEvent.MentionedUserIds ?? []).Concat(privacyExcludedBotIds).ToList();
 
         var adminUserIds = channelReadModel.AdminList.Select(p => p.UserId).ToList();
         adminUserIds.Insert(0, channelReadModel.CreatorId);
+        adminUserIds = adminUserIds.Distinct().ToList();
 
+        // Push per-admin updates directly to each admin's user peer (not item.ToPeer, which would
+        // broadcast N duplicate pushes to the entire channel and leak revealed paid media to regular
+        // subscribers), then exclude those admins from the channel-wide member push below.
+        var pushedAdminIds = new List<long>();
         foreach (var adminUserId in adminUserIds)
         {
             if (adminUserId == aggregateEvent.RequestInfo.UserId)
@@ -763,14 +835,26 @@ public partial class MessageDomainEventHandler(
                 continue;
             }
 
-            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, channelAdminUpdates, channelReadModel, photoReadModel, 0);
-            await PushUpdatesToPeerAsync(item.ToPeer,
-                channelAdminUpdates,
-                aggregateEvent.RequestInfo.AuthKeyId,
+            if (privacyExcludedBotIds.Contains(adminUserId))
+            {
+                continue;
+            }
+
+            var adminUpdates = updatesConverterService.ToChannelMessageUpdates(adminUserId, aggregateEvent, 0);
+            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, channelReadModel, photoReadModel, 0);
+            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
+            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+            if (user != null && adminUpdates is TUpdates adminTUpdates)
+            {
+                adminTUpdates.Users.Add(user);
+            }
+
+            await PushUpdatesToPeerAsync(adminUserId.ToUserPeer(),
+                adminUpdates,
                 updatesType: updatesType,
-                skipSaveUpdates: true,
-                excludeUserIds: privacyExcludedBotIds.Count > 0 ? privacyExcludedBotIds : null
+                skipSaveUpdates: true
             );
+            pushedAdminIds.Add(adminUserId);
         }
 
         // Only send member left message to group admins
@@ -778,6 +862,12 @@ public partial class MessageDomainEventHandler(
         {
             return;
         }
+
+        var excludedMemberIds = (aggregateEvent.MentionedUserIds ?? [])
+            .Concat(privacyExcludedBotIds)
+            .Concat(pushedAdminIds)
+            .Distinct()
+            .ToList();
 
         await PushUpdatesToPeerAsync(item.ToPeer,
                 channelMemberUpdates,
@@ -876,6 +966,38 @@ public partial class MessageDomainEventHandler(
                 {
                     tUpdates.Users.Add(layeredUser);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Links forwarded paid-media copies (including non-channel bot paid media whose forward header
+    /// carries no <c>channel_post</c>) back to their canonical <see cref="PaidMediaDocument"/>.
+    /// </summary>
+    private async Task AnchorForwardedPaidMediaAsync(IReadOnlyCollection<MessageItem> items)
+    {
+        foreach (var item in items)
+        {
+            if (item.Media is not TMessageMediaPaidMedia ||
+                item.MessageSubType != MessageSubType.ForwardMessage ||
+                item.RandomId == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                var canonicalId = await PaidMediaHelper.FindForwardAnchorAsync(mongoDatabase, item.RandomId);
+                if (!string.IsNullOrEmpty(canonicalId))
+                {
+                    await PaidMediaHelper.SaveForwardAliasAsync(mongoDatabase, item.OwnerPeer.PeerId, item.MessageId, canonicalId!);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Failed to anchor forwarded paid media: ownerPeerId={OwnerPeerId}, msgId={MsgId}",
+                    item.OwnerPeer.PeerId, item.MessageId);
             }
         }
     }

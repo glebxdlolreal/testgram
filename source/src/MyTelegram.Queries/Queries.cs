@@ -518,7 +518,7 @@ public record GetChannelUpdatesByGlobalSeqNoQuery(List<long> ChannelIdList, long
 /// be scoped to the caller's Authorization_Key — <c>OnlySendToThisAuthKeyId</c> / <c>ExcludeAuthKeyId</c> —
 /// which the generic path cannot honour.
 /// </summary>
-public record GetUpdatesByGlobalSeqNoQuery(long UserId, long PermAuthKeyId, long MinGlobalSeqNo, int Limit)
+public record GetUpdatesByGlobalSeqNoQuery(long UserId, long PermAuthKeyId, long MinGlobalSeqNo, int Limit, int MinQts = 0)
     : IQuery<IReadOnlyCollection<IUpdatesReadModel>>;
 
 public record GetReplyToMsgIdListQuery(Peer ToPeer, long SelfUserId, int? ReplyToMsgId)

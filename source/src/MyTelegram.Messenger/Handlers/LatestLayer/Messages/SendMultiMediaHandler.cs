@@ -64,11 +64,16 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         }
 
         // A dice cannot be part of an album: TDLib's is_allowed_media_group_content is false for it, so no
-        // client groups one. Checked before anything is charged or written.
-        // See https://corefork.telegram.org/api/dice
+        // client groups one. Paid media albums must be sent via messages.sendMedia using
+        // inputMediaPaidMedia.extended_media, never via messages.sendMultiMedia.
+        // See https://corefork.telegram.org/api/dice and https://corefork.telegram.org/api/paid-media
         foreach (var singleMedia in obj.MultiMedia)
         {
             DiceMediaGuard.ThrowIfDice(singleMedia.Media);
+            if (singleMedia.Media is TInputMediaPaidMedia)
+            {
+                RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
+            }
         }
 
         var toPeerForPaid = peerHelper.GetPeer(obj.Peer, input.UserId);

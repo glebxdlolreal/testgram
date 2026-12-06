@@ -27,7 +27,8 @@ internal sealed class GetPaymentFormHandler(
     IStarsSubscriptionFormService starsSubscriptionFormService,
     IStarGiftPurchaseService starGiftPurchaseService,
     IStarGiftCollectibleService starGiftCollectibleService,
-    IStarGiftAuctionService starGiftAuctionService)
+    IStarGiftAuctionService starGiftAuctionService,
+    IPaidMediaService paidMediaService)
     : RpcResultObjectHandler<RequestGetPaymentForm, IPaymentForm>
 {
     protected override async Task<IPaymentForm> HandleCoreAsync(IRequestInput input, RequestGetPaymentForm obj)
@@ -513,23 +514,11 @@ internal sealed class GetPaymentFormHandler(
         // Paid-media invoices use the message the user clicked. For forwards this
         // is the forwarded message (for example inputPeerSelf/msg_id in Saved
         // Messages), while the sellable media and revenue destination live on the
-        // original channel/bot post referenced by SavedFromPeer/SavedFromMsgId.
-        var paidMediaContext = await PaidMediaHelper.ResolveInvoiceAsync(mongoDatabase, peerHelper, input, invoiceMessage);
-        if (paidMediaContext != null)
+        // original channel/bot post.
+        var paidMediaForm = await paidMediaService.TryBuildPaymentFormAsync(input, invoiceMessage);
+        if (paidMediaForm != null)
         {
-            return new TPaymentFormStars
-            {
-                FormId = Random.Shared.NextInt64(),
-                BotId = MyTelegramConsts.NotificationServiceUserId,
-                Title = "Paid media",
-                Description = $"Unlock paid media for {paidMediaContext.Document.StarsAmount} Telegram Stars",
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Paid media", Amount = paidMediaContext.Document.StarsAmount }],
-                },
-                Users = new TVector<IUser>(),
-            };
+            return paidMediaForm;
         }
 
         // A bot invoice is resolved through the server side store, which carries the real price
@@ -540,47 +529,16 @@ internal sealed class GetPaymentFormHandler(
             return await BuildBotInvoiceFormAsync(input, storedInvoice);
 
         var messagesCol = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-messagereadmodel");
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         var filter = MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.And(
             MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("MessageId", invoiceMessage.MsgId),
-            peer.PeerType == PeerType.User
-                ? MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("OwnerPeerId", peer.PeerId)
-                : MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("ToPeerId", peer.PeerId)
+            MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("OwnerPeerId", ownerPeerId)
         );
         var messageDoc = await messagesCol.Find(filter).FirstOrDefaultAsync();
         if (messageDoc == null)
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
 
-        // Extract invoice data from message media
-        if (!messageDoc.Contains("Media") || messageDoc["Media"].IsBsonNull)
-            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
-
-        var mediaBytes = messageDoc["Media"].AsByteArray;
-        var mediaBuffer = new ReadOnlyMemory<byte>(mediaBytes);
-        var media = mediaBuffer.Read<IMessageMedia>();
-
-        if (media is TMessageMediaPaidMedia paidMedia)
-        {
-            var doc = await PaidMediaHelper.FindAsync(mongoDatabase, peer.PeerId, invoiceMessage.MsgId);
-            if (doc == null)
-                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
-
-            return new TPaymentFormStars
-            {
-                FormId = Random.Shared.NextInt64(),
-                BotId = MyTelegramConsts.NotificationServiceUserId,
-                Title = "Paid media",
-                Description = $"Unlock paid media for {paidMedia.StarsAmount} Telegram Stars",
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Paid media", Amount = paidMedia.StarsAmount }],
-                },
-                Users = new TVector<IUser>(),
-            };
-        }
-
-        // The message carries invoice media but no record backs it: it predates the server side store,
-        // so its payload and provider are gone and there is nothing left to charge against.
+        // The message carries no invoice/paid-media record backing it.
         RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         return null!;
     }

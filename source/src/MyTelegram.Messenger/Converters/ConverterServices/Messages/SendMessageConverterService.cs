@@ -15,7 +15,7 @@ internal sealed class SendMessageConverterService(
             {
                 Pts = p.Pts,
                 PtsCount = 1,
-                Message = messageConverterService.ToMessage(0, p)
+                Message = messageConverterService.ToMessage(p.OwnerPeer.PeerType == PeerType.User ? p.OwnerPeer.PeerId : 0, p)
             });
 
             var updates = new TUpdates

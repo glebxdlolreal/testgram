@@ -127,7 +127,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
+internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Official poll text limits: 255 chars for the question, 100 per option.</summary>
     private const int PollQuestionMaxLength = 255;
@@ -244,14 +244,19 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
 
         var ownerPeerId = toPeer.PeerType == PeerType.Channel ? toPeer.PeerId : input.UserId;
         int? preallocatedMessageId = null;
-        List<IMessageMedia>? paidMediaItems = null;
+        PreparedPaidMedia? preparedPaidMedia = null;
         IMessageMedia? media;
         if (obj.Media is TInputMediaPaidMedia inputPaidMedia)
         {
-            var paidMedia = await CreatePaidMediaAsync(inputPaidMedia, toPeer, channelForMonoforum, input.UserId);
-            media = paidMedia.MessageMedia;
-            paidMediaItems = paidMedia.RevealedMedia;
-            preallocatedMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId);
+            preparedPaidMedia = await paidMediaService.PrepareForSendAsync(
+                input,
+                inputPaidMedia,
+                toPeer,
+                channelForMonoforum,
+                ownerPeerId,
+                async () => (int)await idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId));
+            media = preparedPaidMedia.PreviewMedia;
+            preallocatedMessageId = preparedPaidMedia.Document.MsgId;
         }
         else
         {
@@ -325,7 +330,27 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
  inputReplyTo: obj.ReplyTo, sendMessageType: SendMessageType.Media, messageType: mediaHelper.GeMessageType(media), pollId: pollId, topMsgId: topMsgId, sendAs: peerHelper.GetPeer(obj.SendAs, input.UserId), effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, replyMarkup: replyMarkup, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, savedPeerId: savedPeerId, messageId: preallocatedMessageId, suggestedPost: obj.SuggestedPost, noForwards: obj.Noforwards);
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip).
         await botBroadcastLimiter.CheckAsync(input.UserId, 1, obj.AllowPaidFloodskip);
-        await messageAppService.SendMessageAsync([sendMessageInput]);
+
+        // Persist the PaidMediaDocument BEFORE dispatching the message saga so the query server
+        // can immediately reveal the media for the sender and channel admins without racing MongoDB.
+        if (preparedPaidMedia != null)
+        {
+            await paidMediaService.SaveDocumentAsync(preparedPaidMedia.Document);
+        }
+
+        try
+        {
+            await messageAppService.SendMessageAsync([sendMessageInput]);
+        }
+        catch
+        {
+            if (preparedPaidMedia != null)
+            {
+                await paidMediaService.DeleteDocumentAsync(preparedPaidMedia.Document.Id);
+            }
+
+            throw;
+        }
 
         if (obj.Media is TInputMediaInvoice invoiceInput && preallocatedMessageId.HasValue)
         {
@@ -350,26 +375,6 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         {
             var contactUserId = (media as TMessageMediaContact)?.UserId ?? 0;
             _ = Task.Run(() => premiumBotService.HandleContactAsync(input, contactUserId));
-        }
-
-        if (obj.Media is TInputMediaPaidMedia paidInput && paidMediaItems != null && preallocatedMessageId.HasValue)
-        {
-            await mongoDatabase.GetCollection<PaidMediaDocument>(PaidMediaHelper.CollectionName).ReplaceOneAsync(
-                x => x.Id == PaidMediaHelper.MakeId(ownerPeerId, preallocatedMessageId.Value),
-                new PaidMediaDocument
-                {
-                    Id = PaidMediaHelper.MakeId(ownerPeerId, preallocatedMessageId.Value),
-                    OwnerPeerId = ownerPeerId,
-                    MsgId = preallocatedMessageId.Value,
-                    ChannelId = toPeer.PeerId,
-                    SellerUserId = input.UserId,
-                    SenderUserId = input.UserId,
-                    StarsAmount = paidInput.StarsAmount,
-                    Payload = paidInput.Payload,
-                    ExtendedMedia = paidMediaItems.Select(x => x.ToBytes()).ToList(),
-                    Date = DateTime.UtcNow.ToTimestamp()
-                },
-                new ReplaceOptions { IsUpsert = true });
         }
 
         return null!;
@@ -411,47 +416,6 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         {
             RpcErrors.RpcErrors400.InvoicePayloadInvalid.ThrowRpcError();
         }
-    }
-
-    private async Task<(IMessageMedia MessageMedia, List<IMessageMedia> RevealedMedia)> CreatePaidMediaAsync(
-        TInputMediaPaidMedia inputPaidMedia,
-        Peer toPeer,
-        IChannelReadModel? channelReadModel,
-        long userId)
-    {
-        if (toPeer.PeerType != PeerType.Channel || channelReadModel?.Broadcast != true)
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-
-        if (inputPaidMedia.StarsAmount <= 0 || inputPaidMedia.StarsAmount > PaidMediaHelper.MaxStarsAmount)
-            RpcErrors.RpcErrors400.ExtendedMediaAmountInvalid.ThrowRpcError();
-
-        if (inputPaidMedia.ExtendedMedia == null || inputPaidMedia.ExtendedMedia.Count == 0)
-            RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
-
-        if (inputPaidMedia.ExtendedMedia.Any(x => !PaidMediaHelper.IsAllowedInputMedia(x)))
-            RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
-
-        var revealed = new List<IMessageMedia>(inputPaidMedia.ExtendedMedia.Count);
-        var previews = new TVector<IMessageExtendedMedia>();
-        foreach (var item in inputPaidMedia.ExtendedMedia)
-        {
-            // Android paid-media previews render only stripped/path thumbs here; regular
-            // photoSize points to a downloadable file and is ignored while media is locked.
-            var strippedThumb = await PaidMediaHelper.TryCreatePreviewThumbFromUploadAsync(mongoDatabase, userId, item);
-            var saved = await mediaHelper.SaveMediaAsync(item, userId);
-            if (saved is not TMessageMediaPhoto and not TMessageMediaDocument)
-                RpcErrors.RpcErrors400.ExtendedMediaInvalid.ThrowRpcError();
-
-            strippedThumb ??= await PaidMediaHelper.TryCreatePreviewThumbFromStoredMediaAsync(mongoDatabase, saved);
-            revealed.Add(saved);
-            previews.Add(PaidMediaHelper.ToPreview(saved, strippedThumb));
-        }
-
-        return (new TMessageMediaPaidMedia
-        {
-            StarsAmount = inputPaidMedia.StarsAmount,
-            ExtendedMedia = previews
-        }, revealed);
     }
 
     private async Task<Peer> ResolveMonoforumSavedPeerAsync(Peer toPeer, IInputPeer monoforumPeerId)

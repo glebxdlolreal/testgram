@@ -75,7 +75,7 @@ internal sealed class GetDifferenceHandler(
         IReadOnlyCollection<IUpdatesReadModel> userUpdates = input.PermAuthKeyId == 0
             ? []
             : await queryProcessor.ProcessAsync(
-                new GetUpdatesByGlobalSeqNoQuery(input.UserId, input.PermAuthKeyId, globalSeqNo, limit));
+                new GetUpdatesByGlobalSeqNoQuery(input.UserId, input.PermAuthKeyId, globalSeqNo, limit, obj.Qts));
         var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, input.UserId, obj.Pts, obj.Date, limit));
         var messageIds = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.NewMessages).Select(p => p.MessageId ?? 0).ToList();
         // all channel updates
@@ -149,10 +149,21 @@ internal sealed class GetDifferenceHandler(
             ? encryptedMessages[^1].Qts
             : safeQts;
 
-        // A bot's qts updates (callback queries, business messages) count from the shared bot counter.
+        // A bot's qts updates (callback queries, business messages, paid media purchases) count from the shared bot counter.
         if (!encryptedMessagesTruncated)
         {
-            secretChatQts = Math.Max(secretChatQts, await botQtsCounter.GetAsync(input.UserId));
+            var botQts = await botQtsCounter.GetAsync(input.UserId);
+            if (userTruncated)
+            {
+                var deliveredBotQts = userUpdates
+                    .Where(u => u.UpdatesType == UpdatesType.BotQtsUpdates && u.MessageId.HasValue)
+                    .Select(u => u.MessageId!.Value)
+                    .DefaultIfEmpty(obj.Qts)
+                    .Max();
+                botQts = Math.Min(botQts, deliveredBotQts);
+            }
+
+            secretChatQts = Math.Max(secretChatQts, botQts);
         }
 
         var r = differenceConverterService.ToDifference(input, dto, ptsReadModel, cachedPts, limit, allUpdateList, [], encryptedMessages, secretChatQts, encryptedMessagesTruncated, updatesTruncated: channelTruncated || userTruncated, layer: input.Layer);

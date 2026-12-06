@@ -126,6 +126,8 @@ public class ScheduledMessageDispatcherTests
             .Returns(Task.CompletedTask);
 
         return new ScheduledMessageDispatcher(store, messageAppService, idGenerator.Object,
-            objectMessageSender.Object, NullLogger<ScheduledMessageDispatcher>.Instance);
+            objectMessageSender.Object,
+            Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>(),
+            NullLogger<ScheduledMessageDispatcher>.Instance);
     }
 }

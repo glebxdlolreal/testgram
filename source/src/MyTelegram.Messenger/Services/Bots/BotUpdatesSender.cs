@@ -123,7 +123,7 @@ public class BotUpdatesSender(
                 null,
                 UpdatesType.BotQtsUpdates,
                 0,
-                null,
+                qts,
                 updates.Date,
                 globalSeqNo,
                 [update],

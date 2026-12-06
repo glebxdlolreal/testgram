@@ -99,13 +99,21 @@ internal sealed class RefundStarsChargeHandler(
 
         // Refund rows reuse the charge's transaction id with refund=true, which is how
         // inputStarsTransaction{id, refund} addresses them in payments.getStarsTransactionsByID.
+        // Carry extended_media (and bot_payload on the bot's row) so TDLib classifies paid-media
+        // refunds under BotPaidMediaPurchase / BotPaidMediaSale instead of Unsupported.
+        var extendedMedia = charge.ExtendedMedia?.Count > 0
+            ? MyTelegram.Messenger.Services.PaidMedia.PaidMediaHelper.ToTransactionExtendedMedia(charge.ExtendedMedia)
+            : null;
+
         await StarsBalanceHelper.AddTransactionAsync(
             mongoDatabase, input.UserId, -amount,
-            title: charge.Title, peerUserId: buyerUserId, refund: true, transactionId: charge.TransactionId);
+            title: charge.Title, peerUserId: buyerUserId, refund: true, transactionId: charge.TransactionId,
+            extendedMedia: extendedMedia, botPayload: charge.BotPayload);
 
         await StarsBalanceHelper.AddTransactionAsync(
             mongoDatabase, buyerUserId, amount,
-            title: charge.Title, peerUserId: input.UserId, refund: true, transactionId: charge.TransactionId);
+            title: charge.Title, peerUserId: input.UserId, refund: true, transactionId: charge.TransactionId,
+            extendedMedia: extendedMedia);
 
         await transactions.UpdateManyAsync(
             Builders<StarsTransactionDocument>.Filter.Eq(x => x.TransactionId, charge.TransactionId) &

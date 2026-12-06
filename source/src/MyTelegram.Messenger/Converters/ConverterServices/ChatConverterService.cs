@@ -443,7 +443,7 @@ public class ChatConverterService(
         channelFull.BotInfo = [];
         if (channelFull is TChannelFull tChannelFull)
         {
-            tChannelFull.PaidMediaAllowed = channelReadModel.Broadcast;
+            tChannelFull.PaidMediaAllowed = channelReadModel.Broadcast && !channelReadModel.IsMonoforum;
             tChannelFull.PaidReactionsAvailable = channelReadModel.PaidReactionsEnabled;
             if (channelReadModel.CreatorId == request.UserId ||
                 channelReadModel.AdminList.Any(p => p.UserId == request.UserId))

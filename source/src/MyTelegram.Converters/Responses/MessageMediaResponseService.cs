@@ -61,6 +61,34 @@ public class MessageMediaResponseService(
                 }
 
                 return messageMediaDocumentLayeredService.GetConverter(layer).ToLayeredData(newMessageMediaDocument);
+
+            case TMessageMediaPaidMedia paidMedia:
+                if (paidMedia.ExtendedMedia is not { Count: > 0 })
+                {
+                    return paidMedia;
+                }
+
+                var layeredExtendedMedia = new TVector<IMessageExtendedMedia>();
+                foreach (var item in paidMedia.ExtendedMedia)
+                {
+                    if (item is TMessageExtendedMedia revealed)
+                    {
+                        layeredExtendedMedia.Add(new TMessageExtendedMedia
+                        {
+                            Media = ToLayeredData(revealed.Media, layer) ?? revealed.Media
+                        });
+                    }
+                    else
+                    {
+                        layeredExtendedMedia.Add(item);
+                    }
+                }
+
+                return new TMessageMediaPaidMedia
+                {
+                    StarsAmount = paidMedia.StarsAmount,
+                    ExtendedMedia = layeredExtendedMedia
+                };
         }
 
         return latestLayerData;

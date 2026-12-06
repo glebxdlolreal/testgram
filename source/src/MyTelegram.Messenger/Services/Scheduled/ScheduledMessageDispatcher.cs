@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.PaidMedia;
+
 namespace MyTelegram.Messenger.Services.Scheduled;
 
 /// <inheritdoc />
@@ -6,6 +8,7 @@ public class ScheduledMessageDispatcher(
     IMessageAppService messageAppService,
     IIdGenerator idGenerator,
     IObjectMessageSender objectMessageSender,
+    IPaidMediaService paidMediaService,
     ILogger<ScheduledMessageDispatcher> logger)
     : IScheduledMessageDispatcher, ITransientDependency
 {
@@ -98,6 +101,20 @@ public class ScheduledMessageDispatcher(
 
             var scheduledMessageId = await idGenerator.NextIdAsync(IdType.MessageId, document.OwnerPeerId);
             var randomId = Random.Shared.NextInt64();
+            int? nextPreallocatedMessageId = null;
+            var nextItem = document.Item with { RandomId = randomId };
+            if (document.Item.Media is TMessageMediaPaidMedia)
+            {
+                var sourcePaidMsgId = document.PreallocatedMessageId ?? document.Item.MessageId;
+                var newPaidMsgId = await idGenerator.NextIdAsync(IdType.MessageId, document.OwnerPeerId);
+                var cloned = await paidMediaService.CloneForRepeatAsync(document.OwnerPeerId, sourcePaidMsgId, newPaidMsgId);
+                if (cloned != null)
+                {
+                    nextPreallocatedMessageId = newPaidMsgId;
+                    nextItem = nextItem with { MessageId = newPaidMsgId };
+                }
+            }
+
             var next = new ScheduledMessageDocument
             {
                 Id = ScheduledMessageStore.BuildDocumentId(document.OwnerPeerId, scheduledMessageId),
@@ -108,7 +125,8 @@ public class ScheduledMessageDispatcher(
                 PeerType = document.PeerType,
                 ScheduleDate = DateTime.UtcNow.ToTimestamp() + document.RepeatPeriod.Value,
                 RepeatPeriod = document.RepeatPeriod,
-                Item = document.Item with { RandomId = randomId },
+                PreallocatedMessageId = nextPreallocatedMessageId,
+                Item = nextItem,
                 Layer = document.Layer,
                 RandomId = randomId,
                 CreatedAt = DateTime.UtcNow

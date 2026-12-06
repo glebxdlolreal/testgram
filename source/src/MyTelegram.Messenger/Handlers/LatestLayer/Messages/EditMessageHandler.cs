@@ -6,6 +6,7 @@ using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Dice;
 using MyTelegram.Messenger.Services.GeoLive;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Scheduled;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -74,7 +75,8 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     IGeoProximityAlertService geoProximityAlertService,
     IUserAppService userAppService,
     IMessageEncryptionHelper messageEncryptionHelper, IPremiumLimitGuard premiumLimitGuard,
-    MyTelegram.Messenger.Services.Bots.IUrlAuthService urlAuthService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
+    MyTelegram.Messenger.Services.Bots.IUrlAuthService urlAuthService,
+    IPaidMediaService paidMediaService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
 {
     private static byte[]? _encryptionKey;
     private static KeyConfig? _keyConfig;
@@ -123,6 +125,13 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
                 // coordinates, so the original validity period has to be read from the stored media
                 // first. See https://corefork.telegram.org/api/live-location
             }
+            else if (obj.Media is TInputMediaPaidMedia)
+            {
+                // Handled after the message is loaded: published paid media cannot have its media or
+                // price replaced, while scheduled paid media posts may edit their price/media (Android
+                // StarsController.updateMediaPrice). See https://corefork.telegram.org/api/paid-media
+                await premiumLimitGuard.EnsureUploadPartsAsync(input.UserId, obj.Media);
+            }
             else
             {
                 // upload_max_fileparts_default / _premium: 2 GB, or 4 GB with Premium.
@@ -168,6 +177,18 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
                     RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
                     break;
             }
+        }
+
+        var storedMedia = messageReadModel.Media2 ?? messageReadModel.Media.ToTObject<IMessageMedia>();
+        if (storedMedia is TMessageMediaPaidMedia && obj.Media != null)
+        {
+            // Published paid media allows caption/markup edits (obj.Media == null), not media/price replacement.
+            RpcErrors.RpcErrors400.MediaPrevInvalid.ThrowRpcError();
+        }
+
+        if (obj.Media is TInputMediaPaidMedia)
+        {
+            RpcErrors.RpcErrors400.MediaNewInvalid.ThrowRpcError();
         }
 
         // Now that the stored message is known, a text attached to media is a caption and is bound by
@@ -371,7 +392,37 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             };
         }
 
-        if (media != null)
+        if (item.Media is TMessageMediaPaidMedia && obj.Media != null && obj.Media is not TInputMediaPaidMedia)
+        {
+            RpcErrors.RpcErrors400.MediaPrevInvalid.ThrowRpcError();
+        }
+
+        if (item.Media is not TMessageMediaPaidMedia && obj.Media is TInputMediaPaidMedia)
+        {
+            RpcErrors.RpcErrors400.MediaNewInvalid.ThrowRpcError();
+        }
+
+        if (obj.Media is TInputMediaPaidMedia editedScheduledPaidMedia)
+        {
+            var paidMediaMsgId = document.PreallocatedMessageId ?? document.Item.MessageId;
+            var existingDoc = await PaidMediaHelper.FindAsync(mongoDatabase, document.OwnerPeerId, paidMediaMsgId);
+            if (existingDoc == null)
+            {
+                RpcErrors.RpcErrors400.MediaPrevInvalid.ThrowRpcError();
+            }
+
+            var (previewMedia, revealedMedia) = await paidMediaService.PrepareForScheduledEditAsync(
+                input, editedScheduledPaidMedia, existingDoc!);
+            await paidMediaService.UpdateDocumentMediaAsync(existingDoc!.Id, editedScheduledPaidMedia.StarsAmount, revealedMedia);
+
+            item = item with
+            {
+                Media = previewMedia,
+                SendMessageType = SendMessageType.Media,
+                MessageType = mediaHelper.GeMessageType(previewMedia)
+            };
+        }
+        else if (media != null)
         {
             item = item with
             {
@@ -480,7 +531,10 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         if (oldMessage.SenderUserId > 0)
             prevMessage.FromId = new TPeerUser { UserId = oldMessage.SenderUserId };
         if (oldMessage.Views.HasValue && oldMessage.Views.Value > 0)
+        {
             prevMessage.Views = oldMessage.Views.Value;
+            prevMessage.Forwards = 0;
+        }
         if (oldMessage.EditDate.HasValue && oldMessage.EditDate.Value > 0)
             prevMessage.EditDate = oldMessage.EditDate.Value;
         if (!string.IsNullOrEmpty(oldMessage.PostAuthor))
@@ -504,7 +558,10 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         if (oldMessage.SenderUserId > 0)
             newMessage.FromId = new TPeerUser { UserId = oldMessage.SenderUserId };
         if (oldMessage.Views.HasValue && oldMessage.Views.Value > 0)
+        {
             newMessage.Views = oldMessage.Views.Value;
+            newMessage.Forwards = 0;
+        }
         if (!string.IsNullOrEmpty(oldMessage.PostAuthor))
             newMessage.PostAuthor = oldMessage.PostAuthor;
 

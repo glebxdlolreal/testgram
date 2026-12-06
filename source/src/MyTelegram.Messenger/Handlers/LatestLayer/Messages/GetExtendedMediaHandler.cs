@@ -1,4 +1,3 @@
-using MongoDB.Driver;
 using MyTelegram.Messenger.Services.PaidMedia;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -10,34 +9,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetExtendedMediaHandler(IPeerHelper peerHelper, IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetExtendedMedia, MyTelegram.Schema.IUpdates>
+internal sealed class GetExtendedMediaHandler(IPaidMediaService paidMediaService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetExtendedMedia, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetExtendedMedia obj)
+    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetExtendedMedia obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        var updates = new TVector<IUpdate>();
-
-        foreach (var msgId in obj.Id.Distinct())
-        {
-            var context = await PaidMediaHelper.ResolveMessageAsync(mongoDatabase, peer, input.UserId, msgId);
-            if (context == null || !PaidMediaHelper.IsPurchasedBy(context.Document, input.UserId))
-                continue;
-
-            updates.Add(new TUpdateMessageExtendedMedia
-            {
-                Peer = context.DisplayPeer.ToPeer(),
-                MsgId = context.DisplayMsgId,
-                ExtendedMedia = PaidMediaHelper.ToRevealedExtendedMedia(context.Document.ExtendedMedia)
-            });
-        }
-
-        return new TUpdates
-        {
-            Updates = updates,
-            Users = new TVector<IUser>(),
-            Chats = new TVector<IChat>(),
-            Date = DateTime.UtcNow.ToTimestamp(),
-            Seq = 0
-        };
+        return paidMediaService.GetExtendedMediaAsync(input, obj.Peer, obj.Id);
     }
 }

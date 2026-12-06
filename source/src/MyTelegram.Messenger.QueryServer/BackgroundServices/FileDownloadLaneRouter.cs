@@ -35,6 +35,7 @@ public sealed class FileDownloadLaneRouter(
     private const string DirectFileServerQueue = "MyTelegramFileServer";
     private const string FileServerQueue = "MyTelegramFileServerRaw";
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
+    private const uint UploadMediaLayerNConstructorId = 0x519bc2b1;
     private const int FloodErrorCode = 420;
 
     // What a getFile is charged when its limit cannot be read: the largest part clients ask for.
@@ -62,7 +63,7 @@ public sealed class FileDownloadLaneRouter(
 
     private async Task ForwardAsync(DataReceivedEvent eventData, string routingKey)
     {
-        if (await TryThrottleAsync(eventData))
+        if (await TryRejectUnsupportedUploadMediaAsync(eventData) || await TryThrottleAsync(eventData))
         {
             return;
         }
@@ -184,7 +185,9 @@ public sealed class FileDownloadLaneRouter(
             case nameof(UploadDataReceivedEvent):
             {
                 var eventData = rabbitMqSerializer.Deserialize<UploadDataReceivedEvent>(body);
-                if (await TryRerouteGroupCallStreamFileAsync(eventData) || await TryThrottleAsync(eventData))
+                if (await TryRejectUnsupportedUploadMediaAsync(eventData) ||
+                    await TryRerouteGroupCallStreamFileAsync(eventData) ||
+                    await TryThrottleAsync(eventData))
                 {
                     return;
                 }
@@ -206,7 +209,10 @@ public sealed class FileDownloadLaneRouter(
         }
 
         var uploadEvent = TryDeserialize<UploadDataReceivedEvent>(body);
-        if (uploadEvent is not null && (await TryRerouteGroupCallStreamFileAsync(uploadEvent) || await TryThrottleAsync(uploadEvent)))
+        if (uploadEvent is not null &&
+            (await TryRejectUnsupportedUploadMediaAsync(uploadEvent) ||
+             await TryRerouteGroupCallStreamFileAsync(uploadEvent) ||
+             await TryThrottleAsync(uploadEvent)))
         {
             return;
         }
@@ -234,6 +240,52 @@ public sealed class FileDownloadLaneRouter(
             routingKey,
             body.Length);
         await ForwardRawAsync(body, routingKey);
+    }
+
+    /// <summary>
+    /// Rejects <c>messages.uploadMedia</c> calls carrying media types that cannot be pre-uploaded
+    /// (such as <c>inputMediaPaidMedia</c> or <c>inputMediaDice</c>). The closed-source file-server
+    /// otherwise silently responds with <c>messageMediaEmpty</c> instead of <c>400 MEDIA_INVALID</c>.
+    /// </summary>
+    private async Task<bool> TryRejectUnsupportedUploadMediaAsync(DataReceivedEvent eventData)
+    {
+        if (eventData.ObjectId != ObjectIdConsts.UploadMediaObjectId &&
+            eventData.ObjectId != UploadMediaLayerNConstructorId)
+        {
+            return false;
+        }
+
+        IInputMedia? media = null;
+        try
+        {
+            media = eventData.Data.ToTObject<IObject>() switch
+            {
+                MyTelegram.Schema.Messages.RequestUploadMedia latest => latest.Media,
+                MyTelegram.Schema.Messages.LayerN.RequestUploadMedia legacy => legacy.Media,
+                _ => null
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Failed to inspect messages.uploadMedia payload, reqMsgId: {ReqMsgId}", eventData.ReqMsgId);
+            return false;
+        }
+
+        if (media is not (TInputMediaPaidMedia or TInputMediaDice))
+        {
+            return false;
+        }
+
+        var input = new RequestInput(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
+            eventData.ReqMsgId, eventData.SeqNumber, eventData.UserId, eventData.AuthKeyId, eventData.PermAuthKeyId,
+            eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId,
+            eventData.AccessHashKeyId);
+        await objectMessageSender.SendMessageToPeerAsync(input.ToRequestInfo(), new TRpcResult
+        {
+            ReqMsgId = eventData.ReqMsgId,
+            Result = new TRpcError { ErrorCode = 400, ErrorMessage = "MEDIA_INVALID" }
+        });
+        return true;
     }
 
     /// <summary>

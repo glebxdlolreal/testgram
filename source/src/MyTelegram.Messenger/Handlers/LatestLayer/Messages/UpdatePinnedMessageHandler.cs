@@ -126,6 +126,7 @@ internal sealed class UpdatePinnedMessageHandler(ICommandBus commandBus, IPeerHe
         if (messageItem.Views is > 0)
         {
             message.Views = messageItem.Views.Value;
+            message.Forwards = 0;
         }
 
         if (messageItem.EditDate is > 0)

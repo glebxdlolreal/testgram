@@ -31,7 +31,8 @@ internal sealed class SendStarsFormHandler(
     IStarsSubscriptionFormService starsSubscriptionFormService,
     IStarGiftPurchaseService starGiftPurchaseService,
     IStarGiftCollectibleService starGiftCollectibleService,
-    IStarGiftAuctionService starGiftAuctionService) : RpcResultObjectHandler<RequestSendStarsForm, IPaymentResult>
+    IStarGiftAuctionService starGiftAuctionService,
+    IPaidMediaService paidMediaService) : RpcResultObjectHandler<RequestSendStarsForm, IPaymentResult>
 {
     protected override async Task<IPaymentResult> HandleCoreAsync(IRequestInput input, RequestSendStarsForm obj)
     {
@@ -44,8 +45,11 @@ internal sealed class SendStarsFormHandler(
 
     private async Task<IPaymentResult> PayAsync(IRequestInput input, RequestSendStarsForm obj)
     {
-        if (obj.Invoice is TInputInvoiceMessage paidMediaInvoice && await IsPaidMediaInvoiceAsync(input, paidMediaInvoice))
-            return await HandlePaidMediaPaymentAsync(input, paidMediaInvoice);
+        if (obj.Invoice is TInputInvoiceMessage paidMediaInvoice &&
+            await paidMediaService.CanHandleInvoiceAsync(input, paidMediaInvoice))
+        {
+            return await paidMediaService.PayAsync(input, obj.FormId, paidMediaInvoice, pushBuyerStarsBalance: false);
+        }
 
         // A Telegram Stars invoice never carries card credentials, so tdlib's send_payment_form routes
         // it here rather than to payments.sendPaymentForm — this is the path a bot invoice actually
@@ -140,108 +144,6 @@ internal sealed class SendStarsFormHandler(
             await StarGiftPaymentForms.ReleaseAsync(mongoDatabase, obj.FormId);
             throw;
         }
-    }
-
-    private async Task<bool> IsPaidMediaInvoiceAsync(IRequestInput input, TInputInvoiceMessage invoiceMessage)
-    {
-        return await PaidMediaHelper.ResolveInvoiceAsync(mongoDatabase, peerHelper, input, invoiceMessage) != null;
-    }
-
-    private async Task<IPaymentResult> HandlePaidMediaPaymentAsync(IRequestInput input, TInputInvoiceMessage invoiceMessage)
-    {
-        var context = await PaidMediaHelper.ResolveInvoiceAsync(mongoDatabase, peerHelper, input, invoiceMessage);
-        if (context == null)
-            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-
-        var doc = context.Document;
-        var revealed = PaidMediaHelper.ToRevealedExtendedMedia(doc.ExtendedMedia);
-        if (!PaidMediaHelper.IsPurchasedBy(doc, input.UserId))
-        {
-            var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
-            if (balance < doc.StarsAmount)
-                RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-
-            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, doc.StarsAmount);
-            await PaidMediaHelper.MarkPurchasedAsync(mongoDatabase, doc, input.UserId);
-
-            var queryProcessor = services.GetRequiredService<IQueryProcessor>();
-            var txMedia = PaidMediaHelper.ToTransactionExtendedMedia(doc.ExtendedMedia);
-            await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -doc.StarsAmount,
-                peerChannelId: doc.ChannelId, title: "Paid media", msgId: doc.MsgId, extendedMedia: txMedia);
-
-            var sender = await queryProcessor.ProcessAsync(new GetUserByIdQuery(doc.SenderUserId));
-            if (sender?.Bot == true)
-            {
-                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, doc.SenderUserId, doc.StarsAmount);
-                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, doc.SenderUserId, doc.StarsAmount,
-                    peerChannelId: doc.ChannelId, title: "Paid media", msgId: doc.MsgId, extendedMedia: txMedia);
-                await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, doc.SenderUserId);
-            }
-            else
-            {
-                await ChannelRevenueHelper.CreditAsync(mongoDatabase, doc.ChannelId, ChannelRevenueHelper.StarsCurrency,
-                    doc.StarsAmount, sourceUserId: input.UserId, title: "Paid media", msgId: doc.MsgId, extendedMedia: txMedia);
-
-                var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(doc.ChannelId));
-                if (channel != null)
-                {
-                    await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase,
-                        doc.ChannelId, PeerType.Channel, channel.CreatorId, ChannelRevenueHelper.StarsCurrency);
-                }
-            }
-            await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
-
-            var update = new TUpdateMessageExtendedMedia
-            {
-                Peer = context.DisplayPeer.ToPeer(),
-                MsgId = context.DisplayMsgId,
-                ExtendedMedia = revealed
-            };
-            await objectMessageSender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), new TUpdates
-            {
-                Updates = new TVector<IUpdate> { update },
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-                Date = DateTime.UtcNow.ToTimestamp(),
-                Seq = 0
-            }, pts: 0);
-
-            if (!string.IsNullOrEmpty(doc.Payload) && sender?.Bot == true)
-            {
-                var qts = await PaidMediaHelper.NextQtsAsync(mongoDatabase, doc.SenderUserId);
-                await objectMessageSender.PushMessageToPeerAsync(doc.SenderUserId.ToUserPeer(), new TUpdates
-                {
-                    Updates = new TVector<IUpdate>
-                    {
-                        new TUpdateBotPurchasedPaidMedia { UserId = input.UserId, Payload = doc.Payload!, Qts = qts }
-                    },
-                    Users = new TVector<IUser>(),
-                    Chats = new TVector<IChat>(),
-                    Date = DateTime.UtcNow.ToTimestamp(),
-                    Seq = 0
-                }, pts: 0);
-            }
-        }
-
-        return new TPaymentResult
-        {
-            Updates = new TUpdates
-            {
-                Updates = new TVector<IUpdate>
-                {
-                    new TUpdateMessageExtendedMedia
-                    {
-                        Peer = context.DisplayPeer.ToPeer(),
-                        MsgId = context.DisplayMsgId,
-                        ExtendedMedia = revealed
-                    }
-                },
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-                Date = DateTime.UtcNow.ToTimestamp(),
-                Seq = 0
-            }
-        };
     }
 
     /// <summary>

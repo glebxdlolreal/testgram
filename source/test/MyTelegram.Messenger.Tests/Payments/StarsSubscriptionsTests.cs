@@ -814,7 +814,8 @@ public class StarsSubscriptionsTests
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumGiftService>(), chats.Object, Forms(db),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftPurchaseService>(),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftCollectibleService>(),
-            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>());
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>(),
+            Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>());
         return (handler, bus);
     }
 
@@ -889,7 +890,8 @@ public class StarsSubscriptionsTests
             Mock.Of<IStarsPurchaseGate>(), Mock.Of<IPurchasePricing>(), Forms(mongo.Database),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftPurchaseService>(),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftCollectibleService>(),
-            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>());
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>(),
+            Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>());
 
         var form = (TPaymentFormStars)Unwrap(await handler.HandleAsync(Input(), new RequestGetPaymentForm
         {

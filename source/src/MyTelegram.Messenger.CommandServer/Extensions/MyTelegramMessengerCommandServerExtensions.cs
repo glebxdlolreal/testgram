@@ -47,6 +47,12 @@ public static class MyTelegramMessengerCommandServerExtensions
             options.UseMongoDbSnapshotStore();
 
             options.AddMyTelegramMongoDbReadModel();
+            // CommandServer also publishes CreateUpdatesCommand directly (BotUpdatesSender, SecretChatUpdateDispatcher),
+            // so UpdatesAggregate must project into UpdatesReadModel here too or offline bots/devices miss them in getDifference.
+            options.UseMongoDbReadModel<
+                MyTelegram.Domain.Aggregates.Updates.UpdatesAggregate,
+                MyTelegram.Domain.Aggregates.Updates.UpdatesId,
+                MyTelegram.ReadModel.MongoDB.UpdatesReadModel>();
             // Antispam completions are committed here; without this projection their updates row never
             // appears and the channel stays blocked behind the pending publication reservation.
             MyTelegram.EventFlow.MongoDB.Extensions.MyMongoDbOptionsExtensions.UseMongoDbReadModel<
