@@ -17,6 +17,39 @@ public class SavedStarGiftDocument
     public int MessageId { get; set; }      // service message id in recipient's chat
 
     /// <summary>
+    /// Id of the sender's own copy of the gift service message (in the sender's numbering). 0 when the
+    /// gift was sent to oneself or by the system. Used to keep both copies of the message in sync.
+    /// </summary>
+    public int SenderMessageId { get; set; }
+
+    /// <summary>Owner of <see cref="SenderMessageId"/>: the user whose chat holds the sender copy.</summary>
+    public long SenderMessageOwnerId { get; set; }
+
+    /// <summary>Peer the gift service message lives in, from the recipient's side (the sender, or self).</summary>
+    public long MessagePeerUserId { get; set; }
+
+    /// <summary>Position among pinned gifts (lower first), meaningful only when <see cref="PinnedToTop"/>.</summary>
+    public int PinnedOrder { get; set; }
+
+    /// <summary>The upgrade was prepaid by someone other than the original sender.</summary>
+    public bool UpgradeSeparate { get; set; }
+
+    /// <summary>The gift was converted to Stars (kept so the service message can be re-rendered).</summary>
+    public bool Converted { get; set; }
+
+    /// <summary>
+    /// For a collectible created by an upgrade: the copies of the original <c>messageActionStarGift</c>
+    /// (owner's id, and the sender's id with its owner), marked <c>upgraded</c> once the upgrade
+    /// message exists.
+    /// </summary>
+    public int UpgradedFromMessageId { get; set; }
+    public int UpgradedFromSenderMessageId { get; set; }
+    public long UpgradedFromSenderOwnerId { get; set; }
+
+    /// <summary>Peer of a channel that sent the gift (0 when sent by a user).</summary>
+    public long FromChannelId { get; set; }
+
+    /// <summary>
     /// Stable 32-bit id used as <c>msg_id</c> when the gift is not anchored to a service message
     /// (<see cref="MessageId"/> == 0). Allocated lazily by
     /// <see cref="SavedStarGiftMsgIdHelper"/>; 0 means "not allocated yet".
@@ -34,6 +67,12 @@ public class SavedStarGiftDocument
     // recipient sees the same animated emojis and styling the sender typed.
     public TVector<IMessageEntity>? MessageEntities { get; set; }
     public long RandomId { get; set; }
+
+    /// <summary>
+    /// random_id of the service message that delivered (or, for collectibles, last re-delivered) this
+    /// gift. The query server matches it to record <see cref="MessageId"/> and <see cref="SenderMessageId"/>.
+    /// </summary>
+    public long MessageRandomId { get; set; }
     public bool PinnedToTop { get; set; }
     public bool? ChatNotificationsEnabled { get; set; } // channel-only
     public bool IsUnique { get; set; }   // upgraded to collectible

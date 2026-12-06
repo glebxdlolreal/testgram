@@ -50,6 +50,25 @@ public class StarGiftDocument
     public long DocumentSize { get; set; }
     public int DcId { get; set; }
 
+    public bool PeerColorAvailable { get; set; }
+
+    /// <summary>Default palette of the gift type (<c>starGift.background</c>).</summary>
+    public int? BackgroundCenterColor { get; set; }
+    public int? BackgroundEdgeColor { get; set; }
+    public int? BackgroundTextColor { get; set; }
+
+    /// <summary>Emoji alt of the sticker document, as on real Telegram.</summary>
+    public string? StickerAlt { get; set; }
+
+    /// <summary>Catalogue position; real Telegram returns gifts in a curated order.</summary>
+    public int SortOrder { get; set; }
+
+    /// <summary>Hidden gift types are not offered in <c>payments.getStarGifts</c>.</summary>
+    public bool Hidden { get; set; }
+
+    /// <summary>Stars charged to remove the original details of an upgraded gift of this type.</summary>
+    public long? DropOriginalDetailsStars { get; set; }
+
     // Auction fields
     public bool IsAuction { get; set; }
     public string? AuctionSlug { get; set; }

@@ -27,6 +27,9 @@ public class UniqueStarGiftDocument
     public string? MessageText { get; set; }
     public TVector<IMessageEntity>? MessageEntities { get; set; }
     public long ResellStars { get; set; }  // 0 = not for sale
+
+    /// <summary>When the current resale price was last set (resale list default order).</summary>
+    public int ResaleListedAt { get; set; }
     public long InitialSaleStars { get; set; } // original purchase price
     public long OriginalRecipientUserId { get; set; } // original recipient (never changes on transfer)
 
@@ -109,6 +112,7 @@ public class UniqueGiftAttribute
     public int RarityPermille { get; set; }
     public bool Crafted { get; set; } // Set to true for crafted gifts (Layer 222+)
     public string? RarityTier { get; set; } // "uncommon", "rare", "epic", "legendary"
+    public string? StickerAlt { get; set; }
 
     // model/pattern
     public long? DocumentId { get; set; }

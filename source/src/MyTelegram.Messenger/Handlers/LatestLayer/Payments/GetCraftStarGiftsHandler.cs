@@ -24,6 +24,7 @@ internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase) : R
 
         var uniqueFilter =
             Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, input.UserId) &
+            Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.OwnerChannelId, 0L) &
             Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.GiftId, obj.GiftId) &
             Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.Burned, true) &
             Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.Crafted, true);
@@ -77,8 +78,8 @@ internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase) : R
                         Entities = saved.MessageEntities ?? new TVector<IMessageEntity>(),
                     }
                     : null,
-                MsgId = saved is { MessageId: > 0 } ? saved.MessageId : null,
-                SavedId = uniqueDoc.UniqueId,
+                MsgId = saved != null ? await SavedStarGiftMsgIdHelper.ResolveAsync(mongoDatabase, saved) : null,
+                TransferStars = 0,
                 Unsaved = saved?.Saved == false,
                 NameHidden = saved?.NameHidden ?? uniqueDoc.NameHidden,
                 PinnedToTop = saved?.PinnedToTop ?? false,

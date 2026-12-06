@@ -1869,6 +1869,59 @@ Spec: https://corefork.telegram.org/api/subscriptions. Collection `star-subscrip
 - Subscription forms (`chatInvite.subscription_form_id`, `getPaymentForm` for a paid link or a bot subscription slug) are pinned in `stars-subscription-forms` (`StarsSubscriptionFormService`, TTL 1 day): `sendStarsForm` answers `FORM_EXPIRED` for an unknown/foreign/other-invoice form or one older than 10 minutes, and 406 `STARS_FORM_AMOUNT_MISMATCH` when the price changed. One-off bot invoices still accept any form id.
 - E2E: lapse/renewal are simulated by moving `star-subscriptions.UntilDate`; the importer read model keeps the real period end.
 
+## Telegram Gifts
+
+Spec: https://corefork.telegram.org/api/gifts and https://corefork.telegram.org/api/auctions .
+Code: `Services/StarGifts/` (services) and thin handlers in `Handlers/LatestLayer/Payments/*StarGift*`.
+
+* **One path per operation.** `StarGiftPurchaseService` (buy/deliver, `checkCanSendGift`, catalogue extras),
+  `StarGiftCollectibleService` (upgrade, prepaid upgrade, drop details, transfer, resale, craft),
+  `StarGiftOfferService`, `StarGiftAuctionService`, `StarGiftCollectionService`. `sendStarsForm` and
+  `sendPaymentForm` both settle through them. `StarGiftAccessService` resolves `InputSavedStarGift`
+  (user `msg_id` incl. `LocalMsgId`, chat `saved_id`, slug) and enforces owner / channel-admin
+  (`post_messages`) rights.
+* **TL builders.** `StarGiftTlBuilder` normalises every shared flag group of `starGift` (bits 0, 1, 4, 8,
+  11): a group is claimed only when all its fields exist. `SavedStarGiftTlBuilder` builds pages with batched
+  lookups. The owner always sees `from_id`/message (`name_hidden` only hides them from profile viewers);
+  own collectibles carry `transfer_stars = 0` (tdlib treats the *flag* as "can transfer");
+  `prepaid_upgrade_hash` is set on **unpaid** upgradable gifts; `upgrade_stars` only when prepaid.
+* **Anchors.** The stored gift is written *before* its message, with `MessageRandomId`. The query
+  server's `MessageDomainEventHandler.AnchorGiftAsync` records the owner's copy in `MessageId` and the
+  counterpart's in `SenderMessageId/SenderMessageOwnerId`, and marks the original
+  `messageActionStarGift` `upgraded` + `upgrade_msg_id` when an upgrade message is anchored.
+* **Editing gift bubbles.** `MessageAggregate.UpdateServiceMessageAction` →
+  `MessageServiceActionUpdatedEvent` → read model + `ServiceMessageActionDomainEventHandler`
+  (`updateEditMessage`, no `edit_date`). Used for saved/converted/upgraded/prepaid/offer state.
+* **RPC results that must contain the new message.** tdlib requires exactly one new
+  `messageActionStarGiftUnique{upgrade|craft}` in the result of upgrades and crafts. Those services send the
+  message with the request's `req_msg_id` and return null, so the saga answers. For `sendStarsForm`,
+  `StarGiftMessageService.ExpectPaymentResultAsync` stores a marker in `rpc-result-shapes` (TTL) and the
+  query server wraps the saga reply in `payments.paymentResult`. A failed craft answers
+  `updateStarGiftCraftFail` directly.
+* **Forms.** Gift invoices get one-shot forms (`star-gift-payment-forms`, 10 min): `FORM_EXPIRED`,
+  `FORM_SUBMIT_DUPLICATE`, `STARS_FORM_AMOUNT_MISMATCH`. The gift price includes `upgrade_stars` when
+  `include_upgrade` (tdlib compares it).
+* **Limits** mirror the AppConfig keys in `StarGiftLimits` (message length 128, convert window 7 days,
+  6 pinned, 10 collections × 500 gifts, resale 125–100000 ⭐, commission 800‰ / TON 900‰).
+  Per-user limits count purchases in `counters` (`star-gift-bought-{gift}-{user}`), not saved gifts.
+* **Converted gifts are kept** with `Converted = true` (filtered out of lists) so the bubble can be
+  re-rendered; a channel's gift converts into its revenue (`ChannelRevenueHelper`).
+* **Auctions** (`star-gift-auctions`, `star-gift-auction-acquired`, `star-gift-auction-subscribers`) are
+  driven by `AuctionRoundBackgroundService` (query server); rounds close under a version guard.
+  `getStarGiftAuctionState` subscribes for 60 s and answers `NotModified` for an equal version.
+* **Offers** reserve the amount at send time; `StarGiftOfferExpiryBackgroundService` (command server)
+  declines expired ones with `messageActionStarGiftPurchaseOfferDeclined{expired}` and refunds.
+* **Withdrawal** (`getStarGiftWithdrawalUrl`) verifies SRP and then answers `UNSUPPORTED`: there is no
+  Fragment/TON here, and `can_export_at` is never advertised.
+* Legacy data was migrated once (2026-12-06): 964 of 2607 saved gifts anchored to their message by
+  owner/gift/date; unpaid upgradable gifts got a `prepaid_upgrade_hash`; collectibles got
+  `CraftChancePermille = 250`.
+* E2E: `/tmp/gifts/e2e.py`-style Telethon run against this server (send, hidden name, save/pin,
+  collections+hash, upgrade-in-result, transfer cooldown, resale attributes/counters/commission, offers,
+  craft, convert, prepaid upgrade, privacy) — 38/38 on 2026-12-06; auction rounds verified separately.
+
+---
+
 ## Build & Deploy
 
 > Only `docker compose` v2 is installed here (not `docker-compose`), and the stack is named

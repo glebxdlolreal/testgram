@@ -153,7 +153,9 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     private async Task SetStarGiftsCountAsync(long userId, IUserFull userFull, long requesterId)
     {
         var collection = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-        var filter = Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, userId);
+        var filter = Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, userId) &
+                     Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerChannelId, 0L) &
+                     Builders<SavedStarGiftDocument>.Filter.Ne(d => d.Converted, true);
         if (userId != requesterId)
             filter &= Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Saved, true);
         var count = (int)await collection.CountDocumentsAsync(filter);
@@ -252,7 +254,8 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     {
         var gps = await queryProcessor.ProcessAsync(new GetGlobalPrivacySettingsQuery(userId));
         if (gps == null) return;
-        if (gps.DisallowUnlimitedStargifts || gps.DisallowLimitedStargifts || gps.DisallowUniqueStargifts || gps.DisallowPremiumGifts)
+        userFull.DisplayGiftsButton = gps.DisplayGiftsButton;
+        if (gps.DisallowUnlimitedStargifts || gps.DisallowLimitedStargifts || gps.DisallowUniqueStargifts || gps.DisallowPremiumGifts || gps.DisallowStargiftsFromChannels)
         {
             userFull.DisallowedGifts = new TDisallowedGiftsSettings
             {
@@ -260,6 +263,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
                 DisallowLimitedStargifts = gps.DisallowLimitedStargifts,
                 DisallowUniqueStargifts = gps.DisallowUniqueStargifts,
                 DisallowPremiumGifts = gps.DisallowPremiumGifts,
+                DisallowStargiftsFromChannels = gps.DisallowStargiftsFromChannels,
             };
         }
     }

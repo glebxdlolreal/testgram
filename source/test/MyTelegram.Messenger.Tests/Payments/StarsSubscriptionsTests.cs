@@ -811,7 +811,10 @@ public class StarsSubscriptionsTests
             Mock.Of<IObjectMessageSender>(), bus.Object, queries.Object, (botPayments ?? new Mock<IBotInvoicePaymentService>()).Object, Service(db),
             Microsoft.Extensions.Options.Options.Create(new MyTelegram.Messenger.Options.PremiumOptions()),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumPurchaseGate>(),
-            Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumGiftService>(), chats.Object, Forms(db));
+            Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumGiftService>(), chats.Object, Forms(db),
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftPurchaseService>(),
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftCollectibleService>(),
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>());
         return (handler, bus);
     }
 
@@ -883,7 +886,10 @@ public class StarsSubscriptionsTests
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumPurchaseGate>(),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumCardCheckout>(),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumBotService>(),
-            Mock.Of<IStarsPurchaseGate>(), Mock.Of<IPurchasePricing>(), Forms(mongo.Database));
+            Mock.Of<IStarsPurchaseGate>(), Mock.Of<IPurchasePricing>(), Forms(mongo.Database),
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftPurchaseService>(),
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftCollectibleService>(),
+            Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>());
 
         var form = (TPaymentFormStars)Unwrap(await handler.HandleAsync(Input(), new RequestGetPaymentForm
         {

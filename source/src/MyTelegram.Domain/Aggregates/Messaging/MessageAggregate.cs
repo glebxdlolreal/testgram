@@ -88,6 +88,24 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         Emit(new MessageInvoiceReceiptUpdatedEvent(requestInfo, _state.MessageItem, receiptMsgId));
     }
 
+    /// <summary>
+    /// Replaces the action of a service message after a server side state change — a gift that was
+    /// saved, converted, upgraded or an offer that was resolved — without going through the author
+    /// edit path (no edit_date, no edit time limit). Same reasoning as <see cref="UpdateInvoiceReceipt"/>.
+    /// See https://corefork.telegram.org/api/gifts
+    /// </summary>
+    [DoNotInheritRequestCommand]
+    public void UpdateServiceMessageAction(RequestInfo requestInfo, IMessageAction messageAction)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            return;
+        }
+
+        Emit(new MessageServiceActionUpdatedEvent(requestInfo, _state.MessageItem, messageAction));
+    }
+
     [DoNotInheritRequestCommand]
     public void ExpireNoForwardsRequest(RequestInfo requestInfo)
     {

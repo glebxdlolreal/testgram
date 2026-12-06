@@ -3,37 +3,46 @@ using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-internal sealed class ToggleStarGiftsPinnedToTopHandler(IMongoDatabase mongoDatabase)
+/// <summary>
+/// Set the gifts pinned on top of a profile, in the given order, up to <c>stargifts_pinned_to_top_limit</c>.
+/// <para><c>See <a href="https://corefork.telegram.org/method/payments.toggleStarGiftsPinnedToTop"/> </c></para>
+/// </summary>
+internal sealed class ToggleStarGiftsPinnedToTopHandler(IMongoDatabase mongoDatabase, IStarGiftAccessService access)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop obj)
     {
-        var col = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-        var isChannel = obj.Peer is TInputPeerChannel;
-        var ownerUserId = isChannel ? 0 : input.UserId;
-        var ownerChannelId = obj.Peer is TInputPeerChannel ch ? ch.ChannelId : 0;
-
-        var msgIds = obj.Stargift.OfType<TInputSavedStarGiftUser>().Select(g => g.MsgId).ToHashSet();
-        var savedIds = obj.Stargift.OfType<TInputSavedStarGiftChat>().Select(g => g.SavedId).ToHashSet();
-        var slugs = obj.Stargift.OfType<TInputSavedStarGiftSlug>().Select(g => g.Slug).ToHashSet();
-
-        await col.UpdateManyAsync(
-            d => isChannel ? d.OwnerChannelId == ownerChannelId : d.OwnerUserId == ownerUserId,
-            Builders<SavedStarGiftDocument>.Update.Set(d => d.PinnedToTop, false));
-
-        if (msgIds.Count > 0 || savedIds.Count > 0 || slugs.Count > 0)
+        var owner = await access.ResolveOwnerAsync(input, obj.Peer);
+        if (!owner.CanManage)
         {
-            var ownerFilter = isChannel
-                ? Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerChannelId, ownerChannelId)
-                : Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, ownerUserId);
-            var selectedFilter = Builders<SavedStarGiftDocument>.Filter.Where(_ => false);
-            if (msgIds.Count > 0) selectedFilter |= Builders<SavedStarGiftDocument>.Filter.In(d => d.MessageId, msgIds);
-            if (savedIds.Count > 0) selectedFilter |= Builders<SavedStarGiftDocument>.Filter.In(d => d.RandomId, savedIds);
-            if (slugs.Count > 0) selectedFilter |= Builders<SavedStarGiftDocument>.Filter.In(d => d.UniqueSlug, slugs);
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
 
-            await col.UpdateManyAsync(
-                ownerFilter & selectedFilter,
-                Builders<SavedStarGiftDocument>.Update.Set(d => d.PinnedToTop, true));
+        if (obj.Stargift.Count > StarGiftLimits.PinnedToTopLimit)
+        {
+            StarGiftErrors.Throw("STARGIFT_PINNED_TOO_MANY");
+        }
+
+        var pinned = new List<SavedStarGiftDocument>();
+        foreach (var inputGift in obj.Stargift)
+        {
+            var (gift, giftOwner) = await access.ResolveSavedAsync(input, inputGift);
+            if (giftOwner.UserId != owner.UserId || giftOwner.ChannelId != owner.ChannelId)
+            {
+                StarGiftErrors.OwnerInvalid();
+            }
+
+            if (pinned.All(p => p.Id != gift.Id)) pinned.Add(gift);
+        }
+
+        var col = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
+        await col.UpdateManyAsync(owner.SavedFilter & Builders<SavedStarGiftDocument>.Filter.Eq(d => d.PinnedToTop, true),
+            Builders<SavedStarGiftDocument>.Update.Set(d => d.PinnedToTop, false).Set(d => d.PinnedOrder, 0));
+        for (var i = 0; i < pinned.Count; i++)
+        {
+            // A pinned gift is necessarily displayed on the profile.
+            await col.UpdateOneAsync(Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Id, pinned[i].Id),
+                Builders<SavedStarGiftDocument>.Update.Set(d => d.PinnedToTop, true).Set(d => d.PinnedOrder, i).Set(d => d.Saved, true));
         }
 
         return new TBoolTrue();

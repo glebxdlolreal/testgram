@@ -12,7 +12,7 @@ internal sealed class GetGlobalPrivacySettingsHandler(IPrivacyAppService privacy
             return new TGlobalPrivacySettings();
 
         TDisallowedGiftsSettings? disallowed = null;
-        if (gps.DisallowUnlimitedStargifts || gps.DisallowLimitedStargifts || gps.DisallowUniqueStargifts || gps.DisallowPremiumGifts)
+        if (gps.DisallowUnlimitedStargifts || gps.DisallowLimitedStargifts || gps.DisallowUniqueStargifts || gps.DisallowPremiumGifts || gps.DisallowStargiftsFromChannels)
         {
             disallowed = new TDisallowedGiftsSettings
             {
@@ -20,6 +20,7 @@ internal sealed class GetGlobalPrivacySettingsHandler(IPrivacyAppService privacy
                 DisallowLimitedStargifts = gps.DisallowLimitedStargifts,
                 DisallowUniqueStargifts = gps.DisallowUniqueStargifts,
                 DisallowPremiumGifts = gps.DisallowPremiumGifts,
+                DisallowStargiftsFromChannels = gps.DisallowStargiftsFromChannels,
             };
         }
 
@@ -30,7 +31,9 @@ internal sealed class GetGlobalPrivacySettingsHandler(IPrivacyAppService privacy
             KeepArchivedFolders = gps.KeepArchivedFolders,
             KeepArchivedUnmuted = gps.KeepArchivedUnmuted,
             NewNoncontactPeersRequirePremium = gps.NewNoncontactPeersRequirePremium,
+            NoncontactPeersPaidStars = gps.NoncontactPeersPaidStars,
             DisallowedGifts = disallowed,
+            DisplayGiftsButton = gps.DisplayGiftsButton,
         };
     }
 }

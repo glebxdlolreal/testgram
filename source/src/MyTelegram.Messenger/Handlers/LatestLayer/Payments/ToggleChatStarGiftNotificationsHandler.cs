@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <summary>
@@ -12,47 +13,31 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ToggleChatStarGiftNotificationsHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
-    IQueryProcessor queryProcessor)
+internal sealed class ToggleChatStarGiftNotificationsHandler(IMongoDatabase mongoDatabase, IStarGiftAccessService access)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestToggleChatStarGiftNotifications, IBool>
 {
-    /// <summary>Per admin preference: <c>{channelId}-{userId}</c>.</summary>
-    private const string CollectionName = "chat_star_gift_notifications";
-
     protected override async Task<IBool> HandleCoreAsync(
         IRequestInput input, MyTelegram.Schema.Payments.RequestToggleChatStarGiftNotifications obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
+        if (obj.Peer is not TInputPeerChannel)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(peer!.PeerId));
-        if (channel == null)
+        var owner = await access.ResolveOwnerAsync(input, obj.Peer);
+        if (!owner.CanManage)
         {
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
         }
 
-        // "can only be invoked by admins with post_messages admin rights"
-        if (channel!.CreatorId != input.UserId)
-        {
-            var admin = channel.AdminList?.FirstOrDefault(p => p.UserId == input.UserId);
-            if (admin == null || !admin.AdminRights.PostMessages)
-            {
-                RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
-            }
-        }
-
-        var id = $"{peer.PeerId}-{input.UserId}";
-        await mongoDatabase.GetCollection<BsonDocument>(CollectionName).ReplaceOneAsync(
+        // Read back by getSavedStarGifts (chat_notifications_enabled) and honoured when a gift arrives.
+        var id = $"{owner.ChannelId}-{input.UserId}";
+        await mongoDatabase.GetCollection<BsonDocument>(StarGiftChannelNotifications.CollectionName).ReplaceOneAsync(
             Builders<BsonDocument>.Filter.Eq("_id", id),
             new BsonDocument
             {
                 ["_id"] = id,
-                ["channel_id"] = peer.PeerId,
+                ["channel_id"] = owner.ChannelId,
                 ["user_id"] = input.UserId,
                 ["enabled"] = obj.Enabled,
                 ["date"] = DateTime.UtcNow.ToTimestamp()

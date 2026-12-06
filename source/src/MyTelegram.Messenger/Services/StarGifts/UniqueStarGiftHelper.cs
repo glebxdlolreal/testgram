@@ -26,12 +26,14 @@ public static class UniqueStarGiftHelper
                     PatternColor = a.PatternColor ?? 0,
                     TextColor = a.TextColor ?? 0,
                     RarityPermille = a.RarityPermille,
+                    Rarity = Rarity(a.RarityTier, a.RarityPermille),
                 },
                 "pattern" => new TStarGiftAttributePattern
                 {
                     Name = a.Name,
                     Document = MakeDoc(a),
                     RarityPermille = a.RarityPermille,
+                    Rarity = Rarity(a.RarityTier, a.RarityPermille),
                 },
                 _ => new TStarGiftAttributeModel
                 {
@@ -39,6 +41,7 @@ public static class UniqueStarGiftHelper
                     Name = a.Name,
                     Document = MakeDoc(a),
                     RarityPermille = a.RarityPermille,
+                    Rarity = Rarity(a.RarityTier, a.RarityPermille),
                 },
             };
             attrs.Add(attr);
@@ -75,6 +78,7 @@ public static class UniqueStarGiftHelper
             if (resellAmount.Count == 0) resellAmount = null;
         }
 
+        var valueStars = doc.LastResaleStars is > 0 ? doc.LastResaleStars.Value : doc.InitialSaleStars;
         return new TStarGiftUnique
         {
             Id = doc.UniqueId,
@@ -82,21 +86,47 @@ public static class UniqueStarGiftHelper
             Title = doc.Title,
             Slug = doc.Slug,
             Num = doc.Num,
-            OwnerId = doc.OwnerUserId > 0
-                ? (IPeer)new TPeerUser { UserId = doc.OwnerUserId }
-                : new TPeerChannel { ChannelId = doc.OwnerChannelId },
+            OwnerId = doc.Burned
+                ? null
+                : doc.OwnerChannelId > 0
+                    ? new TPeerChannel { ChannelId = doc.OwnerChannelId }
+                    : doc.OwnerUserId > 0 ? new TPeerUser { UserId = doc.OwnerUserId } : null,
             Attributes = attrs,
             AvailabilityIssued = doc.AvailabilityIssued,
             AvailabilityTotal = doc.AvailabilityTotal,
-            ResellAmount = resellAmount,
-            ResaleTonOnly = doc.ResaleTonOnly,
-            ValueAmount = doc.InitialSaleStars > 0 ? doc.InitialSaleStars : null,
-            ValueCurrency = doc.InitialSaleStars > 0 ? "XTR" : null,
-            ValueUsdAmount = doc.InitialSaleStars > 0 ? doc.InitialSaleStars : null,
-            OfferMinStars = doc.OfferMinStars > 0 ? doc.OfferMinStars : null,
+            ResellAmount = doc.Burned ? null : resellAmount,
+            ResaleTonOnly = doc.ResaleTonOnly && resellAmount != null,
+            // value_* is a fiat estimate: the last price paid, converted with stars_usd_sell_rate_x1000.
+            ValueAmount = valueStars > 0 ? StarsToUsdCents(valueStars) : null,
+            ValueCurrency = valueStars > 0 ? "USD" : null,
+            ValueUsdAmount = valueStars > 0 ? StarsToUsdCents(valueStars) : null,
+            OfferMinStars = doc.OfferMinStars > 0 && !doc.Burned && (doc.OwnerUserId > 0 || doc.OwnerChannelId > 0) ? doc.OfferMinStars : null,
+            Burned = doc.Burned,
+            Crafted = doc.Crafted,
+            CraftChancePermille = doc.Burned || doc.Crafted ? null : CraftChance(doc),
         };
     }
 
+
+    /// <summary><c>stars_usd_sell_rate_x1000</c>: USD cents per 1000 Stars.</summary>
+    public const long StarsUsdSellRateX1000 = 1410;
+
+    public static long StarsToUsdCents(long stars) => stars * StarsUsdSellRateX1000 / 1000;
+
+    /// <summary>Per-gift contribution to the success rate of a craft, in permille.</summary>
+    public const int DefaultCraftChancePermille = 250;
+
+    public static int CraftChance(UniqueStarGiftDocument doc) =>
+        doc.CraftChancePermille is > 0 ? doc.CraftChancePermille.Value : DefaultCraftChancePermille;
+
+    public static IStarGiftAttributeRarity Rarity(string? tier, int permille) => tier?.ToLowerInvariant() switch
+    {
+        "uncommon" => new TStarGiftAttributeRarityUncommon(),
+        "rare" => new TStarGiftAttributeRarityRare(),
+        "epic" => new TStarGiftAttributeRarityEpic(),
+        "legendary" => new TStarGiftAttributeRarityLegendary(),
+        _ => new TStarGiftAttributeRarity { Permille = permille },
+    };
 
     private static UniqueGiftAttribute[] EnsureRenderableAttributeSet(UniqueGiftAttribute[] attributes)
     {
@@ -148,17 +178,9 @@ public static class UniqueStarGiftHelper
         DcId = source.DcId,
     };
 
-    private static IDocument MakeDoc(UniqueGiftAttribute a) => new TDocument
-    {
-        Id = a.DocumentId ?? 0,
-        AccessHash = a.DocumentAccessHash ?? 0,
-        FileReference = a.FileReference ?? [],
-        Date = a.DocumentDate ?? 0,
-        MimeType = a.MimeType ?? "application/x-tgsticker",
-        Size = a.DocumentSize ?? 0,
-        DcId = a.DcId ?? 2,
-        Attributes = [new TDocumentAttributeSticker { Alt = "🎁", Stickerset = new TInputStickerSetEmpty() }],
-    };
+    private static IDocument MakeDoc(UniqueGiftAttribute a) => StarGiftTlBuilder.StickerDocument(
+        a.DocumentId ?? 0, a.DocumentAccessHash ?? 0, a.FileReference, a.DocumentDate ?? 0, a.MimeType,
+        a.DocumentSize ?? 0, a.DcId ?? 2, a.StickerAlt);
 
     public static async Task<long> NextUniqueIdAsync(IMongoDatabase db)
     {
@@ -208,11 +230,12 @@ public static class UniqueStarGiftHelper
             all = await col.Find(filter).ToListAsync();
         }
 
-        var models    = all.Where(e => e.Type == "model"   && e.GiftId == gift.GiftId).ToList();
-        if (models.Count == 0) models = all.Where(e => e.Type == "model" && e.GiftId == 0).ToList();
+        var models    = all.Where(e => e.Type == "model"   && e.GiftId == gift.GiftId && (crafted || !e.Crafted)).ToList();
+        if (models.Count == 0) models = all.Where(e => e.Type == "model" && e.GiftId == 0 && (crafted || !e.Crafted)).ToList();
         var patterns  = all.Where(e => e.Type == "pattern" && e.GiftId == gift.GiftId).ToList();
         if (patterns.Count == 0) patterns = all.Where(e => e.Type == "pattern" && e.GiftId == 0).ToList();
-        var backdrops = all.Where(e => e.Type == "backdrop").ToList();
+        var backdrops = all.Where(e => e.Type == "backdrop" && e.GiftId == gift.GiftId).ToList();
+        if (backdrops.Count == 0) backdrops = all.Where(e => e.Type == "backdrop" && e.GiftId == 0).ToList();
 
         // Fallback: use gift sticker as model/pattern if no config
         UniqueGiftAttribute Pick(List<UpgradeConfigEntry> list, string type)
@@ -231,6 +254,7 @@ public static class UniqueStarGiftHelper
             return new UniqueGiftAttribute
             {
                 Type = type, Name = e.Name, RarityPermille = e.RarityPermille,
+                RarityTier = e.RarityTier, StickerAlt = e.StickerAlt,
                 Crafted = crafted,
                 DocumentId = e.DocumentId, DocumentAccessHash = e.DocumentAccessHash,
                 FileReference = e.FileReference, DocumentDate = e.DocumentDate,
@@ -246,6 +270,7 @@ public static class UniqueStarGiftHelper
             return new UniqueGiftAttribute
             {
                 Type = "backdrop", Name = e.Name, RarityPermille = e.RarityPermille,
+                RarityTier = e.RarityTier,
                 BackdropId = e.BackdropId, CenterColor = e.CenterColor,
                 EdgeColor = e.EdgeColor, PatternColor = e.PatternColor, TextColor = e.TextColor,
             };
@@ -261,6 +286,7 @@ public static class UniqueStarGiftHelper
         GiftId = e.GiftId,
         Name = e.Name,
         RarityPermille = e.RarityPermille,
+        RarityTier = e.RarityTier,
         DocumentId = e.DocumentId,
         DocumentAccessHash = e.DocumentAccessHash,
         FileReference = e.FileReference,

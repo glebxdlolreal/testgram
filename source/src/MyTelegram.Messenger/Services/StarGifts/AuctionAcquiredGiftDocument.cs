@@ -16,4 +16,6 @@ public class AuctionAcquiredGiftDocument
     public bool NameHidden { get; set; }
     public string? MessageText { get; set; }
     public int? GiftNum { get; set; }
+    public long PeerUserId { get; set; }
+    public long PeerChannelId { get; set; }
 }

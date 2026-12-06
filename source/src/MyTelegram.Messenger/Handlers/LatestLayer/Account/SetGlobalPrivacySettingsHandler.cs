@@ -18,7 +18,9 @@ internal sealed class SetGlobalPrivacySettingsHandler(ICommandBus commandBus) : 
             d?.DisallowUnlimitedStargifts ?? false,
             d?.DisallowLimitedStargifts ?? false,
             d?.DisallowUniqueStargifts ?? false,
-            d?.DisallowPremiumGifts ?? false));
+            d?.DisallowPremiumGifts ?? false,
+            d?.DisallowStargiftsFromChannels ?? false,
+            obj.Settings.DisplayGiftsButton));
         await commandBus.PublishAsync(command);
         return new TGlobalPrivacySettings
         {
@@ -29,6 +31,7 @@ internal sealed class SetGlobalPrivacySettingsHandler(ICommandBus commandBus) : 
             NewNoncontactPeersRequirePremium = obj.Settings.NewNoncontactPeersRequirePremium,
             NoncontactPeersPaidStars = obj.Settings.NoncontactPeersPaidStars,
             DisallowedGifts = obj.Settings.DisallowedGifts,
+            DisplayGiftsButton = obj.Settings.DisplayGiftsButton,
         };
     }
 }

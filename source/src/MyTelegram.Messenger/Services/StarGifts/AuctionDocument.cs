@@ -42,6 +42,9 @@ public class AuctionBid
     public bool Returned { get; set; }
     public int RoundNumber { get; set; }
     public bool WonGift { get; set; }
+    /// <summary>Refunded because it fell out of the top <c>gifts_left</c> (starGiftAuctionUserState.returned).</summary>
+    public bool Outbid { get; set; }
+    public TVector<IMessageEntity>? MessageEntities { get; set; }
     public long? WonGiftNum { get; set; }
 }
 

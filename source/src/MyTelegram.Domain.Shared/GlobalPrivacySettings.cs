@@ -10,5 +10,7 @@ public record GlobalPrivacySettings(
     bool DisallowUnlimitedStargifts = false,
     bool DisallowLimitedStargifts = false,
     bool DisallowUniqueStargifts = false,
-    bool DisallowPremiumGifts = false
+    bool DisallowPremiumGifts = false,
+    bool DisallowStargiftsFromChannels = false,
+    bool DisplayGiftsButton = false
     );

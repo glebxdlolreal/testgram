@@ -24,7 +24,10 @@ internal sealed class GetPaymentFormHandler(
     IPremiumBotService premiumBotService,
     IStarsPurchaseGate starsPurchaseGate,
     IPurchasePricing purchasePricing,
-    IStarsSubscriptionFormService starsSubscriptionFormService)
+    IStarsSubscriptionFormService starsSubscriptionFormService,
+    IStarGiftPurchaseService starGiftPurchaseService,
+    IStarGiftCollectibleService starGiftCollectibleService,
+    IStarGiftAuctionService starGiftAuctionService)
     : RpcResultObjectHandler<RequestGetPaymentForm, IPaymentForm>
 {
     protected override async Task<IPaymentForm> HandleCoreAsync(IRequestInput input, RequestGetPaymentForm obj)
@@ -69,138 +72,45 @@ internal sealed class GetPaymentFormHandler(
 
         if (obj.Invoice is TInputInvoiceStarGift starGiftInvoice)
         {
-            var collection = mongoDatabase.GetCollection<StarGiftDocument>("star-gifts");
-            var gift = await collection.Find(d => d.GiftId == starGiftInvoice.GiftId).FirstOrDefaultAsync();
-            if (gift == null)
-                RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-
-            return new TPaymentFormStarGift
-            {
-                FormId = Random.Shared.NextInt64(),
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Gift", Amount = gift.Stars }],
-                },
-            };
+            var recipient = await starGiftPurchaseService.ResolveRecipientAsync(input, starGiftInvoice.Peer);
+            var gift = await starGiftPurchaseService.ValidateAsync(input, starGiftInvoice, recipient);
+            return await GiftFormAsync(input, obj.Invoice, gift.Title ?? "Gift", starGiftPurchaseService.PriceOf(gift, starGiftInvoice));
         }
 
         if (obj.Invoice is TInputInvoiceStarGiftUpgrade upgradeInvoice)
         {
-            var savedCol = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-            SavedStarGiftDocument? saved = upgradeInvoice.Stargift switch
-            {
-                TInputSavedStarGiftUser u => await savedCol.Find(
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, input.UserId)
-                    & Builders<SavedStarGiftDocument>.Filter.Eq(d => d.IsUnique, false)
-                    & Builders<SavedStarGiftDocument>.Filter.Ne(d => d.UpgradeStars, null)
-                    & SavedStarGiftMsgIdHelper.MatchMsgId(u.MsgId)).FirstOrDefaultAsync(),
-                TInputSavedStarGiftChat c => await savedCol.Find(d =>
-                    d.OwnerChannelId == ((c.Peer as TInputPeerChannel) == null ? 0 : ((TInputPeerChannel)c.Peer).ChannelId) &&
-                    d.RandomId == c.SavedId &&
-                    !d.IsUnique &&
-                    d.UpgradeStars.HasValue).FirstOrDefaultAsync(),
-                _ => null
-            };
-            if (saved == null || saved.IsUnique || !saved.UpgradeStars.HasValue)
-                RpcErrors.RpcErrors400.StargiftUpgradeUnavailable.ThrowRpcError();
-
-            return new TPaymentFormStarGift
-            {
-                FormId = Random.Shared.NextInt64(),
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Upgrade", Amount = saved!.UpgradeStars!.Value }],
-                },
-            };
+            return await GiftFormAsync(input, obj.Invoice, "Upgrade",
+                await starGiftCollectibleService.UpgradePriceAsync(input, upgradeInvoice.Stargift));
         }
 
         if (obj.Invoice is TInputInvoiceStarGiftPrepaidUpgrade prepaidForm)
         {
-            var savedCol2 = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-            var peer = peerHelper.GetPeer(prepaidForm.Peer, input.UserId)!;
-            var saved2 = await savedCol2.Find(d =>
-                d.OwnerUserId == peer.PeerId &&
-                d.PrepaidUpgradeHash == prepaidForm.Hash &&
-                !d.IsUnique).FirstOrDefaultAsync();
-            if (saved2 == null) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-
-            return new TPaymentFormStarGift
-            {
-                FormId = Random.Shared.NextInt64(),
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Upgrade", Amount = 0 }],
-                },
-            };
+            return await GiftFormAsync(input, obj.Invoice, "Upgrade",
+                await starGiftCollectibleService.PrepaidUpgradePriceAsync(input, prepaidForm.Peer, prepaidForm.Hash));
         }
 
-        if (obj.Invoice is TInputInvoiceStarGiftDropOriginalDetails)
+        if (obj.Invoice is TInputInvoiceStarGiftDropOriginalDetails dropForm)
         {
-            return new TPaymentFormStarGift
-            {
-                FormId = Random.Shared.NextInt64(),
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Remove original details", Amount = 25 }],
-                },
-            };
+            return await GiftFormAsync(input, obj.Invoice, "Remove original details",
+                await starGiftCollectibleService.DropOriginalDetailsPriceAsync(input, dropForm.Stargift));
+        }
+
+        if (obj.Invoice is TInputInvoiceStarGiftTransfer)
+        {
+            // Collectibles here transfer for free (transfer_stars = 0); the form exists for clients
+            // that always go through it.
+            return await GiftFormAsync(input, obj.Invoice, "Transfer", 0);
         }
 
         if (obj.Invoice is TInputInvoiceStarGiftAuctionBid auctionBid)
         {
-            var col = mongoDatabase.GetCollection<AuctionDocument>("star-gift-auctions");
-            var auction = await col.Find(x => x.GiftId == auctionBid.GiftId && !x.Finished).FirstOrDefaultAsync();
-            if (auction == null) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-            if (auctionBid.BidAmount < auction!.MinBidAmount) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-
-            return new TPaymentFormStarGift
-            {
-                FormId = Random.Shared.NextInt64(),
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = "Auction bid", Amount = auctionBid.BidAmount }],
-                },
-            };
+            return await GiftFormAsync(input, obj.Invoice, "Auction bid", await starGiftAuctionService.BidPriceAsync(input, auctionBid));
         }
 
         if (obj.Invoice is TInputInvoiceStarGiftResale resaleForm)
         {
-            var uniqueDoc = await mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
-                .Find(d => d.Slug == resaleForm.Slug).FirstOrDefaultAsync();
-            if (uniqueDoc == null) RpcErrors.RpcErrors400.StargiftSlugInvalid.ThrowRpcError();
-
-            // Layer 206: resaleForm.Ton flag selects the currency. When the gift is
-            // flagged resale_ton_only we ignore the Stars branch entirely.
-            var useTon = resaleForm.Ton || uniqueDoc!.ResaleTonOnly;
-            if (useTon)
-            {
-                if (uniqueDoc!.ResellTon <= 0) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-                return new TPaymentFormStarGift
-                {
-                    FormId = Random.Shared.NextInt64(),
-                    Invoice = new TInvoice
-                    {
-                        Currency = "TON",
-                        Prices = [new TLabeledPrice { Label = uniqueDoc.Title, Amount = uniqueDoc.ResellTon }],
-                    },
-                };
-            }
-
-            if (uniqueDoc!.ResellStars <= 0) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-            return new TPaymentFormStarGift
-            {
-                FormId = Random.Shared.NextInt64(),
-                Invoice = new TInvoice
-                {
-                    Currency = "XTR",
-                    Prices = [new TLabeledPrice { Label = uniqueDoc.Title, Amount = uniqueDoc.ResellStars }],
-                },
-            };
+            var (unique, price, ton) = await starGiftCollectibleService.ResalePriceAsync(input, resaleForm.Slug, resaleForm.Ton);
+            return await GiftFormAsync(input, obj.Invoice, $"{unique.Title} #{unique.Num}", price, ton ? "TON" : "XTR");
         }
 
         if (obj.Invoice is TInputInvoicePremiumGiftCode giftCodeInvoice)
@@ -228,6 +138,24 @@ internal sealed class GetPaymentFormHandler(
 
         RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         return default!;
+    }
+
+    /// <summary>
+    /// A one-shot form for a gift invoice; <c>payments.sendStarsForm</c> must quote it with the same price.
+    /// See https://corefork.telegram.org/api/gifts
+    /// </summary>
+    private async Task<IPaymentForm> GiftFormAsync(IRequestInput input, IInputInvoice invoice, string label, long amount, string currency = "XTR")
+    {
+        var formId = await StarGiftPaymentForms.IssueAsync(mongoDatabase, input.UserId, invoice, amount, currency);
+        return new TPaymentFormStarGift
+        {
+            FormId = formId,
+            Invoice = new TInvoice
+            {
+                Currency = currency,
+                Prices = [new TLabeledPrice { Label = label, Amount = amount }],
+            },
+        };
     }
 
     /// <summary>

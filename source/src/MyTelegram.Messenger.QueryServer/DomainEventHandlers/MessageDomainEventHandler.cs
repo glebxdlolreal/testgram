@@ -360,13 +360,19 @@ public partial class MessageDomainEventHandler(
             pushData: pushData
         );
 
+        if (item.MessageAction is TMessageActionStarGift or TMessageActionStarGiftUnique && item.RandomId != 0)
+        {
+            await AnchorGiftAsync(item, inbox: true);
+        }
+
         // Update MessageId in star-gift-offers by RandomId for recipient's message
         if (item.MessageAction is TMessageActionStarGiftPurchaseOffer && item.RandomId != 0)
         {
             var offerCol = mongoDatabase.GetCollection<StarGiftOfferDocument>("star-gift-offers");
             // Update recipient's message id (in case sender's id was already stored)
             var updateResult = await offerCol.UpdateOneAsync(
-                Builders<StarGiftOfferDocument>.Filter.Eq(d => d.RandomId, item.RandomId),
+                Builders<StarGiftOfferDocument>.Filter.Eq(d => d.RandomId, item.RandomId) &
+                Builders<StarGiftOfferDocument>.Filter.Eq(d => d.RecipientUserId, item.OwnerPeer.PeerId),
                 Builders<StarGiftOfferDocument>.Update.Set(d => d.MessageId, item.MessageId)
             );
         }
@@ -523,6 +529,18 @@ public partial class MessageDomainEventHandler(
                 updatesType: updatesType
             );
         }
+        else if (IsGiftAction(item.MessageAction) &&
+                 await RpcResultShapeDocument.TakeAsync(mongoDatabase, aggregateEvent.RequestInfo.ReqMsgId,
+                     aggregateEvent.RequestInfo.UserId) == RpcResultShapeDocument.PaymentResult)
+        {
+            // The gift message was created by payments.sendStarsForm: clients read it out of the
+            // payments.paymentResult answer (tdlib's upgrade/resale promises require exactly this).
+            await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
+                new MyTelegram.Schema.Payments.TPaymentResult { Updates = selfUpdates },
+                item.SenderPeer.PeerId,
+                item.Pts,
+                item.ToPeer.PeerType);
+        }
         else
         {
             await ReplyRpcResultToSenderAsync(aggregateEvent.RequestInfo,
@@ -547,17 +565,11 @@ public partial class MessageDomainEventHandler(
             updatesType: updatesType
         );
 
-        // Update MessageId in saved-star-gifts by RandomId
-        if (item.MessageAction is TMessageActionStarGift && item.RandomId != 0)
+        // Anchor the gift to the sender's copy of its service message (and, for a gift to oneself, to
+        // the only copy there is), so later state changes can edit the bubble.
+        if (item.MessageAction is TMessageActionStarGift or TMessageActionStarGiftUnique && item.RandomId != 0)
         {
-            var col = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-            await col.UpdateOneAsync(
-                Builders<SavedStarGiftDocument>.Filter.And(
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.RandomId, item.RandomId),
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.MessageId, 0)
-                ),
-                Builders<SavedStarGiftDocument>.Update.Set(d => d.MessageId, item.MessageId)
-            );
+            await AnchorGiftAsync(item, inbox: false);
         }
 
         // Update MessageId in star-gift-offers by RandomId
@@ -567,9 +579,9 @@ public partial class MessageDomainEventHandler(
             var updateResult = await offerCol.UpdateOneAsync(
                 Builders<StarGiftOfferDocument>.Filter.And(
                     Builders<StarGiftOfferDocument>.Filter.Eq(d => d.RandomId, item.RandomId),
-                    Builders<StarGiftOfferDocument>.Filter.Eq(d => d.MessageId, 0)
+                    Builders<StarGiftOfferDocument>.Filter.Eq(d => d.SenderUserId, item.OwnerPeer.PeerId)
                 ),
-                Builders<StarGiftOfferDocument>.Update.Set(d => d.MessageId, item.MessageId)
+                Builders<StarGiftOfferDocument>.Update.Set(d => d.SenderMessageId, item.MessageId)
             );
         }
     }
@@ -867,4 +879,66 @@ public partial class MessageDomainEventHandler(
             }
         }
     }
+
+    private static bool IsGiftAction(IMessageAction? action) => action is TMessageActionStarGift
+        or TMessageActionStarGiftUnique or TMessageActionStarGiftPurchaseOffer or TMessageActionStarGiftPurchaseOfferDeclined;
+
+    /// <summary>
+    /// Records which message delivered a gift. The recipient's copy addresses the gift through
+    /// <c>inputSavedStarGiftUser.msg_id</c>; the sender's copy is kept so both bubbles can be edited.
+    /// See https://corefork.telegram.org/api/gifts
+    /// </summary>
+    private async Task AnchorGiftAsync(MessageItem item, bool inbox)
+    {
+        var col = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
+        var f = Builders<SavedStarGiftDocument>.Filter;
+        var match = f.Or(
+            f.Eq(d => d.MessageRandomId, item.RandomId),
+            f.And(f.Eq(d => d.RandomId, item.RandomId), f.Eq(d => d.IsUnique, false)));
+        var ownerId = item.OwnerPeer.PeerId;
+        if (MyTelegram.Messenger.Services.PeerKindHelper.IsSystemUserId(ownerId))
+        {
+            return;
+        }
+
+        var gift = await col.Find(match).FirstOrDefaultAsync();
+        if (gift == null)
+        {
+            return;
+        }
+
+        if (gift.OwnerChannelId == 0 && gift.OwnerUserId == ownerId)
+        {
+            await col.UpdateOneAsync(f.Eq(d => d.Id, gift.Id), Builders<SavedStarGiftDocument>.Update
+                .Set(d => d.MessageId, item.MessageId)
+                .Set(d => d.MessagePeerUserId, item.ToPeer.PeerId == ownerId ? item.SenderPeer.PeerId : item.ToPeer.PeerId));
+            if (item.MessageAction is TMessageActionStarGiftUnique { Upgrade: true } && gift.UpgradedFromMessageId > 0)
+            {
+                await MarkUpgradedAsync(ownerId, gift.UpgradedFromMessageId, item.MessageId);
+            }
+        }
+        else
+        {
+            await col.UpdateOneAsync(f.Eq(d => d.Id, gift.Id), Builders<SavedStarGiftDocument>.Update
+                .Set(d => d.SenderMessageId, item.MessageId)
+                .Set(d => d.SenderMessageOwnerId, ownerId));
+            if (item.MessageAction is TMessageActionStarGiftUnique { Upgrade: true } &&
+                gift.UpgradedFromSenderOwnerId == ownerId && gift.UpgradedFromSenderMessageId > 0)
+            {
+                await MarkUpgradedAsync(ownerId, gift.UpgradedFromSenderMessageId, item.MessageId);
+            }
+        }
+    }
+
+    /// <summary>Marks the original gift bubble as upgraded and links it to the upgrade message.</summary>
+    private Task MarkUpgradedAsync(long ownerId, int originalMessageId, int upgradeMessageId) =>
+        StarGiftMessageEdits.UpdateAsync(queryProcessor, commandBus, logger, ownerId, originalMessageId, action =>
+        {
+            if (action is not TMessageActionStarGift a) return null;
+            a.Upgraded = true;
+            a.UpgradeMsgId = upgradeMessageId;
+            a.CanUpgrade = false;
+            a.PrepaidUpgradeHash = null;
+            return a;
+        });
 }

@@ -19,4 +19,8 @@ public class StarGiftOfferDocument
     public long RandomId { get; set; }        // random_id used when sending the message
     public int MessageId { get; set; }        // message id of the offer message
     public bool Resolved { get; set; }        // accepted or declined
+    public bool Ton { get; set; }             // price in nanotons instead of Stars
+    public int SenderMessageId { get; set; }  // id of the sender's copy of the offer message
+    public long PaidMessageStars { get; set; } // allow_paid_stars charged on top of the price
+    public int Date { get; set; }
 }

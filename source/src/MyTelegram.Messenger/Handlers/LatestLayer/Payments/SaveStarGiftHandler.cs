@@ -3,35 +3,46 @@ using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-internal sealed class SaveStarGiftHandler(IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSaveStarGift, IBool>
+/// <summary>
+/// Display or hide a received gift on the owner's profile, keeping the gift service message in sync.
+/// <para><c>See <a href="https://corefork.telegram.org/method/payments.saveStarGift"/> </c></para>
+/// </summary>
+internal sealed class SaveStarGiftHandler(
+    IMongoDatabase mongoDatabase,
+    IStarGiftAccessService access,
+    IStarGiftMessageService messages) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestSaveStarGift, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestSaveStarGift obj)
     {
-        var collection = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
+        var (gift, _) = await access.ResolveSavedAsync(input, obj.Stargift);
+        var saved = !obj.Unsave;
+        if (gift.Saved == saved)
+        {
+            return new TBoolTrue();
+        }
 
-        if (obj.Stargift is TInputSavedStarGiftUser userGift)
+        var update = Builders<SavedStarGiftDocument>.Update.Set(d => d.Saved, saved);
+        if (!saved)
         {
-            var filter = Builders<SavedStarGiftDocument>.Filter.And(
-                Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, input.UserId),
-                Builders<SavedStarGiftDocument>.Filter.Eq(d => d.MessageId, userGift.MsgId)
-            );
-            var update = Builders<SavedStarGiftDocument>.Update.Set(d => d.Saved, !obj.Unsave);
-            await collection.UpdateOneAsync(filter, update);
+            update = update.Set(d => d.PinnedToTop, false);
         }
-        else if (obj.Stargift is TInputSavedStarGiftChat chatGift)
+
+        await mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts")
+            .UpdateOneAsync(Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Id, gift.Id), update);
+
+        await messages.UpdateActionAsync(gift, action => action switch
         {
-            var channelId = chatGift.Peer is TInputPeerChannel ch ? ch.ChannelId : 0;
-            if (channelId != 0)
-            {
-                var filter = Builders<SavedStarGiftDocument>.Filter.And(
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerChannelId, channelId),
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.RandomId, chatGift.SavedId)
-                );
-                var update = Builders<SavedStarGiftDocument>.Update.Set(d => d.Saved, !obj.Unsave);
-                await collection.UpdateOneAsync(filter, update);
-            }
-        }
+            TMessageActionStarGift a when a.Saved != saved => With(a, x => x.Saved = saved),
+            TMessageActionStarGiftUnique u when u.Saved != saved => With(u, x => x.Saved = saved),
+            _ => null
+        });
 
         return new TBoolTrue();
+    }
+
+    private static T With<T>(T action, Action<T> change) where T : IMessageAction
+    {
+        change(action);
+        return action;
     }
 }

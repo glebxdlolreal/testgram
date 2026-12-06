@@ -14,7 +14,7 @@ Reference sections (search the exact heading):
 - Speech/text: `Voice message transcription`, `Message translation`.
 - Stickers/emoji: `Stickers`, `Animated dice`, `Animated emojis`, `Emoji categories and animated emoji`, `Custom emoji in messages`.
 - Chats: `Message drafts`, `Dialog folders`, `Top peer rating`, `Telegram Business`.
-- Accounts: `BotFather`, `Account deletion`, `Third-party bot verification`, `Telegram Passport`, `Fragment / multiple usernames`, `Telegram Stars`.
+- Accounts: `BotFather`, `Account deletion`, `Third-party bot verification`, `Telegram Passport`, `Fragment / multiple usernames`, `Telegram Stars`, `Telegram Gifts`.
 - Operations: `Build & Deploy`, `Temporary auth keys (PFS)`, `Debugging`, `WebRTC / Calls`.
 
 ## Non-negotiable rules

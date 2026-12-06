@@ -1,79 +1,64 @@
-using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-internal sealed class GetStarGiftsHandler(IMongoDatabase mongoDatabase) : RpcResultObjectHandler<RequestGetStarGifts, IStarGifts>
+/// <summary>
+/// The gift catalogue. The hash covers everything a client renders (price, supply, resale and the
+/// caller's per-user allowance), so a cached list is reused until something visible changes.
+/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGifts"/> </c></para>
+/// </summary>
+internal sealed class GetStarGiftsHandler(
+    IMongoDatabase mongoDatabase,
+    IStarGiftPurchaseService purchases,
+    IUserConverterService userConverterService,
+    IChatConverterService chatConverterService) : RpcResultObjectHandler<RequestGetStarGifts, IStarGifts>
 {
     protected override async Task<IStarGifts> HandleCoreAsync(IRequestInput input, RequestGetStarGifts obj)
     {
-        var collection = mongoDatabase.GetCollection<StarGiftDocument>("star-gifts");
-        var docs = await collection.Find(FilterDefinition<StarGiftDocument>.Empty).ToListAsync();
+        var docs = await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts")
+            .Find(Builders<StarGiftDocument>.Filter.Ne(d => d.Hidden, true))
+            .Sort(Builders<StarGiftDocument>.Sort.Ascending(d => d.SortOrder).Ascending(d => d.Stars).Ascending(d => d.GiftId))
+            .ToListAsync();
+        var extras = await purchases.ExtrasAsync(input.UserId, docs);
+        var gifts = docs.Select(d => (IStarGift)StarGiftTlBuilder.FromGift(d, extras[d.GiftId])).ToList();
 
-        // Count upgrade variants — all variants are shared across gifts
-        var upgradeCol = mongoDatabase.GetCollection<BsonDocument>("star-gift-upgrade-config");
-        var totalVariantCount = (int)await upgradeCol.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty);
-
-        // Compute resale stats per gift_id from unique-star-gifts
-        var uniqueCol = mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts");
-        var resaleDocs = await uniqueCol.Find(d => d.ResellStars > 0).ToListAsync();
-        var resaleByGiftId = resaleDocs
-            .GroupBy(d => d.GiftId)
-            .ToDictionary(g => g.Key, g => (Count: (long)g.Count(), MinPrice: g.Min(d => d.ResellStars)));
-
-        var gifts = new TVector<IStarGift>();
-        foreach (var doc in docs)
+        var hash = Hash(gifts.Cast<TStarGift>());
+        if (obj.Hash != 0 && obj.Hash == hash)
         {
-            IPeer? releasedBy = doc.ReleasedByPeerType switch
-            {
-                0 => new TPeerUser { UserId = doc.ReleasedByPeerId!.Value },
-                1 => new TPeerChannel { ChannelId = doc.ReleasedByPeerId!.Value },
-                _ => null
-            };
-
-            gifts.Add(new TStarGift
-            {
-                Id = doc.GiftId,
-                Stars = doc.Stars,
-                ConvertStars = doc.ConvertStars,
-                UpgradeStars = doc.UpgradeStars,
-                Limited = doc.Limited,
-                SoldOut = doc.SoldOut,
-                Birthday = doc.Birthday,
-                RequirePremium = doc.RequirePremium,
-                LimitedPerUser = doc.LimitedPerUser,
-                AvailabilityTotal = doc.AvailabilityTotal ?? doc.AvailabilityRemains,
-                AvailabilityRemains = doc.AvailabilityRemains,
-                AvailabilityResale = resaleByGiftId.TryGetValue(doc.GiftId, out var rs) ? rs.Count : null,
-                FirstSaleDate = doc.FirstSaleDate,
-                LastSaleDate = doc.LastSaleDate,
-                ResellMinStars = resaleByGiftId.TryGetValue(doc.GiftId, out var rs2) ? rs2.MinPrice : null,
-                Title = doc.Title,
-                ReleasedBy = releasedBy,
-                PerUserTotal = doc.PerUserTotal,
-                PerUserRemains = doc.PerUserRemains,
-                LockedUntilDate = doc.LockedUntilDate,
-                Auction = doc.IsAuction,
-                AuctionSlug = doc.IsAuction && !string.IsNullOrEmpty(doc.AuctionSlug) ? doc.AuctionSlug : null,
-                GiftsPerRound = doc.IsAuction && doc.GiftsPerRound > 0 ? doc.GiftsPerRound : null,
-                AuctionStartDate = doc.IsAuction && doc.AuctionStartDate > 0 ? doc.AuctionStartDate : null,
-                UpgradeVariants = totalVariantCount > 0 ? totalVariantCount : null,
-                Sticker = new TDocument
-                {
-                    Id = doc.DocumentId,
-                    AccessHash = doc.DocumentAccessHash,
-                    FileReference = doc.FileReference ?? [],
-                    Date = doc.DocumentDate,
-                    MimeType = doc.MimeType ?? "application/x-tgsticker",
-                    Size = doc.DocumentSize,
-                    DcId = doc.DcId,
-                    Attributes = [new TDocumentAttributeSticker { Alt = "🎁", Stickerset = new TInputStickerSetEmpty() }],
-                },
-            });
+            return new TStarGiftsNotModified();
         }
 
-        return new TStarGifts { Gifts = gifts, Hash = docs.Count, Chats = new TVector<IChat>(), Users = new TVector<IUser>() };
+        var userIds = docs.Where(d => d.ReleasedByPeerType == 0 && d.ReleasedByPeerId > 0).Select(d => d.ReleasedByPeerId!.Value).Distinct().ToList();
+        var channelIds = docs.Where(d => d.ReleasedByPeerType == 1 && d.ReleasedByPeerId > 0).Select(d => d.ReleasedByPeerId!.Value).Distinct().ToList();
+        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer) : [];
+        var chats = channelIds.Count > 0 ? await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer) : [];
+
+        return new TStarGifts
+        {
+            Gifts = new TVector<IStarGift>(gifts),
+            Hash = hash,
+            Chats = new TVector<IChat>(chats.Cast<IChat>()),
+            Users = new TVector<IUser>(users.Cast<IUser>())
+        };
+    }
+
+    /// <summary>Server-defined, stable and never 0 for a non-empty list.</summary>
+    private static int Hash(IEnumerable<TStarGift> gifts)
+    {
+        var numbers = new List<long>();
+        foreach (var g in gifts)
+        {
+            numbers.AddRange([g.Id, g.Stars, g.ConvertStars, g.UpgradeStars ?? 0, g.AvailabilityRemains ?? -1,
+                g.SoldOut ? 1 : 0, g.AvailabilityResale ?? 0, g.ResellMinStars ?? 0, g.PerUserRemains ?? -1,
+                g.LockedUntilDate ?? 0, g.UpgradeVariants ?? 0, g.Title == null ? 0 : StarGiftCollectionHelper.StableStringHash(g.Title)]);
+        }
+
+        if (numbers.Count == 0) return 0;
+        var h = VectorHashHelper.ComputeHash(numbers);
+        var folded = (int)(h ^ (h >> 32)) & 0x7FFFFFFF;
+        return folded == 0 ? 1 : folded;
     }
 }

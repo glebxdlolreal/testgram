@@ -1,20 +1,17 @@
-using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-internal sealed class DeleteStarGiftCollectionHandler(IMongoDatabase mongoDatabase)
+/// <summary>
+/// Delete a gift collection.
+/// <para><c>See <a href="https://corefork.telegram.org/method/payments.deleteStarGiftCollection"/> </c></para>
+/// </summary>
+internal sealed class DeleteStarGiftCollectionHandler(IStarGiftCollectionService collections)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestDeleteStarGiftCollection, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestDeleteStarGiftCollection obj)
     {
-        var col = mongoDatabase.GetCollection<StarGiftCollectionDocument>("star-gift-collections");
-        var (userId, channelId) = StarGiftCollectionHelper.GetOwner(input, obj.Peer);
-
-        var filter = StarGiftCollectionHelper.OwnerFilter(userId, channelId)
-            & Builders<StarGiftCollectionDocument>.Filter.Eq(x => x.CollectionId, obj.CollectionId);
-
-        await col.DeleteOneAsync(filter);
+        await collections.DeleteAsync(input, obj.Peer, obj.CollectionId);
         return new TBoolTrue();
     }
 }

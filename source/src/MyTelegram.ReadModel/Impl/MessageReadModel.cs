@@ -34,7 +34,8 @@ public class MessageReadModel : IMessageReadModel,
     IAmReadModelFor<MessageAggregate, MessageId, MessageReactionsUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageTodoUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageInvoiceReceiptUpdatedEvent>,
-    IAmReadModelFor<MessageAggregate, MessageId, MessageNoForwardsRequestExpiredEvent>
+    IAmReadModelFor<MessageAggregate, MessageId, MessageNoForwardsRequestExpiredEvent>,
+    IAmReadModelFor<MessageAggregate, MessageId, MessageServiceActionUpdatedEvent>
 {
     public Task ApplyAsync(IReadModelContext context,
         IDomainEvent<AntiSpamCompletionAggregate, AntiSpamCompletionId, AntiSpamCompletionCreatedEvent> domainEvent,
@@ -689,6 +690,25 @@ public class MessageReadModel : IMessageReadModel,
             MessageActionData = null;
         }
 
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// A service message whose action changed server side (a gift was saved, converted or upgraded,
+    /// an offer was resolved). See https://corefork.telegram.org/api/gifts
+    /// </summary>
+    public Task ApplyAsync(
+        IReadModelContext context,
+        IDomainEvent<MessageAggregate, MessageId, MessageServiceActionUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(Id))
+        {
+            return Task.CompletedTask;
+        }
+
+        MessageAction = domainEvent.AggregateEvent.MessageAction;
+        MessageActionData = null;
         return Task.CompletedTask;
     }
 

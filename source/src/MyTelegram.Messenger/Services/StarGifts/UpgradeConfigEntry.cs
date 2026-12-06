@@ -16,6 +16,14 @@ public class UpgradeConfigEntry
     public string Name { get; set; } = "";
     public int RarityPermille { get; set; }
 
+    /// <summary>Named rarity tier (uncommon/rare/epic/legendary); null means plain permille.</summary>
+    public string? RarityTier { get; set; }
+
+    /// <summary>Reserved for crafting (<c>starGiftAttributeModel.crafted</c>).</summary>
+    public bool Crafted { get; set; }
+
+    public string? StickerAlt { get; set; }
+
     public long? DocumentId { get; set; }
     public long? DocumentAccessHash { get; set; }
 

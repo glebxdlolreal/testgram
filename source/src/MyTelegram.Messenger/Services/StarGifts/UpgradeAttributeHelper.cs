@@ -23,23 +23,24 @@ public static class UpgradeAttributeHelper
 
         var attrs = new TVector<IStarGiftAttribute>();
 
-        foreach (var e in models)
-            attrs.Add(new TStarGiftAttributeModel { Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille });
+        foreach (var e in models.Where(e => !e.Crafted))
+            attrs.Add(new TStarGiftAttributeModel { Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
 
-        // Do not return the whole craft-global model pool here: the method is
-        // used by clients to show variants that can be obtained from this gift
-        // type.  Include only craft models explicitly scoped to the same gift_id.
+        // Craft-only models are returned with the crafted flag so clients can filter them out of the
+        // upgrade preview and show only them in the crafting UI. Only models scoped to this gift type.
+        foreach (var e in models.Where(e => e.Crafted))
+            attrs.Add(new TStarGiftAttributeModel { Crafted = true, Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
         var craftModels = await LoadGiftSpecificCraftModelsAsync(db, gift.GiftId);
         foreach (var e in craftModels)
-            attrs.Add(new TStarGiftAttributeModel { Crafted = true, Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille });
+            attrs.Add(new TStarGiftAttributeModel { Crafted = true, Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
 
         if (models.Count == 0 && craftModels.Count == 0)
-            attrs.Add(new TStarGiftAttributeModel { Name = gift.Title ?? "Gift", Document = MakeGiftDoc(gift), RarityPermille = 100 });
+            attrs.Add(new TStarGiftAttributeModel { Name = gift.Title ?? "Gift", Document = MakeGiftDoc(gift), RarityPermille = 1000, Rarity = new TStarGiftAttributeRarity { Permille = 1000 } });
 
         foreach (var e in patterns)
-            attrs.Add(new TStarGiftAttributePattern { Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille });
+            attrs.Add(new TStarGiftAttributePattern { Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
         if (patterns.Count == 0)
-            attrs.Add(new TStarGiftAttributePattern { Name = gift.Title ?? "Gift", Document = MakeGiftDoc(gift), RarityPermille = 100 });
+            attrs.Add(new TStarGiftAttributePattern { Name = gift.Title ?? "Gift", Document = MakeGiftDoc(gift), RarityPermille = 1000, Rarity = new TStarGiftAttributeRarity { Permille = 1000 } });
 
         foreach (var e in backdrops)
             attrs.Add(new TStarGiftAttributeBackdrop
@@ -48,6 +49,7 @@ public static class UpgradeAttributeHelper
                 CenterColor = e.CenterColor ?? 0, EdgeColor = e.EdgeColor ?? 0,
                 PatternColor = e.PatternColor ?? 0, TextColor = e.TextColor ?? 0,
                 RarityPermille = e.RarityPermille,
+                Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille),
             });
         if (backdrops.Count == 0)
             attrs.Add(new TStarGiftAttributeBackdrop
@@ -55,25 +57,31 @@ public static class UpgradeAttributeHelper
                 Name = "Default", BackdropId = 1,
                 CenterColor = 0x2980B9, EdgeColor = 0x1A5276,
                 PatternColor = 0x3498DB, TextColor = 0xFFFFFF,
-                RarityPermille = 100,
+                RarityPermille = 1000,
+                Rarity = new TStarGiftAttributeRarity { Permille = 1000 },
             });
 
         return attrs;
     }
 
-    public static async Task<TVector<IStarGiftAttribute>> GetSampleAsync(IMongoDatabase db, StarGiftDocument gift)
+    /// <summary>Number of regular (non-craft) collectible variants of a gift type: <c>starGift.upgrade_variants</c>.</summary>
+    public static async Task<int> CountVariantsAsync(IMongoDatabase db, StarGiftDocument gift)
+    {
+        var attrs = await GetAllAsync(db, gift);
+        return attrs.OfType<TStarGiftAttributeModel>().Count(a => !a.Crafted);
+    }
+
+    /// <summary>
+    /// Sample attributes for <c>payments.getStarGiftUpgradePreview</c>: a handful of models, patterns
+    /// and backdrops (craft-only models excluded), which clients cycle through in the preview.
+    /// </summary>
+    public static async Task<TVector<IStarGiftAttribute>> GetSampleAsync(IMongoDatabase db, StarGiftDocument gift, int perKind = 8)
     {
         var attrs = await GetAllAsync(db, gift);
         var result = new TVector<IStarGiftAttribute>();
-
-        var models = attrs.OfType<TStarGiftAttributeModel>().Where(a => !a.Crafted).ToList();
-        var patterns = attrs.OfType<TStarGiftAttributePattern>().ToList();
-        var backdrops = attrs.OfType<TStarGiftAttributeBackdrop>().ToList();
-
-        if (models.Count > 0) result.Add(WeightedRandom(models));
-        if (patterns.Count > 0) result.Add(WeightedRandom(patterns));
-        if (backdrops.Count > 0) result.Add(WeightedRandom(backdrops));
-
+        foreach (var a in attrs.OfType<TStarGiftAttributeModel>().Where(a => !a.Crafted).Take(perKind)) result.Add(a);
+        foreach (var a in attrs.OfType<TStarGiftAttributePattern>().Take(perKind)) result.Add(a);
+        foreach (var a in attrs.OfType<TStarGiftAttributeBackdrop>().Take(perKind)) result.Add(a);
         return result;
     }
 
@@ -114,14 +122,9 @@ public static class UpgradeAttributeHelper
         return await col.Find(filter).ToListAsync();
     }
 
-    private static IDocument MakeDoc(UpgradeConfigEntry e) => new TDocument
-    {
-        Id = e.DocumentId ?? 0, AccessHash = e.DocumentAccessHash ?? 0,
-        FileReference = e.FileReference ?? [], Date = e.DocumentDate ?? 0,
-        MimeType = e.MimeType ?? "application/x-tgsticker",
-        Size = e.DocumentSize ?? 0, DcId = e.DcId ?? 2,
-        Attributes = [new TDocumentAttributeSticker { Alt = "🎁", Stickerset = new TInputStickerSetEmpty() }],
-    };
+    private static IDocument MakeDoc(UpgradeConfigEntry e) => StarGiftTlBuilder.StickerDocument(
+        e.DocumentId ?? 0, e.DocumentAccessHash ?? 0, e.FileReference, e.DocumentDate ?? 0, e.MimeType,
+        e.DocumentSize ?? 0, e.DcId ?? 2, e.StickerAlt);
 
     private static IDocument MakeDoc(CraftAttributeConfigEntry e) => new TDocument
     {
@@ -132,12 +135,5 @@ public static class UpgradeAttributeHelper
         Attributes = [new TDocumentAttributeSticker { Alt = "🎁", Stickerset = new TInputStickerSetEmpty() }],
     };
 
-    private static IDocument MakeGiftDoc(StarGiftDocument gift) => new TDocument
-    {
-        Id = gift.DocumentId, AccessHash = gift.DocumentAccessHash,
-        FileReference = gift.FileReference ?? [], Date = gift.DocumentDate,
-        MimeType = gift.MimeType ?? "application/x-tgsticker",
-        Size = gift.DocumentSize, DcId = gift.DcId,
-        Attributes = [new TDocumentAttributeSticker { Alt = "🎁", Stickerset = new TInputStickerSetEmpty() }],
-    };
+    private static IDocument MakeGiftDoc(StarGiftDocument gift) => StarGiftTlBuilder.Sticker(gift);
 }
