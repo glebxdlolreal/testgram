@@ -80,6 +80,11 @@ public class UniqueStarGiftDocument
     // show the theme even if the gift-type lookup fails.
     public bool ThemeAvailable { get; set; }
     public UniqueGiftThemeSettings[]? ThemeSettings { get; set; }
+
+    // Chat where this collectible is currently applied as a chat theme (starGiftUnique.theme_peer).
+    public int? ThemePeerType { get; set; }
+    public long? ThemePeerId { get; set; }
+    public long? ThemeOwnerUserId { get; set; }
 }
 
 public class UniqueGiftThemeSettings
@@ -101,8 +106,15 @@ public class UniqueGiftThemeWallpaper
 
 public class UniqueGiftThemeWallpaperSettings
 {
-    public int BackgroundColor { get; set; }
-    public int Intensity { get; set; }
+    public bool Blur { get; set; }
+    public bool Motion { get; set; }
+    public int? BackgroundColor { get; set; }
+    public int? SecondBackgroundColor { get; set; }
+    public int? ThirdBackgroundColor { get; set; }
+    public int? FourthBackgroundColor { get; set; }
+    public int? Intensity { get; set; }
+    public int? Rotation { get; set; }
+    public string? Emoticon { get; set; }
 }
 
 public class UniqueGiftAttribute

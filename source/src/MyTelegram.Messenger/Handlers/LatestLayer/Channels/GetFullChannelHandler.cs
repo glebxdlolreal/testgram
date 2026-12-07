@@ -7,6 +7,7 @@ using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.Stickers;
 using MyTelegram.Messenger.Services.Stories;
+using MyTelegram.Messenger.Services.Themes;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -37,6 +38,7 @@ internal sealed class GetFullChannelHandler(
     IBotVerificationStore botVerificationStore,
     IPinnedMessageResolver pinnedMessageResolver,
     IChatWallPaperService chatWallPaperService,
+    IChatThemeService chatThemeService,
     IPeerTranslationSettingsStore peerTranslationSettings,
     IFileReferenceHelper fileReferenceHelper,
     IBoostService boostService,
@@ -120,6 +122,7 @@ internal sealed class GetFullChannelHandler(
                 await SetPinnedMsgIdAsync(channelId, layeredChannelFull);
                 await SetStoriesAsync(input, channelId, layeredChannelFull);
                 await SetWallPaperAsync(channelId, layeredChannelFull);
+                await SetChatThemeAsync(channelId, layeredChannelFull);
             }
 
             // channelFull.translations_disabled: whether this caller dismissed the translation popup
@@ -295,6 +298,20 @@ internal sealed class GetFullChannelHandler(
         if (wallPaper != null)
         {
             tChannelFull.Wallpaper = wallPaper;
+        }
+    }
+
+    private async Task SetChatThemeAsync(long channelId, ILayeredChannelFull channelFull)
+    {
+        if (channelFull is not TChannelFull tChannelFull)
+        {
+            return;
+        }
+
+        var emoticon = await chatThemeService.GetChannelThemeEmoticonAsync(channelId);
+        if (!string.IsNullOrEmpty(emoticon))
+        {
+            tChannelFull.ThemeEmoticon = emoticon;
         }
     }
 

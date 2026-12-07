@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Phone;
+using MyTelegram.Messenger.Services.Themes;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -21,7 +22,8 @@ internal sealed class GetFullChatHandler(
     IChannelAppService channelAppService,
     IMongoDatabase mongoDatabase,
     IPeerTranslationSettingsStore peerTranslationSettings,
-    IPinnedMessageResolver pinnedMessageResolver)
+    IPinnedMessageResolver pinnedMessageResolver,
+    IChatThemeService chatThemeService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetFullChat, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, RequestGetFullChat obj)
@@ -63,6 +65,12 @@ internal sealed class GetFullChatHandler(
                 {
                     translatable.TranslationsDisabled = await peerTranslationSettings.IsDisabledAsync(
                         input.UserId, new Peer(PeerType.Channel, obj.ChatId));
+
+                    var emoticon = await chatThemeService.GetChannelThemeEmoticonAsync(obj.ChatId);
+                    if (!string.IsNullOrEmpty(emoticon))
+                    {
+                        translatable.ThemeEmoticon = emoticon;
+                    }
                 }
 
                 return chatFull;

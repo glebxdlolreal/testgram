@@ -994,6 +994,7 @@ public class MessageAppService(
             TMessageActionBoostApply => MessageActionType.BoostApply,
             TMessageActionGiveawayLaunch => MessageActionType.GiveawayLaunch,
             TMessageActionGiveawayResults => MessageActionType.GiveawayResults,
+            TMessageActionSetChatTheme => MessageActionType.SetChatTheme,
             _ => MessageActionType.None
         };
         var post = channelReadModel?.Broadcast ?? false;

@@ -8,6 +8,7 @@ using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Profile;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.Themes;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Stories;
 using TUserFull = MyTelegram.Schema.Users.TUserFull;
@@ -18,7 +19,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
 /// Returns extended user info by ID.
 /// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
 /// </summary>
-internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ISavedMusicService savedMusicService, IChannelAppService channelAppService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
+internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IChatThemeService chatThemeService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ISavedMusicService savedMusicService, IChannelAppService channelAppService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
 {
     protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
     {
@@ -121,6 +122,35 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             if (extraUser is TUser extraTUser && addedUserIds.Add(extraTUser.Id))
             {
                 usersList.Add(extraTUser);
+            }
+        }
+
+        // Include users referenced by a collectible gift chat theme (owner, theme_peer, original sender/recipient).
+        if (userFull.Theme is TChatThemeUniqueGift { Gift: TStarGiftUnique themeGift })
+        {
+            var themeUserIds = new HashSet<long>();
+            if (themeGift.OwnerId is TPeerUser ownerPeer && !addedUserIds.Contains(ownerPeer.UserId))
+                themeUserIds.Add(ownerPeer.UserId);
+            if (themeGift.ThemePeer is TPeerUser themePeer && !addedUserIds.Contains(themePeer.UserId))
+                themeUserIds.Add(themePeer.UserId);
+            foreach (var orig in themeGift.Attributes.OfType<TStarGiftAttributeOriginalDetails>())
+            {
+                if (orig.SenderId is TPeerUser senderPeer && !addedUserIds.Contains(senderPeer.UserId))
+                    themeUserIds.Add(senderPeer.UserId);
+                if (orig.RecipientId is TPeerUser recipientPeer && !addedUserIds.Contains(recipientPeer.UserId))
+                    themeUserIds.Add(recipientPeer.UserId);
+            }
+
+            if (themeUserIds.Count > 0)
+            {
+                var themeUsers = await userConverterService.GetUserListAsync(input, themeUserIds.ToList(), layer: input.Layer);
+                foreach (var themeUser in themeUsers)
+                {
+                    if (themeUser is TUser themeTUser && addedUserIds.Add(themeTUser.Id))
+                    {
+                        usersList.Add(themeTUser);
+                    }
+                }
             }
         }
 
@@ -566,66 +596,10 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     {
         try
         {
-            // Load chat theme from MongoDB
-            var collection = mongoDatabase.GetCollection<BsonDocument>("user_chat_themes");
-            var filter = Builders<BsonDocument>.Filter.And(
-                Builders<BsonDocument>.Filter.Eq("UserId", selfUserId),
-                Builders<BsonDocument>.Filter.Eq("PeerType", 0), // PeerType.User
-                Builders<BsonDocument>.Filter.Eq("PeerId", targetUserId)
-            );
-
-            var themeDoc = await collection.Find(filter).FirstOrDefaultAsync();
-            if (themeDoc != null)
+            var theme = await chatThemeService.GetUserChatThemeAsync(selfUserId, targetUserId);
+            if (theme != null)
             {
-                // Check if it's an emoji theme or gift theme
-                if (themeDoc.Contains("Emoticon") && !string.IsNullOrEmpty(themeDoc["Emoticon"].AsString))
-                {
-                    userFull.Theme = new MyTelegram.Schema.TChatTheme
-                    {
-                        Emoticon = themeDoc["Emoticon"].AsString
-                    };
-                }
-                else if (themeDoc.Contains("GiftSlug") && !string.IsNullOrEmpty(themeDoc["GiftSlug"].AsString))
-                {
-                    // Load unique gift theme
-                    var giftSlug = themeDoc["GiftSlug"].AsString;
-                    var uniqueGiftsCol = mongoDatabase.GetCollection<BsonDocument>("unique-star-gifts");
-                    var giftDoc = await uniqueGiftsCol.Find(
-                        Builders<BsonDocument>.Filter.Eq("Slug", giftSlug)
-                    ).FirstOrDefaultAsync();
-
-                    if (giftDoc != null)
-                    {
-                        var starGift = new MyTelegram.Schema.TStarGiftUnique
-                        {
-                            ThemeAvailable = true,
-                            Id = giftDoc["UniqueId"].ToInt64(),
-                            GiftId = giftDoc["GiftId"].ToInt64(),
-                            Title = giftDoc["Title"].AsString,
-                            Slug = giftDoc["Slug"].AsString,
-                            Num = giftDoc["Num"].AsInt32,
-                            Attributes = new TVector<MyTelegram.Schema.IStarGiftAttribute>(),
-                            AvailabilityIssued = giftDoc["AvailabilityIssued"].AsInt32,
-                            AvailabilityTotal = giftDoc["AvailabilityTotal"].AsInt32
-                        };
-
-                        // Theme is owned by the gift type: load it from star-gifts
-                        // by GiftId so freshly upgraded NFTs inherit the theme.
-                        var giftId = giftDoc.Contains("GiftId") ? giftDoc["GiftId"].ToInt64() : 0L;
-                        var giftTypeDoc = await mongoDatabase.GetCollection<BsonDocument>("star-gifts")
-                            .Find(Builders<BsonDocument>.Filter.Eq("GiftId", giftId))
-                            .FirstOrDefaultAsync();
-
-                        var themeSettings = StarGiftThemeHelper.LoadThemeSettings(giftDoc, giftTypeDoc)
-                            ?? new TVector<MyTelegram.Schema.IThemeSettings>();
-
-                        userFull.Theme = new MyTelegram.Schema.TChatThemeUniqueGift
-                        {
-                            Gift = starGift,
-                            ThemeSettings = themeSettings
-                        };
-                    }
-                }
+                userFull.Theme = theme;
             }
         }
         catch (Exception ex)

@@ -1,5 +1,6 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Themes;
+using MyTelegram.Messenger.Services.VideoProcessing;
+using SixLabors.ImageSharp;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
@@ -13,130 +14,165 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
-/// Layer 222: account.uploadTheme#1c3db333 flags:# file:InputFile thumb:flags.0?InputFile file_name:string mime_type:string = Document;
 /// </remarks>
 internal sealed class UploadThemeHandler(
-    IMongoDatabase database,
+    IMediaHelper mediaHelper,
+    ICloudThemeService cloudThemeService,
     IFileReferenceHelper fileReferenceHelper,
-    ILogger<UploadThemeHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUploadTheme, MyTelegram.Schema.IDocument>
+    IStoredFileStorage storedFileStorage,
+    ILogger<UploadThemeHandler> logger)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUploadTheme, MyTelegram.Schema.IDocument>
 {
-    protected override async Task<MyTelegram.Schema.IDocument> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestUploadTheme obj)
+    protected override async Task<MyTelegram.Schema.IDocument> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestUploadTheme obj)
     {
-        // Validate MIME type
-        var allowedMimeTypes = new[] { "application/x-tgtheme-android", "application/x-tgtheme-ios", "application/x-tgtheme-macos", "application/x-tgtheme-tdesktop" };
-        if (!allowedMimeTypes.Contains(obj.MimeType))
-        {
-            logger.LogWarning("Invalid theme MIME type: {MimeType}", obj.MimeType);
-            RpcErrors.RpcErrors400.ThemeMimeInvalid.ThrowRpcError();
-        }
+        var format = ThemeFormatHelper.ExtractFormatFromMimeOrThrow(obj.MimeType);
+        var normalizedMimeType = $"{ThemeFormatHelper.MimePrefix}{format}";
 
-        // Validate file name
-        if (string.IsNullOrWhiteSpace(obj.FileName) || !obj.FileName.EndsWith(".tgtheme", StringComparison.OrdinalIgnoreCase))
-        {
-            logger.LogWarning("Invalid theme file name: {FileName}", obj.FileName);
-            RpcErrors.RpcErrors400.ThemeFileInvalid.ThrowRpcError();
-        }
-
-        // Extract file info from InputFile
-        long fileId = 0;
-        string? fileName = obj.FileName;
-        int fileSize = 0;
-
-        if (obj.File is MyTelegram.Schema.TInputFile inputFile)
-        {
-            fileId = inputFile.Id;
-            fileName = inputFile.Name;
-            fileSize = inputFile.Parts * 512 * 1024; // Approximate size
-        }
-        else if (obj.File is MyTelegram.Schema.TInputFileBig inputFileBig)
-        {
-            fileId = inputFileBig.Id;
-            fileName = inputFileBig.Name;
-            fileSize = inputFileBig.Parts * 512 * 1024;
-        }
-
-        if (fileId == 0)
+        if (obj.File is not (MyTelegram.Schema.TInputFile or MyTelegram.Schema.TInputFileBig))
         {
             RpcErrors.RpcErrors400.ThemeFileInvalid.ThrowRpcError();
         }
 
-        // Generate document ID
-        var documentId = GenerateId();
-        var accessHash = Random.Shared.NextInt64();
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-        // Extract thumb info if provided
-        long thumbPhotoId = 0;
-        if (obj.Thumb != null)
+        if (obj.Thumb != null &&
+            obj.Thumb is not (MyTelegram.Schema.TInputFile or MyTelegram.Schema.TInputFileBig))
         {
-            if (obj.Thumb is MyTelegram.Schema.TInputFile thumbFile)
-            {
-                thumbPhotoId = thumbFile.Id;
-            }
-            else if (obj.Thumb is MyTelegram.Schema.TInputFileBig thumbFileBig)
-            {
-                thumbPhotoId = thumbFileBig.Id;
-            }
+            RpcErrors.RpcErrors400.ThemeFileInvalid.ThrowRpcError();
         }
 
-        // Store theme document in MongoDB
-        var collection = database.GetCollection<BsonDocument>("eventflow-documentreadmodel");
-        var doc = new BsonDocument
-        {
-            ["_id"] = $"documentreadmodel-{documentId}",
-            ["DocumentId"] = documentId,
-            ["AccessHash"] = accessHash,
-            ["Date"] = (int)now,
-            ["MimeType"] = obj.MimeType,
-            ["Size"] = fileSize,
-            ["FileName"] = fileName,
-            ["FileId"] = fileId,
-            ["OwnerId"] = input.UserId,
-            ["Attributes"] = new BsonArray
-            {
-                new BsonDocument
-                {
-                    ["Type"] = "TDocumentAttributeFilename",
-                    ["FileName"] = fileName
-                }
-            }
-        };
+        var fileName = ThemeFormatHelper.NormalizeFileNameOrThrow(obj.FileName, obj.File, format);
 
-        if (thumbPhotoId > 0)
+        MyTelegram.Schema.IMessageMedia? media;
+        try
         {
-            doc["ThumbPhotoId"] = thumbPhotoId;
+            media = await mediaHelper.SaveMediaAsync(new MyTelegram.Schema.TInputMediaUploadedDocument
+            {
+                File = obj.File,
+                Thumb = obj.Thumb,
+                MimeType = normalizedMimeType,
+                Attributes = new TVector<MyTelegram.Schema.IDocumentAttribute>
+                {
+                    new MyTelegram.Schema.TDocumentAttributeFilename
+                    {
+                        FileName = fileName
+                    }
+                }
+            });
+        }
+        catch (RpcException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "File server rejected uploaded theme {FileName} ({MimeType}) for UserId={UserId}",
+                fileName, normalizedMimeType, input.UserId);
+            RpcErrors.RpcErrors400.ThemeFileInvalid.ThrowRpcError();
+            return null!;
         }
 
-        await collection.InsertOneAsync(doc);
-
-        logger.LogInformation("Theme uploaded: DocumentId={DocumentId}, FileName={FileName}, UserId={UserId}",
-            documentId, fileName, input.UserId);
-
-        // Return document
-        return new MyTelegram.Schema.TDocument
+        if (media is not MyTelegram.Schema.TMessageMediaDocument { Document: MyTelegram.Schema.TDocument document } ||
+            document.Id == 0)
         {
-            Id = documentId,
-            AccessHash = accessHash,
-            // See https://corefork.telegram.org/api/file-references
-            FileReference = fileReferenceHelper.Create(AccessHashType.Document, documentId),
-            Date = (int)now,
-            MimeType = obj.MimeType,
-            Size = fileSize,
-            Thumbs = new TVector<MyTelegram.Schema.IPhotoSize>(),
-            VideoThumbs = new TVector<MyTelegram.Schema.IVideoSize>(),
-            DcId = 1,
-            Attributes = new TVector<MyTelegram.Schema.IDocumentAttribute>
-            {
-                new MyTelegram.Schema.TDocumentAttributeFilename
-                {
-                    FileName = fileName
-                }
-            }
-        };
+            logger.LogWarning("File server returned no document for theme {FileName} ({MimeType}) for UserId={UserId}",
+                fileName, normalizedMimeType, input.UserId);
+            RpcErrors.RpcErrors400.ThemeFileInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        document.MimeType = normalizedMimeType;
+        document.FileReference = fileReferenceHelper.Create(AccessHashType.Document, document.Id);
+        document.Thumbs ??= new TVector<MyTelegram.Schema.IPhotoSize>();
+        document.VideoThumbs ??= new TVector<MyTelegram.Schema.IVideoSize>();
+        document.Attributes ??= new TVector<MyTelegram.Schema.IDocumentAttribute>();
+        if (!document.Attributes.OfType<MyTelegram.Schema.TDocumentAttributeFilename>().Any())
+        {
+            document.Attributes.Add(new MyTelegram.Schema.TDocumentAttributeFilename { FileName = fileName });
+        }
+
+        if (document.DcId <= 0)
+        {
+            document.DcId = MyTelegramConsts.MediaDcId;
+        }
+
+        // The closed file-server skips InputMediaUploadedDocument.Thumb for custom application/x-tgtheme-*
+        // MIME types. Persist the uploaded JPEG preview under {documentId}_m in object storage so clients
+        // receive a real downloadable thumbnail.
+        if (obj.Thumb != null && document.Thumbs.Count == 0)
+        {
+            await TryPersistThemeThumbAsync(document, obj.Thumb);
+        }
+
+        await cloudThemeService.RecordUploadedDocumentAsync(input.UserId, document, format);
+
+        logger.LogInformation(
+            "Theme file uploaded: DocumentId={DocumentId}, Format={Format}, FileName={FileName}, Size={Size}, Thumbs={ThumbCount}, UserId={UserId}",
+            document.Id, format, fileName, document.Size, document.Thumbs.Count, input.UserId);
+
+        return document;
     }
 
-    private static long GenerateId()
+    private async Task TryPersistThemeThumbAsync(MyTelegram.Schema.TDocument document, MyTelegram.Schema.IInputFile thumbFile)
     {
-        return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000 + Random.Shared.Next(1000);
+        var tempPath = Path.Combine(Path.GetTempPath(), $"theme-thumb-{document.Id}-{Guid.NewGuid():N}.jpg");
+        try
+        {
+            var thumbMedia = await mediaHelper.SaveMediaAsync(new MyTelegram.Schema.TInputMediaUploadedDocument
+            {
+                File = thumbFile,
+                MimeType = "image/jpeg",
+                Attributes = new TVector<MyTelegram.Schema.IDocumentAttribute>
+                {
+                    new MyTelegram.Schema.TDocumentAttributeFilename { FileName = "theme-preview.jpg" }
+                }
+            });
+
+            if (thumbMedia is not MyTelegram.Schema.TMessageMediaDocument { Document: MyTelegram.Schema.TDocument thumbDoc } ||
+                thumbDoc.Id == 0)
+            {
+                return;
+            }
+
+            if (!await storedFileStorage.DownloadToFileAsync(thumbDoc.Id, tempPath))
+            {
+                return;
+            }
+
+            var info = await Image.IdentifyAsync(tempPath);
+            if (info == null || info.Width <= 0 || info.Height <= 0)
+            {
+                return;
+            }
+
+            await storedFileStorage.UploadFileAsync(document.Id, tempPath, thumbSizeType: "m");
+
+            var size = (int)new FileInfo(tempPath).Length;
+            document.Thumbs.Add(new MyTelegram.Schema.TPhotoSize
+            {
+                Type = "m",
+                W = info.Width,
+                H = info.Height,
+                Size = size
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to persist uploaded thumbnail for theme DocumentId={DocumentId}", document.Id);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch
+            {
+                // Ignore temp cleanup failures.
+            }
+        }
     }
 }

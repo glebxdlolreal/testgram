@@ -24,9 +24,38 @@ internal sealed class GetUniqueStarGiftHandler(
         // (owner, original sender, original recipient). Without this the client
         // renders these peers as "Deleted Account".
         var userIds = new HashSet<long>();
+        var channelIds = new HashSet<long>();
         if (doc!.OwnerUserId > 0) userIds.Add(doc.OwnerUserId);
-        if (!doc.NameHidden && doc.FromUserId > 0) userIds.Add(doc.FromUserId);
-        if (doc.OriginalRecipientUserId > 0) userIds.Add(doc.OriginalRecipientUserId);
+        if (doc.OwnerChannelId > 0) channelIds.Add(doc.OwnerChannelId);
+        if (!doc.OriginalDetailsDropped)
+        {
+            if (!doc.NameHidden && doc.FromUserId > 0) userIds.Add(doc.FromUserId);
+            if (doc.OriginalRecipientUserId > 0) userIds.Add(doc.OriginalRecipientUserId);
+        }
+
+        if (!doc.Burned && doc.ThemePeerId is > 0)
+        {
+            if (doc.ThemePeerType == (int)PeerType.Channel)
+            {
+                channelIds.Add(doc.ThemePeerId.Value);
+            }
+            else
+            {
+                userIds.Add(doc.ThemePeerId.Value);
+            }
+        }
+
+        var themeAvailable = doc.ThemeAvailable;
+        if (!themeAvailable && doc.GiftId > 0)
+        {
+            var giftType = await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts")
+                .Find(g => g.GiftId == doc.GiftId)
+                .FirstOrDefaultAsync();
+            if (giftType?.ThemeAvailable == true)
+            {
+                themeAvailable = true;
+            }
+        }
 
         if (userIds.Count > 0)
         {
@@ -37,15 +66,20 @@ internal sealed class GetUniqueStarGiftHandler(
             }
         }
 
-        if (doc.OwnerChannelId > 0)
+        if (channelIds.Count > 0)
         {
-            var channelList = await chatConverterService.GetChannelListAsync(input, [doc.OwnerChannelId], layer: input.Layer);
+            var channelList = await chatConverterService.GetChannelListAsync(input, channelIds.ToList(), layer: input.Layer);
             foreach (var channel in channelList)
             {
                 chats.Add(channel);
             }
         }
 
-        return new TUniqueStarGift { Gift = UniqueStarGiftHelper.ToTl(doc!), Chats = chats, Users = users };
+        return new TUniqueStarGift
+        {
+            Gift = UniqueStarGiftHelper.ToTl(doc!, themeAvailableOverride: themeAvailable),
+            Chats = chats,
+            Users = users
+        };
     }
 }

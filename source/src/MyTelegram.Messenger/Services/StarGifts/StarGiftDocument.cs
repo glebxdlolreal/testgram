@@ -74,4 +74,8 @@ public class StarGiftDocument
     public string? AuctionSlug { get; set; }
     public int? GiftsPerRound { get; set; }
     public int? AuctionStartDate { get; set; }
+
+    // Chat theme released for collectibles of this gift type.
+    public bool ThemeAvailable { get; set; }
+    public UniqueGiftThemeSettings[]? ThemeSettings { get; set; }
 }

@@ -524,6 +524,7 @@ public partial class MessageDomainEventHandler(
 
         await EnsureSenderUserAsync(aggregateEvent, fullUpdates);
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates, layer: 0);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates, layer: 0);
         return fullUpdates;
     }
 
@@ -655,7 +656,7 @@ public partial class MessageDomainEventHandler(
 
 
         long? excludeAuthKeyId = aggregateEvent.RequestInfo.PermAuthKeyId;
-        if (item.MessageActionType == MessageActionType.SetChatTheme)
+        if (item.MessageActionType == MessageActionType.SetChatTheme && aggregateEvent.RequestInfo.ReqMsgId == 0)
         {
             excludeAuthKeyId = null;
         }
@@ -1354,6 +1355,19 @@ public partial class MessageDomainEventHandler(
             }
         }
 
+        void AddTlPeer(IPeer? tlPeer)
+        {
+            switch (tlPeer)
+            {
+                case TPeerUser u when u.UserId > 0:
+                    extraUserIds.Add(u.UserId);
+                    break;
+                case TPeerChannel ch when ch.ChannelId > 0:
+                    extraChannelIds.Add(ch.ChannelId);
+                    break;
+            }
+        }
+
         foreach (var item in items)
         {
             AddPeer(item.SavedPeerId);
@@ -1362,6 +1376,23 @@ public partial class MessageDomainEventHandler(
                 AddPeer(item.FwdHeader.FromId);
                 AddPeer(item.FwdHeader.SavedFromPeer);
                 AddPeer(item.FwdHeader.SavedFromId);
+            }
+
+            if (item.MessageAction is TMessageActionSetChatTheme setChatThemeAction)
+            {
+                AddPeer(item.SenderPeer);
+                AddPeer(item.ToPeer);
+
+                if (setChatThemeAction.Theme is TChatThemeUniqueGift { Gift: TStarGiftUnique themeGift })
+                {
+                    AddTlPeer(themeGift.OwnerId);
+                    AddTlPeer(themeGift.ThemePeer);
+                    foreach (var orig in themeGift.Attributes.OfType<TStarGiftAttributeOriginalDetails>())
+                    {
+                        AddTlPeer(orig.SenderId);
+                        AddTlPeer(orig.RecipientId);
+                    }
+                }
             }
         }
 

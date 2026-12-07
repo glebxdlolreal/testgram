@@ -76,6 +76,20 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Account.RequestReorderUsernames
             or MyTelegram.Schema.Account.RequestCheckUsername
             or MyTelegram.Schema.Channels.RequestGetAdminedPublicChannels
-            or MyTelegram.Schema.Help.RequestDismissSuggestion;
+            or MyTelegram.Schema.Help.RequestDismissSuggestion
+            or MyTelegram.Schema.Account.RequestUploadTheme
+            or MyTelegram.Schema.Account.RequestCreateTheme
+            or MyTelegram.Schema.Account.LayerN.RequestCreateTheme
+            or MyTelegram.Schema.Account.RequestUpdateTheme
+            or MyTelegram.Schema.Account.RequestSaveTheme
+            or MyTelegram.Schema.Account.RequestInstallTheme
+            or MyTelegram.Schema.Account.LayerN.RequestInstallTheme
+            or MyTelegram.Schema.Account.RequestGetTheme
+            or MyTelegram.Schema.Account.LayerN.RequestGetTheme
+            or MyTelegram.Schema.Account.RequestGetThemes
+            or MyTelegram.Schema.Account.RequestGetChatThemes
+            or MyTelegram.Schema.Account.RequestGetUniqueGiftChatThemes
+            or MyTelegram.Schema.Messages.RequestSetChatTheme
+            or MyTelegram.Schema.Messages.LayerN.RequestSetChatTheme;
     }
 }

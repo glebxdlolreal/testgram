@@ -73,7 +73,8 @@ public sealed class SavedStarGiftTlBuilder
         var unique = GetUnique(doc);
         if (unique != null)
         {
-            return UniqueStarGiftHelper.ToTl(unique);
+            var metaType = GetType(doc.GiftId);
+            return UniqueStarGiftHelper.ToTl(unique, themeAvailableOverride: unique.ThemeAvailable || (metaType?.ThemeAvailable ?? false));
         }
 
         var meta = GetType(doc.GiftId);
@@ -113,6 +114,13 @@ public sealed class SavedStarGiftTlBuilder
             {
                 if (unique.OriginalRecipientUserId > 0) UserIds.Add(unique.OriginalRecipientUserId);
                 if (unique.FromUserId > 0 && !unique.NameHidden) UserIds.Add(unique.FromUserId);
+            }
+            if (!unique.Burned && unique.ThemePeerId is > 0)
+            {
+                if (unique.ThemePeerType == (int)PeerType.Channel)
+                    ChannelIds.Add(unique.ThemePeerId.Value);
+                else
+                    UserIds.Add(unique.ThemePeerId.Value);
             }
         }
 

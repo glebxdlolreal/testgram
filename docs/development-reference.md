@@ -1618,6 +1618,29 @@ See https://corefork.telegram.org/api/wallpapers
 
 ---
 
+## Themes
+
+Cloud themes (`ICloudThemeService` / `CloudThemeService`, `ThemeSettingsSerializer`, `ThemeFormatHelper`) and chat themes (`IChatThemeService` / `ChatThemeService`) live under `MyTelegram.Messenger/Services/Themes/`. All 10 theme RPCs are user-only (`BotMethodPolicy` answers bots `400 BOT_METHOD_INVALID`).
+
+* **Storage collections:**
+  * `themes` — canonical cloud theme documents (`ThemeId`, `AccessHash`, `Slug`, `Title`, `CreatorUserId`, `Default`, `Listed`, `ForChat`, `Documents` map keyed by format, `Settings`, `InstallsCount`).
+  * `user_themes` — per-user saved/created list (`_id = "{userId}:{themeId}"`, monotonic `Order`, `Unsaved` tombstone so unsaving a default/listed theme hides it on subsequent `account.getThemes`). `account.getThemes` never leaks other users' custom themes.
+  * `user_installed_themes` — per-user light/dark slots (`_id = "{userId}:{light|dark}"`), tracking either a cloud theme or a built-in `base_theme` (`theme = null`); `themes.InstallsCount` counts distinct installed users.
+  * `theme_uploads` — metadata (`Format`, `MimeType`, `FileName`, `Thumbs`) recorded by `account.uploadTheme`.
+  * `chat_themes` — built-in emoji chat themes (fallback 10 themes when empty).
+  * `user_chat_themes` — active chat themes per private chat (stored symmetrically for both participants + `PeerType.Self` for Saved Messages) and per channel/supergroup. Never writes to `eventflow-dialogreadmodel`.
+* **Uploads and thumbnails (`account.uploadTheme`):** Saves the file via `IMediaHelper.SaveMediaAsync` (no direct writes to `eventflow-documentreadmodel`). Because closed `file-server` skips `TInputMediaUploadedDocument.Thumb` for `application/x-tgtheme-*` MIME types, `UploadThemeHandler` persists the optional preview image directly via `IStoredFileStorage.UploadFileAsync(document.Id, tempPath, thumbSizeType: "m")` (reading dimensions via ImageSharp) so `upload.getFile` serves the `m` thumbnail.
+* **Per-session access hashes:** `TDocument`, `TTheme`, and `TWallPaper` implement `IHasAccessHash`, so MyTelegram rewrites their `AccessHash` per session. All input checks (`TInputDocument`, `TInputTheme`, `TInputWallPaper`) validate via `IAccessHashHelper2.IsAccessHashValidAsync`.
+* **Multi-client quirks:**
+  * `tdesktop` pre-validates slug/title via `account.createTheme(..., document=inputDocumentEmpty)`; `CreateThemeAsync` validates title/slug/uniqueness first (`THEME_TITLE_INVALID`, `THEME_SLUG_INVALID`, `THEME_SLUG_OCCUPIED`) before rejecting empty document + empty settings with `THEME_FILE_INVALID`.
+  * Multi-format documents (`android`, `ios`, `macos`, `tdesktop`, `android_x`, `unigram`, etc.) coexist on one theme; `account.updateTheme` updates only the target format entry and pushes `updateTheme` (with `creator = false` and each recipient's installed format) to installed users + creator's other devices.
+  * `account.getUniqueGiftChatThemes` queries `unique-star-gifts` directly (batch-loading `star-gifts` for inherited `ThemeAvailable`/`ThemeSettings` with backdrop fallback), paginates via `offset`/`limit`/`next_offset`, resolves `users`/`chats` including `theme_peer`, and never returns `chatThemesNotModified` on an empty list (`hash = 0`, which TDLib treats as a 500 error).
+* **Chat themes (`messages.setChatTheme`):** Emits `messageActionSetChatTheme` with `MessageActionType.SetChatTheme` and returns `null!` so `MessageDomainEventHandler` answers the RPC directly with the real `Updates` (`updateNewMessage`/`updateNewChannelMessage` + enriched `users`/`chats`) without duplicate self-pushes. Collectible gift themes are private-chat only (channels reject with `THEME_INVALID`), exclusive to one chat at a time (moving clears the previous chat for both sides and updates `unique-star-gifts.ThemePeer*`), and automatically cleared when the collectible is transferred, resold, or burned (`StarGiftCollectibleService` → `IChatThemeService.ClearGiftThemeForGiftAsync`). Note: `LayerN/Messages/RequestSetChatTheme` (`#e63be13f`) is implemented in messenger, though the closed vendor `session-server` currently only routes Layer 214+ `#81202c9`.
+
+See https://corefork.telegram.org/api/themes
+
+---
+
 ## BotFather
 
 `BotFatherBotService` (+ `.WebApps.cs`, `.Settings.cs`) answers @BotFather in-process; texts, keyboards and entities were

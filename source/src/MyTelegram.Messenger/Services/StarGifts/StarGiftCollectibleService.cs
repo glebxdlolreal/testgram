@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.Themes;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
@@ -46,6 +47,7 @@ public sealed class StarGiftCollectibleService(
     IObjectMessageSender objectMessageSender,
     IStarGiftAccessService access,
     IStarGiftMessageService messages,
+    IChatThemeService chatThemeService,
     ILogger<StarGiftCollectibleService> logger) : IStarGiftCollectibleService, ITransientDependency
 {
     private IMongoCollection<SavedStarGiftDocument> Saved => mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
@@ -490,7 +492,10 @@ public sealed class StarGiftCollectibleService(
                 .Set(d => d.ResellStars, 0L)
                 .Set(d => d.ResellTon, 0L)
                 .Set(d => d.ResaleTonOnly, false)
-                .Set(d => d.Until, null));
+                .Set(d => d.Until, null)
+                .Set(d => d.ThemePeerType, (int?)null)
+                .Set(d => d.ThemePeerId, (long?)null)
+                .Set(d => d.ThemeOwnerUserId, (long?)null));
         if (moved.ModifiedCount == 0)
         {
             StarGiftErrors.NotOwner();
@@ -501,6 +506,11 @@ public sealed class StarGiftCollectibleService(
         unique.ResellStars = 0;
         unique.ResellTon = 0;
         unique.ResaleTonOnly = false;
+        unique.ThemePeerType = null;
+        unique.ThemePeerId = null;
+        unique.ThemeOwnerUserId = null;
+
+        await chatThemeService.ClearGiftThemeForGiftAsync(unique.Slug);
 
         if (oldGift != null)
         {
@@ -770,7 +780,14 @@ public sealed class StarGiftCollectibleService(
         foreach (var (gift, unique) in parts)
         {
             await Uniques.UpdateOneAsync(d => d.Id == unique.Id, Builders<UniqueStarGiftDocument>.Update
-                .Set(d => d.Burned, true).Set(d => d.ResellStars, 0L).Set(d => d.ResellTon, 0L).Set(d => d.Until, null));
+                .Set(d => d.Burned, true)
+                .Set(d => d.ResellStars, 0L)
+                .Set(d => d.ResellTon, 0L)
+                .Set(d => d.Until, null)
+                .Set(d => d.ThemePeerType, (int?)null)
+                .Set(d => d.ThemePeerId, (long?)null)
+                .Set(d => d.ThemeOwnerUserId, (long?)null));
+            await chatThemeService.ClearGiftThemeForGiftAsync(unique.Slug);
             await ReplaceCollectionReferencesAsync(owner0, gift, gift.MessageId > 0 ? gift.MessageId : gift.LocalMsgId, null);
             await Saved.DeleteOneAsync(d => d.Id == gift.Id);
         }
@@ -797,6 +814,9 @@ public sealed class StarGiftCollectibleService(
         first.CraftChancePermille = null;
         first.ResellStars = 0;
         first.ResellTon = 0;
+        first.ThemePeerType = null;
+        first.ThemePeerId = null;
+        first.ThemeOwnerUserId = null;
         await Uniques.ReplaceOneAsync(d => d.Id == first.Id, first);
 
         var randomId = Random.Shared.NextInt64(1, long.MaxValue);

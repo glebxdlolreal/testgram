@@ -4,7 +4,10 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 
 public static class UniqueStarGiftHelper
 {
-    public static TStarGiftUnique ToTl(UniqueStarGiftDocument doc, Func<long, bool>? documentExists = null)
+    public static TStarGiftUnique ToTl(
+        UniqueStarGiftDocument doc,
+        Func<long, bool>? documentExists = null,
+        bool? themeAvailableOverride = null)
     {
         var attrs = new TVector<IStarGiftAttribute>();
         var sourceAttributes = EnsureRenderableAttributeSet(doc.Attributes);
@@ -79,8 +82,19 @@ public static class UniqueStarGiftHelper
         }
 
         var valueStars = doc.LastResaleStars is > 0 ? doc.LastResaleStars.Value : doc.InitialSaleStars;
+        var themeAvailable = themeAvailableOverride ?? doc.ThemeAvailable;
+        IPeer? themePeer = null;
+        if (!doc.Burned && doc.ThemePeerId is > 0)
+        {
+            themePeer = doc.ThemePeerType == (int)PeerType.Channel
+                ? new TPeerChannel { ChannelId = doc.ThemePeerId.Value }
+                : new TPeerUser { UserId = doc.ThemePeerId.Value };
+        }
+
         return new TStarGiftUnique
         {
+            ThemeAvailable = themeAvailable,
+            ThemePeer = themePeer,
             Id = doc.UniqueId,
             GiftId = doc.GiftId,
             Title = doc.Title,
