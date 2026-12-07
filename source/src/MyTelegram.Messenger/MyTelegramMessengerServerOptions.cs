@@ -454,6 +454,18 @@ public class VideoProcessingConfig
 
     [Range(5, int.MaxValue)]
     public int MinEstimateSeconds { get; set; } = 15;
+
+    /// <summary>Maximum allowed duration (seconds) for animated profile/chat video avatars (10s + small rounding tolerance).</summary>
+    public double MaxAvatarDurationSeconds { get; set; } = 10.5;
+
+    /// <summary>Maximum width/height for normalized animated profile/chat video avatars.</summary>
+    public int MaxAvatarDimension { get; set; } = 800;
+
+    /// <summary>Maximum raw uploaded size (bytes) accepted for an animated profile/chat video avatar.</summary>
+    public long MaxAvatarVideoFileSizeBytes { get; set; } = 10L * 1024 * 1024;
+
+    /// <summary>H.264 yuv420p videos at or below this size and MaxAvatarDimension are fast-remuxed instead of re-encoded.</summary>
+    public long RemuxMaxFileSizeBytes { get; set; } = 2L * 1024 * 1024;
 }
 
 /// <summary>

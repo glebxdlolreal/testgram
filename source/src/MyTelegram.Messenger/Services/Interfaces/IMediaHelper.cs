@@ -23,4 +23,18 @@ public interface IMediaHelper
         bool isProfilePhoto = false,
         long? photoOwnerUserId = null
     );
+
+    Task<SavePhotoResult> SavePhotoToFileServerAsync(long reqMsgId,
+        long userId,
+        long fileId,
+        bool hasVideo,
+        double? videoStartTs,
+        int parts,
+        string? name,
+        string? md5,
+        IVideoSize? videoEmojiMarkup = null,
+        bool isProfilePhoto = false
+    );
+
+    Task CreatePhotoAsync(long userId, IPhoto photo, bool hasVideo, int size, bool isProfilePhoto);
 }

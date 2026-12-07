@@ -2,6 +2,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Photos;
 
 /// <summary>
 /// Change the photo of a <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a>
@@ -21,12 +22,22 @@ using MyTelegram.Messenger.Helpers;
 /// 400 PHOTO_FILE_MISSING Profile photo file missing.
 /// 400 PHOTO_INVALID Photo invalid.
 /// 400 STICKER_MIME_INVALID The specified sticker MIME type is invalid.
+/// 400 VIDEO_FILE_INVALID The specified video file is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/channels.editPhoto"/> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class EditPhotoHandler(IMediaHelper mediaHelper, ICommandBus commandBus, IRandomHelper randomHelper, IChannelAdminRightsChecker channelAdminRightsChecker, IMongoDatabase mongoDatabase, IQueryProcessor queryProcessor, IFileReferenceHelper fileReferenceHelper) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditPhoto, MyTelegram.Schema.IUpdates>
+internal sealed class EditPhotoHandler(
+    IMediaHelper mediaHelper,
+    ICommandBus commandBus,
+    IRandomHelper randomHelper,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IMongoDatabase mongoDatabase,
+    IQueryProcessor queryProcessor,
+    IFileReferenceHelper fileReferenceHelper,
+    IVideoAvatarService? videoAvatarService = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditPhoto, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditPhoto obj)
     {
@@ -41,43 +52,74 @@ internal sealed class EditPhotoHandler(IMediaHelper mediaHelper, ICommandBus com
         }
 
         await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, adminRights => adminRights.ChangeInfo);
-        long fileId = 0;
-        var parts = 0;
-        var md5 = string.Empty;
-        var name = string.Empty;
-        var hasVideo = false;
-        double? videoStartTs = 0;
-        IVideoSize? videoSize = null;
+        IPhoto photo = new TPhotoEmpty();
+        long? photoId = null;
+
         switch (obj.Photo)
         {
             case Schema.TInputChatUploadedPhoto inputChatUploadedPhoto1:
             {
-                var file = inputChatUploadedPhoto1.File ?? inputChatUploadedPhoto1.Video;
-                if (file is TInputFile tInputFile)
+                if (inputChatUploadedPhoto1.File == null &&
+                    inputChatUploadedPhoto1.Video == null &&
+                    inputChatUploadedPhoto1.VideoEmojiMarkup == null)
                 {
-                    fileId = tInputFile!.Id;
-                    parts = tInputFile.Parts;
-                    name = tInputFile.Name;
-                    hasVideo = inputChatUploadedPhoto1.Video != null;
-                    videoStartTs = inputChatUploadedPhoto1.VideoStartTs;
-                    switch (file)
-                    {
-                        case TInputFile inputFile:
-                            md5 = inputFile.Md5Checksum;
-                            break;
-                        case TInputFileBig:
-                            break;
-                        default:
-                            throw new ArgumentOutOfRangeException(nameof(file));
-                    }
+                    RpcErrors.RpcErrors400.PhotoFileMissing.ThrowRpcError();
                 }
 
-                videoSize = inputChatUploadedPhoto1.VideoEmojiMarkup;
-            }
+                SavePhotoResult r;
+                if (videoAvatarService != null)
+                {
+                    r = await videoAvatarService.SaveProfilePhotoAsync(new SaveProfilePhotoInput(
+                        input.ReqMsgId,
+                        input.UserId,
+                        input.UserId,
+                        inputChatUploadedPhoto1.File,
+                        inputChatUploadedPhoto1.Video,
+                        inputChatUploadedPhoto1.VideoStartTs,
+                        inputChatUploadedPhoto1.VideoEmojiMarkup,
+                        IsProfilePhoto: false));
+                }
+                else
+                {
+                    var file = inputChatUploadedPhoto1.File ?? inputChatUploadedPhoto1.Video;
+                    long fileId = 0;
+                    var parts = 0;
+                    var md5 = string.Empty;
+                    var name = string.Empty;
+                    switch (file)
+                    {
+                        case TInputFile tInputFile:
+                            fileId = tInputFile.Id;
+                            parts = tInputFile.Parts;
+                            name = tInputFile.Name;
+                            md5 = tInputFile.Md5Checksum;
+                            break;
+                        case TInputFileBig tInputFileBig:
+                            fileId = tInputFileBig.Id;
+                            parts = tInputFileBig.Parts;
+                            name = tInputFileBig.Name;
+                            break;
+                    }
 
+                    r = await mediaHelper.SavePhotoAsync(
+                        input.ReqMsgId,
+                        input.UserId,
+                        fileId,
+                        inputChatUploadedPhoto1.Video != null,
+                        inputChatUploadedPhoto1.VideoStartTs,
+                        parts,
+                        name,
+                        md5,
+                        inputChatUploadedPhoto1.VideoEmojiMarkup);
+                }
+
+                photoId = r.PhotoId;
+                photo = r.Photo;
                 break;
+            }
             case TInputChatPhoto inputChatPhoto:
-                //photo=await _mediaHelper.SavePhotoAsync(input.ReqMsgId,inputChatPhoto.)
+            {
+                long fileId = 0;
                 switch (inputChatPhoto.Id)
                 {
                     case TInputPhoto inputPhoto:
@@ -94,18 +136,23 @@ internal sealed class EditPhotoHandler(IMediaHelper mediaHelper, ICommandBus com
                         throw new ArgumentOutOfRangeException(nameof(inputChatPhoto.Id));
                 }
 
+                var r = await mediaHelper.SavePhotoAsync(input.ReqMsgId, input.UserId, fileId, false, 0, 0,
+                    string.Empty, string.Empty);
+                photoId = r.PhotoId;
+                photo = r.Photo;
                 break;
+            }
             case TInputChatPhotoEmpty:
+            {
+                var r = await mediaHelper.SavePhotoAsync(input.ReqMsgId, input.UserId, 0, false, 0, 0,
+                    string.Empty, string.Empty);
+                photoId = r.PhotoId;
+                photo = r.Photo;
                 break;
+            }
             default:
                 throw new ArgumentOutOfRangeException();
         }
-
-        IPhoto photo = new TPhotoEmpty();
-        long? photoId = null;
-        var r = await mediaHelper.SavePhotoAsync(input.ReqMsgId, input.UserId, fileId, hasVideo, videoStartTs, parts, name, md5, videoSize);
-        photoId = r.PhotoId;
-        photo = r.Photo;
 
         // Get previous photo for admin log
         var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelId));

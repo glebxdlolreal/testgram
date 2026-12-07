@@ -8,7 +8,17 @@ namespace MyTelegram.Messenger.Services.VideoProcessing;
 /// <param name="Height">Pixel height of the video stream.</param>
 /// <param name="DurationSeconds">Duration in seconds, rounded up.</param>
 /// <param name="VideoCodec">Codec name as ffprobe reports it, e.g. <c>h264</c>.</param>
-public sealed record VideoInfo(int Width, int Height, int DurationSeconds, string VideoCodec);
+/// <param name="ExactDurationSeconds">Exact floating-point duration in seconds when reported by ffprobe.</param>
+/// <param name="HasAudio">True when the container carries an audio stream.</param>
+/// <param name="PixelFormat">Pixel format of the primary video stream, e.g. <c>yuv420p</c>.</param>
+public sealed record VideoInfo(
+    int Width,
+    int Height,
+    int DurationSeconds,
+    string VideoCodec,
+    double ExactDurationSeconds = 0,
+    bool HasAudio = false,
+    string PixelFormat = "");
 
 /// <summary>
 /// Thin wrapper around ffprobe/ffmpeg used to build the alternative qualities of a video.
@@ -44,6 +54,23 @@ public interface IVideoTranscoder
     /// </summary>
     Task<bool> ExtractThumbnailAsync(string sourcePath, string destinationPath, int maxSize,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Produces a silent H.264 <c>yuv420p</c> MP4 (<c>+faststart</c>) suitable for animated profile/chat
+    /// avatars (bounded to <paramref name="maxDimension"/> on the longer side with even dimensions).
+    /// When <paramref name="remuxOnly"/> is true, copies the existing video stream while stripping audio
+    /// and moving the moov atom to the front without quality loss.
+    /// </summary>
+    Task<bool> NormalizeProfileVideoAsync(string sourcePath, string destinationPath, int maxDimension,
+        bool remuxOnly, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Extracts a single JPEG frame at <paramref name="timestampSeconds"/> (falling back to frame 0 if
+    /// seeking past the last keyframe produces no frame), bounded to <paramref name="maxSize"/> on the
+    /// longer side.
+    /// </summary>
+    Task<bool> ExtractFrameAtAsync(string sourcePath, string destinationPath, double timestampSeconds,
+        int maxSize, CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc />
@@ -64,7 +91,7 @@ public class VideoTranscoder(
         }
 
         var arguments =
-            $"-v error -select_streams v:0 -show_entries stream=width,height,codec_name -show_entries format=duration -of json \"{path}\"";
+            $"-v error -show_entries stream=codec_type,width,height,codec_name,pix_fmt -show_entries format=duration -of json \"{path}\"";
         var (exitCode, output, error) = await RunAsync(ffprobe, arguments, cancellationToken);
         if (exitCode != 0)
         {
@@ -75,15 +102,41 @@ public class VideoTranscoder(
         try
         {
             using var json = JsonDocument.Parse(output);
-            var stream = json.RootElement.GetProperty("streams").EnumerateArray().FirstOrDefault();
-            if (stream.ValueKind != JsonValueKind.Object)
+            JsonElement videoStream = default;
+            var hasVideoStream = false;
+            var hasAudio = false;
+            if (json.RootElement.TryGetProperty("streams", out var streams) &&
+                streams.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var s in streams.EnumerateArray())
+                {
+                    if (s.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    var codecType = s.TryGetProperty("codec_type", out var ct) ? ct.GetString() : null;
+                    if (string.Equals(codecType, "video", StringComparison.OrdinalIgnoreCase) && !hasVideoStream)
+                    {
+                        videoStream = s;
+                        hasVideoStream = true;
+                    }
+                    else if (string.Equals(codecType, "audio", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hasAudio = true;
+                    }
+                }
+            }
+
+            if (!hasVideoStream)
             {
                 return null;
             }
 
-            var width = stream.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
-            var height = stream.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
-            var codec = stream.TryGetProperty("codec_name", out var c) ? c.GetString() ?? string.Empty : string.Empty;
+            var width = videoStream.TryGetProperty("width", out var w) ? w.GetInt32() : 0;
+            var height = videoStream.TryGetProperty("height", out var h) ? h.GetInt32() : 0;
+            var codec = videoStream.TryGetProperty("codec_name", out var c) ? c.GetString() ?? string.Empty : string.Empty;
+            var pixFmt = videoStream.TryGetProperty("pix_fmt", out var pf) ? pf.GetString() ?? string.Empty : string.Empty;
 
             var duration = 0d;
             if (json.RootElement.TryGetProperty("format", out var format) &&
@@ -95,7 +148,7 @@ public class VideoTranscoder(
             }
 
             return width > 0 && height > 0
-                ? new VideoInfo(width, height, (int)Math.Ceiling(duration), codec)
+                ? new VideoInfo(width, height, (int)Math.Ceiling(duration), codec, duration, hasAudio, pixFmt)
                 : null;
         }
         catch (JsonException ex)
@@ -161,17 +214,63 @@ public class VideoTranscoder(
     public async Task<bool> ExtractThumbnailAsync(string sourcePath, string destinationPath, int maxSize,
         CancellationToken cancellationToken = default)
     {
+        return await ExtractFrameAtAsync(sourcePath, destinationPath, 0, maxSize, cancellationToken);
+    }
+
+    public async Task<bool> NormalizeProfileVideoAsync(string sourcePath, string destinationPath, int maxDimension,
+        bool remuxOnly, CancellationToken cancellationToken = default)
+    {
         var ffmpeg = ffmpegLocator.FfmpegPath;
         if (ffmpeg == null)
         {
             return false;
         }
 
-        // Scale the longer side down to maxSize and leave anything smaller alone: a thumbnail larger than
-        // the frame is wasted bytes, and force_original_aspect_ratio keeps the tile from being stretched.
+        var arguments = remuxOnly
+            ? $"-y -v error -i \"{sourcePath}\" -an -c:v copy -movflags +faststart \"{destinationPath}\""
+            : $"-y -v error -i \"{sourcePath}\" -an " +
+              $"-vf \"scale='min({maxDimension},iw)':'min({maxDimension},ih)':force_original_aspect_ratio=decrease," +
+              $"scale='max(2,trunc(iw/2)*2)':'max(2,trunc(ih/2)*2)'\" " +
+              $"-c:v libx264 -preset {Config.Preset} -crf {Config.Crf} " +
+              $"-pix_fmt yuv420p -movflags +faststart \"{destinationPath}\"";
+
+        var (exitCode, _, error) = await RunAsync(ffmpeg, arguments, cancellationToken);
+        if (exitCode != 0)
+        {
+            logger.LogWarning("ffmpeg failed to normalize profile video (remuxOnly={RemuxOnly}): {Error}",
+                remuxOnly, error);
+            return false;
+        }
+
+        return File.Exists(destinationPath) && new FileInfo(destinationPath).Length > 0;
+    }
+
+    public async Task<bool> ExtractFrameAtAsync(string sourcePath, string destinationPath, double timestampSeconds,
+        int maxSize, CancellationToken cancellationToken = default)
+    {
+        var ffmpeg = ffmpegLocator.FfmpegPath;
+        if (ffmpeg == null)
+        {
+            return false;
+        }
+
+        if (timestampSeconds > 0)
+        {
+            var seek = timestampSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+            var seekArgs = $"-y -v error -ss {seek} -i \"{sourcePath}\" -frames:v 1 " +
+                           $"-vf \"scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease\" " +
+                           $"-q:v 2 -f mjpeg \"{destinationPath}\"";
+            var (seekExit, _, _) = await RunAsync(ffmpeg, seekArgs, cancellationToken);
+            if (seekExit == 0 && File.Exists(destinationPath) && new FileInfo(destinationPath).Length > 0)
+            {
+                return true;
+            }
+        }
+
+        // Fall back to the first frame if timestamp was 0 or landed past the last decodable frame.
         var arguments = $"-y -v error -i \"{sourcePath}\" -frames:v 1 " +
                         $"-vf \"scale={maxSize}:{maxSize}:force_original_aspect_ratio=decrease\" " +
-                        $"-f mjpeg \"{destinationPath}\"";
+                        $"-q:v 2 -f mjpeg \"{destinationPath}\"";
 
         var (exitCode, _, error) = await RunAsync(ffmpeg, arguments, cancellationToken);
         if (exitCode != 0)

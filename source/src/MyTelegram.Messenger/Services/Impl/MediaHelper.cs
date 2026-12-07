@@ -83,7 +83,7 @@ public class MediaHelper(
         return SaveMediaCoreAsync(media, selfUserId);
     }
 
-    private async Task CreatePhotoAsync(long userId, IPhoto photo, bool hasVideo, int size, bool isProfilePhoto)
+    public async Task CreatePhotoAsync(long userId, IPhoto photo, bool hasVideo, int size, bool isProfilePhoto)
     {
 
         switch (photo)
@@ -140,8 +140,8 @@ public class MediaHelper(
         return sizes;
     }
 
-    public async Task<SavePhotoResult> SavePhotoAsync(long reqMsgId,
-            long userId,
+    public async Task<SavePhotoResult> SavePhotoToFileServerAsync(long reqMsgId,
+        long userId,
         long fileId,
         bool hasVideo,
         double? videoStartTs,
@@ -149,9 +149,7 @@ public class MediaHelper(
         string? name,
         string? md5,
         IVideoSize? videoEmojiMarkup = null,
-        bool isProfilePhoto = false,
-        long? photoOwnerUserId = null
-        )
+        bool isProfilePhoto = false)
     {
         var client = GrpcClientFactory.CreateMediaServiceClient(options.CurrentValue.FileServerGrpcServiceUrl);
 
@@ -167,13 +165,29 @@ public class MediaHelper(
             VideoStartTs = videoStartTs ?? 0,
             VideoEmojiMarkup = videoEmojiMarkup == null ? ByteString.Empty : ByteString.CopyFrom(videoEmojiMarkup.ToBytes()),
             IsProfilePhoto = isProfilePhoto
-
         }).ResponseAsync;
 
         var photo = r.Photo.Memory.ToTObject<IPhoto>();
-        await CreatePhotoAsync(photoOwnerUserId ?? userId, photo, hasVideo, (int)r.Size, isProfilePhoto);
+        return new SavePhotoResult(r.PhotoId, photo, (int)r.Size);
+    }
 
-        return new SavePhotoResult(r.PhotoId, r.Photo.Memory.ToTObject<IPhoto>());
+    public async Task<SavePhotoResult> SavePhotoAsync(long reqMsgId,
+        long userId,
+        long fileId,
+        bool hasVideo,
+        double? videoStartTs,
+        int parts,
+        string? name,
+        string? md5,
+        IVideoSize? videoEmojiMarkup = null,
+        bool isProfilePhoto = false,
+        long? photoOwnerUserId = null)
+    {
+        var r = await SavePhotoToFileServerAsync(reqMsgId, userId, fileId, hasVideo, videoStartTs, parts, name, md5,
+            videoEmojiMarkup, isProfilePhoto);
+        await CreatePhotoAsync(photoOwnerUserId ?? userId, r.Photo, hasVideo, r.Size, isProfilePhoto);
+
+        return r;
     }
 
     private async Task<TMessageMediaContact> CreateMediaContactAsync(TInputMediaContact inputMediaContact)

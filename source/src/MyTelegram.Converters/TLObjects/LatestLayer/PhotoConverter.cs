@@ -18,7 +18,8 @@ public class PhotoConverter(IFileReferenceHelper fileReferenceHelper) : IPhotoCo
         {
             DcId = photoReadModel.DcId,
             PhotoId = photoReadModel.PhotoId,
-            HasVideo = photoReadModel.VideoSizes2?.Count > 0
+            HasVideo = HasAnyVideo(photoReadModel),
+            StrippedThumb = GetProfileStrippedThumb(photoReadModel)
         };
     }
 
@@ -119,9 +120,16 @@ public class PhotoConverter(IFileReferenceHelper fileReferenceHelper) : IPhotoCo
         {
             DcId = photoReadModel.DcId,
             PhotoId = photoReadModel.PhotoId,
-            HasVideo = photoReadModel.VideoSizes2?.Count > 0,
+            HasVideo = HasAnyVideo(photoReadModel),
             StrippedThumb = GetProfileStrippedThumb(photoReadModel)
         };
+    }
+
+    private static bool HasAnyVideo(IPhotoReadModel photoReadModel)
+    {
+        return photoReadModel.HasVideo ||
+               photoReadModel.VideoSizes2?.Count > 0 ||
+               photoReadModel.VideoSizes?.Count > 0;
     }
 
     private static ReadOnlyMemory<byte>? GetProfileStrippedThumb(IPhotoReadModel photoReadModel)

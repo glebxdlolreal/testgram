@@ -25,12 +25,35 @@ public interface IStoredFileStorage
     Task<bool> DownloadToFileAsync(long fileId, string destinationPath, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Downloads a stored thumbnail/variant object (<c>{fileId}_{thumbSizeType}</c>) into
+    /// <paramref name="destinationPath"/>, decrypting it with <paramref name="fileId"/>'s key when present.
+    /// Returns false when the object does not exist.
+    /// </summary>
+    Task<bool> DownloadToFileAsync(long fileId, string destinationPath, string? thumbSizeType,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Stores a file body under <paramref name="fileId"/>, without encryption. A
     /// <paramref name="thumbSizeType"/> stores it as that thumbnail of the file instead, which is the
     /// <c>{fileId}_{type}</c> object the file server serves for <c>document.thumbs</c>.
     /// </summary>
     Task UploadFileAsync(long fileId, string sourcePath, CancellationToken cancellationToken = default,
         string? thumbSizeType = null);
+
+    /// <summary>
+    /// Encrypts <paramref name="sourcePath"/> with the existing AES-256-CTR key/iv recorded for
+    /// <paramref name="fileId"/> in <c>eventflow-filereadmodel</c> and stores it as <c>{fileId}</c> or
+    /// <c>{fileId}_{thumbSizeType}</c>, matching the exact format the closed file server decrypts on
+    /// <c>upload.getFile</c>.
+    /// </summary>
+    Task UploadEncryptedFileAsync(long fileId, string sourcePath, CancellationToken cancellationToken = default,
+        string? thumbSizeType = null);
+
+    /// <summary>
+    /// Deletes a stored object (<c>{fileId}</c> or <c>{fileId}_{thumbSizeType}</c>) from MinIO.
+    /// Missing objects (404) are treated as already deleted.
+    /// </summary>
+    Task DeleteObjectAsync(long fileId, string? thumbSizeType = null, CancellationToken cancellationToken = default);
 }
 
 /// <inheritdoc />
@@ -42,6 +65,7 @@ public class StoredFileStorage(
 {
     private const string Region = "us-east-1";
     private const int BufferSize = 1 << 20;
+    private const string EmptyPayloadSha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
     private static readonly HttpClient HttpClient = new() { Timeout = TimeSpan.FromMinutes(30) };
 
@@ -64,15 +88,22 @@ public class StoredFileStorage(
     private string AccessKey => configuration["Minio:AccessKey"] ?? string.Empty;
     private string SecretKey => configuration["Minio:SecretKey"] ?? string.Empty;
 
-    public async Task<bool> DownloadToFileAsync(long fileId, string destinationPath,
+    public Task<bool> DownloadToFileAsync(long fileId, string destinationPath,
         CancellationToken cancellationToken = default)
     {
-        var url = $"{Endpoint}/{Bucket}/{Uri.EscapeDataString(fileId.ToString(CultureInfo.InvariantCulture))}";
+        return DownloadToFileAsync(fileId, destinationPath, thumbSizeType: null, cancellationToken);
+    }
+
+    public async Task<bool> DownloadToFileAsync(long fileId, string destinationPath, string? thumbSizeType,
+        CancellationToken cancellationToken = default)
+    {
+        var objectName = BuildObjectName(fileId, thumbSizeType);
+        var url = $"{Endpoint}/{Bucket}/{Uri.EscapeDataString(objectName)}";
         using var response = await HttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            logger.LogWarning("File {FileId} is not in the object store ({StatusCode})", fileId, response.StatusCode);
+            logger.LogWarning("File object {ObjectName} is not in the object store ({StatusCode})", objectName, response.StatusCode);
             return false;
         }
 
@@ -87,41 +118,78 @@ public class StoredFileStorage(
             return true;
         }
 
-        await DecryptAsync(source, destination, key, iv, cancellationToken);
+        await TransformCtrAsync(source, destination, key, iv, cancellationToken);
         return true;
     }
 
-    public async Task UploadFileAsync(long fileId, string sourcePath,
+    public Task UploadFileAsync(long fileId, string sourcePath,
         CancellationToken cancellationToken = default, string? thumbSizeType = null)
     {
-        var objectName = string.IsNullOrEmpty(thumbSizeType)
-            ? fileId.ToString(CultureInfo.InvariantCulture)
-            : $"{fileId.ToString(CultureInfo.InvariantCulture)}_{thumbSizeType}";
+        return UploadRawFileAsync(BuildObjectName(fileId, thumbSizeType), sourcePath, cancellationToken);
+    }
+
+    public async Task UploadEncryptedFileAsync(long fileId, string sourcePath,
+        CancellationToken cancellationToken = default, string? thumbSizeType = null)
+    {
+        var (key, iv) = await LoadEncryptionKeyAsync(fileId);
+        if (key == null || iv == null)
+        {
+            throw new InvalidOperationException(
+                $"Encryption key for file {fileId} was not found in eventflow-filereadmodel.");
+        }
+
+        var encryptedPath = Path.Combine(Path.GetTempPath(), $"enc-{fileId}-{Guid.NewGuid():N}.bin");
+        try
+        {
+            await using (var source = File.OpenRead(sourcePath))
+            await using (var destination = File.Create(encryptedPath, BufferSize))
+            {
+                await TransformCtrAsync(source, destination, key, iv, cancellationToken);
+            }
+
+            await UploadRawFileAsync(BuildObjectName(fileId, thumbSizeType), encryptedPath, cancellationToken);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(encryptedPath))
+                {
+                    File.Delete(encryptedPath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of temp encrypted copy.
+            }
+        }
+    }
+
+    public async Task DeleteObjectAsync(long fileId, string? thumbSizeType = null,
+        CancellationToken cancellationToken = default)
+    {
+        var objectName = BuildObjectName(fileId, thumbSizeType);
+        try
+        {
+            using var request = CreateSignedRequest(HttpMethod.Delete, objectName, EmptyPayloadSha256);
+            using var response = await HttpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode && response.StatusCode != System.Net.HttpStatusCode.NotFound)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                logger.LogWarning("Could not delete object {ObjectName} from MinIO: {StatusCode} {Body}",
+                    objectName, (int)response.StatusCode, body);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Failed to delete temporary object {ObjectName} from MinIO", objectName);
+        }
+    }
+
+    private async Task UploadRawFileAsync(string objectName, string sourcePath, CancellationToken cancellationToken)
+    {
         var payloadHash = await ComputeSha256Async(sourcePath, cancellationToken);
-
-        var now = DateTime.UtcNow;
-        var amzDate = now.ToString("yyyyMMddTHHmmssZ", CultureInfo.InvariantCulture);
-        var dateStamp = now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-        var host = new Uri(Endpoint).Authority;
-        var canonicalUri = $"/{Bucket}/{Uri.EscapeDataString(objectName)}";
-
-        // Minimal AWS Signature Version 4 for a single PUT: MinIO rejects anonymous writes, and the
-        // gRPC media service caps a message at 4 MB, which no real video rendition fits into.
-        var canonicalHeaders = $"host:{host}\nx-amz-content-sha256:{payloadHash}\nx-amz-date:{amzDate}\n";
-        const string signedHeaders = "host;x-amz-content-sha256;x-amz-date";
-        var canonicalRequest = $"PUT\n{canonicalUri}\n\n{canonicalHeaders}\n{signedHeaders}\n{payloadHash}";
-        var scope = $"{dateStamp}/{Region}/s3/aws4_request";
-        var stringToSign = $"AWS4-HMAC-SHA256\n{amzDate}\n{scope}\n{Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalRequest)))}";
-
-        var signingKey = Hmac(Hmac(Hmac(Hmac(Encoding.UTF8.GetBytes($"AWS4{SecretKey}"), dateStamp), Region), "s3"),
-            "aws4_request");
-        var signature = Hex(Hmac(signingKey, stringToSign));
-
-        using var request = new HttpRequestMessage(HttpMethod.Put, $"{Endpoint}{canonicalUri}");
-        request.Headers.TryAddWithoutValidation("x-amz-content-sha256", payloadHash);
-        request.Headers.TryAddWithoutValidation("x-amz-date", amzDate);
-        request.Headers.TryAddWithoutValidation("Authorization",
-            $"AWS4-HMAC-SHA256 Credential={AccessKey}/{scope}, SignedHeaders={signedHeaders}, Signature={signature}");
+        using var request = CreateSignedRequest(HttpMethod.Put, objectName, payloadHash);
 
         await using var stream = File.OpenRead(sourcePath);
         request.Content = new StreamContent(stream, BufferSize);
@@ -133,8 +201,43 @@ public class StoredFileStorage(
         {
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             throw new InvalidOperationException(
-                $"Could not store file {fileId} in the object store: {(int)response.StatusCode} {body}");
+                $"Could not store object {objectName} in the object store: {(int)response.StatusCode} {body}");
         }
+    }
+
+    private HttpRequestMessage CreateSignedRequest(HttpMethod method, string objectName, string payloadHash)
+    {
+        var now = DateTime.UtcNow;
+        var amzDate = now.ToString("yyyyMMddTHHmmssZ", CultureInfo.InvariantCulture);
+        var dateStamp = now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        var host = new Uri(Endpoint).Authority;
+        var canonicalUri = $"/{Bucket}/{Uri.EscapeDataString(objectName)}";
+
+        // Minimal AWS Signature Version 4: MinIO rejects anonymous writes/deletes, and the
+        // gRPC media service caps a message at 4 MB.
+        var canonicalHeaders = $"host:{host}\nx-amz-content-sha256:{payloadHash}\nx-amz-date:{amzDate}\n";
+        const string signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+        var canonicalRequest = $"{method.Method}\n{canonicalUri}\n\n{canonicalHeaders}\n{signedHeaders}\n{payloadHash}";
+        var scope = $"{dateStamp}/{Region}/s3/aws4_request";
+        var stringToSign = $"AWS4-HMAC-SHA256\n{amzDate}\n{scope}\n{Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalRequest)))}";
+
+        var signingKey = Hmac(Hmac(Hmac(Hmac(Encoding.UTF8.GetBytes($"AWS4{SecretKey}"), dateStamp), Region), "s3"),
+            "aws4_request");
+        var signature = Hex(Hmac(signingKey, stringToSign));
+
+        var request = new HttpRequestMessage(method, $"{Endpoint}{canonicalUri}");
+        request.Headers.TryAddWithoutValidation("x-amz-content-sha256", payloadHash);
+        request.Headers.TryAddWithoutValidation("x-amz-date", amzDate);
+        request.Headers.TryAddWithoutValidation("Authorization",
+            $"AWS4-HMAC-SHA256 Credential={AccessKey}/{scope}, SignedHeaders={signedHeaders}, Signature={signature}");
+        return request;
+    }
+
+    private static string BuildObjectName(long fileId, string? thumbSizeType)
+    {
+        return string.IsNullOrEmpty(thumbSizeType)
+            ? fileId.ToString(CultureInfo.InvariantCulture)
+            : $"{fileId.ToString(CultureInfo.InvariantCulture)}_{thumbSizeType}";
     }
 
     private async Task<(byte[]? Key, byte[]? Iv)> LoadEncryptionKeyAsync(long fileId)
@@ -153,7 +256,7 @@ public class StoredFileStorage(
         return (key.AsBsonBinaryData.Bytes, iv.AsBsonBinaryData.Bytes);
     }
 
-    private static async Task DecryptAsync(Stream source, Stream destination, byte[] key, byte[] iv,
+    internal static async Task TransformCtrAsync(Stream source, Stream destination, byte[] key, byte[] iv,
         CancellationToken cancellationToken)
     {
         using var aes = Aes.Create();

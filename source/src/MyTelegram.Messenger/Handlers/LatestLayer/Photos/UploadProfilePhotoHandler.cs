@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Photos;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Photos;
 
@@ -32,7 +33,8 @@ internal sealed class UploadProfilePhotoHandler(
     IAccessHashHelper2 accessHashHelper,
     IPeerHelper peerHelper,
     IUserAppService userAppService,
-    IMongoDatabase mongoDatabase)
+    IMongoDatabase mongoDatabase,
+    IVideoAvatarService? videoAvatarService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Photos.RequestUploadProfilePhoto, MyTelegram.Schema.Photos.IPhoto>
 {
     protected override async Task<MyTelegram.Schema.Photos.IPhoto> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Photos.RequestUploadProfilePhoto obj)
@@ -49,41 +51,58 @@ internal sealed class UploadProfilePhotoHandler(
                 input, obj.Bot, accessHashHelper, peerHelper, userAppService, mongoDatabase);
         }
 
-        var file = obj.File ?? obj.Video;
-        if (file == null && obj.VideoEmojiMarkup == null)
+        if (obj.File == null && obj.Video == null && obj.VideoEmojiMarkup == null)
         {
             RpcErrors.RpcErrors400.PhotoFileMissing.ThrowRpcError();
         }
 
-        var md5 = string.Empty;
-        var parts = 0;
-        var name = string.Empty;
-        switch (file)
+        SavePhotoResult r;
+        if (videoAvatarService != null)
         {
-            case TInputFile inputFile:
-                md5 = inputFile.Md5Checksum;
-                parts = inputFile.Parts;
-                name = inputFile.Name;
-                break;
-            case TInputFileBig inputFileBig:
-                parts = inputFileBig.Parts;
-                name = inputFileBig.Name;
-                break;
+            r = await videoAvatarService.SaveProfilePhotoAsync(new SaveProfilePhotoInput(
+                input.ReqMsgId,
+                input.UserId,
+                targetUserId,
+                obj.File,
+                obj.Video,
+                obj.VideoStartTs,
+                obj.VideoEmojiMarkup,
+                IsProfilePhoto: !obj.Fallback));
+        }
+        else
+        {
+            var file = obj.File ?? obj.Video;
+            var md5 = string.Empty;
+            var parts = 0;
+            var name = string.Empty;
+            switch (file)
+            {
+                case TInputFile inputFile:
+                    md5 = inputFile.Md5Checksum;
+                    parts = inputFile.Parts;
+                    name = inputFile.Name;
+                    break;
+                case TInputFileBig inputFileBig:
+                    parts = inputFileBig.Parts;
+                    name = inputFileBig.Name;
+                    break;
+            }
+
+            var fileId = file?.GetFileId() ?? 0L;
+            r = await mediaHelper.SavePhotoAsync(
+                input.ReqMsgId,
+                input.UserId,
+                fileId,
+                obj.Video != null,
+                obj.VideoStartTs,
+                parts,
+                name,
+                md5 ?? string.Empty,
+                obj.VideoEmojiMarkup,
+                isProfilePhoto: !obj.Fallback,
+                photoOwnerUserId: targetUserId);
         }
 
-        var fileId = file?.GetFileId() ?? 0L;
-        var r = await mediaHelper.SavePhotoAsync(
-            input.ReqMsgId,
-            input.UserId,
-            fileId,
-            obj.Video != null,
-            obj.VideoStartTs,
-            parts,
-            name,
-            md5 ?? string.Empty,
-            obj.VideoEmojiMarkup,
-            isProfilePhoto: !obj.Fallback,
-            photoOwnerUserId: targetUserId);
         var command = new UploadProfilePhotoCommand(UserId.Create(targetUserId), input.ToRequestInfo(), r.PhotoId, obj.Fallback, obj.VideoEmojiMarkup);
         await commandBus.PublishAsync(command);
         return null!;
