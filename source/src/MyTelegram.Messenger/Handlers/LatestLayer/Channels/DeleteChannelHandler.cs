@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Impl;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -21,6 +22,7 @@ internal sealed class DeleteChannelHandler(
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IPeerHelper peerHelper,
     IChannelAppService channelAppService,
+    IChannelDeletionCleanupService channelDeletionCleanupService,
     ILogger<DeleteChannelHandler> logger)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestDeleteChannel, MyTelegram.Schema.IUpdates>
 {
@@ -28,10 +30,15 @@ internal sealed class DeleteChannelHandler(
     {
         await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
         var peer = peerHelper.GetChannel(obj.Channel);
-        var channel = await channelAppService.GetAsync(peer.PeerId);
+        var channel = await channelAppService.GetAsync((long?)peer.PeerId);
+        if (channel == null || channel.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
 
         var command = new DeleteChannelCommand(ChannelId.Create(peer.PeerId), input.ToRequestInfo());
         await commandBus.PublishAsync(command);
+        channelAppService.InvalidateCache(peer.PeerId);
 
         if (channel != null)
         {
@@ -60,6 +67,15 @@ internal sealed class DeleteChannelHandler(
                     logger.LogWarning(ex, "Failed to release username {UserName} for deleted channel {ChannelId}", userName, peer.PeerId);
                 }
             }
+        }
+
+        try
+        {
+            await channelDeletionCleanupService.CleanupDeletedChannelAsync(peer.PeerId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to clean up dialogs and memberships for deleted channel {ChannelId}", peer.PeerId);
         }
 
         return null!;

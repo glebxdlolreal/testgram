@@ -55,11 +55,8 @@ internal sealed class GetFullChannelHandler(
         {
             await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
             var channelId = inputChannel.ChannelId;
-            var channelReadModel = await channelAppService.GetAsync(channelId);
-            if (channelReadModel == null !)
-            {
-                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-            }
+            var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+            channelReadModel.ThrowExceptionIfChannelDeleted();
 
             var channelFullReadModel = await channelAppService.GetChannelFullAsync(channelId);
             if (channelFullReadModel == null)
@@ -150,8 +147,8 @@ internal sealed class GetFullChannelHandler(
             IChat? linkedChannel = null;
             if (channelFullReadModel!.LinkedChatId.HasValue)
             {
-                var linkedChannelReadModel = await channelAppService.GetAsync(channelFullReadModel.LinkedChatId.Value);
-                if (linkedChannelReadModel != null !)
+                var linkedChannelReadModel = await channelAppService.GetAsync((long?)channelFullReadModel.LinkedChatId.Value);
+                if (linkedChannelReadModel is { IsDeleted: false })
                 {
                     var linkedChannelPhotoReadModel = await photoAppService.GetAsync(linkedChannelReadModel.PhotoId);
                     var linkedChannelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(linkedChannelReadModel.ChannelId, input.UserId));
@@ -168,8 +165,8 @@ internal sealed class GetFullChannelHandler(
             // Add monoforum to chats so client can cache it
             if (channelReadModel!.LinkedMonoforumId.HasValue)
             {
-                var monoforumReadModel = await channelAppService.GetAsync(channelReadModel.LinkedMonoforumId.Value);
-                if (monoforumReadModel != null)
+                var monoforumReadModel = await channelAppService.GetAsync((long?)channelReadModel.LinkedMonoforumId.Value);
+                if (monoforumReadModel is { IsDeleted: false })
                 {
                     var monoforumPhotoReadModel = await photoAppService.GetAsync(monoforumReadModel.PhotoId);
                     var monoforumMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(monoforumReadModel.ChannelId, input.UserId));

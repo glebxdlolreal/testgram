@@ -16,6 +16,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class GetChannelsHandler(
     IChatConverterService chatConverterService,
+    IChannelAppService channelAppService,
     IQueryProcessor queryProcessor,
     IAccessHashHelper2 accessHashHelper,
     IFromMessagePeerResolver fromMessagePeerResolver)
@@ -59,6 +60,26 @@ internal sealed class GetChannelsHandler(
 
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
         var channels = await chatConverterService.GetChannelListAsync(input, channelIds, channelMemberReadModels, layer: input.Layer);
+
+        // Return channelForbidden for deleted channels so clients refreshing locally cached peers
+        // learn that the channel is gone instead of getting an empty response.
+        if (channels.Count < channelIds.Count)
+        {
+            var foundIds = channels.Select(c => c.Id).ToHashSet();
+            foreach (var missingId in channelIds)
+            {
+                if (foundIds.Contains(missingId))
+                {
+                    continue;
+                }
+
+                var deletedChannel = await channelAppService.GetAsync((long?)missingId);
+                if (deletedChannel is { IsDeleted: true })
+                {
+                    channels.Add(chatConverterService.ToChannel(input, deletedChannel, null, null, null, input.Layer));
+                }
+            }
+        }
 
         return new TChats
         {

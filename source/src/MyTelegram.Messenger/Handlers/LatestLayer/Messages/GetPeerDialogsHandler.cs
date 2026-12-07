@@ -16,7 +16,15 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetPeerDialogsHandler(IDialogAppService dialogAppService, IPeerHelper peerHelper, IPtsHelper ptsHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, IDialogConverterService dialogConverterService) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
+internal sealed class GetPeerDialogsHandler(
+    IDialogAppService dialogAppService,
+    IPeerHelper peerHelper,
+    IPtsHelper ptsHelper,
+    IQueryProcessor queryProcessor,
+    IUserConverterService userConverterService,
+    IDialogConverterService dialogConverterService,
+    IChannelAppService channelAppService,
+    IChatConverterService chatConverterService) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
 {
     protected override async Task<IPeerDialogs> HandleCoreAsync(IRequestInput input, RequestGetPeerDialogs obj)
     {
@@ -50,8 +58,48 @@ internal sealed class GetPeerDialogsHandler(IDialogAppService dialogAppService, 
             }
         }
 
-        var limit = peerList.Count == 0 ? 10 : peerList.Count;
-        var output = await dialogAppService.GetDialogsAsync(new GetDialogInput { OwnerId = userId, Limit = limit, PeerIdList = peerList.Select(p => p.PeerId).ToList() });
+        // Deleted channels must not produce synthetic dialogs; instead return channelForbidden in
+        // chats so clients immediately purge stale locally-cached entries.
+        var deletedChannelIds = new HashSet<long>();
+        var deletedChannelChats = new List<IChat>();
+        foreach (var channelPeerId in peerList
+                     .Where(p => p.PeerType == PeerType.Channel)
+                     .Select(p => p.PeerId)
+                     .Distinct())
+        {
+            var channel = await channelAppService.GetAsync((long?)channelPeerId);
+            if (channel is { IsDeleted: true })
+            {
+                deletedChannelIds.Add(channelPeerId);
+                deletedChannelChats.Add(chatConverterService.ToChannel(input, channel, null, null, null, input.Layer));
+            }
+        }
+
+        var activePeerList = deletedChannelIds.Count == 0
+            ? peerList
+            : peerList.Where(p => p.PeerType != PeerType.Channel || !deletedChannelIds.Contains(p.PeerId)).ToList();
+
+        if (activePeerList.Count == 0 && deletedChannelChats.Count > 0)
+        {
+            var ptsCacheItemEarly = await ptsHelper.GetPtsForUserAsync(input.UserId);
+            return new TPeerDialogs
+            {
+                Dialogs = new TVector<IDialog>(),
+                Messages = new TVector<IMessage>(),
+                Chats = [.. deletedChannelChats],
+                Users = new TVector<IUser>(),
+                State = new TState
+                {
+                    Pts = ptsCacheItemEarly.Pts,
+                    Qts = ptsCacheItemEarly.Qts,
+                    UnreadCount = ptsCacheItemEarly.UnreadCount,
+                    Date = ptsCacheItemEarly.Date
+                }
+            };
+        }
+
+        var limit = activePeerList.Count == 0 ? 10 : activePeerList.Count;
+        var output = await dialogAppService.GetDialogsAsync(new GetDialogInput { OwnerId = userId, Limit = limit, PeerIdList = activePeerList.Select(p => p.PeerId).ToList() });
         var pts = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(input.UserId));
         var cachedPts = ptsHelper.GetCachedPts(input.UserId);
         output.PtsReadModel = pts;
@@ -71,12 +119,14 @@ internal sealed class GetPeerDialogsHandler(IDialogAppService dialogAppService, 
             }
         }
 
-        if (peerDialogs.Dialogs.Count == 0)
+        if (peerDialogs.Dialogs.Count == 0 && activePeerList.Count > 0)
         {
-            var userIds = peerList.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).Distinct().ToList();
+            var userIds = activePeerList.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).Distinct().ToList();
             var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
             var channels = output.ChannelList.ToDictionary(k => k.ChannelId, v => v);
-            peerDialogs.Dialogs = [..peerList.Select(p =>
+            peerDialogs.Dialogs = [..activePeerList
+                .Where(p => p.PeerType != PeerType.Channel || channels.ContainsKey(p.PeerId))
+                .Select(p =>
             {
                 var d = new TDialog
                 {
@@ -102,6 +152,19 @@ internal sealed class GetPeerDialogsHandler(IDialogAppService dialogAppService, 
             foreach (var user in users)
             {
                 peerDialogs.Users.Add(user);
+            }
+        }
+
+        if (deletedChannelChats.Count > 0)
+        {
+            peerDialogs.Chats ??= new TVector<IChat>();
+            var existingChatIds = peerDialogs.Chats.Select(c => c.Id).ToHashSet();
+            foreach (var deletedChat in deletedChannelChats)
+            {
+                if (existingChatIds.Add(deletedChat.Id))
+                {
+                    peerDialogs.Chats.Add(deletedChat);
+                }
             }
         }
 

@@ -47,7 +47,7 @@ public class StoryAccessService(
                 // HasChatAdminRightAsync resolves the channel with the throwing overload, so validate
                 // existence first to surface a proper RPC error instead of an ArgumentException.
                 var postChannel = await channelAppService.GetAsync((long?)peerId);
-                if (postChannel == null)
+                if (postChannel == null || postChannel.IsDeleted)
                 {
                     RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
                 }
@@ -97,7 +97,7 @@ public class StoryAccessService(
 
             case StoryHelper.PeerTypeChannel:
                 var channelReadModel = await channelAppService.GetAsync((long?)peerId);
-                if (channelReadModel == null)
+                if (channelReadModel == null || channelReadModel.IsDeleted)
                 {
                     RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
                 }

@@ -25,7 +25,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Updates;
 /// </remarks>
 internal sealed class GetDifferenceHandler(
     MyTelegram.Messenger.Services.Bots.IBotQtsCounter botQtsCounter,
-    IMessageAppService messageAppService, IPtsHelper ptsHelper, IQueryProcessor queryProcessor, IAckCacheService ackCacheService, IDifferenceConverterService differenceConverterService, ISecretChatMessageStore secretChatMessageStore) : RpcResultObjectHandler<RequestGetDifference, IDifference>
+    IMessageAppService messageAppService, IPtsHelper ptsHelper, IQueryProcessor queryProcessor, IAckCacheService ackCacheService, IDifferenceConverterService differenceConverterService, ISecretChatMessageStore secretChatMessageStore, IChannelAppService? channelAppService = null) : RpcResultObjectHandler<RequestGetDifference, IDifference>
 {
     protected override async Task<IDifference> HandleCoreAsync(IRequestInput input, RequestGetDifference obj)
     {
@@ -100,6 +100,48 @@ internal sealed class GetDifferenceHandler(
         allUpdateList.AddRange(channelUpdatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []));
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
         allUpdateList = StoredUpdateNormalizer.Normalize(allUpdateList).ToList();
+
+        // Include deleted channels referenced by updateChannel (e.g. from ChannelDeletedEvent) so
+        // ChatConverterService emits TChannelForbidden and offline clients purge them cleanly.
+        if (channelAppService != null)
+        {
+            var existingChannelIds = dto.ChannelList.Select(c => c.ChannelId).ToHashSet();
+            var missingChannelIds = new HashSet<long>();
+            foreach (var update in allUpdateList)
+            {
+                if (update is TUpdateChannel updateChannel && !existingChannelIds.Contains(updateChannel.ChannelId))
+                {
+                    missingChannelIds.Add(updateChannel.ChannelId);
+                }
+            }
+
+            foreach (var chatId in chats)
+            {
+                if (!existingChannelIds.Contains(chatId))
+                {
+                    missingChannelIds.Add(chatId);
+                }
+            }
+
+            if (missingChannelIds.Count > 0)
+            {
+                List<IChannelReadModel>? augmented = null;
+                foreach (var missingChannelId in missingChannelIds)
+                {
+                    var deletedChannel = await channelAppService.GetAsync((long?)missingChannelId);
+                    if (deletedChannel is { IsDeleted: true })
+                    {
+                        augmented ??= [.. dto.ChannelList];
+                        augmented.Add(deletedChannel);
+                    }
+                }
+
+                if (augmented != null)
+                {
+                    dto.ChannelList = augmented;
+                }
+            }
+        }
         // Both replayed streams are capped by the same limit and truncate independently of each other.
         var channelTruncated = channelUpdatesReadModels.Count >= limit;
         var userTruncated = userUpdates.Count >= limit;

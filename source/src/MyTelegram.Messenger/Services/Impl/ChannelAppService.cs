@@ -33,6 +33,8 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
         return Task.FromResult<IChannelReadModel?>(null);
     }
 
+    protected override bool IsValidReadModel(IChannelReadModel readModel) => !readModel.IsDeleted;
+
     protected override Task<IReadOnlyCollection<IChannelReadModel>> GetReadModelListAsync(List<long> ids)
     {
         return queryProcessor.ProcessAsync(new GetChannelByChannelIdListQuery(ids));
@@ -56,6 +58,12 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
 
     public async Task<bool> SendRpcErrorIfNotChannelMemberAsync(IRequestInput input, IChannelReadModel channelReadModel)
     {
+        if (channelReadModel.IsDeleted)
+        {
+            await rpcErrorHelper.ThrowRpcErrorAsync(input, RpcErrors.RpcErrors400.ChannelPrivate);
+            return true;
+        }
+
         if (RequiresMembership(channelReadModel))
         {
             if (!await IsChannelMemberAsync(input.UserId, channelReadModel.ChannelId))
@@ -83,6 +91,11 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
 
     public async Task<bool> HasReadAccessAsync(long userId, IChannelReadModel channelReadModel)
     {
+        if (channelReadModel.IsDeleted)
+        {
+            return false;
+        }
+
         if (!RequiresMembership(channelReadModel))
         {
             return true;

@@ -15,6 +15,15 @@ public class DialogAppService(
     {
         var dialogReadModels = await GetDialogListAsync(input);
         var (messageReadModels, channelReadModels) = await GetTopMessagesAndChannelsAsync(input, dialogReadModels);
+        var activeChannelDict = channelReadModels
+            .Where(c => !c.IsDeleted)
+            .ToDictionary(k => k.ChannelId, v => v);
+        if (dialogReadModels.Any(d => d.ToPeerType == PeerType.Channel && !activeChannelDict.ContainsKey(d.ToPeerId)))
+        {
+            dialogReadModels = dialogReadModels
+                .Where(d => d.ToPeerType != PeerType.Channel || activeChannelDict.ContainsKey(d.ToPeerId))
+                .ToList();
+        }
 
         HashSet<long> channelIds = [];
         HashSet<long> userIds = [];
@@ -26,12 +35,11 @@ public class DialogAppService(
             .ProcessAsync(new GetContactListQuery(input.OwnerId, userIdList));
 
         var privacyReadModels = await privacyAppService.GetPrivacyListAsync(userIdList);
-        var channelDict = channelReadModels.ToDictionary(k => k.ChannelId, v => v);
         foreach (var dialogReadModel in dialogReadModels)
         {
             if (dialogReadModel.ToPeerType == PeerType.Channel)
             {
-                if (channelDict.TryGetValue(dialogReadModel.ToPeerId, out var channelReadModel))
+                if (activeChannelDict.TryGetValue(dialogReadModel.ToPeerId, out var channelReadModel))
                 {
                     dialogReadModel.TopMessage = channelReadModel.TopMessageId;
                 }

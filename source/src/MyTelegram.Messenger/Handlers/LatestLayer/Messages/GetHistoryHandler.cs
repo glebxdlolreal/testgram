@@ -45,7 +45,8 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
                 };
             }
 
-            var channelReadModel = await channelAppService.GetAsync(peer.PeerId);
+            var channelReadModel = await channelAppService.GetAsync((long?)peer.PeerId);
+            channelReadModel.ThrowExceptionIfChannelDeleted();
             // A user who checked an invite link may read the history before joining, until the
             // peek window granted by messages.checkChatInvite runs out.
             if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel!))

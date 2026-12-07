@@ -186,6 +186,11 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
         if (_state.CreatorId != requestInfo.UserId)
         {
             RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();

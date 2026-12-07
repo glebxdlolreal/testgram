@@ -14,6 +14,7 @@ using MyTelegram.Domain.Aggregates.UserName;
 using MyTelegram.Domain.Shared;
 using MyTelegram.EventBus;
 using MyTelegram.Messenger.Converters.ConverterServices;
+using MyTelegram.Messenger.Converters.ConverterServices.Messages;
 using MyTelegram.Messenger.Handlers.LatestLayer.Account;
 using MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 using MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
@@ -22,6 +23,8 @@ using MyTelegram.Messenger.QueryServer.EventHandlers;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -665,18 +668,20 @@ public class SponsoredMessagesTests
     }
 
     [Fact]
-    public async Task DeleteChannelHandler_ReleasesChannelUsernames_WhenDeletingPublicChannel()
+    public async Task DeleteChannelHandler_ReleasesUsernames_InvalidatesCache_AndCleansUpDialogsAndMembers()
     {
         var chApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        chApp.Setup(c => c.GetAsync(BroadcastId))
+        chApp.Setup(c => c.GetAsync((long?)BroadcastId))
             .ReturnsAsync(MockChannel(BroadcastId, broadcast: true, username: "SecretAdTestChannel"));
         var commandBus = new Mock<ICommandBus>(MockBehavior.Loose);
+        var cleanup = new Mock<IChannelDeletionCleanupService>(MockBehavior.Loose);
 
         var handler = new DeleteChannelHandler(
             commandBus.Object,
             Mock.Of<IChannelAdminRightsChecker>(),
             new PeerHelper(),
             chApp.Object,
+            cleanup.Object,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeleteChannelHandler>.Instance);
 
         await handler.HandleAsync(Input(), new RequestDeleteChannel
@@ -690,6 +695,129 @@ public class SponsoredMessagesTests
         commandBus.Verify(b => b.PublishAsync(
             It.Is<DeleteUserNameCommand>(c => c.AggregateId == UserNameId.Create("secretadtestchannel")),
             It.IsAny<CancellationToken>()), Times.Once);
+        chApp.Verify(c => c.InvalidateCache(BroadcastId), Times.Once);
+        cleanup.Verify(c => c.CleanupDeletedChannelAsync(BroadcastId, It.IsAny<CancellationToken>()), Times.Once);
+
+        // Already-deleted channel must throw CHANNEL_INVALID
+        chApp.Setup(c => c.GetAsync((long?)SupergroupId))
+            .ReturnsAsync(MockChannel(SupergroupId, broadcast: true, isDeleted: true));
+        var ex = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(Input(), new RequestDeleteChannel
+        {
+            Channel = new TInputChannel { ChannelId = SupergroupId, AccessHash = 1 }
+        }));
+        ex.RpcError.Message.ShouldBe("CHANNEL_INVALID");
+    }
+
+    [RequiresMongoDbFact]
+    public async Task ChannelDeletionCleanupService_MarksChannelDialogsDeleted_AndMembersLeft()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var dialogs = mongo.Database.GetCollection<BsonDocument>(ChannelDeletionCleanupService.DialogCollectionName);
+        var members = mongo.Database.GetCollection<BsonDocument>(ChannelDeletionCleanupService.ChannelMemberCollectionName);
+
+        await dialogs.InsertManyAsync([
+            new BsonDocument { ["_id"] = "d1", ["OwnerId"] = SelfId, ["ToPeerType"] = (int)PeerType.Channel, ["ToPeerId"] = BroadcastId, ["IsDeleted"] = false },
+            new BsonDocument { ["_id"] = "d2", ["OwnerId"] = OtherUserId, ["ToPeerType"] = (int)PeerType.Channel, ["ToPeerId"] = BroadcastId, ["IsDeleted"] = false },
+            new BsonDocument { ["_id"] = "d3", ["OwnerId"] = SelfId, ["ToPeerType"] = (int)PeerType.Channel, ["ToPeerId"] = SupergroupId, ["IsDeleted"] = false },
+            new BsonDocument { ["_id"] = "d4", ["OwnerId"] = SelfId, ["ToPeerType"] = (int)PeerType.User, ["ToPeerId"] = BroadcastId, ["IsDeleted"] = false }
+        ]);
+        await members.InsertManyAsync([
+            new BsonDocument { ["_id"] = "m1", ["ChannelId"] = BroadcastId, ["UserId"] = SelfId, ["Left"] = false },
+            new BsonDocument { ["_id"] = "m2", ["ChannelId"] = BroadcastId, ["UserId"] = OtherUserId, ["Left"] = false },
+            new BsonDocument { ["_id"] = "m3", ["ChannelId"] = SupergroupId, ["UserId"] = SelfId, ["Left"] = false }
+        ]);
+
+        var service = new ChannelDeletionCleanupService(mongo.Database);
+        await service.CleanupDeletedChannelAsync(BroadcastId);
+
+        (await dialogs.Find(new BsonDocument("_id", "d1")).FirstAsync())["IsDeleted"].AsBoolean.ShouldBeTrue();
+        (await dialogs.Find(new BsonDocument("_id", "d2")).FirstAsync())["IsDeleted"].AsBoolean.ShouldBeTrue();
+        (await dialogs.Find(new BsonDocument("_id", "d3")).FirstAsync())["IsDeleted"].AsBoolean.ShouldBeFalse();
+        (await dialogs.Find(new BsonDocument("_id", "d4")).FirstAsync())["IsDeleted"].AsBoolean.ShouldBeFalse();
+
+        (await members.Find(new BsonDocument("_id", "m1")).FirstAsync())["Left"].AsBoolean.ShouldBeTrue();
+        (await members.Find(new BsonDocument("_id", "m2")).FirstAsync())["Left"].AsBoolean.ShouldBeTrue();
+        (await members.Find(new BsonDocument("_id", "m3")).FirstAsync())["Left"].AsBoolean.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task DeletedChannel_GetPeerDialogs_AndGetChannels_ReturnChannelForbidden_WithoutGhostDialogs()
+    {
+        var deletedChannel = MockChannel(BroadcastId, broadcast: true, isDeleted: true);
+        var forbidden = new TChannelForbidden
+        {
+            Id = BroadcastId,
+            Broadcast = true,
+            AccessHash = 99,
+            Title = "Deleted Test"
+        };
+
+        var chApp = new Mock<IChannelAppService>(MockBehavior.Loose);
+        chApp.Setup(c => c.GetAsync((long?)BroadcastId)).ReturnsAsync(deletedChannel);
+        var chatConv = new Mock<IChatConverterService>(MockBehavior.Loose);
+        chatConv.Setup(c => c.ToChannel(It.IsAny<IRequestWithAccessHashKeyId>(), deletedChannel, null, null, null, It.IsAny<int>()))
+            .Returns(forbidden);
+        chatConv.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+            .ReturnsAsync([]);
+
+        var ptsHelper = new Mock<IPtsHelper>(MockBehavior.Loose);
+        ptsHelper.Setup(p => p.GetPtsForUserAsync(SelfId)).ReturnsAsync(new MyTelegram.Messenger.Services.Caching.PtsCacheItem(SelfId, 10, 0, 12345));
+
+        var dialogApp = new Mock<IDialogAppService>(MockBehavior.Strict);
+        var peerDialogsHandler = new GetPeerDialogsHandler(
+            dialogApp.Object,
+            new PeerHelper(),
+            ptsHelper.Object,
+            Mock.Of<IQueryProcessor>(),
+            Mock.Of<IUserConverterService>(),
+            Mock.Of<IDialogConverterService>(),
+            chApp.Object,
+            chatConv.Object);
+
+        var peerDialogs = Unwrap<TPeerDialogs>(await peerDialogsHandler.HandleAsync(Input(), new RequestGetPeerDialogs
+        {
+            Peers = [new TInputDialogPeer { Peer = new TInputPeerChannel { ChannelId = BroadcastId, AccessHash = 1 } }]
+        }));
+        peerDialogs.Dialogs.Count.ShouldBe(0);
+        peerDialogs.Chats.Count.ShouldBe(1);
+        peerDialogs.Chats[0].ShouldBeOfType<TChannelForbidden>().Id.ShouldBe(BroadcastId);
+
+        var getChannelsHandler = new GetChannelsHandler(
+            chatConv.Object,
+            chApp.Object,
+            Mock.Of<IQueryProcessor>(),
+            Mock.Of<IAccessHashHelper2>(),
+            Mock.Of<IFromMessagePeerResolver>());
+        var chats = Unwrap<TChats>(await getChannelsHandler.HandleAsync(Input(), new RequestGetChannels
+        {
+            Id = [new TInputChannel { ChannelId = BroadcastId, AccessHash = 1 }]
+        }));
+        chats.Chats.Count.ShouldBe(1);
+        chats.Chats[0].ShouldBeOfType<TChannelForbidden>().Id.ShouldBe(BroadcastId);
+    }
+
+    [Fact]
+    public async Task DeletedChannel_GetHistory_ThrowsChannelPrivate()
+    {
+        var deletedChannel = MockChannel(BroadcastId, broadcast: true, isDeleted: true);
+        var chApp = new Mock<IChannelAppService>(MockBehavior.Loose);
+        chApp.Setup(c => c.GetAsync((long?)BroadcastId)).ReturnsAsync(deletedChannel);
+
+        var handler = new GetHistoryHandler(
+            Mock.Of<IMessageAppService>(),
+            Mock.Of<IQueryProcessor>(),
+            new PeerHelper(),
+            chApp.Object,
+            Mock.Of<IGetHistoryConverterService>(),
+            Mock.Of<IAccessHashHelper2>());
+
+        var ex = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(Input(), new RequestGetHistory
+        {
+            Peer = new TInputPeerChannel { ChannelId = BroadcastId, AccessHash = 1 },
+            Limit = 20
+        }));
+        ex.RpcError.Message.ShouldBe("CHANNEL_PRIVATE");
     }
 
     [RequiresMongoDbFact]

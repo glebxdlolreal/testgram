@@ -19,7 +19,10 @@ public class DialogConverterService(
             IChannelReadModel? channelReadModel = null;
             if (dialogReadModel.ToPeerType == PeerType.Channel)
             {
-                channels.TryGetValue(dialogReadModel.ToPeerId, out channelReadModel);
+                if (!channels.TryGetValue(dialogReadModel.ToPeerId, out channelReadModel) || channelReadModel.IsDeleted)
+                {
+                    continue;
+                }
             }
 
             var dialog = ToDialog(dialogReadModel, channelReadModel, layer);

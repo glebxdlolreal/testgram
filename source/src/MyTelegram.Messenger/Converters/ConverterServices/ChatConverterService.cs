@@ -270,6 +270,18 @@ public class ChatConverterService(
             accessHash = accessHashHelper2.GenerateAccessHash(request.UserId, request.AccessHashKeyId,
                  channelReadModel.ChannelId, AccessHashType.Channel);
         }
+        if (channelReadModel.IsDeleted)
+        {
+            return new TChannelForbidden
+            {
+                Broadcast = channelReadModel.Broadcast,
+                AccessHash = accessHash,
+                Id = channelReadModel.ChannelId,
+                Title = channelReadModel.Title,
+                Megagroup = channelReadModel.MegaGroup
+            };
+        }
+
         // A ban with an until_date that has expired no longer hides the channel from the user.
         if (channelMemberReadModel is { Kicked: true } &&
             BannedRightsHelper.IsCurrentlyKicked(channelMemberReadModel, DateTime.UtcNow.ToTimestamp()))

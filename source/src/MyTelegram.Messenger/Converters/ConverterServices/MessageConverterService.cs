@@ -137,6 +137,7 @@ public class MessageConverterService(
                     // Enrich documents in media with Attributes2 from database
                     media = EnrichMediaDocuments(media);
                     media = RevealPaidMediaIfPurchased(media, selfUserId, readModel, paidMediaDocs, adminChannelIds);
+                    media = AdjustStoryMediaForViewer(media, selfUserId);
 
                     m.Media = messageMediaResponseService.ToLayeredData(media, layer);
                     m.Out = ComputeChannelMessageOut(selfUserId, readModel.ToPeerType, readModel.SenderPeerId, readModel.SavedPeerId, readModel.SendAs);
@@ -1008,5 +1009,54 @@ public class MessageConverterService(
         }
 
         return media;
+    }
+
+    private static IMessageMedia? AdjustStoryMediaForViewer(IMessageMedia? media, long selfUserId)
+    {
+        if (media is not TMessageMediaStory { Story: TStoryItem storyItem } storyMedia)
+        {
+            return media;
+        }
+
+        var isOwner = storyMedia.Peer is TPeerUser peerUser && peerUser.UserId == selfUserId;
+        var expectedOut = isOwner;
+        var expectedMin = !isOwner;
+        if (storyItem.Out == expectedOut && storyItem.Min == expectedMin)
+        {
+            return media;
+        }
+
+        return new TMessageMediaStory
+        {
+            ViaMention = storyMedia.ViaMention,
+            Peer = storyMedia.Peer,
+            Id = storyMedia.Id,
+            Story = new TStoryItem
+            {
+                Pinned = storyItem.Pinned,
+                Public = storyItem.Public,
+                CloseFriends = storyItem.CloseFriends,
+                Min = expectedMin,
+                Noforwards = storyItem.Noforwards,
+                Edited = storyItem.Edited,
+                Contacts = storyItem.Contacts,
+                SelectedContacts = storyItem.SelectedContacts,
+                Out = expectedOut,
+                Id = storyItem.Id,
+                Date = storyItem.Date,
+                FromId = storyItem.FromId,
+                FwdFrom = storyItem.FwdFrom,
+                ExpireDate = storyItem.ExpireDate,
+                Caption = storyItem.Caption,
+                Entities = storyItem.Entities,
+                Media = storyItem.Media,
+                MediaAreas = storyItem.MediaAreas,
+                Privacy = storyItem.Privacy,
+                Views = storyItem.Views,
+                SentReaction = storyItem.SentReaction,
+                Albums = storyItem.Albums,
+                Music = storyItem.Music
+            }
+        };
     }
 }

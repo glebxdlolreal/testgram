@@ -172,34 +172,33 @@ public class ChannelDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelDeletedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+
+        var now = DateTime.UtcNow.ToTimestamp();
         var channelForbidden = new TChannelForbidden
         {
-            Id = domainEvent.AggregateEvent.ChannelId,
+            Id = channelId,
             Broadcast = domainEvent.AggregateEvent.Broadcast,
             Megagroup = domainEvent.AggregateEvent.Megagroup,
             AccessHash = domainEvent.AggregateEvent.AccessHash,
             Title = domainEvent.AggregateEvent.Title
         };
-        var updates = new TUpdates
-        {
-            Updates = [],
-            Users = [],
-            Chats = new TVector<IChat>(channelForbidden),
-            Date = DateTime.UtcNow.ToTimestamp()
-        };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
-        await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates);
         var updateChannel = new TUpdateChannel
         {
-            ChannelId = domainEvent.AggregateEvent.ChannelId
+            ChannelId = channelId
         };
-        var updatesChannel = new TUpdates
+        var updates = new TUpdates
         {
             Updates = new TVector<IUpdate>(updateChannel),
             Users = [],
-            Chats = new TVector<IChat>(channelForbidden)
+            Chats = new TVector<IChat>(channelForbidden),
+            Date = now
         };
-        await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.ChannelId.ToChannelPeer(), updatesChannel,
+        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
+        await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
+            excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
+        await PushUpdatesToPeerAsync(channelId.ToChannelPeer(), updates,
             excludeUserId: domainEvent.AggregateEvent.RequestInfo.UserId);
     }
 
