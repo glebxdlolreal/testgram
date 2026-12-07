@@ -18,16 +18,43 @@ internal sealed class GetStarsTransactionsByIDHandler(
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
     IUserConverterService userConverterService,
-    IChatConverterService chatConverterService)
+    IChatConverterService chatConverterService,
+    IAccessHashHelper2? accessHashHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactionsByID, IStarsStatus>
 {
     protected override async Task<IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsTransactionsByID obj)
     {
-        var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
-        var ids = obj.Id
-            .OfType<TInputStarsTransaction>()
-            .Select(x => (x.Id, x.Refund))
-            .ToList();
+        if (accessHashHelper != null && obj.Peer is not (null or TInputPeerEmpty or TInputPeerSelf))
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+        }
+
+        var wallet = await StarsLedgerQuery.ResolveWalletAsync(
+            input,
+            obj.Peer,
+            obj.Ton,
+            peerHelper,
+            queryProcessor,
+            mongoDatabase,
+            rejectMegagroupForTon: true);
+
+        if (obj.Id == null || obj.Id.Count == 0)
+        {
+            RpcErrors.RpcErrors400.TransactionIdInvalid.ThrowRpcError();
+        }
+
+        var ids = new List<(string Id, bool Refund)>(obj.Id!.Count);
+        foreach (var item in obj.Id)
+        {
+            if (item is not TInputStarsTransaction inputTx || string.IsNullOrWhiteSpace(inputTx.Id))
+            {
+                RpcErrors.RpcErrors400.TransactionIdInvalid.ThrowRpcError();
+                return null!;
+            }
+
+            ids.Add((inputTx.Id, inputTx.Refund));
+        }
+
         return await StarsLedgerQuery.GetStatusAsync(mongoDatabase, input, wallet,
             new StarsLedgerFilter { Ids = ids },
             userConverterService, chatConverterService);

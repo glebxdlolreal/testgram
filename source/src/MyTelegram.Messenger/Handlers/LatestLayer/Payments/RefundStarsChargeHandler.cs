@@ -121,6 +121,7 @@ internal sealed class RefundStarsChargeHandler(
             Builders<StarsTransactionDocument>.Update.Set(x => x.RefundedAt, now));
 
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
+        await BalancePushHelper.PushBotRevenueStatusAsync(objectMessageSender, mongoDatabase, input.UserId, ChannelRevenueHelper.StarsCurrency);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, buyerUserId);
 
         // "This will emit a messageActionPaymentRefunded service message."

@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <summary>
@@ -15,66 +16,79 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </remarks>
 internal sealed class GetPaidMessagesRevenueHandler(
     IMongoDatabase database,
-    IPeerHelper peerHelper) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestGetPaidMessagesRevenue, MyTelegram.Schema.Account.IPaidMessagesRevenue>
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper2,
+    IUserAppService userAppService,
+    IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestGetPaidMessagesRevenue, MyTelegram.Schema.Account.IPaidMessagesRevenue>
 {
     protected override async Task<MyTelegram.Schema.Account.IPaidMessagesRevenue> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestGetPaidMessagesRevenue obj)
     {
-        // Extract target user ID
-        long targetUserId = 0;
-        if (obj.UserId is MyTelegram.Schema.TInputUser inputUser)
-        {
-            targetUserId = inputUser.UserId;
-        }
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.UserId);
 
-        if (targetUserId == 0)
+        var targetUserPeer = peerHelper.GetPeer(obj.UserId, input.UserId);
+        if (targetUserPeer == null ||
+            targetUserPeer.PeerType is not (PeerType.User or PeerType.Self) ||
+            targetUserPeer.PeerId <= 0)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        // Check if target user exists
-        var userCol = database.GetCollection<BsonDocument>("eventflow-userreadmodel");
-        var targetUser = await userCol.Find(
-            Builders<BsonDocument>.Filter.Eq("UserId", targetUserId)
-        ).FirstOrDefaultAsync();
-
+        var targetUserId = targetUserPeer!.PeerId;
+        var targetUser = await userAppService.GetAsync((long?)targetUserId);
         if (targetUser == null)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        // Extract parent peer (monoforum) if provided
+        // Validate optional parent peer (must be an existing monoforum channel where caller is creator or admin)
         long? parentPeerId = null;
         if (obj.ParentPeer != null)
         {
+            await accessHashHelper2.CheckAccessHashAsync(input, obj.ParentPeer);
             var peer = peerHelper.GetPeer(obj.ParentPeer, input.UserId);
-            if (peer.PeerType == PeerType.Channel)
-            {
-                parentPeerId = peer.PeerId;
-            }
-            else
+            if (peer == null || peer.PeerType != PeerType.Channel)
             {
                 RpcErrors.RpcErrors400.ParentPeerInvalid.ThrowRpcError();
             }
+
+            var parentChannel = await channelAppService.GetAsync((long?)peer!.PeerId);
+            var isAuthorized = parentChannel != null &&
+                               !parentChannel.IsDeleted &&
+                               parentChannel.IsMonoforum &&
+                               (parentChannel.CreatorId == input.UserId ||
+                                (parentChannel.AdminList?.Any(a => a.UserId == input.UserId) ?? false));
+            if (!isAuthorized)
+            {
+                RpcErrors.RpcErrors400.ParentPeerInvalid.ThrowRpcError();
+            }
+
+            parentPeerId = peer.PeerId;
         }
 
         // Query paid messages revenue
         var revenueCol = database.GetCollection<BsonDocument>("paid_messages_revenue");
-        var revenueFilter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("ReceiverUserId", input.UserId),
-            Builders<BsonDocument>.Filter.Eq("SenderUserId", targetUserId),
-            Builders<BsonDocument>.Filter.Eq("Refunded", false)
-        );
-
+        var fb = Builders<BsonDocument>.Filter;
+        FilterDefinition<BsonDocument> revenueFilter;
         if (parentPeerId.HasValue)
         {
-            revenueFilter = Builders<BsonDocument>.Filter.And(
-                revenueFilter,
-                Builders<BsonDocument>.Filter.Eq("ParentPeerId", parentPeerId.Value)
-            );
+            revenueFilter = fb.And(
+                fb.Eq("SenderUserId", targetUserId),
+                fb.Eq("Refunded", false),
+                fb.Eq("ParentPeerId", parentPeerId.Value));
+        }
+        else
+        {
+            revenueFilter = fb.And(
+                fb.Eq("ReceiverUserId", input.UserId),
+                fb.Eq("SenderUserId", targetUserId),
+                fb.Eq("Refunded", false),
+                fb.Or(
+                    fb.Eq("ParentPeerId", BsonNull.Value),
+                    fb.Exists("ParentPeerId", false)));
         }
 
         var revenueRecords = await revenueCol.Find(revenueFilter).ToListAsync();
-        var totalStars = revenueRecords.Sum(r => r.Contains("StarsAmount") ? r["StarsAmount"].AsInt64 : 0L);
+        var totalStars = revenueRecords.Sum(r => StarsBalanceHelper.ReadBsonLong(r, "StarsAmount"));
 
         return new TPaidMessagesRevenue { StarsAmount = totalStars };
     }

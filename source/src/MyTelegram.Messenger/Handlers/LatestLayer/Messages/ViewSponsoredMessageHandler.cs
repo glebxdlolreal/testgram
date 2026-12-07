@@ -9,7 +9,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class ViewSponsoredMessageHandler(
-    ISponsoredMessagesService sponsoredMessagesService)
+    ISponsoredMessagesService sponsoredMessagesService,
+    ISponsoredAdRevenueService? adRevenueService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestViewSponsoredMessage, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(
@@ -28,11 +29,16 @@ internal sealed class ViewSponsoredMessageHandler(
             return new TBoolFalse();
         }
 
-        await sponsoredMessagesService.RecordViewAsync(
+        var isNewView = await sponsoredMessagesService.RecordViewAsync(
             input.UserId,
             randomId,
             ad.Kind,
             CurrentDate);
+
+        if (isNewView && adRevenueService != null)
+        {
+            await adRevenueService.RecordImpressionAndRevenueAsync(input.UserId, randomId, ad, CurrentDate);
+        }
 
         return new TBoolTrue();
     }

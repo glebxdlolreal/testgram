@@ -53,7 +53,7 @@ internal sealed class ConvertStarGiftHandler(
             if (channel != null)
             {
                 await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase,
-                    owner.ChannelId, PeerType.Channel, channel.CreatorId, ChannelRevenueHelper.StarsCurrency);
+                    channel, ChannelRevenueHelper.StarsCurrency);
             }
         }
         else

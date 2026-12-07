@@ -381,8 +381,7 @@ internal sealed class GetFullChannelHandler(
         // Read legacy fields if the channel read model hasn't replayed the new EventFlow events yet
         MongoDB.Bson.BsonDocument? channelDoc = null;
         var needLegacyDoc =
-            (channelReadModel.Broadcast && channelReadModel.CreatorId == input.UserId && !channelReadModel.RestrictedSponsored)
-            || (!channelReadModel.Broadcast && !channelReadModel.IsMonoforum && (channelReadModel.BoostsToUnblockRestrictions <= 0 || !channelReadModel.EmojiStickerSetId.HasValue))
+            (!channelReadModel.Broadcast && !channelReadModel.IsMonoforum && (channelReadModel.BoostsToUnblockRestrictions <= 0 || !channelReadModel.EmojiStickerSetId.HasValue))
             || !tFull.SendPaidMessagesStars.HasValue;
 
         if (needLegacyDoc)
@@ -396,9 +395,7 @@ internal sealed class GetFullChannelHandler(
         // RestrictedSponsored (flags2.11): broadcast channel owner only
         if (channelReadModel.Broadcast && !channelReadModel.IsMonoforum && channelReadModel.CreatorId == input.UserId)
         {
-            var restricted = channelReadModel.RestrictedSponsored
-                || (channelDoc != null && channelDoc.Contains("RestrictedSponsored") && !channelDoc["RestrictedSponsored"].IsBsonNull && channelDoc["RestrictedSponsored"].AsBoolean);
-            tFull.RestrictedSponsored = restricted;
+            tFull.RestrictedSponsored = channelReadModel.RestrictedSponsored;
         }
         else
         {

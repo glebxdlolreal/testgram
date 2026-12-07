@@ -203,13 +203,13 @@ public sealed class GraphBuilder(IAsyncGraphStore asyncGraphStore) : IGraphBuild
             // web/desktop chart code and the subchart (range selector) rely on them, so mirror the
             // production payload rather than emitting the bare minimum.
             ["hidden"] = new JsonArray(),
-            ["subchart"] = BuildSubchart(spec.XAxisMillis),
+            ["subchart"] = BuildSubchart(spec.XAxisMillis, spec.ShowSubchart),
             ["strokeWidth"] = 2,
-            ["xTickFormatter"] = "statsFormat('day')",
-            ["xTooltipFormatter"] = "statsTooltipFormat('day')",
+            ["xTickFormatter"] = spec.XTickFormatter ?? "statsFormat('day')",
+            ["xTooltipFormatter"] = spec.XTooltipFormatter ?? "statsTooltipFormat('day')",
             ["xRangeFormatter"] = "null",
-            ["yTickFormatter"] = "null",
-            ["yTooltipFormatter"] = "statsFormatTooltipValue",
+            ["yTickFormatter"] = spec.YTickFormatter ?? "null",
+            ["yTooltipFormatter"] = spec.YTooltipFormatter ?? "statsFormatTooltipValue",
             ["tooltipSort"] = null,
             ["stacked"] = spec.Kind == GraphKind.StackedBar,
             // Two series on different scales are drawn against independent y axes (views vs shares).
@@ -232,9 +232,9 @@ public sealed class GraphBuilder(IAsyncGraphStore asyncGraphStore) : IGraphBuild
     /// Builds the <c>subchart</c> block (the range selector under the chart). Real Telegram shows it and
     /// defaults the zoom to roughly the last month of the axis, which is what the clients open on.
     /// </summary>
-    private static JsonObject BuildSubchart(IReadOnlyList<long> xAxisMillis)
+    private static JsonObject BuildSubchart(IReadOnlyList<long> xAxisMillis, bool show = true)
     {
-        var subchart = new JsonObject { ["show"] = true };
+        var subchart = new JsonObject { ["show"] = show };
         if (xAxisMillis.Count == 0)
         {
             return subchart;

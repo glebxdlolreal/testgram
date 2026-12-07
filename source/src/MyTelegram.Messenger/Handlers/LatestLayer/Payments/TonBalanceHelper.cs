@@ -62,6 +62,59 @@ public static class TonBalanceHelper
         }
     }
 
+    public static async Task<long> GetOverallRevenueAsync(IMongoDatabase db, long userId, long currentBalance)
+    {
+        var filter = Builders<BsonDocument>.Filter.Eq("UserId", userId) &
+                     Builders<BsonDocument>.Filter.Gt("Amount", 0L) &
+                     Builders<BsonDocument>.Filter.Ne("Refund", true);
+        var docs = await db.GetCollection<BsonDocument>(TransactionCollection).Find(filter).ToListAsync();
+
+        long total = 0;
+        foreach (var doc in docs)
+        {
+            total += StarsBalanceHelper.ReadBsonLong(doc, "Amount");
+        }
+
+        return total > 0 ? total : Math.Max(0L, currentBalance);
+    }
+
+    /// <summary>
+    /// Credits bot ad revenue proceeds (50% share of sponsored message impressions) in nanograms
+    /// and merges views within the same UTC hour into a single <c>starsTransactionPeerAds</c> row
+    /// with <c>ads_proceeds_from_date</c>/<c>ads_proceeds_to_date</c>.
+    /// </summary>
+    public static async Task<long> CreditAdProceedsAsync(
+        IMongoDatabase db,
+        long botUserId,
+        long amountNanos,
+        int nowUnix)
+    {
+        if (amountNanos <= 0)
+            throw new ArgumentOutOfRangeException(nameof(amountNanos), "Ad proceeds credit must be positive.");
+
+        var newBalance = await AddBalanceAsync(db, botUserId, amountNanos);
+
+        var fromDate = nowUnix - nowUnix % ChannelRevenueHelper.AdProceedsBucketSeconds;
+        var toDate = fromDate + ChannelRevenueHelper.AdProceedsBucketSeconds;
+        var bucketId = $"ads:{botUserId}:{fromDate}";
+
+        var txCol = db.GetCollection<TonTransactionDocument>(TransactionCollection);
+        var txUpdate = Builders<TonTransactionDocument>.Update
+            .SetOnInsert(x => x.Id, bucketId)
+            .SetOnInsert(x => x.TransactionId, bucketId)
+            .SetOnInsert(x => x.UserId, botUserId)
+            .SetOnInsert(x => x.PeerKind, StarsTransactionPeerKind.Ads)
+            .SetOnInsert(x => x.AdsProceedsFromDate, fromDate)
+            .SetOnInsert(x => x.AdsProceedsToDate, toDate)
+            .SetOnInsert(x => x.Refund, false)
+            .SetOnInsert(x => x.Gift, false)
+            .Set(x => x.Date, nowUnix)
+            .Inc(x => x.Amount, amountNanos);
+        await txCol.UpdateOneAsync(x => x.Id == bucketId, txUpdate, new UpdateOptions { IsUpsert = true });
+
+        return newBalance;
+    }
+
     public static async Task<string> AddTransactionAsync(IMongoDatabase db,
         long userId,
         long amountNanos,
@@ -72,7 +125,21 @@ public static class TonBalanceHelper
         string? title = null,
         string? description = null,
         int? paidMessages = null,
-        string? transactionId = null)
+        string? transactionId = null,
+        string? peerKind = null,
+        bool pending = false,
+        bool failed = false,
+        int? transactionDate = null,
+        string? transactionUrl = null,
+        int? adsProceedsFromDate = null,
+        int? adsProceedsToDate = null,
+        bool stargiftResale = false,
+        bool offer = false,
+        string? stargiftSlug = null,
+        int? starrefCommissionPermille = null,
+        long? starrefPeerUserId = null,
+        long? starrefPeerChannelId = null,
+        long? starrefAmount = null)
     {
         var rowId = Guid.NewGuid().ToString("N");
         transactionId ??= rowId;
@@ -85,10 +152,24 @@ public static class TonBalanceHelper
             Date = DateTime.UtcNow.ToTimestamp(),
             Gift = gift,
             Refund = refund,
+            Pending = pending,
+            Failed = failed,
+            StargiftResale = stargiftResale,
+            Offer = offer,
+            StargiftSlug = stargiftSlug,
             PeerUserId = peerUserId,
             PeerChannelId = peerChannelId,
+            PeerKind = peerKind,
             Title = title,
             Description = description,
+            TransactionDate = transactionDate,
+            TransactionUrl = transactionUrl,
+            AdsProceedsFromDate = adsProceedsFromDate,
+            AdsProceedsToDate = adsProceedsToDate,
+            StarrefCommissionPermille = starrefCommissionPermille,
+            StarrefPeerUserId = starrefPeerUserId,
+            StarrefPeerChannelId = starrefPeerChannelId,
+            StarrefAmount = starrefAmount,
             PaidMessages = paidMessages,
         });
         return transactionId;
@@ -96,11 +177,17 @@ public static class TonBalanceHelper
 
     public static TStarsTransaction ToTl(TonTransactionDocument doc)
     {
-        IStarsTransactionPeer peer = doc.PeerUserId.HasValue
-            ? new TStarsTransactionPeer { Peer = new TPeerUser { UserId = doc.PeerUserId.Value } }
-            : doc.PeerChannelId.HasValue
-                ? new TStarsTransactionPeer { Peer = new TPeerChannel { ChannelId = doc.PeerChannelId.Value } }
-                : new TStarsTransactionPeerUnsupported();
+        var peer = StarsBalanceHelper.BuildPeer(doc.PeerUserId, doc.PeerChannelId, doc.PeerKind);
+        var hasTxCompletion = doc.TransactionDate.HasValue && !string.IsNullOrEmpty(doc.TransactionUrl);
+        IPeer? starrefPeer = doc.StarrefPeerUserId.HasValue
+            ? new TPeerUser { UserId = doc.StarrefPeerUserId.Value }
+            : doc.StarrefPeerChannelId.HasValue
+                ? new TPeerChannel { ChannelId = doc.StarrefPeerChannelId.Value }
+                : null;
+        var hasStarrefPair = starrefPeer != null && doc.StarrefAmount.HasValue;
+        var hasAdsProceeds = doc.AdsProceedsFromDate is > 0
+            && doc.AdsProceedsToDate.HasValue
+            && doc.AdsProceedsFromDate.Value <= doc.AdsProceedsToDate.Value;
 
         return new TStarsTransaction
         {
@@ -110,39 +197,63 @@ public static class TonBalanceHelper
             Peer = peer,
             Gift = doc.Gift,
             Refund = doc.Refund,
+            Pending = doc.Pending,
+            Failed = doc.Failed,
+            StargiftResale = doc.StargiftResale,
+            Offer = doc.Offer,
             Title = doc.Title,
             Description = doc.Description,
+            TransactionDate = hasTxCompletion ? doc.TransactionDate : null,
+            TransactionUrl = hasTxCompletion ? doc.TransactionUrl : null,
+            AdsProceedsFromDate = hasAdsProceeds ? doc.AdsProceedsFromDate : null,
+            AdsProceedsToDate = hasAdsProceeds ? doc.AdsProceedsToDate : null,
+            StarrefCommissionPermille = doc.StarrefCommissionPermille,
+            StarrefPeer = hasStarrefPair ? starrefPeer : null,
+            StarrefAmount = hasStarrefPair ? new TStarsTonAmount { Amount = doc.StarrefAmount!.Value } : null,
             PaidMessages = doc.PaidMessages,
         };
     }
 
     public static TStarsTransaction BsonToTl(BsonDocument doc)
     {
-        var transactionId = doc.Contains("TransactionId") && !doc["TransactionId"].IsBsonNull
-            ? doc["TransactionId"].AsString
-            : doc["_id"].AsString;
-        var amount = doc.Contains("Amount") ? doc["Amount"].ToInt64() : 0L;
-        var date = doc.Contains("Date") ? doc["Date"].ToInt32() : 0;
-        var gift = doc.Contains("Gift") && doc["Gift"].AsBoolean;
-        var refund = doc.Contains("Refund") && doc["Refund"].AsBoolean;
-        var title = doc.Contains("Title") && !doc["Title"].IsBsonNull ? doc["Title"].AsString : null;
-        var description = doc.Contains("Description") && !doc["Description"].IsBsonNull ? doc["Description"].AsString : null;
-        int? paidMessages = doc.Contains("PaidMessages") && !doc["PaidMessages"].IsBsonNull
-            ? doc["PaidMessages"].ToInt32()
-            : null;
+        var transactionId = StarsBalanceHelper.ReadBsonString(doc, "TransactionId")
+            ?? (doc.TryGetValue("_id", out var idVal) ? idVal.ToString() : string.Empty)
+            ?? string.Empty;
+        var amount = StarsBalanceHelper.ReadBsonLong(doc, "Amount");
+        var date = (int)StarsBalanceHelper.ReadBsonLong(doc, "Date");
+        var gift = StarsBalanceHelper.ReadBsonBool(doc, "Gift");
+        var refund = StarsBalanceHelper.ReadBsonBool(doc, "Refund");
+        var pending = StarsBalanceHelper.ReadBsonBool(doc, "Pending");
+        var failed = StarsBalanceHelper.ReadBsonBool(doc, "Failed");
+        var stargiftResale = StarsBalanceHelper.ReadBsonBool(doc, "StargiftResale");
+        var offer = StarsBalanceHelper.ReadBsonBool(doc, "Offer");
+        var title = StarsBalanceHelper.ReadBsonString(doc, "Title");
+        var description = StarsBalanceHelper.ReadBsonString(doc, "Description");
+        var paidMessages = StarsBalanceHelper.ReadBsonNullableInt(doc, "PaidMessages");
+        var peerUserId = StarsBalanceHelper.ReadBsonNullableLong(doc, "PeerUserId");
+        var peerChannelId = StarsBalanceHelper.ReadBsonNullableLong(doc, "PeerChannelId");
+        var peerKind = StarsBalanceHelper.ReadBsonString(doc, "PeerKind");
 
-        long? peerUserId = doc.Contains("PeerUserId") && !doc["PeerUserId"].IsBsonNull
-            ? doc["PeerUserId"].AsInt64
-            : null;
-        long? peerChannelId = doc.Contains("PeerChannelId") && !doc["PeerChannelId"].IsBsonNull
-            ? doc["PeerChannelId"].AsInt64
-            : null;
+        var transactionDate = StarsBalanceHelper.ReadBsonNullableInt(doc, "TransactionDate");
+        var transactionUrl = StarsBalanceHelper.ReadBsonString(doc, "TransactionUrl");
+        var hasTxCompletion = transactionDate.HasValue && !string.IsNullOrEmpty(transactionUrl);
 
-        IStarsTransactionPeer peer = peerUserId.HasValue
-            ? new TStarsTransactionPeer { Peer = new TPeerUser { UserId = peerUserId.Value } }
-            : peerChannelId.HasValue
-                ? new TStarsTransactionPeer { Peer = new TPeerChannel { ChannelId = peerChannelId.Value } }
-                : new TStarsTransactionPeerUnsupported();
+        var adsFrom = StarsBalanceHelper.ReadBsonNullableInt(doc, "AdsProceedsFromDate");
+        var adsTo = StarsBalanceHelper.ReadBsonNullableInt(doc, "AdsProceedsToDate");
+        var hasAdsProceeds = adsFrom is > 0 && adsTo.HasValue && adsFrom.Value <= adsTo.Value;
+
+        var starrefCommission = StarsBalanceHelper.ReadBsonNullableInt(doc, "StarrefCommissionPermille");
+        var starrefPeerUserId = StarsBalanceHelper.ReadBsonNullableLong(doc, "StarrefPeerUserId");
+        var starrefPeerChannelId = StarsBalanceHelper.ReadBsonNullableLong(doc, "StarrefPeerChannelId");
+        var starrefAmount = StarsBalanceHelper.ReadBsonNullableLong(doc, "StarrefAmount");
+        IPeer? starrefPeer = starrefPeerUserId.HasValue
+            ? new TPeerUser { UserId = starrefPeerUserId.Value }
+            : starrefPeerChannelId.HasValue
+                ? new TPeerChannel { ChannelId = starrefPeerChannelId.Value }
+                : null;
+        var hasStarrefPair = starrefPeer != null && starrefAmount.HasValue;
+
+        var peer = StarsBalanceHelper.BuildPeer(peerUserId, peerChannelId, peerKind);
 
         return new TStarsTransaction
         {
@@ -152,8 +263,19 @@ public static class TonBalanceHelper
             Peer = peer,
             Gift = gift,
             Refund = refund,
+            Pending = pending,
+            Failed = failed,
+            StargiftResale = stargiftResale,
+            Offer = offer,
             Title = title,
             Description = description,
+            TransactionDate = hasTxCompletion ? transactionDate : null,
+            TransactionUrl = hasTxCompletion ? transactionUrl : null,
+            AdsProceedsFromDate = hasAdsProceeds ? adsFrom : null,
+            AdsProceedsToDate = hasAdsProceeds ? adsTo : null,
+            StarrefCommissionPermille = starrefCommission,
+            StarrefPeer = hasStarrefPair ? starrefPeer : null,
+            StarrefAmount = hasStarrefPair ? new TStarsTonAmount { Amount = starrefAmount!.Value } : null,
             PaidMessages = paidMessages,
         };
     }

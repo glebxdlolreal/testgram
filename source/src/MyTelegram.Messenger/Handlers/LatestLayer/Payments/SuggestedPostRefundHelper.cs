@@ -120,6 +120,11 @@ public static class SuggestedPostRefundHelper
                         ChannelRevenueHelper.TonCurrency, grossAmount,
                         targetUserId: doc.AuthorUserId, refund: true,
                         title: SuggestedPostHelper.TransactionTitle);
+                    if (objectMessageSender != null)
+                    {
+                        await BalancePushHelper.PushChannelRevenueStatusByLookupAsync(
+                            objectMessageSender, db, doc.BroadcastChannelId, ChannelRevenueHelper.TonCurrency);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -145,6 +150,11 @@ public static class SuggestedPostRefundHelper
                         ChannelRevenueHelper.StarsCurrency, grossAmount,
                         targetUserId: doc.AuthorUserId, refund: true,
                         title: SuggestedPostHelper.TransactionTitle);
+                    if (objectMessageSender != null)
+                    {
+                        await BalancePushHelper.PushChannelRevenueStatusByLookupAsync(
+                            objectMessageSender, db, doc.BroadcastChannelId, ChannelRevenueHelper.StarsCurrency);
+                    }
                 }
                 catch (Exception ex)
                 {

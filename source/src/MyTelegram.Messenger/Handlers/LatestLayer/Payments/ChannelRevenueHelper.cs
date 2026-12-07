@@ -19,11 +19,15 @@ public static class ChannelRevenueHelper
     public const string TonCurrency = "ton";
 
     /// <summary>
-    /// <c>starsRevenueStatus.withdrawal_enabled</c>. Revenue is withdrawn through Fragment, which this
-    /// server has no connection to, so withdrawals are never available.
+    /// <c>starsRevenueStatus.withdrawal_enabled</c> default when no Fragment withdrawal backend is configured.
     /// See https://corefork.telegram.org/api/stars#withdrawing-revenue
     /// </summary>
     public const bool WithdrawalEnabled = false;
+
+    public static bool IsWithdrawalEnabled(StarsConfig? starsConfig) =>
+        !string.IsNullOrWhiteSpace(starsConfig?.WithdrawalUrl);
+
+    public const int AdProceedsBucketSeconds = 3600;
 
     public const int NanoStarsPerStar = 1_000_000_000;
 
@@ -75,7 +79,11 @@ public static class ChannelRevenueHelper
     public static async Task<ChannelRevenueDocument> CreditAsync(IMongoDatabase db, long peerId, string currency, long amount,
         long? sourceUserId = null, long? sourceChannelId = null, string? title = null, string? description = null,
         int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false, string? transactionId = null,
-        string? subscriptionId = null, int? subscriptionPeriod = null, int nanos = 0, int? paidMessages = null)
+        string? subscriptionId = null, int? subscriptionPeriod = null, int nanos = 0, int? paidMessages = null,
+        string? peerKind = null, bool pending = false, bool failed = false, int? transactionDate = null,
+        string? transactionUrl = null, int? adsProceedsFromDate = null, int? adsProceedsToDate = null,
+        int? starrefCommissionPermille = null, long? starrefPeerUserId = null, long? starrefPeerChannelId = null,
+        long? starrefAmount = null, bool stargiftResale = false, bool offer = false, string? stargiftSlug = null)
     {
         if (currency == TonCurrency)
         {
@@ -135,7 +143,58 @@ public static class ChannelRevenueHelper
         }
 
         await LogTransactionAsync(db, peerId, currency, amount, sourceUserId, sourceChannelId, refund: false, title, description, msgId, extendedMedia, reaction, transactionId,
-            subscriptionId, subscriptionPeriod, nanos, paidMessages);
+            subscriptionId, subscriptionPeriod, nanos, paidMessages, peerKind, pending, failed, transactionDate, transactionUrl,
+            adsProceedsFromDate, adsProceedsToDate, starrefCommissionPermille, starrefPeerUserId, starrefPeerChannelId, starrefAmount,
+            stargiftResale, offer, stargiftSlug);
+        return result!;
+    }
+
+    /// <summary>
+    /// Credits channel ad revenue proceeds (50% share of sponsored message impressions) in nanograms
+    /// and merges views within the same UTC hour into a single <c>starsTransactionPeerAds</c> ledger
+    /// row with <c>ads_proceeds_from_date</c>/<c>ads_proceeds_to_date</c> (and null title/description,
+    /// matching TDLib's <c>chatRevenueTransactionTypeSponsoredMessageEarnings</c> invariants).
+    /// </summary>
+    public static async Task<ChannelRevenueDocument> CreditAdProceedsAsync(
+        IMongoDatabase db,
+        long channelId,
+        long amountNanos,
+        int nowUnix)
+    {
+        if (amountNanos <= 0)
+            throw new ArgumentOutOfRangeException(nameof(amountNanos), "Ad proceeds credit must be positive.");
+
+        await WalletIndexes.EnsureAsync(db);
+        var balCol = db.GetCollection<ChannelRevenueDocument>(BalanceCollection);
+        var balFilter = Builders<ChannelRevenueDocument>.Filter.Eq(x => x.PeerId, channelId) &
+                        Builders<ChannelRevenueDocument>.Filter.Eq(x => x.Currency, TonCurrency);
+        var balUpdate = Builders<ChannelRevenueDocument>.Update
+            .Inc(x => x.CurrentBalance, amountNanos)
+            .Inc(x => x.OverallRevenue, amountNanos);
+        var result = await balCol.FindOneAndUpdateAsync(balFilter, balUpdate, new FindOneAndUpdateOptions<ChannelRevenueDocument>
+        {
+            ReturnDocument = ReturnDocument.After,
+            IsUpsert = true
+        });
+
+        var fromDate = nowUnix - nowUnix % AdProceedsBucketSeconds;
+        var toDate = fromDate + AdProceedsBucketSeconds;
+        var bucketId = $"ads:{channelId}:{fromDate}";
+
+        var txCol = db.GetCollection<ChannelRevenueTransactionDocument>(TransactionCollection);
+        var txUpdate = Builders<ChannelRevenueTransactionDocument>.Update
+            .SetOnInsert(x => x.Id, bucketId)
+            .SetOnInsert(x => x.TransactionId, bucketId)
+            .SetOnInsert(x => x.PeerId, channelId)
+            .SetOnInsert(x => x.Currency, TonCurrency)
+            .SetOnInsert(x => x.PeerKind, StarsTransactionPeerKind.Ads)
+            .SetOnInsert(x => x.AdsProceedsFromDate, fromDate)
+            .SetOnInsert(x => x.AdsProceedsToDate, toDate)
+            .SetOnInsert(x => x.Refund, false)
+            .Set(x => x.Date, nowUnix)
+            .Inc(x => x.Amount, amountNanos);
+        await txCol.UpdateOneAsync(x => x.Id == bucketId, txUpdate, new UpdateOptions { IsUpsert = true });
+
         return result!;
     }
 
@@ -144,7 +203,9 @@ public static class ChannelRevenueHelper
     /// OverallRevenue is preserved.
     /// </summary>
     public static async Task<ChannelRevenueDocument> DebitAsync(IMongoDatabase db, long peerId, string currency, long amount,
-        long? targetUserId = null, string? title = null, string? description = null, bool refund = false)
+        long? targetUserId = null, string? title = null, string? description = null, bool refund = false,
+        string? peerKind = null, bool pending = false, bool failed = false, int? transactionDate = null,
+        string? transactionUrl = null, string? transactionId = null)
     {
         if (amount <= 0)
             throw new ArgumentOutOfRangeException(nameof(amount), "Debit must be positive.");
@@ -164,7 +225,9 @@ public static class ChannelRevenueHelper
             throw new InvalidOperationException($"Insufficient {currency} balance on peer {peerId}.");
         }
 
-        await LogTransactionAsync(db, peerId, currency, -amount, sourceUserId: targetUserId, sourceChannelId: null, refund, title, description);
+        await LogTransactionAsync(db, peerId, currency, -amount, sourceUserId: targetUserId, sourceChannelId: null, refund, title, description,
+            transactionId: transactionId, peerKind: peerKind, pending: pending, failed: failed,
+            transactionDate: transactionDate, transactionUrl: transactionUrl);
         return result;
     }
 
@@ -172,7 +235,11 @@ public static class ChannelRevenueHelper
         long? sourceUserId, long? sourceChannelId, bool refund, string? title, string? description,
         int? msgId = null, TVector<IMessageMedia>? extendedMedia = null, bool reaction = false,
         string? transactionId = null, string? subscriptionId = null, int? subscriptionPeriod = null,
-        int nanos = 0, int? paidMessages = null)
+        int nanos = 0, int? paidMessages = null, string? peerKind = null, bool pending = false, bool failed = false,
+        int? transactionDate = null, string? transactionUrl = null, int? adsProceedsFromDate = null,
+        int? adsProceedsToDate = null, int? starrefCommissionPermille = null, long? starrefPeerUserId = null,
+        long? starrefPeerChannelId = null, long? starrefAmount = null, bool stargiftResale = false,
+        bool offer = false, string? stargiftSlug = null)
     {
         var id = Guid.NewGuid().ToString("N");
         await db.GetCollection<ChannelRevenueTransactionDocument>(TransactionCollection).InsertOneAsync(new ChannelRevenueTransactionDocument
@@ -181,6 +248,9 @@ public static class ChannelRevenueHelper
             // Shared with the payer's row when given, like both sides of a bot payment.
             TransactionId = transactionId ?? id,
             Reaction = reaction,
+            StargiftResale = stargiftResale,
+            Offer = offer,
+            StargiftSlug = stargiftSlug,
             PaidMessages = paidMessages,
             PeerId = peerId,
             Currency = currency,
@@ -188,12 +258,23 @@ public static class ChannelRevenueHelper
             Nanos = nanos,
             Date = DateTime.UtcNow.ToTimestamp(),
             Refund = refund,
+            Pending = pending,
+            Failed = failed,
             SourceUserId = sourceUserId,
             SourceChannelId = sourceChannelId,
+            PeerKind = peerKind,
             Title = title,
             Description = description,
             MsgId = msgId,
             ExtendedMedia = extendedMedia?.Select(x => x.ToBytes()).ToList(),
+            TransactionDate = transactionDate,
+            TransactionUrl = transactionUrl,
+            AdsProceedsFromDate = adsProceedsFromDate,
+            AdsProceedsToDate = adsProceedsToDate,
+            StarrefCommissionPermille = starrefCommissionPermille,
+            StarrefPeerUserId = starrefPeerUserId,
+            StarrefPeerChannelId = starrefPeerChannelId,
+            StarrefAmount = starrefAmount,
             SubscriptionId = subscriptionId,
             SubscriptionPeriod = subscriptionPeriod,
         });
@@ -206,11 +287,22 @@ public static class ChannelRevenueHelper
 
     public static TStarsTransaction ToTl(ChannelRevenueTransactionDocument doc)
     {
-        IStarsTransactionPeer peer = doc.SourceUserId.HasValue
-            ? new TStarsTransactionPeer { Peer = new TPeerUser { UserId = doc.SourceUserId.Value } }
-            : doc.SourceChannelId.HasValue
-                ? new TStarsTransactionPeer { Peer = new TPeerChannel { ChannelId = doc.SourceChannelId.Value } }
-                : new TStarsTransactionPeerUnsupported();
+        var peer = StarsBalanceHelper.BuildPeer(doc.SourceUserId, doc.SourceChannelId, doc.PeerKind);
+
+        // Paired TL conditional flags must be populated together or left both null:
+        // flags.5: transaction_date + transaction_url
+        var hasTxCompletion = doc.TransactionDate.HasValue && !string.IsNullOrEmpty(doc.TransactionUrl);
+        // flags.17: starref_peer + starref_amount
+        IPeer? starrefPeer = doc.StarrefPeerUserId.HasValue
+            ? new TPeerUser { UserId = doc.StarrefPeerUserId.Value }
+            : doc.StarrefPeerChannelId.HasValue
+                ? new TPeerChannel { ChannelId = doc.StarrefPeerChannelId.Value }
+                : null;
+        var hasStarrefPair = starrefPeer != null && doc.StarrefAmount.HasValue;
+        // flags.23: ads_proceeds_from_date + ads_proceeds_to_date
+        var hasAdsProceeds = doc.AdsProceedsFromDate is > 0
+            && doc.AdsProceedsToDate.HasValue
+            && doc.AdsProceedsFromDate.Value <= doc.AdsProceedsToDate.Value;
 
         return new TStarsTransaction
         {
@@ -219,11 +311,22 @@ public static class ChannelRevenueHelper
             Date = doc.Date,
             Peer = peer,
             Refund = doc.Refund,
+            Pending = doc.Pending,
+            Failed = doc.Failed,
             Reaction = doc.Reaction,
+            StargiftResale = doc.StargiftResale,
+            Offer = doc.Offer,
             PaidMessages = doc.PaidMessages,
             Title = doc.Title,
             Description = doc.Description,
             MsgId = doc.MsgId,
+            TransactionDate = hasTxCompletion ? doc.TransactionDate : null,
+            TransactionUrl = hasTxCompletion ? doc.TransactionUrl : null,
+            AdsProceedsFromDate = hasAdsProceeds ? doc.AdsProceedsFromDate : null,
+            AdsProceedsToDate = hasAdsProceeds ? doc.AdsProceedsToDate : null,
+            StarrefCommissionPermille = doc.StarrefCommissionPermille,
+            StarrefPeer = hasStarrefPair ? starrefPeer : null,
+            StarrefAmount = hasStarrefPair ? BuildAmount(doc.Currency, doc.StarrefAmount!.Value) : null,
             SubscriptionPeriod = doc.SubscriptionPeriod,
             ExtendedMedia = doc.ExtendedMedia?.Count > 0
                 ? new TVector<IMessageMedia>(doc.ExtendedMedia.Select(x =>

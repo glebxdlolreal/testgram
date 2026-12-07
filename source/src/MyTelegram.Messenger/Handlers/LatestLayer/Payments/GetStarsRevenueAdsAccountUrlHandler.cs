@@ -18,18 +18,29 @@ internal sealed class GetStarsRevenueAdsAccountUrlHandler(
     IMongoDatabase mongoDatabase,
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IAccessHashHelper2? accessHashHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsRevenueAdsAccountUrl, MyTelegram.Schema.Payments.IStarsRevenueAdsAccountUrl>
 {
     protected override async Task<MyTelegram.Schema.Payments.IStarsRevenueAdsAccountUrl> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsRevenueAdsAccountUrl obj)
     {
+        if (obj.Peer is null or TInputPeerEmpty or TInputPeerSelf)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (accessHashHelper != null)
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer!);
+        }
+
         // Ads are bought for a bot or channel the caller owns, never for a personal account.
-        var peer = obj.Peer is TInputPeerSelf ? null : peerHelper.GetPeer(obj.Peer, input.UserId);
+        var peer = peerHelper.GetPeer(obj.Peer!, input.UserId);
         switch (peer?.PeerType)
         {
             case PeerType.User when peer.PeerId != input.UserId:
                 var bot = await queryProcessor.ProcessAsync(new GetUserByIdQuery(peer.PeerId));
-                if (bot?.Bot != true || !await StarsLedgerQuery.IsBotOwnerAsync(mongoDatabase, peer.PeerId, input.UserId))
+                if (bot?.Bot != true || bot.IsDeleted == true || !await StarsLedgerQuery.IsBotOwnerAsync(mongoDatabase, peer.PeerId, input.UserId))
                 {
                     RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
                 }
@@ -37,7 +48,7 @@ internal sealed class GetStarsRevenueAdsAccountUrlHandler(
                 break;
             case PeerType.Channel:
                 var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(peer.PeerId));
-                if (channel == null)
+                if (channel == null || channel.IsDeleted || channel.IsMonoforum)
                 {
                     RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
                 }

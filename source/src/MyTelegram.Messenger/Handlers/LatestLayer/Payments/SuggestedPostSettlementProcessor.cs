@@ -139,9 +139,7 @@ public sealed class SuggestedPostSettlementProcessor(
                             await BalancePushHelper.PushChannelRevenueStatusAsync(
                                 objectMessageSender,
                                 mongoDatabase,
-                                doc.BroadcastChannelId,
-                                PeerType.Channel,
-                                broadcastChannel.CreatorId,
+                                broadcastChannel,
                                 doc.Currency);
                         }
                     }

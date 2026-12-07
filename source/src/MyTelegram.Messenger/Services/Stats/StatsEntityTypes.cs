@@ -7,7 +7,8 @@ public enum StatsEntityType
 {
     Channel,
     Message,
-    Story
+    Story,
+    Bot
 }
 
 /// <summary>

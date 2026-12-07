@@ -572,13 +572,16 @@ public class RatesConfig
     [Range(0.0, 1_000_000.0)]
     public double TonUsdRate { get; set; } = 3.5293105384415675;
 
-    /// <summary>USD per one Telegram Star (sell rate: 1410 / 100000).</summary>
+    /// <summary>
+    /// USD per one Telegram Star for revenue statistics (withdraw rate: <c>stars_usd_withdraw_rate_x1000 / 100000</c>).
+    /// See https://corefork.telegram.org/api/stars#withdrawing-revenue
+    /// </summary>
     [Range(0.0, 1_000.0)]
-    public double StarsUsdRate { get; set; } = 0.0141;
+    public double StarsUsdRate { get; set; } = 0.013;
 }
 
 /// <summary>
-/// Telegram Stars settings. See https://corefork.telegram.org/api/stars .
+/// Telegram Stars &amp; ad revenue settings. See https://corefork.telegram.org/api/stars and https://corefork.telegram.org/api/revenue .
 /// </summary>
 public class StarsConfig
 {
@@ -589,6 +592,30 @@ public class StarsConfig
     /// See https://corefork.telegram.org/api/stars#paying-for-ads
     /// </summary>
     public string? AdsAccountUrl { get; set; }
+
+    /// <summary>
+    /// Fragment withdrawal page returned by <c>payments.getStarsRevenueWithdrawalUrl</c> when a
+    /// withdrawal backend is connected. Supports optional <c>{peer_id}</c>, <c>{currency}</c> and
+    /// <c>{amount}</c> placeholders. Unset means no withdrawal backend is connected, so
+    /// <c>starsRevenueStatus.withdrawal_enabled</c> stays <c>false</c> and withdrawals answer
+    /// <c>UNSUPPORTED</c> without moving funds.
+    /// See https://corefork.telegram.org/api/stars#withdrawing-revenue
+    /// </summary>
+    public string? WithdrawalUrl { get; set; }
+
+    /// <summary>
+    /// Minimum age (in seconds) of the caller's 2FA password before revenue withdrawal is allowed;
+    /// newer passwords fail with <c>PASSWORD_TOO_FRESH_%d</c>. Default 24 hours (86400s).
+    /// </summary>
+    [Range(0, 31_536_000)]
+    public int WithdrawalMinPasswordAgeSeconds { get; set; } = 86_400;
+
+    /// <summary>
+    /// Minimum age (in seconds) of the caller's current authorization session before revenue
+    /// withdrawal is allowed; newer sessions fail with <c>SESSION_TOO_FRESH_%d</c>. Default 24 hours (86400s).
+    /// </summary>
+    [Range(0, 31_536_000)]
+    public int WithdrawalMinSessionAgeSeconds { get; set; } = 86_400;
 }
 
 /// <summary>

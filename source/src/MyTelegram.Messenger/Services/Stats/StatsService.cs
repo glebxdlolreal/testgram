@@ -723,8 +723,18 @@ public class StatsService(
             values.Add(totals.GetValueOrDefault(hour.ToString()));
         }
 
-        var series = new[] { new GraphSeries("top_hours", seriesName, colorKey, values) };
-        return await graphBuilder.BuildInlineAsync(new GraphSpec(GraphKind.Line, xAxis, series), dark, snapshotId, nowUnix);
+        var series = new[] { new GraphSeries("y0", seriesName, colorKey, values) };
+        return await graphBuilder.BuildInlineAsync(
+            new GraphSpec(
+                GraphKind.Line,
+                xAxis,
+                series,
+                XTickFormatter: "statsFormat('hour')",
+                XTooltipFormatter: "statsTooltipFormat('hour')",
+                ShowSubchart: false),
+            dark,
+            snapshotId,
+            nowUnix);
     }
 
     /// <summary>

@@ -663,6 +663,14 @@ public sealed class StarGiftCollectibleService(
             if (useTon) await BalancePushHelper.PushTonBalanceAsync(objectMessageSender, mongoDatabase, sellerUserId);
             else await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, sellerUserId);
         }
+        else if (sellerChannelId > 0)
+        {
+            await BalancePushHelper.PushChannelRevenueStatusByLookupAsync(
+                objectMessageSender,
+                mongoDatabase,
+                sellerChannelId,
+                useTon ? ChannelRevenueHelper.TonCurrency : ChannelRevenueHelper.StarsCurrency);
+        }
 
         IStarsAmount Amount(long amount) => useTon ? new TStarsTonAmount { Amount = amount } : new TStarsAmount { Amount = amount, Nanos = 0 };
         var giftTl = UniqueStarGiftHelper.ToTl(unique);

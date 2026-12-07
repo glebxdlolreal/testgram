@@ -94,6 +94,10 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Account.RequestGetChatThemes
             or MyTelegram.Schema.Account.RequestGetUniqueGiftChatThemes
             or MyTelegram.Schema.Messages.RequestSetChatTheme
-            or MyTelegram.Schema.Messages.LayerN.RequestSetChatTheme;
+            or MyTelegram.Schema.Messages.LayerN.RequestSetChatTheme
+            or MyTelegram.Schema.Payments.RequestGetStarsRevenueStats
+            or MyTelegram.Schema.Payments.RequestGetStarsRevenueWithdrawalUrl
+            or MyTelegram.Schema.Payments.RequestGetStarsRevenueAdsAccountUrl
+            or MyTelegram.Schema.Account.RequestGetPaidMessagesRevenue;
     }
 }

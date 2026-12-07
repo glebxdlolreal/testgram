@@ -59,15 +59,21 @@ internal static class StarsLedgerQuery
     /// Resolves <paramref name="peer"/> to a wallet the caller may read: their own, a bot they own,
     /// or a channel they created or administer (the same gate that sets <c>can_view_stars_revenue</c>).
     /// </summary>
-    public static async Task<StarsWallet> ResolveWalletAsync(IRequestInput input, IInputPeer peer, bool ton,
-        IPeerHelper peerHelper, IQueryProcessor queryProcessor, IMongoDatabase db)
+    public static async Task<StarsWallet> ResolveWalletAsync(IRequestInput input, IInputPeer? peer, bool ton,
+        IPeerHelper peerHelper, IQueryProcessor queryProcessor, IMongoDatabase db,
+        bool rejectMegagroupForTon = false, bool useChannelInvalidError = false)
     {
         if (peer is TInputPeerSelf)
         {
             return new StarsWallet(StarsWalletKind.Self, input.UserId, ton);
         }
 
-        var resolved = peerHelper.GetPeer(peer, input.UserId);
+        if (peer is null or TInputPeerEmpty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        var resolved = peerHelper.GetPeer(peer!, input.UserId);
         switch (resolved.PeerType)
         {
             case PeerType.Self:
@@ -76,7 +82,7 @@ internal static class StarsLedgerQuery
 
             case PeerType.User:
                 var bot = await queryProcessor.ProcessAsync(new GetUserByIdQuery(resolved.PeerId));
-                if (bot?.Bot != true || !await IsBotOwnerAsync(db, resolved.PeerId, input.UserId))
+                if (bot?.Bot != true || bot.IsDeleted == true || !await IsBotOwnerAsync(db, resolved.PeerId, input.UserId))
                 {
                     RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
                 }
@@ -85,9 +91,28 @@ internal static class StarsLedgerQuery
 
             case PeerType.Channel:
                 var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(resolved.PeerId));
-                if (channel == null)
+                if (channel == null || channel.IsDeleted || channel.IsMonoforum)
                 {
-                    RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                    if (useChannelInvalidError)
+                    {
+                        RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                    }
+                    else
+                    {
+                        RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                    }
+                }
+
+                if (rejectMegagroupForTon && ton && !channel!.Broadcast)
+                {
+                    if (useChannelInvalidError)
+                    {
+                        RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                    }
+                    else
+                    {
+                        RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                    }
                 }
 
                 if (!IsChannelAdmin(channel!, input.UserId))
@@ -218,18 +243,21 @@ internal static class StarsLedgerQuery
 
     private static async Task<List<IStarsTransaction>> ToTlAsync(IMongoDatabase db, StarsWallet wallet, List<BsonDocument> docs)
     {
+        List<TStarsTransaction> transactions;
         if (wallet.Kind == StarsWalletKind.Channel)
         {
-            return docs.Select(d => (IStarsTransaction)ChannelRevenueHelper.ToTl(
+            transactions = docs.Select(d => ChannelRevenueHelper.ToTl(
                 BsonSerializer.Deserialize<ChannelRevenueTransactionDocument>(WithStringId(d)))).ToList();
         }
-
-        if (wallet.Ton)
+        else if (wallet.Ton)
         {
-            return docs.Select(d => (IStarsTransaction)TonBalanceHelper.BsonToTl(WithStringId(d))).ToList();
+            transactions = docs.Select(d => TonBalanceHelper.BsonToTl(WithStringId(d))).ToList();
+        }
+        else
+        {
+            transactions = docs.Select(d => StarsBalanceHelper.BsonToTl(WithStringId(d))).ToList();
         }
 
-        var transactions = docs.Select(d => StarsBalanceHelper.BsonToTl(WithStringId(d))).ToList();
         var slugs = docs.Select(d => d.Contains("StargiftSlug") && d["StargiftSlug"].IsString ? d["StargiftSlug"].AsString : null).ToList();
         await StarsBalanceHelper.HydrateGiftsAsync(db, transactions, slugs);
         return transactions.Cast<IStarsTransaction>().ToList();

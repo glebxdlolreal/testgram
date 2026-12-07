@@ -61,6 +61,7 @@ public static class BusinessBotStarsTransfer
 
         // The payer's updateStarsBalance is pushed by SendStarsFormHandler for every Stars checkout.
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, botId);
+        await BalancePushHelper.PushBotRevenueStatusAsync(objectMessageSender, mongoDatabase, botId, ChannelRevenueHelper.StarsCurrency);
 
         return new Schema.Payments.TPaymentResult
         {

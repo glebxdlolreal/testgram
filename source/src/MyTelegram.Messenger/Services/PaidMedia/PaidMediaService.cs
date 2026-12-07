@@ -336,9 +336,7 @@ public sealed class PaidMediaService(
                 await BalancePushHelper.PushChannelRevenueStatusAsync(
                     objectMessageSender,
                     mongoDatabase,
-                    doc.ChannelId,
-                    PeerType.Channel,
-                    channel.CreatorId,
+                    channel,
                     ChannelRevenueHelper.StarsCurrency);
             }
         }
@@ -382,6 +380,7 @@ public sealed class PaidMediaService(
                 affiliatePeerType);
 
             await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, sellerBotId);
+            await BalancePushHelper.PushBotRevenueStatusAsync(objectMessageSender, mongoDatabase, sellerBotId, ChannelRevenueHelper.StarsCurrency);
 
             // "A user purchased paid media with a non-empty payload sent by the bot in a non-channel chat"
             // Delivered through IBotUpdatesSender so qts uses IBotQtsCounter and persists for updates.getDifference.
@@ -688,9 +687,7 @@ public sealed class PaidMediaService(
                 await BalancePushHelper.PushChannelRevenueStatusAsync(
                     objectMessageSender,
                     mongoDatabase,
-                    affiliatePeerId,
-                    PeerType.Channel,
-                    channel.CreatorId,
+                    channel,
                     ChannelRevenueHelper.StarsCurrency);
             }
         }

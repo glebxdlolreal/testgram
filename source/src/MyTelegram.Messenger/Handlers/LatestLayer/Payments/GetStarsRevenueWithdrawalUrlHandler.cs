@@ -26,13 +26,39 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
     IQueryProcessor queryProcessor,
     ITwoFactorService twoFactorService,
     IAppConfigHelper appConfigHelper,
-    ILogger<GetStarsRevenueWithdrawalUrlHandler> logger)
+    ILogger<GetStarsRevenueWithdrawalUrlHandler> logger,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? options = null,
+    IAccessHashHelper2? accessHashHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsRevenueWithdrawalUrl, MyTelegram.Schema.Payments.IStarsRevenueWithdrawalUrl>
 {
+    private const int DefaultMinAgeSeconds = 86_400;
+
     protected override async Task<MyTelegram.Schema.Payments.IStarsRevenueWithdrawalUrl> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsRevenueWithdrawalUrl obj)
     {
+        // Telegram-iOS preflight checks 2FA/session readiness by calling with peer=inputPeerEmpty
+        // and password=inputCheckPasswordEmpty before asking the user for their password.
+        // Run the 2FA checks first for that preflight shape so iOS gets PASSWORD_MISSING /
+        // PASSWORD_TOO_FRESH_%d / SESSION_TOO_FRESH_%d / PASSWORD_HASH_INVALID instead of PEER_ID_INVALID.
+        if (obj.Peer is null or TInputPeerEmpty)
+        {
+            await CheckPasswordAndFreshnessAsync(input, obj.Password);
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (accessHashHelper != null && obj.Peer is not TInputPeerSelf)
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+        }
+
         // Only the owner may withdraw: the caller's own wallet, a bot they own, or a channel they created.
-        var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
+        var wallet = await StarsLedgerQuery.ResolveWalletAsync(
+            input,
+            obj.Peer,
+            obj.Ton,
+            peerHelper,
+            queryProcessor,
+            mongoDatabase,
+            rejectMegagroupForTon: true);
         if (wallet.Kind == StarsWalletKind.Channel)
         {
             var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(wallet.PeerId));
@@ -42,7 +68,7 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
             }
         }
 
-        await CheckPasswordAsync(input.UserId, obj.Password);
+        await CheckPasswordAndFreshnessAsync(input, obj.Password);
 
         var balance = await StarsLedgerQuery.GetBalanceAsync(mongoDatabase, wallet);
         var current = balance switch
@@ -51,16 +77,49 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
             TStarsTonAmount ton => ton.Amount,
             _ => 0
         };
-        var amount = obj.Amount ?? current;
+
+        long amount;
+        if (obj.Ton)
+        {
+            if (obj.Amount is < 0)
+            {
+                RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+            }
+
+            // TDLib sends flags=AMOUNT_MASK, ton=true, amount=0 to withdraw the full TON balance.
+            amount = obj.Amount is > 0 ? obj.Amount.Value : current;
+        }
+        else
+        {
+            amount = obj.Amount ?? current;
+        }
+
         if (amount <= 0 || amount > current)
         {
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
 
         // https://corefork.telegram.org/api/config#stars-revenue-withdrawal-min
-        if (!obj.Ton && amount < appConfigHelper.GetInt32Value("stars_revenue_withdrawal_min", 1000))
+        // https://corefork.telegram.org/api/config#stars-revenue-withdrawal-max
+        if (!obj.Ton)
         {
-            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+            var minStars = appConfigHelper.GetInt32Value("stars_revenue_withdrawal_min", 1000);
+            var maxStars = appConfigHelper.GetInt32Value("stars_revenue_withdrawal_max", 25_000_000);
+            if (amount < minStars || amount > maxStars)
+            {
+                RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+            }
+        }
+
+        var configuredUrl = options?.CurrentValue.Stars.WithdrawalUrl;
+        if (!string.IsNullOrWhiteSpace(configuredUrl))
+        {
+            var currency = obj.Ton ? ChannelRevenueHelper.TonCurrency : ChannelRevenueHelper.StarsCurrency;
+            var url = configuredUrl
+                .Replace("{peer_id}", wallet.PeerId.ToString(), StringComparison.OrdinalIgnoreCase)
+                .Replace("{currency}", currency, StringComparison.OrdinalIgnoreCase)
+                .Replace("{amount}", amount.ToString(), StringComparison.OrdinalIgnoreCase);
+            return new TStarsRevenueWithdrawalUrl { Url = url };
         }
 
         logger.LogInformation(
@@ -71,19 +130,57 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
     }
 
     /// <summary>
-    /// The current account's 2FA password, as an SRP proof, is required: without 2FA set up the
-    /// method answers <c>PASSWORD_MISSING</c>, and an absent or wrong proof <c>PASSWORD_HASH_INVALID</c>.
+    /// Enforces 2FA setup (<c>PASSWORD_MISSING</c>), password freshness (<c>PASSWORD_TOO_FRESH_%d</c>),
+    /// session freshness (<c>SESSION_TOO_FRESH_%d</c>), SRP session validity (<c>SRP_ID_INVALID</c>),
+    /// and SRP proof verification (<c>PASSWORD_HASH_INVALID</c>).
     /// </summary>
-    private async Task CheckPasswordAsync(long userId, IInputCheckPasswordSRP? password)
+    private async Task CheckPasswordAndFreshnessAsync(IRequestInput input, IInputCheckPasswordSRP? password)
     {
-        if (await twoFactorService.GetPasswordAsync(userId) == null)
+        var stored = await twoFactorService.GetPasswordAsync(input.UserId);
+        if (stored == null)
         {
             RpcErrors.RpcErrors400.PasswordMissing.ThrowRpcError();
         }
 
-        if (password is not TInputCheckPasswordSRP srp ||
-            await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId) != userId ||
-            !await twoFactorService.VerifySrpAsync(userId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray()))
+        var minPasswordAge = options?.CurrentValue.Stars.WithdrawalMinPasswordAgeSeconds ?? DefaultMinAgeSeconds;
+        if (minPasswordAge > 0 && stored!.PasswordUpdatedAt is { } updatedAt)
+        {
+            var elapsed = (DateTime.UtcNow - updatedAt).TotalSeconds;
+            if (elapsed < minPasswordAge)
+            {
+                var secondsLeft = Math.Max(1, (int)Math.Ceiling(minPasswordAge - elapsed));
+                RpcErrors.RpcErrors400.PasswordTooFreshX.ThrowRpcError(secondsLeft);
+            }
+        }
+
+        var minSessionAge = options?.CurrentValue.Stars.WithdrawalMinSessionAgeSeconds ?? DefaultMinAgeSeconds;
+        if (minSessionAge > 0 && input.PermAuthKeyId != 0)
+        {
+            var device = await queryProcessor.ProcessAsync(new GetDeviceByAuthKeyIdQuery(input.PermAuthKeyId));
+            if (device != null && device.DateCreated > 0)
+            {
+                var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                var elapsed = now - device.DateCreated;
+                if (elapsed < minSessionAge)
+                {
+                    var secondsLeft = Math.Max(1, minSessionAge - elapsed);
+                    RpcErrors.RpcErrors400.SessionTooFreshX.ThrowRpcError(secondsLeft);
+                }
+            }
+        }
+
+        if (password is not TInputCheckPasswordSRP srp)
+        {
+            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
+            return;
+        }
+
+        if (await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId) != input.UserId)
+        {
+            RpcErrors.RpcErrors400.SrpIdInvalid.ThrowRpcError();
+        }
+
+        if (!await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray()))
         {
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
         }

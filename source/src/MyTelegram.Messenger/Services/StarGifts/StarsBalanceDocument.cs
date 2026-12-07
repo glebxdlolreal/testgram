@@ -3,6 +3,7 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
 
+[BsonIgnoreExtraElements]
 public class StarsBalanceDocument
 {
     [BsonId]
@@ -11,6 +12,7 @@ public class StarsBalanceDocument
     public long Balance { get; set; }
 }
 
+[BsonIgnoreExtraElements]
 public class StarsTransactionDocument
 {
     [BsonId]
@@ -64,6 +66,8 @@ public class StarsTransactionDocument
     public int? GiveawayPostId { get; set; }
     public int? TransactionDate { get; set; }
     public string? TransactionUrl { get; set; }
+    public int? AdsProceedsFromDate { get; set; }
+    public int? AdsProceedsToDate { get; set; }
     public List<byte[]>? ExtendedMedia { get; set; }
 
     /// <summary>

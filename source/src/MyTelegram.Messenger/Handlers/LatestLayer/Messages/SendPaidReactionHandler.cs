@@ -99,8 +99,8 @@ internal sealed class SendPaidReactionHandler(
         await ChannelRevenueHelper.CreditAsync(mongoDatabase, peer.PeerId, ChannelRevenueHelper.StarsCurrency, obj.Count,
             sourceUserId: input.UserId, title: "Paid reaction", msgId: obj.MsgId, reaction: true, transactionId: transactionId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
-        await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase, peer.PeerId,
-            PeerType.Channel, channelReadModel.CreatorId, ChannelRevenueHelper.StarsCurrency);
+        await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase, channelReadModel,
+            ChannelRevenueHelper.StarsCurrency);
 
         var anonymous = setting.Type != PaidReactionPrivacyType.Default;
         var anonymousPeerId = setting.Type == PaidReactionPrivacyType.Peer ? setting.PeerId : 0;

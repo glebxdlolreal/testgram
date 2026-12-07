@@ -70,7 +70,7 @@ internal static class MonoforumCompatibilityHelper
             {
                 await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
                 await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase,
-                    toPeer.PeerId, PeerType.Channel, channel.CreatorId, ChannelRevenueHelper.StarsCurrency);
+                    channel, ChannelRevenueHelper.StarsCurrency);
             }
 
             return (channel, groupRequiredStars);
@@ -141,7 +141,7 @@ internal static class MonoforumCompatibilityHelper
         {
             await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
             await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase,
-                revenueChannelId, PeerType.Channel, channel.CreatorId, ChannelRevenueHelper.StarsCurrency);
+                broadcastChannel ?? channel, ChannelRevenueHelper.StarsCurrency);
         }
 
         return (channel, requiredStars);

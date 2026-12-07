@@ -185,7 +185,7 @@ public class BotInvoicePaymentService(
                 if (channel != null)
                 {
                     await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase,
-                        affiliatePeerId, PeerType.Channel, channel.CreatorId, ChannelRevenueHelper.StarsCurrency);
+                        channel, ChannelRevenueHelper.StarsCurrency);
                 }
             }
             else
@@ -212,6 +212,7 @@ public class BotInvoicePaymentService(
 
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, botId);
+        await BalancePushHelper.PushBotRevenueStatusAsync(objectMessageSender, mongoDatabase, botId, ChannelRevenueHelper.StarsCurrency);
 
         logger.LogInformation("Bot invoice paid: userId={UserId} botId={BotId} amount={Amount} commission={Commission}",
             input.UserId, botId, totalAmount, commissionAmount);
@@ -582,6 +583,7 @@ public class BotInvoicePaymentService(
 
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, userId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, botId);
+        await BalancePushHelper.PushBotRevenueStatusAsync(objectMessageSender, mongoDatabase, botId, ChannelRevenueHelper.StarsCurrency);
 
         var receiptMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, userId);
         var requestInfo = StarsSubscriptionJoinUpdates.Detached(RequestInfo.Empty with

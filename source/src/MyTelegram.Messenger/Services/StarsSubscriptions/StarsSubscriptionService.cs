@@ -346,6 +346,7 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
             subscriptionId: subscriptionId,
             subscriptionPeriod: period);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, database, userId);
+        await BalancePushHelper.PushChannelRevenueStatusByLookupAsync(objectMessageSender, database, peerId, ChannelRevenueHelper.StarsCurrency);
 
         var now = DateTime.UtcNow.ToTimestamp();
         var existing = await GetSubscriptionAsync(userId, peerId);

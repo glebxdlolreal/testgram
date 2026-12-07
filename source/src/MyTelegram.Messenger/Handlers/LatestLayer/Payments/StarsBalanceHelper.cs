@@ -6,6 +6,61 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 public static class StarsBalanceHelper
 {
+    public static async Task<long> GetOverallRevenueAsync(IMongoDatabase db, long userId)
+    {
+        var filter = Builders<BsonDocument>.Filter.Eq("UserId", userId) &
+                     Builders<BsonDocument>.Filter.Gt("Amount", 0L) &
+                     Builders<BsonDocument>.Filter.Ne("Refund", true);
+        var docs = await db.GetCollection<BsonDocument>("star-transactions").Find(filter).ToListAsync();
+
+        long total = 0;
+        foreach (var doc in docs)
+        {
+            total += ReadBsonLong(doc, "Amount");
+        }
+
+        return total;
+    }
+
+    internal static long ReadBsonLong(BsonDocument doc, string name) =>
+        doc.TryGetValue(name, out var v) && !v.IsBsonNull
+            ? v.BsonType switch
+            {
+                BsonType.Int64 => v.AsInt64,
+                BsonType.Int32 => v.AsInt32,
+                BsonType.Double => (long)v.AsDouble,
+                _ => 0L
+            }
+            : 0L;
+
+    internal static long? ReadBsonNullableLong(BsonDocument doc, string name) =>
+        doc.TryGetValue(name, out var v) && !v.IsBsonNull
+            ? v.BsonType switch
+            {
+                BsonType.Int64 => v.AsInt64,
+                BsonType.Int32 => v.AsInt32,
+                BsonType.Double => (long)v.AsDouble,
+                _ => null
+            }
+            : null;
+
+    internal static int? ReadBsonNullableInt(BsonDocument doc, string name) =>
+        doc.TryGetValue(name, out var v) && !v.IsBsonNull
+            ? v.BsonType switch
+            {
+                BsonType.Int32 => v.AsInt32,
+                BsonType.Int64 => (int)v.AsInt64,
+                BsonType.Double => (int)v.AsDouble,
+                _ => null
+            }
+            : null;
+
+    internal static bool ReadBsonBool(BsonDocument doc, string name) =>
+        doc.TryGetValue(name, out var v) && v.IsBoolean && v.AsBoolean;
+
+    internal static string? ReadBsonString(BsonDocument doc, string name) =>
+        doc.TryGetValue(name, out var v) && v.IsString ? v.AsString : null;
+
     public static async Task<long> GetBalanceAsync(IMongoDatabase db, long userId)
     {
         var doc = await db.GetCollection<StarsBalanceDocument>("star-balances")
@@ -83,7 +138,7 @@ public static class StarsBalanceHelper
         // (the refund row additionally has refund=true), so inputStarsTransaction{id, refund} finds them.
         string? transactionId = null, string? peerKind = null, string? subscriptionId = null,
         int? subscriptionPeriod = null, byte[]? botPayload = null, IWebDocument? photo = null,
-        int? giveawayPostId = null)
+        int? giveawayPostId = null, int? adsProceedsFromDate = null, int? adsProceedsToDate = null)
     {
         transactionId ??= NewTransactionId();
         await db.GetCollection<StarsTransactionDocument>("star-transactions").InsertOneAsync(new StarsTransactionDocument
@@ -128,6 +183,8 @@ public static class StarsBalanceHelper
             GiveawayPostId = giveawayPostId,
             TransactionDate = transactionDate,
             TransactionUrl = transactionUrl,
+            AdsProceedsFromDate = adsProceedsFromDate,
+            AdsProceedsToDate = adsProceedsToDate,
             ExtendedMedia = extendedMedia?.Select(x => x.ToBytes()).ToList(),
         });
 
@@ -165,58 +222,47 @@ public static class StarsBalanceHelper
 
     public static TStarsTransaction BsonToTl(BsonDocument doc)
     {
-        var transactionId = doc.Contains("TransactionId") && !doc["TransactionId"].IsBsonNull
-            ? doc["TransactionId"].AsString
-            : doc["_id"].AsString;
+        var transactionId = ReadBsonString(doc, "TransactionId")
+            ?? (doc.TryGetValue("_id", out var idVal) ? idVal.ToString() : string.Empty)
+            ?? string.Empty;
 
-        var amount = doc.Contains("Amount") ? doc["Amount"].ToInt64() : 0L;
-        var date = doc.Contains("Date") ? doc["Date"].ToInt32() : 0;
-        var gift = doc.Contains("Gift") && doc["Gift"].AsBoolean;
-        var refund = doc.Contains("Refund") && doc["Refund"].AsBoolean;
-        var title = doc.Contains("Title") && !doc["Title"].IsBsonNull ? doc["Title"].AsString : null;
-        var stargiftUpgrade = doc.Contains("StargiftUpgrade") && doc["StargiftUpgrade"].AsBoolean;
-        var stargiftAuctionBid = doc.Contains("StargiftAuctionBid") && doc["StargiftAuctionBid"].AsBoolean;
-        var offer = doc.Contains("Offer") && doc["Offer"].AsBoolean;
-        var premiumGiftMonths = doc.Contains("PremiumGiftMonths") && !doc["PremiumGiftMonths"].IsBsonNull
-            ? (int?)doc["PremiumGiftMonths"].AsInt32
-            : null;
+        var amount = ReadBsonLong(doc, "Amount");
+        var date = (int)ReadBsonLong(doc, "Date");
+        var gift = ReadBsonBool(doc, "Gift");
+        var refund = ReadBsonBool(doc, "Refund");
+        var title = ReadBsonString(doc, "Title");
+        var stargiftUpgrade = ReadBsonBool(doc, "StargiftUpgrade");
+        var stargiftAuctionBid = ReadBsonBool(doc, "StargiftAuctionBid");
+        var offer = ReadBsonBool(doc, "Offer");
+        var premiumGiftMonths = ReadBsonNullableInt(doc, "PremiumGiftMonths");
 
-        long? peerUserId = doc.Contains("PeerUserId") && !doc["PeerUserId"].IsBsonNull
-            ? doc["PeerUserId"].AsInt64
-            : null;
-        long? peerChannelId = doc.Contains("PeerChannelId") && !doc["PeerChannelId"].IsBsonNull
-            ? doc["PeerChannelId"].AsInt64
-            : null;
+        var peerUserId = ReadBsonNullableLong(doc, "PeerUserId");
+        var peerChannelId = ReadBsonNullableLong(doc, "PeerChannelId");
 
-        IStarsTransactionPeer peer = BuildPeer(peerUserId, peerChannelId,
-            doc.Contains("PeerKind") && !doc["PeerKind"].IsBsonNull ? doc["PeerKind"].AsString : null);
+        IStarsTransactionPeer peer = BuildPeer(peerUserId, peerChannelId, ReadBsonString(doc, "PeerKind"));
 
-        // Affiliate info
-        int? starrefCommissionPermille = doc.Contains("StarrefCommissionPermille") && !doc["StarrefCommissionPermille"].IsBsonNull
-            ? (int?)doc["StarrefCommissionPermille"].AsInt32
-            : null;
-        long? starrefPeerUserId = doc.Contains("StarrefPeerUserId") && !doc["StarrefPeerUserId"].IsBsonNull
-            ? doc["StarrefPeerUserId"].AsInt64
-            : null;
-        long? starrefPeerChannelId = doc.Contains("StarrefPeerChannelId") && !doc["StarrefPeerChannelId"].IsBsonNull
-            ? doc["StarrefPeerChannelId"].AsInt64
-            : null;
-        long? starrefAmount = doc.Contains("StarrefAmount") && !doc["StarrefAmount"].IsBsonNull
-            ? doc["StarrefAmount"].AsInt64
-            : null;
+        // Affiliate info (flags.17: starref_peer + starref_amount must be emitted as a pair)
+        var starrefCommissionPermille = ReadBsonNullableInt(doc, "StarrefCommissionPermille");
+        var starrefPeerUserId = ReadBsonNullableLong(doc, "StarrefPeerUserId");
+        var starrefPeerChannelId = ReadBsonNullableLong(doc, "StarrefPeerChannelId");
+        var starrefAmount = ReadBsonNullableLong(doc, "StarrefAmount");
 
         IPeer? starrefPeer = starrefPeerUserId.HasValue
             ? new TPeerUser { UserId = starrefPeerUserId.Value }
             : starrefPeerChannelId.HasValue
                 ? new TPeerChannel { ChannelId = starrefPeerChannelId.Value }
                 : null;
+        var hasStarrefPair = starrefPeer != null && starrefAmount.HasValue;
 
-        // Layer-223 flag accessors. Older documents are missing these fields,
-        // so we default-treat them as false / null which keeps the result
-        // bit-compatible with previously persisted transactions.
-        bool BoolField(string name) => doc.Contains(name) && doc[name].AsBoolean;
-        int? IntField(string name) => doc.Contains(name) && !doc[name].IsBsonNull ? (int?)doc[name].AsInt32 : null;
-        string? StrField(string name) => doc.Contains(name) && !doc[name].IsBsonNull ? doc[name].AsString : null;
+        // flags.5: transaction_date + transaction_url must be emitted as a pair
+        var transactionDate = ReadBsonNullableInt(doc, "TransactionDate");
+        var transactionUrl = ReadBsonString(doc, "TransactionUrl");
+        var hasTxCompletion = transactionDate.HasValue && !string.IsNullOrEmpty(transactionUrl);
+
+        // flags.23: ads_proceeds_from_date + ads_proceeds_to_date must be emitted as a pair
+        var adsFrom = ReadBsonNullableInt(doc, "AdsProceedsFromDate");
+        var adsTo = ReadBsonNullableInt(doc, "AdsProceedsToDate");
+        var hasAdsProceeds = adsFrom is > 0 && adsTo.HasValue && adsFrom.Value <= adsTo.Value;
 
         return new TStarsTransaction
         {
@@ -227,27 +273,27 @@ public static class StarsBalanceHelper
             Gift = gift,
             Refund = refund,
             Title = title,
-            Description = StrField("Description"),
+            Description = ReadBsonString(doc, "Description"),
             StargiftUpgrade = stargiftUpgrade,
             StargiftAuctionBid = stargiftAuctionBid,
             Offer = offer,
             PremiumGiftMonths = premiumGiftMonths,
             StarrefCommissionPermille = starrefCommissionPermille,
-            StarrefPeer = starrefPeer,
-            StarrefAmount = starrefAmount.HasValue ? new TStarsAmount { Amount = starrefAmount.Value } : null,
-            Pending = BoolField("Pending"),
-            Failed = BoolField("Failed"),
-            Reaction = BoolField("Reaction"),
-            BusinessTransfer = BoolField("BusinessTransfer"),
-            StargiftResale = BoolField("StargiftResale"),
-            PostsSearch = BoolField("PostsSearch"),
-            StargiftPrepaidUpgrade = BoolField("StargiftPrepaidUpgrade"),
-            StargiftDropOriginalDetails = BoolField("StargiftDropOriginalDetails"),
-            PhonegroupMessage = BoolField("PhonegroupMessage"),
-            PaidMessages = IntField("PaidMessages"),
-            FloodskipNumber = IntField("FloodskipNumber"),
-            MsgId = IntField("MsgId"),
-            GiveawayPostId = IntField("GiveawayPostId"),
+            StarrefPeer = hasStarrefPair ? starrefPeer : null,
+            StarrefAmount = hasStarrefPair ? new TStarsAmount { Amount = starrefAmount!.Value } : null,
+            Pending = ReadBsonBool(doc, "Pending"),
+            Failed = ReadBsonBool(doc, "Failed"),
+            Reaction = ReadBsonBool(doc, "Reaction"),
+            BusinessTransfer = ReadBsonBool(doc, "BusinessTransfer"),
+            StargiftResale = ReadBsonBool(doc, "StargiftResale"),
+            PostsSearch = ReadBsonBool(doc, "PostsSearch"),
+            StargiftPrepaidUpgrade = ReadBsonBool(doc, "StargiftPrepaidUpgrade"),
+            StargiftDropOriginalDetails = ReadBsonBool(doc, "StargiftDropOriginalDetails"),
+            PhonegroupMessage = ReadBsonBool(doc, "PhonegroupMessage"),
+            PaidMessages = ReadBsonNullableInt(doc, "PaidMessages"),
+            FloodskipNumber = ReadBsonNullableInt(doc, "FloodskipNumber"),
+            MsgId = ReadBsonNullableInt(doc, "MsgId"),
+            GiveawayPostId = ReadBsonNullableInt(doc, "GiveawayPostId"),
             ExtendedMedia = doc.Contains("ExtendedMedia") && doc["ExtendedMedia"].IsBsonArray
                 ? new TVector<IMessageMedia>(doc["ExtendedMedia"].AsBsonArray.Select(x =>
                 {
@@ -255,9 +301,11 @@ public static class StarsBalanceHelper
                     return memory.Read<IMessageMedia>();
                 }).ToList())
                 : null,
-            TransactionDate = IntField("TransactionDate"),
-            TransactionUrl = StrField("TransactionUrl"),
-            SubscriptionPeriod = IntField("SubscriptionPeriod"),
+            TransactionDate = hasTxCompletion ? transactionDate : null,
+            TransactionUrl = hasTxCompletion ? transactionUrl : null,
+            AdsProceedsFromDate = hasAdsProceeds ? adsFrom : null,
+            AdsProceedsToDate = hasAdsProceeds ? adsTo : null,
+            SubscriptionPeriod = ReadBsonNullableInt(doc, "SubscriptionPeriod"),
             BotPayload = doc.Contains("BotPayload") && doc["BotPayload"].IsBsonBinaryData ? new ReadOnlyMemory<byte>(doc["BotPayload"].AsByteArray) : (ReadOnlyMemory<byte>?)null,
             Photo = ReadWebDocument(doc.Contains("Photo") && doc["Photo"].IsBsonBinaryData ? doc["Photo"].AsByteArray : null),
         };
@@ -306,6 +354,11 @@ public static class StarsBalanceHelper
             : doc.StarrefPeerChannelId.HasValue
                 ? new TPeerChannel { ChannelId = doc.StarrefPeerChannelId.Value }
                 : null;
+        var hasStarrefPair = starrefPeer != null && doc.StarrefAmount.HasValue;
+        var hasTxCompletion = doc.TransactionDate.HasValue && !string.IsNullOrEmpty(doc.TransactionUrl);
+        var hasAdsProceeds = doc.AdsProceedsFromDate is > 0
+            && doc.AdsProceedsToDate.HasValue
+            && doc.AdsProceedsFromDate.Value <= doc.AdsProceedsToDate.Value;
 
         return new TStarsTransaction
         {
@@ -322,8 +375,8 @@ public static class StarsBalanceHelper
             Offer = doc.Offer,
             PremiumGiftMonths = doc.PremiumGiftMonths,
             StarrefCommissionPermille = doc.StarrefCommissionPermille,
-            StarrefPeer = starrefPeer,
-            StarrefAmount = doc.StarrefAmount.HasValue ? new TStarsAmount { Amount = doc.StarrefAmount.Value } : null,
+            StarrefPeer = hasStarrefPair ? starrefPeer : null,
+            StarrefAmount = hasStarrefPair ? new TStarsAmount { Amount = doc.StarrefAmount!.Value } : null,
             Pending = doc.Pending,
             Failed = doc.Failed,
             Reaction = doc.Reaction,
@@ -344,8 +397,10 @@ public static class StarsBalanceHelper
                     return memory.Read<IMessageMedia>();
                 }).ToList())
                 : null,
-            TransactionDate = doc.TransactionDate,
-            TransactionUrl = doc.TransactionUrl,
+            TransactionDate = hasTxCompletion ? doc.TransactionDate : null,
+            TransactionUrl = hasTxCompletion ? doc.TransactionUrl : null,
+            AdsProceedsFromDate = hasAdsProceeds ? doc.AdsProceedsFromDate : null,
+            AdsProceedsToDate = hasAdsProceeds ? doc.AdsProceedsToDate : null,
             SubscriptionPeriod = doc.SubscriptionPeriod,
             BotPayload = doc.BotPayload is { } botPayload ? new ReadOnlyMemory<byte>(botPayload) : (ReadOnlyMemory<byte>?)null,
             Photo = ReadWebDocument(doc.Photo),

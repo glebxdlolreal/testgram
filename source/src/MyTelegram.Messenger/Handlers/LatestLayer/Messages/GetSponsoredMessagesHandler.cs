@@ -197,6 +197,13 @@ internal sealed class GetSponsoredMessagesHandler(
                 continue;
             }
 
+            // Wildcard campaigns (PeerId == 0) can be shown across multiple channels/bots; remember which
+            // peer displayed this ad to the caller so viewSponsoredMessage attributes impressions/revenue.
+            if (campaign.PeerId == 0 && input.UserId > 0)
+            {
+                await sponsoredMessagesService.RememberDeliveryPeerAsync(input.UserId, campaign.RandomId, peer, CurrentDate);
+            }
+
             var entities = ResolveEntities(campaign);
             if (entities != null)
             {

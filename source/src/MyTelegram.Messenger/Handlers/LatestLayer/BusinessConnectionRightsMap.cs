@@ -48,7 +48,7 @@ internal static class BusinessConnectionRightsMap
             MyTelegram.Schema.Account.RequestUpdateUsername => new(p => p.EditUsername),
             RequestSetGlobalPrivacySettings => new(p => p.ChangeGiftSettings),
             RequestGetSavedStarGifts r => new(p => p.ViewGifts, SelfPeer: r.Peer),
-            RequestGetStarsStatus r => new(p => p.ViewGifts, SelfPeer: r.Peer),
+            RequestGetStarsStatus r => new(p => !r.Ton && p.ViewGifts, SelfPeer: r.Peer),
             RequestConvertStarGift => new(p => p.SellGifts),
             RequestTransferStarGift => new(p => p.TransferAndUpgradeGifts),
             RequestUpgradeStarGift => new(p => p.TransferAndUpgradeGifts),

@@ -70,6 +70,16 @@ public sealed class SponsoredMessageDocument
     public long ViewsCount { get; set; }
     public long ClicksCount { get; set; }
     public long ReportsCount { get; set; }
+    /// <summary>
+    /// Optional campaign CPM (cost per 1,000 impressions) in nanograms of TON.
+    /// Channel and bot owners receive 50% of ad revenue (<c>CpmNanos / 2000</c> per unique view).
+    /// See https://corefork.telegram.org/api/revenue
+    /// </summary>
+    public long? CpmNanos { get; set; }
+    /// <summary>
+    /// Optional explicit per-view owner share in nanograms of TON (overrides <see cref="CpmNanos"/> when set).
+    /// </summary>
+    public long? OwnerSharePerViewNanos { get; set; }
 }
 
 /// <summary>
@@ -95,6 +105,16 @@ public sealed class SponsoredPeerDocument
     public long ViewsCount { get; set; }
     public long ClicksCount { get; set; }
     public long ReportsCount { get; set; }
+    /// <summary>
+    /// Optional campaign CPM (cost per 1,000 impressions) in nanograms of TON.
+    /// Channel and bot owners receive 50% of ad revenue (<c>CpmNanos / 2000</c> per unique view).
+    /// See https://corefork.telegram.org/api/revenue
+    /// </summary>
+    public long? CpmNanos { get; set; }
+    /// <summary>
+    /// Optional explicit per-view owner share in nanograms of TON (overrides <see cref="CpmNanos"/> when set).
+    /// </summary>
+    public long? OwnerSharePerViewNanos { get; set; }
 }
 
 public enum SponsoredAdKind
@@ -104,7 +124,13 @@ public enum SponsoredAdKind
     SecretTestChannel = 2
 }
 
-public sealed record SponsoredAdResolution(SponsoredAdKind Kind, bool CanReport, bool IsActive);
+public sealed record SponsoredAdResolution(
+    SponsoredAdKind Kind,
+    bool CanReport,
+    bool IsActive,
+    PeerType TargetPeerType = PeerType.Empty,
+    long TargetPeerId = 0,
+    long OwnerSharePerViewNanos = 0);
 
 public interface ISponsoredMessagesService
 {
@@ -114,6 +140,8 @@ public interface ISponsoredMessagesService
     Task<List<SponsoredPeerDocument>> GetActiveSponsoredPeersAsync(string normalizedQuery, long userId, int now);
     Task<SponsoredAdResolution?> ResolveActiveAdAsync(byte[] randomId, int now);
     Task<bool> IsHiddenForUserAsync(long userId, byte[] randomId);
+    Task RememberDeliveryPeerAsync(long userId, byte[] randomId, Peer peer, int date);
+    Task<Peer?> ResolveDeliveryPeerAsync(long userId, byte[] randomId);
     Task<bool> RecordViewAsync(long userId, byte[] randomId, SponsoredAdKind kind, int date);
     Task RecordClickAsync(long userId, byte[] randomId, SponsoredAdKind kind, bool media, bool fullscreen, int date);
     Task RecordReportAsync(long userId, byte[] randomId, SponsoredAdKind kind, string option, bool hideForUser, int date);
@@ -128,6 +156,7 @@ public sealed class SponsoredMessagesService(IMongoDatabase mongoDatabase)
     public const string SponsoredPeersCollection = "sponsored_peers";
     public const string HiddenAdsCollection = "sponsored_message_hidden";
     public const string EventsCollection = "sponsored_message_events";
+    public const string DeliveriesCollection = "sponsored_message_deliveries";
 
     /// <summary>
     /// Official Telegram test channel username that always returns a test sponsored message.
@@ -151,6 +180,28 @@ public sealed class SponsoredMessagesService(IMongoDatabase mongoDatabase)
 
     private IMongoCollection<BsonDocument> Events =>
         mongoDatabase.GetCollection<BsonDocument>(EventsCollection);
+
+    private IMongoCollection<BsonDocument> Deliveries =>
+        mongoDatabase.GetCollection<BsonDocument>(DeliveriesCollection);
+
+    /// <summary>
+    /// Computes the channel/bot owner's 50% ad revenue share in nanograms per unique view.
+    /// </summary>
+    public static long CalculateOwnerSharePerViewNanos(long? cpmNanos, long? explicitShareNanos)
+    {
+        if (explicitShareNanos is > 0)
+        {
+            return explicitShareNanos.Value;
+        }
+
+        if (cpmNanos is > 0)
+        {
+            // 50% of (CPM / 1000 impressions) = CPM / 2000, minimum 1 nanogram when CPM > 0.
+            return Math.Max(1L, cpmNanos.Value / 2000L);
+        }
+
+        return 0L;
+    }
 
     public static byte[] CreateSecretAdTestRandomId(long channelId, bool forVideo)
     {
@@ -358,9 +409,15 @@ public sealed class SponsoredMessagesService(IMongoDatabase mongoDatabase)
             return null;
         }
 
-        if (TryParseSecretAdTestRandomId(randomId, out _, out _))
+        if (TryParseSecretAdTestRandomId(randomId, out var testChannelId, out _))
         {
-            return new SponsoredAdResolution(SponsoredAdKind.SecretTestChannel, CanReport: true, IsActive: true);
+            return new SponsoredAdResolution(
+                SponsoredAdKind.SecretTestChannel,
+                CanReport: true,
+                IsActive: true,
+                TargetPeerType: PeerType.Channel,
+                TargetPeerId: testChannelId,
+                OwnerSharePerViewNanos: 0);
         }
 
         var campaign = await Campaigns.Find(Builders<SponsoredMessageDocument>.Filter.Eq(p => p.RandomId, randomId))
@@ -370,7 +427,17 @@ public sealed class SponsoredMessagesService(IMongoDatabase mongoDatabase)
             var isActive = campaign.Active
                 && (!campaign.StartDate.HasValue || campaign.StartDate.Value <= now)
                 && (!campaign.ExpireDate.HasValue || campaign.ExpireDate.Value > now);
-            return new SponsoredAdResolution(SponsoredAdKind.Message, campaign.CanReport, isActive);
+            var targetPeerType = Enum.IsDefined(typeof(PeerType), campaign.PeerType)
+                ? (PeerType)campaign.PeerType
+                : PeerType.Empty;
+            var ownerShare = CalculateOwnerSharePerViewNanos(campaign.CpmNanos, campaign.OwnerSharePerViewNanos);
+            return new SponsoredAdResolution(
+                SponsoredAdKind.Message,
+                campaign.CanReport,
+                isActive,
+                TargetPeerType: targetPeerType,
+                TargetPeerId: campaign.PeerId,
+                OwnerSharePerViewNanos: ownerShare);
         }
 
         var sponsoredPeer = await SponsoredPeers.Find(Builders<SponsoredPeerDocument>.Filter.Eq(p => p.RandomId, randomId))
@@ -395,6 +462,54 @@ public sealed class SponsoredMessagesService(IMongoDatabase mongoDatabase)
 
         var id = BuildHiddenDocId(userId, randomId);
         return await HiddenAds.Find(Builders<BsonDocument>.Filter.Eq("_id", id)).AnyAsync();
+    }
+
+    public Task RememberDeliveryPeerAsync(long userId, byte[] randomId, Peer peer, int date)
+    {
+        if (userId <= 0 || randomId is not { Length: > 0 } || peer.PeerId <= 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var id = BuildHiddenDocId(userId, randomId);
+        var normalizedType = peer.PeerType == PeerType.Self ? (int)PeerType.User : (int)peer.PeerType;
+        var doc = new BsonDocument
+        {
+            ["_id"] = id,
+            ["UserId"] = userId,
+            ["PeerType"] = normalizedType,
+            ["PeerId"] = peer.PeerId,
+            ["Date"] = date
+        };
+
+        return Deliveries.ReplaceOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", id),
+            doc,
+            new ReplaceOptions { IsUpsert = true });
+    }
+
+    public async Task<Peer?> ResolveDeliveryPeerAsync(long userId, byte[] randomId)
+    {
+        if (userId <= 0 || randomId is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        var id = BuildHiddenDocId(userId, randomId);
+        var doc = await Deliveries.Find(Builders<BsonDocument>.Filter.Eq("_id", id)).FirstOrDefaultAsync();
+        if (doc == null)
+        {
+            return null;
+        }
+
+        var peerTypeInt = doc.TryGetValue("PeerType", out var pt) && (pt.IsInt32 || pt.IsInt64) ? pt.ToInt32() : 0;
+        var peerId = doc.TryGetValue("PeerId", out var pi) && (pi.IsInt64 || pi.IsInt32) ? pi.ToInt64() : 0L;
+        if (peerId <= 0 || !Enum.IsDefined(typeof(PeerType), peerTypeInt))
+        {
+            return null;
+        }
+
+        return new Peer((PeerType)peerTypeInt, peerId);
     }
 
     public async Task<bool> RecordViewAsync(long userId, byte[] randomId, SponsoredAdKind kind, int date)

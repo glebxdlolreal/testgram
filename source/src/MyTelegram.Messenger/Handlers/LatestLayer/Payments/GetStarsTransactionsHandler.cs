@@ -21,17 +21,36 @@ internal sealed class GetStarsTransactionsHandler(
     IQueryProcessor queryProcessor,
     IUserConverterService userConverterService,
     IChatConverterService chatConverterService,
-    IStarsSubscriptionService starsSubscriptionService)
+    IStarsSubscriptionService starsSubscriptionService,
+    IAccessHashHelper2? accessHashHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsTransactions, IStarsStatus>
 {
     protected override async Task<IStarsStatus> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsTransactions obj)
     {
-        var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
+        if (accessHashHelper != null && obj.Peer is not (null or TInputPeerEmpty or TInputPeerSelf))
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+        }
+
+        var wallet = await StarsLedgerQuery.ResolveWalletAsync(
+            input,
+            obj.Peer,
+            obj.Ton,
+            peerHelper,
+            queryProcessor,
+            mongoDatabase,
+            rejectMegagroupForTon: true);
 
         // subscription_id must name a subscription this ledger is a party to: the subscriber's, or the
-        // bot's / channel's that sells it. See https://corefork.telegram.org/api/subscriptions#managing-subscriptions
+        // bot's / channel's that sells it. Subscriptions are Stars-only (never TON).
+        // See https://corefork.telegram.org/api/subscriptions#managing-subscriptions
         if (!string.IsNullOrEmpty(obj.SubscriptionId))
         {
+            if (obj.Ton)
+            {
+                RpcErrors.RpcErrors400.SubscriptionIdInvalid.ThrowRpcError();
+            }
+
             var subscription = await starsSubscriptionService.GetByIdAsync(obj.SubscriptionId);
             if (subscription == null || (subscription.UserId != wallet.PeerId && subscription.PeerId != wallet.PeerId))
             {

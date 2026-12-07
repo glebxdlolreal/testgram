@@ -475,15 +475,16 @@ public class ChatConverterService(
         {
             tChannelFull.PaidMediaAllowed = channelReadModel.Broadcast && !channelReadModel.IsMonoforum;
             tChannelFull.PaidReactionsAvailable = channelReadModel.PaidReactionsEnabled;
-            if (channelReadModel.CreatorId == request.UserId ||
-                channelReadModel.AdminList.Any(p => p.UserId == request.UserId))
+            if (!channelReadModel.IsMonoforum &&
+                (channelReadModel.CreatorId == request.UserId ||
+                 channelReadModel.AdminList.Any(p => p.UserId == request.UserId)))
             {
                 // Clients show the Monetization/Stars balance UI only when these
-                // channelFull capability flags are present. The revenue handlers
-                // already return the channel ledger; expose the capability to the
-                // creator/admins that are allowed to open it.
+                // channelFull capability flags are present.
+                // TON ad revenue (can_view_revenue) applies to broadcast channels only;
+                // Stars revenue (can_view_stars_revenue) applies to broadcast channels and megagroups.
                 tChannelFull.CanViewStarsRevenue = true;
-                tChannelFull.CanViewRevenue = true;
+                tChannelFull.CanViewRevenue = channelReadModel.Broadcast;
 
                 // Same gate as StatsAccessController.ResolveChannelForStatsAsync: without this flag
                 // official clients never surface the Statistics entry point at all.

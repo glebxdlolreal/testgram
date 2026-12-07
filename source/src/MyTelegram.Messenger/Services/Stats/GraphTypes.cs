@@ -43,4 +43,9 @@ public sealed record GraphSpec(
     IReadOnlyList<long> XAxisMillis,
     IReadOnlyList<GraphSeries> Series,
     GraphSpec? Zoom = null,
-    bool PairedScale = false);
+    bool PairedScale = false,
+    string? XTickFormatter = null,
+    string? XTooltipFormatter = null,
+    string? YTickFormatter = null,
+    string? YTooltipFormatter = null,
+    bool ShowSubchart = true);

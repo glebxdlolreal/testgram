@@ -1,13 +1,18 @@
-using MyTelegram.Schema.Payments;
-
+using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.Stats;
+using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <summary>
-/// Get <a href="https://corefork.telegram.org/api/stars">Telegram Star revenue statistics »</a>.
+/// Get <a href="https://corefork.telegram.org/api/stars">Telegram Star</a> or
+/// <a href="https://corefork.telegram.org/api/revenue">channel/bot ad revenue statistics »</a>.
 /// Possible errors
 /// Code Type Description
+/// 400 CHANNEL_INVALID The provided channel is invalid.
+/// 400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.
 /// 403 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.
 /// 400 PEER_ID_INVALID The provided peer id is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarsRevenueStats"/> </c></para>
@@ -20,104 +25,159 @@ internal sealed class GetStarsRevenueStatsHandler(
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
     IGraphBuilder graphBuilder,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IMetricsStore? metricsStore = null,
+    IAccessHashHelper2? accessHashHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsRevenueStats, MyTelegram.Schema.Payments.IStarsRevenueStats>
 {
     protected override async Task<MyTelegram.Schema.Payments.IStarsRevenueStats> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsRevenueStats obj)
     {
+        if (accessHashHelper != null && obj.Peer is not (null or TInputPeerEmpty or TInputPeerSelf))
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+        }
+
         var currency = obj.Ton ? ChannelRevenueHelper.TonCurrency : ChannelRevenueHelper.StarsCurrency;
         var nowUnix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var usdRate = obj.Ton ? options.CurrentValue.Rates.TonUsdRate : options.CurrentValue.Rates.StarsUsdRate;
+        var withdrawalEnabled = ChannelRevenueHelper.IsWithdrawalEnabled(options.CurrentValue.Stars);
 
-        // Own wallet (the Stars balance screen opens the stats for the caller's own id), an owned bot,
-        // or a channel the caller administers; anything else is PEER_ID_INVALID / CHAT_ADMIN_REQUIRED.
-        var wallet = await StarsLedgerQuery.ResolveWalletAsync(input, obj.Peer, obj.Ton, peerHelper, queryProcessor, mongoDatabase);
+        // Own wallet (the Stars/TON balance screen opens stats for the caller's own id), an owned bot,
+        // or a channel the caller administers; anything else is PEER_ID_INVALID / CHANNEL_INVALID / CHAT_ADMIN_REQUIRED.
+        var wallet = await StarsLedgerQuery.ResolveWalletAsync(
+            input,
+            obj.Peer,
+            obj.Ton,
+            peerHelper,
+            queryProcessor,
+            mongoDatabase,
+            rejectMegagroupForTon: true,
+            useChannelInvalidError: true);
 
         long current;
         int currentNanos = 0;
         long overall;
         int overallNanos = 0;
         IStatsGraph graph;
+        IStatsGraph? topHoursGraph = null;
+
         if (wallet.Kind == StarsWalletKind.Channel)
         {
             (current, currentNanos, overall, overallNanos) =
                 await ChannelRevenueHelper.GetBalanceWithNanosAsync(mongoDatabase, wallet.PeerId, currency);
-            graph = await BuildRevenueGraphAsync(wallet.PeerId, currency, obj.Dark, nowUnix);
+            graph = await BuildChannelRevenueGraphAsync(wallet.PeerId, currency, obj.Ton, obj.Dark, nowUnix);
+            if (obj.Ton)
+            {
+                topHoursGraph = await BuildAdImpressionsTopHoursGraphAsync(
+                    StatsEntityType.Channel, wallet.PeerId, obj.Dark, nowUnix);
+            }
+        }
+        else if (obj.Ton)
+        {
+            current = await TonBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId);
+            overall = await TonBalanceHelper.GetOverallRevenueAsync(mongoDatabase, wallet.PeerId, current);
+            graph = await BuildUserTonRevenueGraphAsync(wallet.PeerId, obj.Dark, nowUnix);
+            if (wallet.Kind == StarsWalletKind.Bot)
+            {
+                topHoursGraph = await BuildAdImpressionsTopHoursGraphAsync(
+                    StatsEntityType.Bot, wallet.PeerId, obj.Dark, nowUnix);
+            }
         }
         else
         {
-            current = obj.Ton
-                ? await TonBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId)
-                : await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId);
-            overall = obj.Ton ? current : await GetOverallStarsRevenueAsync(wallet.PeerId);
-            graph = obj.Ton
-                ? await BuildRevenueGraphAsync(wallet.PeerId, currency, obj.Dark, nowUnix)
-                : await BuildBotStarsRevenueGraphAsync(wallet.PeerId, obj.Dark, nowUnix);
+            current = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId);
+            overall = await StarsBalanceHelper.GetOverallRevenueAsync(mongoDatabase, wallet.PeerId);
+            graph = await BuildUserStarsRevenueGraphAsync(wallet.PeerId, obj.Dark, nowUnix);
         }
 
         return new TStarsRevenueStats
         {
+            TopHoursGraph = topHoursGraph,
             Status = new TStarsRevenueStatus
             {
                 CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current, currentNanos),
                 AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current, currentNanos),
                 OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall, overallNanos),
-                // Withdrawals go through Fragment, which this server is not connected to, so
-                // payments.getStarsRevenueWithdrawalUrl cannot succeed; advertising it would only
-                // show a button that always fails.
-                WithdrawalEnabled = ChannelRevenueHelper.WithdrawalEnabled,
+                WithdrawalEnabled = withdrawalEnabled,
             },
             RevenueGraph = graph,
             UsdRate = usdRate,
         };
     }
 
-    private async Task<long> GetOverallStarsRevenueAsync(long botUserId)
+    private async Task<IStatsGraph> BuildAdImpressionsTopHoursGraphAsync(
+        StatsEntityType entityType,
+        long peerId,
+        bool dark,
+        int nowUnix)
     {
-        var docs = await mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("star-transactions")
-            .Find(Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("UserId", botUserId) &
-                  Builders<MongoDB.Bson.BsonDocument>.Filter.Gt("Amount", 0L))
-            .ToListAsync();
-
-        return docs.Sum(x => x.TryGetValue("Amount", out var amount) && amount.IsInt64 ? amount.AsInt64 : 0L);
-    }
-
-    private async Task<IStatsGraph> BuildBotStarsRevenueGraphAsync(long botUserId, bool dark, int nowUnix)
-    {
-        var since = RevenueGraphHelper.WindowStartDay(nowUnix);
-        var docs = await mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("star-transactions")
-            .Find(Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("UserId", botUserId) &
-                  Builders<MongoDB.Bson.BsonDocument>.Filter.Gt("Amount", 0L) &
-                  Builders<MongoDB.Bson.BsonDocument>.Filter.Gte("Date", since))
-            .ToListAsync();
-
-        var totals = new Dictionary<long, long>();
-        foreach (var doc in docs)
+        var totalsByHour = new Dictionary<int, long>();
+        if (metricsStore != null)
         {
-            if (!doc.TryGetValue("Date", out var date) || !(date.IsInt32 || date.IsInt64))
-            {
-                continue;
-            }
+            var minDay = RevenueGraphHelper.WindowStartDay(nowUnix);
+            var maxDay = nowUnix - nowUnix % 86_400;
+            var breakdown = await metricsStore.GetBreakdownTotalsAsync(
+                new StatsEntityKey(entityType, peerId, 0),
+                StatsMetricNames.AdImpressionsByHour,
+                minDay,
+                maxDay);
 
-            var timestamp = date.IsInt64 ? date.AsInt64 : date.AsInt32;
-            var day = timestamp - timestamp % 86400;
-            var amount = doc.TryGetValue("Amount", out var value) && value.IsInt64 ? value.AsInt64 : 0L;
-            totals[day] = totals.GetValueOrDefault(day) + amount;
+            foreach (var (hourKey, count) in breakdown)
+            {
+                if (int.TryParse(hourKey, out var hour) && hour is >= 0 and <= 23)
+                {
+                    totalsByHour[hour] = totalsByHour.GetValueOrDefault(hour) + count;
+                }
+            }
         }
 
-        var spec = RevenueGraphHelper.BuildDailyRevenueSpec(totals, nowUnix);
-        return await graphBuilder.BuildInlineAsync(spec, dark, $"stars-revenue:{botUserId}:{ChannelRevenueHelper.StarsCurrency}", nowUnix);
+        var spec = RevenueGraphHelper.BuildAdImpressionsTopHoursSpec(totalsByHour);
+        return await graphBuilder.BuildInlineAsync(spec, dark, $"ad-impressions:{entityType}:{peerId}", nowUnix);
     }
 
-    private async Task<IStatsGraph> BuildRevenueGraphAsync(long peerId, string currency, bool dark, int nowUnix)
+    private async Task<IStatsGraph> BuildUserStarsRevenueGraphAsync(long userId, bool dark, int nowUnix)
+    {
+        var since = RevenueGraphHelper.WindowStartDay(nowUnix);
+        var filter = Builders<BsonDocument>.Filter.Eq("UserId", userId) &
+                     Builders<BsonDocument>.Filter.Gt("Amount", 0L) &
+                     Builders<BsonDocument>.Filter.Ne("Refund", true) &
+                     Builders<BsonDocument>.Filter.Gte("Date", since);
+        var docs = await mongoDatabase.GetCollection<BsonDocument>("star-transactions")
+            .Find(filter)
+            .ToListAsync();
+
+        var totals = AggregateDailyTotals(docs);
+        var spec = RevenueGraphHelper.BuildDailyRevenueSpec(totals, nowUnix, isTon: false);
+        return await graphBuilder.BuildInlineAsync(spec, dark, $"stars-revenue:{userId}:{ChannelRevenueHelper.StarsCurrency}", nowUnix);
+    }
+
+    private async Task<IStatsGraph> BuildUserTonRevenueGraphAsync(long userId, bool dark, int nowUnix)
+    {
+        var since = RevenueGraphHelper.WindowStartDay(nowUnix);
+        var filter = Builders<BsonDocument>.Filter.Eq("UserId", userId) &
+                     Builders<BsonDocument>.Filter.Gt("Amount", 0L) &
+                     Builders<BsonDocument>.Filter.Ne("Refund", true) &
+                     Builders<BsonDocument>.Filter.Gte("Date", since);
+        var docs = await mongoDatabase.GetCollection<BsonDocument>(TonBalanceHelper.TransactionCollection)
+            .Find(filter)
+            .ToListAsync();
+
+        var totals = AggregateDailyTotals(docs);
+        var spec = RevenueGraphHelper.BuildDailyRevenueSpec(totals, nowUnix, isTon: true);
+        return await graphBuilder.BuildInlineAsync(spec, dark, $"stars-revenue:{userId}:{ChannelRevenueHelper.TonCurrency}", nowUnix);
+    }
+
+    private async Task<IStatsGraph> BuildChannelRevenueGraphAsync(long peerId, string currency, bool isTon, bool dark, int nowUnix)
     {
         var since = RevenueGraphHelper.WindowStartDay(nowUnix);
         var filter = Builders<ChannelRevenueTransactionDocument>.Filter.Eq(x => x.PeerId, peerId)
                      & Builders<ChannelRevenueTransactionDocument>.Filter.Eq(x => x.Currency, currency)
                      & Builders<ChannelRevenueTransactionDocument>.Filter.Gte(x => x.Date, since)
-                     & Builders<ChannelRevenueTransactionDocument>.Filter.Gt(x => x.Amount, 0L);
+                     & Builders<ChannelRevenueTransactionDocument>.Filter.Gt(x => x.Amount, 0L)
+                     & Builders<ChannelRevenueTransactionDocument>.Filter.Ne(x => x.Refund, true);
         var docs = await mongoDatabase.GetCollection<ChannelRevenueTransactionDocument>(ChannelRevenueHelper.TransactionCollection)
-            .Find(filter).ToListAsync();
+            .Find(filter)
+            .ToListAsync();
 
         var totals = new Dictionary<long, long>();
         foreach (var doc in docs)
@@ -126,7 +186,29 @@ internal sealed class GetStarsRevenueStatsHandler(
             totals[day] = totals.GetValueOrDefault(day) + doc.Amount;
         }
 
-        var spec = RevenueGraphHelper.BuildDailyRevenueSpec(totals, nowUnix);
+        var spec = RevenueGraphHelper.BuildDailyRevenueSpec(totals, nowUnix, isTon: isTon);
         return await graphBuilder.BuildInlineAsync(spec, dark, $"stars-revenue:{peerId}:{currency}", nowUnix);
+    }
+
+    private static Dictionary<long, long> AggregateDailyTotals(List<BsonDocument> docs)
+    {
+        var totals = new Dictionary<long, long>();
+        foreach (var doc in docs)
+        {
+            var timestamp = StarsBalanceHelper.ReadBsonLong(doc, "Date");
+            if (timestamp <= 0)
+            {
+                continue;
+            }
+
+            var day = timestamp - timestamp % 86400;
+            var amount = StarsBalanceHelper.ReadBsonLong(doc, "Amount");
+            if (amount > 0)
+            {
+                totals[day] = totals.GetValueOrDefault(day) + amount;
+            }
+        }
+
+        return totals;
     }
 }

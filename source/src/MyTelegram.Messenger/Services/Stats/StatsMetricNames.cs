@@ -61,6 +61,9 @@ public static class StatsMetricNames
     /// <summary>View count with a breakdown keyed by hour-of-day ("0".."23", UTC).</summary>
     public const string ViewsByHour = "views_by_hour";
 
+    /// <summary>Sponsored ad impression count with a breakdown keyed by hour-of-day ("0".."23", UTC).</summary>
+    public const string AdImpressionsByHour = "ad_impressions_by_hour";
+
     /// <summary>Message count with a breakdown keyed by hour-of-day ("0".."23", UTC).</summary>
     public const string MessagesByHour = "messages_by_hour";
 
