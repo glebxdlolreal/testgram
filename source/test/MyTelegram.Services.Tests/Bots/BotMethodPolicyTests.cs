@@ -39,7 +39,11 @@ public class BotMethodPolicyTests
         new MyTelegram.Schema.Messages.RequestViewSponsoredMessage(),
         new MyTelegram.Schema.Messages.RequestClickSponsoredMessage(),
         new MyTelegram.Schema.Messages.RequestReportSponsoredMessage(),
-        new MyTelegram.Schema.Account.RequestToggleSponsoredMessages()
+        new MyTelegram.Schema.Account.RequestToggleSponsoredMessages(),
+        new MyTelegram.Schema.Contacts.RequestGetSponsoredPeers(),
+        new MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages(),
+        new MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions(),
+        new MyTelegram.Schema.Channels.RequestSetEmojiStickers()
     };
 
     [Theory]

@@ -369,6 +369,7 @@ public class BoostFeaturesTests
 
         var handler = new RestrictSponsoredMessagesHandler(
             Mock.Of<IAccessHashHelper2>(),
+            Mock.Of<IFromMessagePeerResolver>(),
             chApp.Object,
             Mock.Of<IChannelAdminRightsChecker>(),
             calc.Object,

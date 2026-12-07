@@ -21,12 +21,19 @@ internal sealed class ClickSponsoredMessageHandler(
             RpcErrors.RpcErrors400.RandomIdEmpty.ThrowRpcError();
         }
 
-        var flagsSummary = $"media={obj.Media};fullscreen={obj.Fullscreen}";
-        await sponsoredMessagesService.RecordInteractionAsync(
+        var randomId = obj.RandomId.ToArray();
+        var ad = await sponsoredMessagesService.ResolveActiveAdAsync(randomId, CurrentDate);
+        if (ad == null || !ad.IsActive)
+        {
+            return new TBoolFalse();
+        }
+
+        await sponsoredMessagesService.RecordClickAsync(
             input.UserId,
-            "click",
-            obj.RandomId.ToArray(),
-            option: flagsSummary,
+            randomId,
+            ad.Kind,
+            obj.Media,
+            obj.Fullscreen,
             CurrentDate);
 
         return new TBoolTrue();

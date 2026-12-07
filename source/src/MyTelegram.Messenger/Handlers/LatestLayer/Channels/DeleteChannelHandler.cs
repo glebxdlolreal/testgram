@@ -16,14 +16,52 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class DeleteChannelHandler(ICommandBus commandBus, IChannelAdminRightsChecker channelAdminRightsChecker, IPeerHelper peerHelper) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestDeleteChannel, MyTelegram.Schema.IUpdates>
+internal sealed class DeleteChannelHandler(
+    ICommandBus commandBus,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IPeerHelper peerHelper,
+    IChannelAppService channelAppService,
+    ILogger<DeleteChannelHandler> logger)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestDeleteChannel, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestDeleteChannel obj)
     {
         await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
         var peer = peerHelper.GetChannel(obj.Channel);
+        var channel = await channelAppService.GetAsync(peer.PeerId);
+
         var command = new DeleteChannelCommand(ChannelId.Create(peer.PeerId), input.ToRequestInfo());
         await commandBus.PublishAsync(command);
+
+        if (channel != null)
+        {
+            var userNames = new List<string>();
+            if (!string.IsNullOrEmpty(channel.UserName))
+            {
+                userNames.Add(channel.UserName);
+            }
+
+            if (channel.Usernames?.Count > 0)
+            {
+                userNames.AddRange(channel.Usernames.Select(p => p.Username));
+            }
+
+            foreach (var userName in userNames
+                         .Where(p => !string.IsNullOrEmpty(p))
+                         .Select(p => p.ToLowerInvariant())
+                         .Distinct())
+            {
+                try
+                {
+                    await commandBus.PublishAsync(new DeleteUserNameCommand(UserNameId.Create(userName)));
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to release username {UserName} for deleted channel {ChannelId}", userName, peer.PeerId);
+                }
+            }
+        }
+
         return null!;
     }
 }

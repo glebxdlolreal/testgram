@@ -75,7 +75,8 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         else
         {
             userFull.SendPaidMessagesStars = null;
-            userFull.SponsoredEnabled = await sponsoredMessagesService.IsSponsoredEnabledForUserAsync(input.UserId);
+            userFull.SponsoredEnabled = userReadModel.Premium &&
+                await sponsoredMessagesService.IsSponsoredEnabledForUserAsync(input.UserId);
         }
         var user = userConverterService.ToUser(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels, input.Layer);
         if (input.UserId != targetUserId)

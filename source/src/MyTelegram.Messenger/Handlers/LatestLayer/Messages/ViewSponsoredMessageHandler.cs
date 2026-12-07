@@ -21,11 +21,17 @@ internal sealed class ViewSponsoredMessageHandler(
             RpcErrors.RpcErrors400.RandomIdEmpty.ThrowRpcError();
         }
 
-        await sponsoredMessagesService.RecordInteractionAsync(
+        var randomId = obj.RandomId.ToArray();
+        var ad = await sponsoredMessagesService.ResolveActiveAdAsync(randomId, CurrentDate);
+        if (ad == null || !ad.IsActive)
+        {
+            return new TBoolFalse();
+        }
+
+        await sponsoredMessagesService.RecordViewAsync(
             input.UserId,
-            "view",
-            obj.RandomId.ToArray(),
-            option: null,
+            randomId,
+            ad.Kind,
             CurrentDate);
 
         return new TBoolTrue();

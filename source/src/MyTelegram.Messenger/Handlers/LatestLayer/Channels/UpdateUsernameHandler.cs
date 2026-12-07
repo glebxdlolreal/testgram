@@ -60,6 +60,21 @@ internal sealed class UpdateUsernameHandler(ICommandBus commandBus, IQueryProces
 
             var userNameForId = string.IsNullOrEmpty(obj.Username) ? oldUserName : obj.Username;
 
+            // Self-heal orphaned usernames still pointing to already-deleted channels.
+            if (!string.IsNullOrEmpty(obj.Username))
+            {
+                var normalizedNew = obj.Username.ToLowerInvariant();
+                var existingUserName = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(normalizedNew));
+                if (existingUserName is { PeerType: PeerType.Channel } && existingUserName.PeerId != inputChannel.ChannelId)
+                {
+                    var existingOwner = await channelAppService.GetAsync(existingUserName.PeerId);
+                    if (existingOwner == null || existingOwner.IsDeleted)
+                    {
+                        await commandBus.PublishAsync(new DeleteUserNameCommand(UserNameId.Create(normalizedNew)));
+                    }
+                }
+            }
+
             // Log username change in admin log
             await AdminLogHelper.LogChangeUsername(mongoDatabase, inputChannel.ChannelId, input.UserId, oldUserName ?? string.Empty, obj.Username ?? string.Empty);
 

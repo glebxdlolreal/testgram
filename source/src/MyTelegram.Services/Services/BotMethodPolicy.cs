@@ -54,6 +54,10 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Messages.RequestClickSponsoredMessage
             or MyTelegram.Schema.Messages.RequestReportSponsoredMessage
             or MyTelegram.Schema.Account.RequestToggleSponsoredMessages
+            or MyTelegram.Schema.Contacts.RequestGetSponsoredPeers
+            or MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages
+            or MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions
+            or MyTelegram.Schema.Channels.RequestSetEmojiStickers
             or MyTelegram.Schema.Contacts.RequestUpdateContactNote
             or MyTelegram.Schema.Contacts.RequestGetBirthdays
             or MyTelegram.Schema.Users.RequestSuggestBirthday

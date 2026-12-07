@@ -248,5 +248,7 @@ public partial class ObjectIdConsts
       { 0x269e3643, "ViewSponsoredMessageHandler"},
       { 0x8235057e, "ClickSponsoredMessageHandler"},
       { 0x12cbf0c4, "ReportSponsoredMessageHandler"},
+      { 0x9ae91519, "RestrictSponsoredMessagesHandler"},
+      { 0xad399cee, "SetBoostsToUnblockRestrictionsHandler"},
     }.ToFrozenDictionary();
 }

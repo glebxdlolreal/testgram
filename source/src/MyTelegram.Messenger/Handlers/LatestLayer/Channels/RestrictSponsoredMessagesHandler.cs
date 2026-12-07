@@ -7,7 +7,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Disable ads on the specified channel, for all users. Available only after reaching at least the <a href="https://corefork.telegram.org/api/boost">boost level »</a> specified in the <a href="https://corefork.telegram.org/api/config#channel-restrict-sponsored-level-min"><code>channel_restrict_sponsored_level_min</code> »</a> config parameter.
 /// Possible errors
 /// Code Type Description
+/// 400 BOOSTS_REQUIRED The channel must be boosted to use this feature.
 /// 400 CHANNEL_INVALID The provided channel is invalid.
+/// 400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.
+/// 400 CHAT_NOT_MODIFIED The pinned message wasn't modified / setting already matches.
 /// <para><c>See <a href="https://corefork.telegram.org/method/channels.restrictSponsoredMessages"/> </c></para>
 /// </summary>
 /// <remarks>
@@ -15,6 +18,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class RestrictSponsoredMessagesHandler(
     IAccessHashHelper2 accessHashHelper2,
+    IFromMessagePeerResolver fromMessagePeerResolver,
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IBoostLevelCalculator boostLevelCalculator,
@@ -29,23 +33,39 @@ internal sealed class RestrictSponsoredMessagesHandler(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages obj)
     {
-        if (obj.Channel is not TInputChannel inputChannel)
+        long channelId;
+        switch (obj.Channel)
         {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-            return null!;
+            case TInputChannel inputChannel:
+                await accessHashHelper2.CheckAccessHashAsync(input, inputChannel);
+                channelId = inputChannel.ChannelId;
+                break;
+            case TInputChannelFromMessage inputChannelFromMessage:
+                channelId = await fromMessagePeerResolver.ResolveChannelIdAsync(
+                    input,
+                    inputChannelFromMessage.Peer,
+                    inputChannelFromMessage.MsgId,
+                    inputChannelFromMessage.ChannelId);
+                break;
+            default:
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                return null!;
         }
 
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-
-        var channelId = inputChannel.ChannelId;
         var channelReadModel = await channelAppService.GetAsync((long?)channelId);
-        if (channelReadModel == null || !channelReadModel.Broadcast || channelReadModel.IsMonoforum)
+        if (channelReadModel == null || channelReadModel.IsDeleted || !channelReadModel.Broadcast || channelReadModel.IsMonoforum)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
         await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+
+        if (channelReadModel.RestrictedSponsored == obj.Restricted)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+            return null!;
+        }
 
         if (obj.Restricted)
         {

@@ -6,6 +6,7 @@ using EventFlow.ReadStores;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
+using MyTelegram.Converters.TLObjects.Interfaces;
 using MyTelegram.Core;
 using MyTelegram.Domain.Aggregates.Contact;
 using MyTelegram.Domain.Aggregates.Dialog;
@@ -18,6 +19,7 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Privacy;
 using MyTelegram.Queries;
@@ -29,6 +31,7 @@ using MyTelegram.Schema.Channels;
 using MyTelegram.Schema.Contacts;
 using MyTelegram.Schema.Messages;
 using MyTelegram.Services.Services;
+using MyTelegram.Services.TLObjectConverters;
 using Shouldly;
 using TPeerSettings = MyTelegram.Schema.TPeerSettings;
 
@@ -343,7 +346,7 @@ public class ActionBarHandlersTests
         userApp.Setup(u => u.GetAsync(BotId)).ReturnsAsync(bot.Object);
 
         var sponsored = new Mock<ISponsoredMessagesService>(MockBehavior.Loose);
-        sponsored.Setup(s => s.GetActiveForPeerAsync(It.Is<Peer>(p => p.PeerId == BotId), It.IsAny<int>()))
+        sponsored.Setup(s => s.GetActiveForPeerAsync(It.Is<Peer>(p => p.PeerId == BotId), It.IsAny<int>(), false, SelfId))
             .ReturnsAsync([new SponsoredMessageDocument
             {
                 RandomId = [1, 2, 3, 4],
@@ -359,7 +362,12 @@ public class ActionBarHandlersTests
             userApp.Object,
             Mock.Of<IChannelAppService>(),
             Mock.Of<IQueryProcessor>(),
-            sponsored.Object);
+            sponsored.Object,
+            Mock.Of<IPhotoAppService>(),
+            Mock.Of<ILayeredService<IPhotoConverter>>(),
+            Mock.Of<IDocumentReader>(),
+            Mock.Of<IChatConverterService>(),
+            Mock.Of<IUserConverterService>());
 
         // Premium user with sponsored disabled -> empty
         sponsored.Setup(s => s.IsSponsoredEnabledForUserAsync(SelfId)).ReturnsAsync(false);
@@ -384,7 +392,9 @@ public class ActionBarHandlersTests
     public async Task ReportSponsoredMessage_TwoStepFlow_ReturnsOptionsThenReported()
     {
         var sponsored = new Mock<ISponsoredMessagesService>(MockBehavior.Loose);
-        var handler = new ReportSponsoredMessageHandler(sponsored.Object);
+        sponsored.Setup(s => s.ResolveActiveAdAsync(It.IsAny<byte[]>(), It.IsAny<int>()))
+            .ReturnsAsync(new SponsoredAdResolution(SponsoredAdKind.Message, CanReport: true, IsActive: true));
+        var handler = new ReportSponsoredMessageHandler(sponsored.Object, Mock.Of<IUserAppService>());
 
         var step1 = await handler.HandleAsync(Input(), new RequestReportSponsoredMessage
         {
@@ -399,7 +409,7 @@ public class ActionBarHandlersTests
             Option = Encoding.UTF8.GetBytes("spam")
         });
         Unwrap<TSponsoredMessageReportResultReported>(step2);
-        sponsored.Verify(s => s.RecordInteractionAsync(SelfId, "report", It.IsAny<byte[]>(), "spam", It.IsAny<int>()), Times.Once);
+        sponsored.Verify(s => s.RecordReportAsync(SelfId, It.IsAny<byte[]>(), SponsoredAdKind.Message, "spam", true, It.IsAny<int>()), Times.Once);
     }
 
     [Fact]

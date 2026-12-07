@@ -1026,9 +1026,23 @@ public class ChannelDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent> domainEvent, CancellationToken cancellationToken)
     {
         var channelId = domainEvent.AggregateEvent.ChannelId;
+        var requestInfo = domainEvent.AggregateEvent.RequestInfo;
         channelAppService.InvalidateCache(channelId);
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
-        await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo, channelId);
+        await NotifyUpdateChannelAsync(requestInfo, channelId);
+        if (requestInfo.UserId != 0 && requestInfo.PermAuthKeyId != 0)
+        {
+            var selfInvalidation = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(new TUpdateChannel { ChannelId = channelId }),
+                Users = [],
+                Chats = [],
+                Date = DateTime.UtcNow.ToTimestamp(),
+                Seq = 0
+            };
+            await PushUpdatesToPeerAsync(new Peer(PeerType.User, requestInfo.UserId), selfInvalidation,
+                excludeAuthKeyId: requestInfo.PermAuthKeyId);
+        }
     }
 
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelLocationEditedEvent> domainEvent, CancellationToken cancellationToken)

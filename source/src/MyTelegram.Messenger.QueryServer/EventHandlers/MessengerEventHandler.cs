@@ -29,13 +29,19 @@ public class MessengerEventHandler(
     private const uint UpdateContactNoteConstructorId = 0x139f63fb;
     private const uint AccountSetMainProfileTabConstructorId = 0x5dee78b0;
     private const uint ChannelsSetMainProfileTabConstructorId = 0x3583fcb1;
+    private const uint ChannelsRestrictSponsoredMessagesConstructorId = 0x9ae91519;
+    private const uint ChannelsSetBoostsToUnblockRestrictionsConstructorId = 0xad399cee;
+    private const uint ChannelsSetEmojiStickersConstructorId = 0x3cd930b7;
 
     private static bool ShouldForwardToCommandServer(uint objectId) => objectId is
         DeleteSavedHistoryConstructorId
         or SuggestBirthdayConstructorId
         or UpdateContactNoteConstructorId
         or AccountSetMainProfileTabConstructorId
-        or ChannelsSetMainProfileTabConstructorId;
+        or ChannelsSetMainProfileTabConstructorId
+        or ChannelsRestrictSponsoredMessagesConstructorId
+        or ChannelsSetBoostsToUnblockRestrictionsConstructorId
+        or ChannelsSetEmojiStickersConstructorId;
 
     public async Task HandleEventAsync(MessengerQueryDataReceivedEvent eventData)
     {

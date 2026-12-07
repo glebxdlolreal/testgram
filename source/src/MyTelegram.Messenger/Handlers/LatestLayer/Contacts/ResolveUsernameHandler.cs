@@ -68,6 +68,7 @@ internal sealed class ResolveUsernameHandler(
                     {
                         var channelReadModel = await channelAppService.GetAsync(userNameReadModel.PeerId);
                         if (channelReadModel != null &&
+                            !channelReadModel.IsDeleted &&
                             (channelReadModel.CreatorId == input.UserId ||
                              !channelReadModel.Usernames.IsDisabledCollectible(username)))
                         {

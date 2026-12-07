@@ -107,6 +107,11 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
         }
 
+        if (_state.RestrictedSponsored == restricted)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
         Emit(new ChannelSponsoredMessagesRestrictedEvent(requestInfo, _state.ChannelId, restricted));
     }
 
