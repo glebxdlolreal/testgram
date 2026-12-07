@@ -1,5 +1,5 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using System.Text;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// <summary>
@@ -13,20 +13,94 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class CheckDownloadFileParamsHandler(
-    IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCheckDownloadFileParams, IBool>
+    IBotWriteAccessService botWriteAccessService) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCheckDownloadFileParams, IBool>
 {
+    public const int MaxFileNameBytes = 255;
+    public const int MaxUrlLength = 32768;
+
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestCheckDownloadFileParams obj)
     {
-        if (obj.Bot is not TInputUser)
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
 
-        var inputUser = (TInputUser)obj.Bot;
+        return IsValidDownloadParams(obj.FileName, obj.Url)
+            ? new TBoolTrue()
+            : new TBoolFalse();
+    }
 
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+    /// <summary>
+    /// Validates Mini App file download parameters per TDLib <c>WebAppManager::check_download_file_params</c>
+    /// and Telegram Mini App security rules: HTTPS URL (up to 32768 chars, valid host, no control chars)
+    /// and safe filename (1..255 UTF-8 bytes, no path separators, traversal segments, or control chars).
+    /// </summary>
+    public static bool IsValidDownloadParams(string? fileName, string? url)
+    {
+        if (!IsValidFileName(fileName) || !IsValidDownloadUrl(url))
+        {
+            return false;
+        }
 
-        return new TBoolTrue();
+        return true;
+    }
+
+    private static bool IsValidFileName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return false;
+        }
+
+        if (Encoding.UTF8.GetByteCount(fileName) > MaxFileNameBytes)
+        {
+            return false;
+        }
+
+        var trimmed = fileName.Trim();
+        if (trimmed is "." or "..")
+        {
+            return false;
+        }
+
+        foreach (var ch in fileName)
+        {
+            if (ch is '/' or '\\' or '\0' || ch < 0x20 || ch == 0x7f)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsValidDownloadUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.Length > MaxUrlLength)
+        {
+            return false;
+        }
+
+        foreach (var ch in url)
+        {
+            if (ch < 0x20 || ch == 0x7f)
+            {
+                return false;
+            }
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return false;
+        }
+
+        return true;
     }
 }

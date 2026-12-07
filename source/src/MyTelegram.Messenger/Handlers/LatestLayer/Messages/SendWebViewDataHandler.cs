@@ -1,3 +1,6 @@
+using System.Text;
+using MyTelegram.Messenger.Services.Bots;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Used by the user to relay data from an opened <a href="https://corefork.telegram.org/api/bots/webapps">reply keyboard bot mini app</a> to the bot that owns it.
@@ -10,53 +13,50 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class SendWebViewDataHandler(
-    IQueryProcessor queryProcessor,
-    IAccessHashHelper2 accessHashHelper,
-    IMessageAppService messageAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendWebViewData, MyTelegram.Schema.IUpdates>
+    IBotWriteAccessService botWriteAccessService,
+    IBlockCacheAppService blockCacheAppService,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendWebViewData, MyTelegram.Schema.IUpdates>
 {
+    private const int MaxDataBytes = 4096;
+
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSendWebViewData obj)
     {
-        if (obj.Bot is not TInputUser inputBot)
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
+
+        if (await blockCacheAppService.IsBlockedAsync(input.UserId, botReadModel.UserId))
         {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-            return null!;
+            RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
         }
 
-        await accessHashHelper.CheckAccessHashAsync(input, inputBot.UserId, inputBot.AccessHash);
-
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputBot.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
+        var data = obj.Data ?? string.Empty;
+        if (Encoding.UTF8.GetByteCount(data) > MaxDataBytes)
         {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.DataTooLong.ThrowRpcError();
         }
 
-        // The bot receives the payload as messageActionWebViewDataSentMe; the user sees only
-        // messageActionWebViewDataSent, without the data. Both live in the user/bot chat, so a
-        // single service message from the user to the bot carries the data-bearing variant.
-        var sendInput = new SendMessageInput(
-            input.ToRequestInfo() with { ReqMsgId = 0 },
-            input.UserId,
-            new Peer(PeerType.User, inputBot.UserId),
-            string.Empty,
-            obj.RandomId,
-            sendMessageType: SendMessageType.MessageService,
-            messageType: MessageType.Text,
-            messageAction: new TMessageActionWebViewDataSentMe
-            {
-                Text = obj.ButtonText,
-                Data = obj.Data
-            });
-
-        await messageAppService.SendMessageAsync([sendInput]);
-
-        // The service message reaches both sides through the push pipeline.
-        return new TUpdates
+        // Stored as messageActionWebViewDataSentMe for the bot; MessageServiceMapper.ForViewer
+        // converts it to messageActionWebViewDataSent (without data) for the sending user (isOut=true).
+        // Routed to the command server so message ids do not collide with the query server.
+        var action = new TMessageActionWebViewDataSentMe
         {
-            Updates = new TVector<IUpdate>(),
-            Users = new TVector<IUser>(),
-            Chats = new TVector<IChat>(),
-            Date = DateTime.UtcNow.ToTimestamp(),
-            Seq = 0
+            Text = obj.ButtonText ?? string.Empty,
+            Data = data
         };
+
+        await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
+            input.UserId,
+            input.PermAuthKeyId,
+            input.Layer,
+            new Peer(PeerType.User, botReadModel.UserId),
+            string.Empty,
+            obj.RandomId != 0 ? obj.RandomId : Random.Shared.NextInt64(),
+            SendMessageType.MessageService,
+            MessageType.Text,
+            MessageActionBytes: action.ToBytes(),
+            ReplyRequestInfo: input.ToRequestInfo()));
+
+        // The RPC result (containing the real allocated message ID & TMessageActionWebViewDataSent)
+        // is replied by MessageDomainEventHandler once the command server finishes the saga.
+        return null!;
     }
 }

@@ -1,17 +1,90 @@
-﻿
-namespace MyTelegram.Messenger.Handlers.Bots;
+﻿using System.Text.RegularExpressions;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Bots;
+
+namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// Create a managed bot (used during <a href="https://corefork.telegram.org/api/bots/buttons#requesting-a-managed-bot">requestPeerTypeCreateBot</a>
+/// / <a href="https://corefork.telegram.org/api/web-events#web-app-request-chat">web_app_request_chat</a>).
+/// Possible errors
+/// Code Type Description
+/// 400 BOT_CREATE_LIMIT_EXCEEDED You have reached the maximum number of bots.
+/// 400 BOT_INVALID This is not a valid manager bot.
+/// 400 USERNAME_INVALID The provided username is not valid.
+/// 400 USERNAME_OCCUPIED The provided username is already occupied.
+/// <para><c>See <a href="https://corefork.telegram.org/method/bots.createBot"/> </c></para>
 /// </summary>
 /// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class CreateBotHandler : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCreateBot, MyTelegram.Schema.IUser>, IObjectHandler
+internal sealed partial class CreateBotHandler(
+    IMongoDatabase mongoDatabase,
+    IUserAppService userAppService,
+    IBotWriteAccessService botWriteAccessService,
+    IBotFatherBotService botFatherBotService,
+    IUserConverterService userConverterService,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCreateBot, MyTelegram.Schema.IUser>
 {
-    protected override Task<MyTelegram.Schema.IUser> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestCreateBot obj)
+    private const int DefaultBotLimit = 20;
+    private const int PremiumBotLimit = 40;
+
+    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_]{3,31}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ValidUsernameRegex();
+
+    protected override async Task<MyTelegram.Schema.IUser> HandleCoreAsync(
+        IRequestInput input, MyTelegram.Schema.Bots.RequestCreateBot obj)
     {
-        throw new NotImplementedException();
+        var managerBot = await botWriteAccessService.ResolveValidBotAsync(input, obj.ManagerId);
+
+        var name = obj.Name?.Trim() ?? string.Empty;
+        if (name.Length is < 1 or > 64)
+        {
+            RpcErrors.RpcErrors400.FirstnameInvalid.ThrowRpcError();
+        }
+
+        var username = (obj.Username ?? string.Empty).Trim().TrimStart('@');
+        if (!ValidUsernameRegex().IsMatch(username) ||
+            !username.EndsWith("bot", StringComparison.OrdinalIgnoreCase))
+        {
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
+        }
+
+        var owner = await userAppService.GetAsync(input.UserId);
+        if (owner == null || owner.Bot || owner.IsDeleted == true)
+        {
+            RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
+        }
+
+        var limit = owner!.Premium ? PremiumBotLimit : DefaultBotLimit;
+        var ownedCount = await mongoDatabase.GetCollection<BsonDocument>("bot-owners")
+            .CountDocumentsAsync(Builders<BsonDocument>.Filter.Eq("OwnerId", input.UserId));
+        if (ownedCount >= limit)
+        {
+            WebEventsExtraRpcErrors.BotCreateLimitExceeded.ThrowRpcError();
+        }
+
+        var usernameTaken = await mongoDatabase.GetCollection<BsonDocument>("eventflow-usernamereadmodel")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", $"username-{username.ToLowerInvariant()}"))
+            .AnyAsync();
+        if (usernameTaken)
+        {
+            RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
+        }
+
+        var newBotId = await botFatherBotService.CreateManagedBotAsync(
+            input.UserId, managerBot.UserId, name, username);
+
+        userAppService.InvalidateCache(newBotId);
+        await eventBus.PublishAsync(new BotUserChangedEvent(newBotId));
+
+        var createdBot = await userAppService.GetAsync(newBotId);
+        if (createdBot == null)
+        {
+            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        }
+
+        return userConverterService.ToUser(input, createdBot!, layer: input.Layer);
     }
 }
-

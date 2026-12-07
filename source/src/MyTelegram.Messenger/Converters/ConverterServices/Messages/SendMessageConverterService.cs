@@ -427,7 +427,8 @@ internal sealed class SendMessageConverterService(
             item.MessageSubType == MessageSubType.ForwardMessage ||
             item.SendMessageType == SendMessageType.MessageService ||
             item.Effect.HasValue ||
-            item.ReplyMarkup != null
+            item.ReplyMarkup != null ||
+            item.ViaBotId.HasValue
         )
         {
             return true;

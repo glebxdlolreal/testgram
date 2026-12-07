@@ -57,6 +57,46 @@ internal sealed class MessageServiceMapper
                     RecurringUsed = paymentSentMe.RecurringUsed
                 };
 
+            // A keyboard-button Mini App submission (messages.sendWebViewData) is stored once as
+            // messageActionWebViewDataSentMe for the receiving bot. The user who sent it must see
+            // messageActionWebViewDataSent (without data): TDLib logs an error and drops the message
+            // if a non-bot receives messageActionWebViewDataSentMe.
+            // See https://corefork.telegram.org/api/bots/webapps#keyboard-button-mini-apps
+            case TMessageActionWebViewDataSentMe webViewDataSentMe:
+                return new TMessageActionWebViewDataSent
+                {
+                    Text = webViewDataSentMe.Text
+                };
+
+            // Peer request submissions carry extra peer details (name/username/photo) to the bot via
+            // messageActionRequestedPeerSentMe; the user sees messageActionRequestedPeer with bare peers.
+            // See https://corefork.telegram.org/api/bots/buttons#peer-requests
+            case TMessageActionRequestedPeerSentMe requestedPeerSentMe:
+            {
+                var peers = new TVector<IPeer>();
+                foreach (var requested in requestedPeerSentMe.Peers ?? [])
+                {
+                    switch (requested)
+                    {
+                        case TRequestedPeerUser user:
+                            peers.Add(new TPeerUser { UserId = user.UserId });
+                            break;
+                        case TRequestedPeerChat chat:
+                            peers.Add(new TPeerChat { ChatId = chat.ChatId });
+                            break;
+                        case TRequestedPeerChannel channel:
+                            peers.Add(new TPeerChannel { ChannelId = channel.ChannelId });
+                            break;
+                    }
+                }
+
+                return new TMessageActionRequestedPeer
+                {
+                    ButtonId = requestedPeerSentMe.ButtonId,
+                    Peers = peers
+                };
+            }
+
             default:
                 return action;
         }

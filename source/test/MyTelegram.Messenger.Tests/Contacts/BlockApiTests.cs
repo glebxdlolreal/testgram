@@ -553,12 +553,14 @@ public class BlockApiTests
         var blocks = new InMemoryBlockCache();
         await blocks.BlockAsync(UserA, BotId);
 
-        var qp = new Mock<IQueryProcessor>();
-        qp.Setup(q => q.ProcessAsync(It.Is<GetUserByIdQuery>(x => x.UserId == BotId), It.IsAny<CancellationToken>()))
+        var botWriteAccess = new Mock<IBotWriteAccessService>();
+        botWriteAccess.Setup(s => s.ResolveValidBotAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputUser>()))
             .ReturnsAsync(MockUser(BotId, bot: true));
 
         var handler = new RequestWebViewHandler(
-            qp.Object,
+            botWriteAccess.Object,
+            Mock.Of<IUserAppService>(),
+            Mock.Of<IChannelAppService>(),
             Mock.Of<IPeerHelper>(),
             Mock.Of<IAccessHashHelper2>(),
             Mock.Of<IWebViewSessionStore>(),

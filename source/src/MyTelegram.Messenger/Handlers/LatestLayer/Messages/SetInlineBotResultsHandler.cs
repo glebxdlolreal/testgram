@@ -82,7 +82,7 @@ internal sealed class SetInlineBotResultsHandler(
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }
 
-        var converted = await ConvertResultsAsync(obj.Results);
+        var converted = await ConvertResultsAsync(obj.Results, input.Layer);
 
         await mongoDatabase.GetCollection<BsonDocument>(ResultsCollection).ReplaceOneAsync(
             Builders<BsonDocument>.Filter.Eq("_id", $"inline-results-{obj.QueryId}"),
@@ -152,7 +152,7 @@ internal sealed class SetInlineBotResultsHandler(
     /// <c>botInlineMediaResult</c> reaches the client with neither photo nor document — the flag is
     /// only set when the field is non-null — so a media result had nothing to render.</para>
     /// </summary>
-    private async Task<TVector<IBotInlineResult>> ConvertResultsAsync(TVector<IInputBotInlineResult> results)
+    private async Task<TVector<IBotInlineResult>> ConvertResultsAsync(TVector<IInputBotInlineResult> results, int layer)
     {
         var converted = new TVector<IBotInlineResult>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
@@ -160,7 +160,8 @@ internal sealed class SetInlineBotResultsHandler(
         foreach (var result in results)
         {
             var document = await mediaResolver.ResolveDocumentAsync(result);
-            var botInlineResult = InlineResultConverter.ToBotInlineResult(result, document: document,
+            var photo = await mediaResolver.ResolvePhotoAsync(result, layer);
+            var botInlineResult = InlineResultConverter.ToBotInlineResult(result, photo: photo, document: document,
                 urlSigner: webDocumentProxy);
             if (botInlineResult == null)
             {

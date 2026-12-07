@@ -12,7 +12,9 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class RequestMainWebViewHandler(
-    IQueryProcessor queryProcessor,
+    IBotWriteAccessService botWriteAccessService,
+    IUserAppService userAppService,
+    IChannelAppService channelAppService,
     IPeerHelper peerHelper,
     IAccessHashHelper2 accessHashHelper,
     IWebViewSessionStore webViewSessionStore,
@@ -21,45 +23,54 @@ internal sealed class RequestMainWebViewHandler(
 {
     protected override async Task<MyTelegram.Schema.IWebViewResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestRequestMainWebView obj)
     {
-        if (obj.Bot is not TInputUser inputBot)
-        {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-            return null!;
-        }
+        WebAppInitDataBuilder.ValidateThemeParamsOrThrow(obj.ThemeParams);
 
-        await accessHashHelper.CheckAccessHashAsync(input, inputBot.UserId, inputBot.AccessHash);
-
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputBot.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-        {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-        }
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
 
         // Only bots that actually declare a main mini app expose the "Open App" button.
-        if (!botReadModel!.BotHasMainApp)
+        if (!botReadModel.BotHasMainApp)
         {
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        var url = await webViewSessionStore.ResolveBotUrlAsync(inputBot.UserId);
-        if (url == null)
+        var baseUrl = await webViewSessionStore.ResolveBotUrlAsync(botReadModel.UserId);
+        if (baseUrl == null)
         {
-            // BotHasMainApp is set but no URL was configured; treat as no main app.
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
-        var queryId = await webViewSessionStore.CreateSessionAsync(inputBot.UserId, input.UserId, peer, url!);
+        var user = await userAppService.GetAsync(input.UserId);
+        var botToken = await webViewSessionStore.GetBotTokenAsync(botReadModel.UserId);
+        var channel = peer.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
+        var chatType = WebAppInitDataBuilder.ResolveChatType(peer, input.UserId, botReadModel.UserId, channel);
+        var chatInstance = WebAppInitDataBuilder.ComputeChatInstance(botReadModel.UserId, peer, botToken);
+        var allowsWrite = await botWriteAccessService.CanSendAsync(input.UserId, botReadModel.UserId);
 
-        // Opening a mini app is what topPeerCategoryBotsApp ranks; nothing else records it.
-        // See https://corefork.telegram.org/api/top-rating
+        var signedUrl = baseUrl!;
+        if (user != null)
+        {
+            var initData = WebAppInitDataBuilder.BuildInitData(
+                user,
+                CurrentDate,
+                botToken,
+                chatType: chatType,
+                chatInstance: chatInstance,
+                startParam: obj.StartParam,
+                allowsWriteToPm: allowsWrite);
+            signedUrl = WebAppInitDataBuilder.AppendInitDataFragment(baseUrl!, initData);
+        }
+
         await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsApp, PeerType.User,
-            inputBot.UserId);
+            botReadModel.UserId);
 
+        // Per TDLib WebAppManager.cpp (RequestMainWebViewQuery): query_id MUST be unset (0),
+        // and fullsize controls Compact vs FullSize mode when not fullscreen.
         var result = new TWebViewResultUrl
         {
-            QueryId = queryId,
-            Url = url!,
+            Url = signedUrl,
+            Fullsize = !obj.Compact && !obj.Fullscreen,
             Fullscreen = obj.Fullscreen
         };
 

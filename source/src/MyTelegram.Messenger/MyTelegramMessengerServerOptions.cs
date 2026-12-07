@@ -470,6 +470,28 @@ public class WebAppsConfig
     /// </summary>
     [Range(60, int.MaxValue)]
     public int SessionTimeoutSeconds { get; set; } = 180;
+
+    /// <summary>
+    /// Bot user IDs whitelisted for official mini-app capabilities (<c>appConfig.whitelisted_bots</c>).
+    /// Empty by default on self-hosted instances.
+    /// </summary>
+    public List<long> WhitelistedBotIds { get; set; } = [];
+
+    /// <summary>
+    /// When true, advertises <c>need_age_video_verification</c> along with <c>verify_age_bot_username</c>,
+    /// <c>verify_age_country</c>, and <c>verify_age_min</c> in <c>help.getAppConfig</c>. When false
+    /// (default), only <c>need_age_video_verification = false</c> is emitted (TDLib logs an error if
+    /// the companion keys appear while verification is disabled).
+    /// See https://corefork.telegram.org/api/age-verification
+    /// </summary>
+    public bool NeedAgeVideoVerification { get; set; }
+
+    public string VerifyAgeBotUsername { get; set; } = string.Empty;
+
+    public string VerifyAgeCountry { get; set; } = string.Empty;
+
+    [Range(0, 100)]
+    public int VerifyAgeMin { get; set; }
 }
 
 /// <summary>

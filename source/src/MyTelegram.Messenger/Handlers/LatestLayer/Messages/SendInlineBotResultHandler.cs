@@ -5,7 +5,8 @@ using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
-/// Send a result obtained using <a href="https://corefork.telegram.org/method/messages.getInlineBotResults">messages.getInlineBotResults</a>.
+/// Send a result obtained using <a href="https://corefork.telegram.org/method/messages.getInlineBotResults">messages.getInlineBotResults</a>
+/// or <a href="https://corefork.telegram.org/method/messages.getPreparedInlineMessage">messages.getPreparedInlineMessage</a>.
 /// Possible errors
 /// Code Type Description
 /// 400 INLINE_RESULT_EXPIRED The inline query expired.
@@ -21,16 +22,17 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class SendInlineBotResultHandler(
     IMongoDatabase mongoDatabase,
     IPeerHelper peerHelper,
-    IMessageAppService messageAppService,
     IMediaHelper mediaHelper,
     MyTelegram.Messenger.Services.Gifs.IInlineResultMediaResolver mediaResolver,
     MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor,
     IBotUpdatesSender botUpdatesSender,
     ITopPeerUsageRecorder topPeerUsageRecorder,
     IChannelAppService channelAppService,
+    IUserAppService userAppService,
     IQueryProcessor queryProcessor,
     IBoostService boostService,
-    IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
+    IBlockCacheAppService blockCacheAppService,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
     private const string ResultsCollection = "inline_bot_results";
 
@@ -70,6 +72,7 @@ internal sealed class SendInlineBotResultHandler(
             RpcErrors.RpcErrors400.ResultIdInvalid.ThrowRpcError();
         }
 
+        var botId = GetInt64(stored!, "bot_id");
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer.PeerType == PeerType.User && peer.PeerId != input.UserId)
         {
@@ -83,61 +86,128 @@ internal sealed class SendInlineBotResultHandler(
                 RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
             }
         }
+
+        var allowedPeerTypes = ReadObject<TVector<IInlineQueryPeerType>>(stored!, "peer_types");
+        if (allowedPeerTypes is { Count: > 0 })
+        {
+            await CheckPeerTypesAllowedAsync(input.UserId, botId, peer, allowedPeerTypes);
+        }
+
         await CheckSendInlineRightAsync(input.UserId, peer);
         var sendMessage = InlineResultConverter.ToBotInlineMessage(GetSendMessage(selected!));
 
-        // The media the result stands for. Picking a GIF or a document used to post the caption text
-        // alone and silently drop the file, because no media was ever attached here.
-        var media = await mediaResolver.ResolveSendMediaAsync(input.UserId, selected!);
+        // The media the result stands for (document, photo, Tenor GIF, geo, venue, or contact).
+        var media = await mediaResolver.ResolveSendMediaAsync(input.UserId, selected!, input.Layer);
+        var messageText = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
+            ? string.Empty
+            : InlineResultConverter.GetMessageText(sendMessage);
+        var entities = InlineResultConverter.GetMessageEntities(sendMessage);
+        var replyMarkup = InlineResultConverter.GetReplyMarkup(sendMessage);
 
-        var sendInput = new SendMessageInput(
-            input.ToRequestInfo(),
+        // Route onto the command server so message IDs are allocated from the command server's HiLo block
+        // without colliding, ViaBotId is persisted, and MessageDomainEventHandler sends the real TUpdates
+        // RPC reply back to the caller.
+        await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
             input.UserId,
+            input.PermAuthKeyId,
+            input.Layer,
             peer,
-            InlineResultConverter.GetMessageText(sendMessage),
-            obj.RandomId,
-            entities: InlineResultConverter.GetMessageEntities(sendMessage),
-            inputReplyTo: obj.ReplyTo,
-            clearDraft: obj.ClearDraft,
-            replyMarkup: InlineResultConverter.GetReplyMarkup(sendMessage),
-            silent: obj.Silent,
-            scheduleDate: obj.ScheduleDate,
-            media: media,
-            sendMessageType: media == null ? SendMessageType.Text : SendMessageType.Media,
-            messageType: media == null ? MessageType.Text : mediaHelper.GeMessageType(media));
-
-        await messageAppService.SendMessageAsync([sendInput]);
+            messageText,
+            obj.RandomId != 0 ? obj.RandomId : Random.Shared.NextInt64(),
+            media == null ? SendMessageType.Text : SendMessageType.Media,
+            media == null ? MessageType.Text : mediaHelper.GeMessageType(media),
+            EntitiesBytes: entities?.ToBytes(),
+            MediaBytes: media?.ToBytes(),
+            ReplyMarkupBytes: replyMarkup?.ToBytes(),
+            InputReplyToBytes: obj.ReplyTo?.ToBytes(),
+            ClearDraft: obj.ClearDraft,
+            Silent: obj.Silent,
+            ScheduleDate: obj.ScheduleDate,
+            ViaBotId: botId > 0 ? botId : null,
+            ReplyRequestInfo: input.ToRequestInfo()));
 
         // A GIF the user picked from search is added to their saved GIFs, the same as sending one from
         // the panel. See https://corefork.telegram.org/api/gifs#saved-gifs
         await sentGifProcessor.ProcessAsync(input, media);
 
-        var botId = GetInt64(stored!, "bot_id");
         var query = stored!.TryGetValue("query", out var queryValue) && queryValue.IsString
             ? queryValue.AsString
             : string.Empty;
 
         // Tell the bot which result the user picked, so it can track usage / edit it later.
-        await botUpdatesSender.PushUpdateToBotAsync(botId, new TUpdateBotInlineSend
+        if (botId > 0)
         {
-            UserId = input.UserId,
-            Query = query,
-            Id = obj.Id
-        });
+            await botUpdatesSender.PushUpdateToBotAsync(botId, new TUpdateBotInlineSend
+            {
+                UserId = input.UserId,
+                Query = query,
+                Id = obj.Id
+            });
 
-        // Picking a result is what topPeerCategoryBotsInline ranks — the inline query itself is not,
-        // since a client fires one per keystroke. See https://corefork.telegram.org/api/top-rating
-        await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsInline, PeerType.User, botId);
+            // Picking a result is what topPeerCategoryBotsInline ranks — the inline query itself is not,
+            // since a client fires one per keystroke. See https://corefork.telegram.org/api/top-rating
+            await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsInline, PeerType.User, botId);
+        }
 
-        // The message itself reaches the client through the push pipeline.
-        return new TUpdates
+        // The RPC result (TUpdates with TUpdateMessageID + TUpdateNewMessage) is replied by
+        // MessageDomainEventHandler once the command server finishes the saga.
+        return null!;
+    }
+
+    private async Task CheckPeerTypesAllowedAsync(long userId, long botId, Peer peer,
+        TVector<IInlineQueryPeerType> allowedPeerTypes)
+    {
+        var allowed = false;
+        switch (peer.PeerType)
         {
-            Updates = new TVector<IUpdate>(),
-            Users = new TVector<IUser>(),
-            Chats = new TVector<IChat>(),
-            Date = DateTime.UtcNow.ToTimestamp(),
-            Seq = 0
-        };
+            case PeerType.Self:
+                allowed = allowedPeerTypes.OfType<TInlineQueryPeerTypePM>().Any();
+                break;
+
+            case PeerType.User:
+            {
+                if (peer.PeerId == userId)
+                {
+                    allowed = allowedPeerTypes.OfType<TInlineQueryPeerTypePM>().Any();
+                }
+                else
+                {
+                    var targetUser = await userAppService.GetAsync((long?)peer.PeerId);
+                    var isBot = targetUser?.Bot == true;
+                    if (isBot)
+                    {
+                        allowed = allowedPeerTypes.OfType<TInlineQueryPeerTypeBotPM>().Any() ||
+                                  (peer.PeerId == botId && allowedPeerTypes.OfType<TInlineQueryPeerTypeSameBotPM>().Any());
+                    }
+                    else
+                    {
+                        allowed = allowedPeerTypes.OfType<TInlineQueryPeerTypePM>().Any();
+                    }
+                }
+                break;
+            }
+
+            case PeerType.Chat:
+                allowed = allowedPeerTypes.OfType<TInlineQueryPeerTypeChat>().Any();
+                break;
+
+            case PeerType.Channel:
+            {
+                var channel = await channelAppService.GetAsync((long?)peer.PeerId);
+                if (channel != null)
+                {
+                    allowed = channel.Broadcast
+                        ? allowedPeerTypes.OfType<TInlineQueryPeerTypeBroadcast>().Any()
+                        : allowedPeerTypes.OfType<TInlineQueryPeerTypeMegagroup>().Any();
+                }
+                break;
+            }
+        }
+
+        if (!allowed)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
     }
 
     /// <summary>
@@ -238,10 +308,7 @@ internal sealed class SendInlineBotResultHandler(
         return buffer.Read<T>();
     }
 
-    private static int GetInt32(BsonDocument doc, string name)
-    {
-        return (int)GetInt64(doc, name);
-    }
+    private static int GetInt32(BsonDocument doc, string name) => (int)GetInt64(doc, name);
 
     private static long GetInt64(BsonDocument doc, string name)
     {

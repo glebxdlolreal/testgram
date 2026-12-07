@@ -25,6 +25,12 @@ public interface IBotFatherBotService
     /// error the client shows; other buttons pass.
     /// </summary>
     Task CheckCallbackPasswordAsync(IRequestInput input, string data, IInputCheckPasswordSRP? password);
+
+    /// <summary>
+    /// Creates a managed bot owned by <paramref name="ownerUserId"/> and managed by
+    /// <paramref name="managerBotId"/> (backing <c>bots.createBot</c>), returning the new bot's user id.
+    /// </summary>
+    Task<long> CreateManagedBotAsync(long ownerUserId, long managerBotId, string name, string username);
 }
 
 /// <summary>
@@ -1396,21 +1402,40 @@ public partial class BotFatherBotService(
 
     // --- DB helpers ---
 
+    /// <summary>Creates a managed bot for <c>bots.createBot</c> and returns its new bot user id.</summary>
+    public async Task<long> CreateManagedBotAsync(long ownerUserId, long managerBotId, string name, string username)
+    {
+        var (_, botUserId) = await DoCreateBotInternalAsync(ownerUserId, name, username, managerBotId);
+        return botUserId;
+    }
+
     /// <summary>Creates the bot and returns its token.</summary>
     private async Task<string> DoCreateBotAsync(long fromUserId, string name, string username)
+    {
+        var (token, _) = await DoCreateBotInternalAsync(fromUserId, name, username, managerBotId: null);
+        return token;
+    }
+
+    private async Task<(string Token, long BotUserId)> DoCreateBotInternalAsync(
+        long fromUserId, string name, string username, long? managerBotId)
     {
         var newUserId = await GetNextUserIdAsync();
         var accessHash = Random.Shared.NextInt64();
         var token = $"{newUserId}:{GenerateToken()}";
 
-        // Store bot metadata (owner, token)
+        // Store bot metadata (owner, token, optional manager bot)
         var col = mongoDatabase.GetCollection<BsonDocument>(BotCollection);
-        await col.InsertOneAsync(new BsonDocument
+        var stateDoc = new BsonDocument
         {
             { "OwnerId", fromUserId }, { "BotUserId", newUserId },
             { "Username", username }, { "Name", name }, { "Token", token },
             { "CreatedAt", DateTime.UtcNow }
-        });
+        };
+        if (managerBotId.HasValue)
+        {
+            stateDoc["ManagerBotId"] = managerBotId.Value;
+        }
+        await col.InsertOneAsync(stateDoc);
 
         // Add bot owner to bot-owners collection for bot_can_edit flag
         var botOwnersCol = mongoDatabase.GetCollection<BsonDocument>("bot-owners");
@@ -1502,7 +1527,7 @@ public partial class BotFatherBotService(
             { "IsActive", true }
         });
 
-        return token;
+        return (token, newUserId);
     }
 
     private async Task<string> DoRevokeAsync(BsonDocument bot)
@@ -1543,11 +1568,23 @@ public partial class BotFatherBotService(
         foreach (var collection in new[]
                  {
                      "bot_info", "bot_commands", "bot_menu_buttons", BotDefaultAdminRights.Collection,
-                     "bot_preview_media", "bot_allowed_users", "bot_emoji_status_permissions"
+                     "bot_preview_media", "bot_allowed_users", "bot_emoji_status_permissions",
+                     BotCloudStorageService.CollectionName, BotRequestedButtonStore.CollectionName,
+                     BotRequestedContactStore.CollectionName, "bot-url-auth-buttons"
                  })
         {
             await mongoDatabase.GetCollection<BsonDocument>(collection)
                 .DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("BotId", botUserId));
+        }
+
+        foreach (var collection in new[]
+                 {
+                     WebViewSessionStore.CollectionName, "prepared_inline_messages",
+                     "attach_menu_bots", "oauth_url_auth_sessions", "bot_games"
+                 })
+        {
+            await mongoDatabase.GetCollection<BsonDocument>(collection)
+                .DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("bot_id", botUserId));
         }
 
         await mongoDatabase.GetCollection<BsonDocument>(AppCollection)

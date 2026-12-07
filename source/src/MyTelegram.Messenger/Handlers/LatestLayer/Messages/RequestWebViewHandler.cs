@@ -22,7 +22,9 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class RequestWebViewHandler(
-    IQueryProcessor queryProcessor,
+    IBotWriteAccessService botWriteAccessService,
+    IUserAppService userAppService,
+    IChannelAppService channelAppService,
     IPeerHelper peerHelper,
     IAccessHashHelper2 accessHashHelper,
     IWebViewSessionStore webViewSessionStore,
@@ -32,30 +34,25 @@ internal sealed class RequestWebViewHandler(
 {
     protected override async Task<MyTelegram.Schema.IWebViewResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestRequestWebView obj)
     {
-        if (obj.Bot is not TInputUser inputBot)
-        {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-            return null!;
-        }
+        WebAppInitDataBuilder.ValidateThemeParamsOrThrow(obj.ThemeParams);
 
-        await accessHashHelper.CheckAccessHashAsync(input, inputBot.UserId, inputBot.AccessHash);
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
 
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputBot.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-        {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-        }
-
-        if (await blockCacheAppService.IsBlockedAsync(input.UserId, inputBot.UserId))
+        if (await blockCacheAppService.IsBlockedAsync(input.UserId, botReadModel.UserId))
         {
             RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
         }
 
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer == null || peer.PeerType == PeerType.Empty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
 
         // from_bot_menu and an explicit url are only meaningful in the chat with the bot itself.
         if ((obj.FromBotMenu || !string.IsNullOrEmpty(obj.Url)) &&
-            !(peer.PeerType == PeerType.User && peer.PeerId == inputBot.UserId))
+            !(peer!.PeerType == PeerType.User && peer.PeerId == botReadModel.UserId))
         {
             RpcErrors.RpcErrors400.BotWebviewDisabled.ThrowRpcError();
         }
@@ -65,34 +62,66 @@ internal sealed class RequestWebViewHandler(
             RpcErrors.RpcErrors400.UrlInvalid.ThrowRpcError();
         }
 
-        var url = await webViewSessionStore.ResolveBotUrlAsync(inputBot.UserId, obj.Url);
-        if (url == null)
+        Peer? sendAs = null;
+        if (obj.SendAs != null)
         {
-            // The bot's owner has not set a mini app URL through BotFather.
+            await accessHashHelper.CheckAccessHashAsync(input, obj.SendAs);
+            sendAs = peerHelper.GetPeer(obj.SendAs, input.UserId);
+        }
+
+        var baseUrl = await webViewSessionStore.ResolveBotUrlAsync(botReadModel.UserId, obj.Url);
+        if (baseUrl == null)
+        {
             RpcErrors.RpcErrors400.BotWebviewDisabled.ThrowRpcError();
         }
 
-        var queryId = await webViewSessionStore.CreateSessionAsync(inputBot.UserId, input.UserId, peer, url!);
+        var queryId = await webViewSessionStore.CreateSessionAsync(
+            botReadModel.UserId,
+            input.UserId,
+            peer!,
+            baseUrl!,
+            obj.Silent,
+            obj.ReplyTo,
+            sendAs);
+
+        var user = await userAppService.GetAsync(input.UserId);
+        var botToken = await webViewSessionStore.GetBotTokenAsync(botReadModel.UserId);
+        var channel = peer!.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
+        var chatType = WebAppInitDataBuilder.ResolveChatType(peer, input.UserId, botReadModel.UserId, channel);
+        var chatInstance = WebAppInitDataBuilder.ComputeChatInstance(botReadModel.UserId, peer, botToken);
+        var allowsWrite = await botWriteAccessService.CanSendAsync(input.UserId, botReadModel.UserId);
+
+        var signedUrl = baseUrl!;
+        if (user != null)
+        {
+            var initData = WebAppInitDataBuilder.BuildInitData(
+                user,
+                CurrentDate,
+                botToken,
+                queryId: queryId,
+                chatType: chatType,
+                chatInstance: chatInstance,
+                startParam: obj.StartParam,
+                allowsWriteToPm: allowsWrite);
+            signedUrl = WebAppInitDataBuilder.AppendInitDataFragment(baseUrl!, initData);
+        }
 
         // Opening a mini app is what topPeerCategoryBotsApp ranks; nothing else records it.
         // See https://corefork.telegram.org/api/top-rating
         await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsApp, PeerType.User,
-            inputBot.UserId);
+            botReadModel.UserId);
 
         var result = new TWebViewResultUrl
         {
             QueryId = queryId,
-            Url = url!,
+            Url = signedUrl,
+            Fullsize = !obj.Compact && !obj.Fullscreen,
             Fullscreen = obj.Fullscreen
         };
 
         return webViewResultsLayeredService.GetConverter(input.Layer).ToLayeredData(result);
     }
 
-    /// <summary>
-    /// Clients refuse to load a mini app over anything but HTTPS, so reject other schemes here
-    /// rather than handing back a URL that cannot open.
-    /// </summary>
     private static bool IsValidWebViewUrl(string url)
     {
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;

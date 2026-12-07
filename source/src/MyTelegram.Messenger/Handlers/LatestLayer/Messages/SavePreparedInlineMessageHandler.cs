@@ -40,7 +40,7 @@ internal sealed class SavePreparedInlineMessageHandler(
         }
 
         var targetUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
-        if (targetUser == null)
+        if (targetUser == null || targetUser.IsDeleted == true)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
@@ -53,7 +53,7 @@ internal sealed class SavePreparedInlineMessageHandler(
         }
 
         var resultId = GetResultId(obj.Result);
-        if (string.IsNullOrEmpty(resultId))
+        if (string.IsNullOrEmpty(resultId) || resultId.Length > 64)
         {
             RpcErrors.RpcErrors400.ResultIdInvalid.ThrowRpcError();
         }

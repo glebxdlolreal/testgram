@@ -121,6 +121,9 @@ public record SendMessageInput
     /// <summary>A greeting or away message the server sends for a business account.</summary>
     public bool IsBusinessAutoReply { get; init; }
 
+    /// <summary>Set when an inline query or Mini App bot generates this message (<c>via_bot_id</c>).</summary>
+    public long? ViaBotId { get; init; }
+
     /// <summary>Set when a connected business bot sends this through <c>invokeWithBusinessConnection</c>.</summary>
     public long? ViaBusinessBotId { get; init; }
     public bool Silent { get; }

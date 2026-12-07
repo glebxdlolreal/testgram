@@ -12,28 +12,39 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class ToggleBotInAttachMenuHandler(
-    IQueryProcessor queryProcessor,
-    IAccessHashHelper2 accessHashHelper,
+    IBotWriteAccessService botWriteAccessService,
     IAttachMenuBotStore attachMenuBotStore,
-    IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestToggleBotInAttachMenu, IBool>
+    IObjectMessageSender objectMessageSender,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestToggleBotInAttachMenu, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestToggleBotInAttachMenu obj)
     {
-        if (obj.Bot is not TInputUser inputBot)
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
+        var botId = botReadModel.UserId;
+
+        var alreadyAllowed = obj.Enabled && obj.WriteAllowed &&
+                             await botWriteAccessService.CanSendAsync(input.UserId, botId);
+
+        await attachMenuBotStore.SetEnabledAsync(input.UserId, botId, obj.Enabled, obj.WriteAllowed);
+
+        if (obj.Enabled && obj.WriteAllowed)
         {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-            return null!;
+            await botWriteAccessService.GrantAsync(input.UserId, botId);
+            if (!alreadyAllowed)
+            {
+                var action = new TMessageActionBotAllowed { AttachMenu = true };
+                await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
+                    input.UserId,
+                    input.PermAuthKeyId,
+                    input.Layer,
+                    new Peer(PeerType.User, botId),
+                    string.Empty,
+                    Random.Shared.NextInt64(),
+                    SendMessageType.MessageService,
+                    MessageType.Text,
+                    MessageActionBytes: action.ToBytes()));
+            }
         }
-
-        await accessHashHelper.CheckAccessHashAsync(input, inputBot.UserId, inputBot.AccessHash);
-
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputBot.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-        {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-        }
-
-        await attachMenuBotStore.SetEnabledAsync(input.UserId, inputBot.UserId, obj.Enabled, obj.WriteAllowed);
 
         // Other sessions of this user need to refetch the menu.
         await objectMessageSender.PushMessageToPeerAsync(
@@ -43,7 +54,7 @@ internal sealed class ToggleBotInAttachMenuHandler(
                 Updates = new TVector<IUpdate>(new TUpdateAttachMenuBots()),
                 Users = new TVector<IUser>(),
                 Chats = new TVector<IChat>(),
-                Date = DateTime.UtcNow.ToTimestamp(),
+                Date = CurrentDate,
                 Seq = 0
             });
 

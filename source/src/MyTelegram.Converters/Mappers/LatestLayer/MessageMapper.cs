@@ -59,7 +59,7 @@ internal sealed class MessageMapper
 
         destination.SavedPeerId = effectiveSavedPeer.ToPeer();
         //destination.FwdFrom = source.FwdFrom;
-        //destination.ViaBotId = source.ViaBotId;
+        destination.ViaBotId = source.ViaBotId;
         destination.ViaBusinessBotId = source.ViaBusinessBotId;
         //destination.ReplyTo = source.ReplyTo;
         destination.ReplyTo = source.ReplyTo.ToMessageReplyHeader(source.ForumTopic);
@@ -173,7 +173,7 @@ internal sealed class MessageMapper
 
         destination.SavedPeerId = effectiveItemSavedPeer.ToPeer();
         //destination.FwdFrom = source.FwdFrom;
-        //destination.ViaBotId = source.ViaBotId;
+        destination.ViaBotId = source.ViaBotId;
         destination.ViaBusinessBotId = source.ViaBusinessBotId;
         destination.ReplyTo = source.InputReplyTo.ToMessageReplyHeader(source.ForumTopic);
         destination.Date = source.Date;

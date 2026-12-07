@@ -102,15 +102,6 @@ public class AttachMenuBotStore(IMongoDatabase mongoDatabase) : IAttachMenuBotSt
 
     public long ComputeHash(IEnumerable<long> botIds)
     {
-        var hash = 0L;
-        foreach (var botId in botIds)
-        {
-            hash ^= hash >> 21;
-            hash ^= hash << 35;
-            hash ^= hash >> 4;
-            hash += botId;
-        }
-
-        return hash;
+        return Hashing.VectorHashHelper.ComputeHash(botIds);
     }
 }

@@ -128,7 +128,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
+internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Official poll text limits: 255 chars for the question, 100 per option.</summary>
     private const int PollQuestionMaxLength = 255;
@@ -385,6 +385,39 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         {
             var contactUserId = (media as TMessageMediaContact)?.UserId ?? 0;
             _ = Task.Run(() => premiumBotService.HandleContactAsync(input, contactUserId));
+        }
+
+        // Mini App web_app_request_phone flow: after sharing own contact to a bot, telegram-web-app.js
+        // immediately polls bots.invokeWebViewCustomMethod("getRequestedContact", {}).
+        if (botRequestedContactStore != null &&
+            toPeer.PeerType == PeerType.User &&
+            media is TMessageMediaContact sharedContact)
+        {
+            var recipient = await userAppService.GetAsync((long?)toPeer.PeerId);
+            if (recipient is { Bot: true })
+            {
+                var sender = await userAppService.GetAsync((long?)input.UserId);
+                var isOwnContact = sharedContact.UserId == input.UserId ||
+                    (sender != null && !string.IsNullOrEmpty(sender.PhoneNumber) &&
+                     string.Equals(
+                         new string((sharedContact.PhoneNumber ?? string.Empty).Where(char.IsDigit).ToArray()),
+                         new string(sender.PhoneNumber.Where(char.IsDigit).ToArray()),
+                         StringComparison.Ordinal));
+                if (isOwnContact)
+                {
+                    var phone = !string.IsNullOrEmpty(sharedContact.PhoneNumber)
+                        ? sharedContact.PhoneNumber
+                        : sender?.PhoneNumber ?? string.Empty;
+                    var firstName = !string.IsNullOrEmpty(sharedContact.FirstName)
+                        ? sharedContact.FirstName
+                        : sender?.FirstName ?? string.Empty;
+                    var lastName = !string.IsNullOrEmpty(sharedContact.LastName)
+                        ? sharedContact.LastName
+                        : sender?.LastName;
+                    await botRequestedContactStore.RecordAsync(
+                        toPeer.PeerId, input.UserId, phone, firstName, lastName, CurrentDate);
+                }
+            }
         }
 
         return null!;

@@ -1,5 +1,5 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// <summary>
@@ -13,37 +13,70 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class AllowSendMessageHandler(
-    IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestAllowSendMessage, MyTelegram.Schema.IUpdates>
+    IBotWriteAccessService botWriteAccessService,
+    IBlockCacheAppService blockCacheAppService,
+    IPeerSettingsService peerSettingsService,
+    IObjectMessageSender objectMessageSender,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestAllowSendMessage, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestAllowSendMessage obj)
     {
-        if (obj.Bot is not TInputUser)
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
+        var botId = botReadModel.UserId;
 
-        var inputUser = (TInputUser)obj.Bot;
+        var wasBlocked = await blockCacheAppService.IsBlockedAsync(input.UserId, botId);
+        var updates = new TVector<IUpdate>();
 
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        if (wasBlocked)
+        {
+            await blockCacheAppService.UnblockAsync(input.UserId, botId, PeerType.User, false);
+            var (isBlocked, isBlockedMyStoriesFrom) = await blockCacheAppService.GetPeerBlockStateAsync(
+                input.UserId, botId, PeerType.User);
+            var unblockUpdate = new TUpdatePeerBlocked
+            {
+                Blocked = isBlocked,
+                BlockedMyStoriesFrom = isBlockedMyStoriesFrom,
+                PeerId = new TPeerUser { UserId = botId }
+            };
+            updates.Add(unblockUpdate);
 
-        var collection = mongoDatabase.GetCollection<BsonDocument>("bot_allowed_users");
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("BotId", inputUser.UserId),
-            Builders<BsonDocument>.Filter.Eq("UserId", input.UserId)
-        );
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.User, input.UserId),
+                new TUpdates
+                {
+                    Updates = new TVector<IUpdate>(unblockUpdate),
+                    Users = new TVector<IUser>(),
+                    Chats = new TVector<IChat>(),
+                    Date = CurrentDate,
+                    Seq = 0
+                },
+                input.PermAuthKeyId);
 
-        var update = Builders<BsonDocument>.Update
-            .Set("BotId", inputUser.UserId)
-            .Set("UserId", input.UserId)
-            .Set("Allowed", true)
-            .Set("UpdatedAt", DateTime.UtcNow);
+            await peerSettingsService.PushUpdateAsync(
+                input.UserId, new Peer(PeerType.User, botId), excludeAuthKeyId: 0, layer: input.Layer);
+        }
 
-        await collection.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true });
+        var alreadyAllowed = !wasBlocked && await botWriteAccessService.CanSendAsync(input.UserId, botId);
+        await botWriteAccessService.GrantAsync(input.UserId, botId);
+
+        if (!alreadyAllowed)
+        {
+            var action = new TMessageActionBotAllowed { FromRequest = true };
+            await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
+                input.UserId,
+                input.PermAuthKeyId,
+                input.Layer,
+                new Peer(PeerType.User, botId),
+                string.Empty,
+                Random.Shared.NextInt64(),
+                SendMessageType.MessageService,
+                MessageType.Text,
+                MessageActionBytes: action.ToBytes()));
+        }
 
         return new TUpdates
         {
-            Updates = new TVector<IUpdate>(),
+            Updates = updates,
             Users = new TVector<IUser>(),
             Chats = new TVector<IChat>(),
             Date = CurrentDate,

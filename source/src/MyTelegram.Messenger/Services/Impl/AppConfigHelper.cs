@@ -1,9 +1,17 @@
 ﻿namespace MyTelegram.Messenger.Services.Impl;
 public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency
 {
-    public AppConfigHelper()
+    private readonly WebAppsConfig _webAppsConfig;
+
+    public AppConfigHelper(IOptions<MyTelegramMessengerServerOptions>? options = null)
     {
+        _webAppsConfig = options?.Value?.WebApps ?? new WebAppsConfig();
         GetAppConfig();
+        if (options != null && _jsonValue != null)
+        {
+            ApplyWebAppsConfig(_jsonValue, _webAppsConfig);
+            _hash = ComputeHash(_jsonValue);
+        }
     }
 
     public int GetAppConfigHash()
@@ -91,25 +99,74 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency
         // Live Telegram FAQ anchor for profile star rating.
         // See https://corefork.telegram.org/api/stars#star-rating
         SetConfig("stars_rating_learnmore_url", new TJsonString { Value = "https://telegram.org/faq#q-what-does-profile-rating-mean" });
+
+        // Web Apps & Age Verification configuration.
+        // See https://corefork.telegram.org/api/web-events and https://corefork.telegram.org/api/age-verification
+        if (_jsonValue != null)
+        {
+            ApplyWebAppsConfig(_jsonValue, _webAppsConfig);
+        }
+    }
+
+    internal static void ApplyWebAppsConfig(TJsonObject target, WebAppsConfig webAppsConfig)
+    {
+        var whitelistedBots = (webAppsConfig.WhitelistedBotIds ?? [])
+            .Where(id => id > 0)
+            .Distinct()
+            .Select(id => (IJSONValue)new TJsonNumber { Value = id });
+        SetConfig(target, "whitelisted_bots", new TJsonArray { Value = new TVector<IJSONValue>(whitelistedBots) });
+
+        SetConfig(target, "need_age_video_verification", new TJsonBool { Value = webAppsConfig.NeedAgeVideoVerification });
+        if (webAppsConfig.NeedAgeVideoVerification &&
+            !string.IsNullOrWhiteSpace(webAppsConfig.VerifyAgeBotUsername) &&
+            !string.IsNullOrWhiteSpace(webAppsConfig.VerifyAgeCountry) &&
+            webAppsConfig.VerifyAgeMin > 0)
+        {
+            SetConfig(target, "verify_age_bot_username", new TJsonString { Value = webAppsConfig.VerifyAgeBotUsername });
+            SetConfig(target, "verify_age_country", new TJsonString { Value = webAppsConfig.VerifyAgeCountry });
+            SetConfig(target, "verify_age_min", new TJsonNumber { Value = webAppsConfig.VerifyAgeMin });
+        }
+        else
+        {
+            RemoveConfig(target, "verify_age_bot_username");
+            RemoveConfig(target, "verify_age_country");
+            RemoveConfig(target, "verify_age_min");
+        }
     }
 
     private void RemoveConfig(string key)
     {
-        var oldValue = _jsonValue?.Value.FirstOrDefault(p => p.Key == key);
-        if (oldValue != null)
+        if (_jsonValue != null)
         {
-            _jsonValue?.Value.Remove(oldValue);
+            RemoveConfig(_jsonValue, key);
         }
     }
 
     private void SetConfig(string key, IJSONValue value)
     {
-        var oldValue = _jsonValue?.Value.FirstOrDefault(p => p.Key == key);
+        if (_jsonValue != null)
+        {
+            SetConfig(_jsonValue, key, value);
+        }
+    }
+
+    private static void RemoveConfig(TJsonObject target, string key)
+    {
+        var oldValue = target.Value.FirstOrDefault(p => p.Key == key);
         if (oldValue != null)
         {
-            _jsonValue?.Value.Remove(oldValue);
+            target.Value.Remove(oldValue);
         }
-        _jsonValue?.Value.Add(new TJsonObjectValue
+    }
+
+    private static void SetConfig(TJsonObject target, string key, IJSONValue value)
+    {
+        var oldValue = target.Value.FirstOrDefault(p => p.Key == key);
+        if (oldValue != null)
+        {
+            target.Value.Remove(oldValue);
+        }
+        target.Value.Add(new TJsonObjectValue
         {
             Key = key,
             Value = value

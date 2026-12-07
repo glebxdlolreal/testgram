@@ -26,6 +26,8 @@ public static class MyTelegramMessengerCommandServerExtensions
         services.AddSubscription<MyTelegram.Messenger.Services.Premium.PremiumBotPaymentSettledEvent, PremiumBotEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Premium.PremiumWelcomeRequestedEvent, PremiumBotEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Bots.BotRequestedPeerEvent, BotRequestedPeerEventHandler>();
+        services.AddSubscription<MyTelegram.Messenger.Services.Bots.SendWebViewMessageCommandEvent, BotWebEventCommandEventHandler>();
+        services.AddSubscription<MyTelegram.Messenger.Services.Bots.UpdateBotUserEmojiStatusCommandEvent, BotWebEventCommandEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Bots.BotUserChangedEvent, MyTelegram.Messenger.Services.Bots.BotUserChangedEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Caching.ChannelCacheInvalidatedEvent, MyTelegram.Messenger.Services.Caching.ChannelCacheInvalidatedEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Caching.UserCacheInvalidatedEvent, MyTelegram.Messenger.Services.Caching.UserCacheInvalidatedEventHandler>();

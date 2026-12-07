@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
-/// Open a <a href="https://corefork.telegram.org/bots/webapps">bot mini app</a> from a <a href="https://corefork.telegram.org/api/links#direct-mini-app-links">direct Mini App deep link</a>, sending over user information after user confirmation.After calling this method, until the user closes the webview, <a href="https://corefork.telegram.org/method/messages.prolongWebView">messages.prolongWebView</a> must be called every 60 seconds.
+/// Open a <a href="https://corefork.telegram.org/bots/webapps">bot mini app</a> from a <a href="https://corefork.telegram.org/api/links#direct-mini-app-links">direct Mini App deep link</a>, sending over user information after user confirmation.
 /// Possible errors
 /// Code Type Description
 /// 400 BOT_APP_BOT_INVALID The bot_id passed in the inputBotAppShortName constructor is invalid.
@@ -17,16 +17,48 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class RequestAppWebViewHandler(
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
+    IUserAppService userAppService,
+    IChannelAppService channelAppService,
     IBotAppStore botAppStore,
+    IBotWriteAccessService botWriteAccessService,
     IWebViewSessionStore webViewSessionStore,
     ITopPeerUsageRecorder topPeerUsageRecorder,
+    IEventBus eventBus,
     ILayeredService<IWebViewResultUrlResponseConverter> webViewResultsLayeredService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestRequestAppWebView, MyTelegram.Schema.IWebViewResult>
 {
     protected override async Task<MyTelegram.Schema.IWebViewResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestRequestAppWebView obj)
     {
-        if (obj.App is TInputBotAppShortName { ShortName.Length: 0 })
+        WebAppInitDataBuilder.ValidateThemeParamsOrThrow(obj.ThemeParams);
+
+        if (obj.App is TInputBotAppShortName shortNameInput)
         {
-            RpcErrors.RpcErrors400.BotAppShortnameInvalid.ThrowRpcError();
+            if (string.IsNullOrEmpty(shortNameInput.ShortName))
+            {
+                RpcErrors.RpcErrors400.BotAppShortnameInvalid.ThrowRpcError();
+            }
+
+            long? resolvedBotId = shortNameInput.BotId switch
+            {
+                TInputUser u => u.UserId,
+                TInputUserFromMessage ufm => ufm.UserId,
+                _ => null
+            };
+            if (resolvedBotId == null)
+            {
+                RpcErrors.RpcErrors400.BotAppBotInvalid.ThrowRpcError();
+            }
+
+            if (shortNameInput.BotId is TInputUser inputUser)
+            {
+                await accessHashHelper.CheckAccessHashAsync(input, inputUser.UserId, inputUser.AccessHash);
+            }
+
+            var bot = await userAppService.GetAsync(resolvedBotId);
+            if (bot == null || !bot.Bot || bot.IsDeleted == true)
+            {
+                RpcErrors.RpcErrors400.BotAppBotInvalid.ThrowRpcError();
+            }
         }
 
         var lookup = await botAppStore.ResolveAsync(obj.App, ResolveBotId);
@@ -35,26 +67,69 @@ internal sealed class RequestAppWebViewHandler(
             RpcErrors.RpcErrors400.BotAppInvalid.ThrowRpcError();
         }
 
-        var shortName = obj.App is TInputBotAppShortName name ? name.ShortName : null;
+        var botId = lookup!.Value.BotId;
+        var shortName = obj.App is TInputBotAppShortName name
+            ? name.ShortName
+            : (lookup.Value.Document.TryGetValue("short_name", out var sn) && sn.IsString ? sn.AsString : null);
+
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
 
-        var url = await webViewSessionStore.ResolveBotUrlAsync(lookup!.Value.BotId, shortName: shortName);
-        if (url == null)
+        var baseUrl = await webViewSessionStore.ResolveBotUrlAsync(botId, shortName: shortName);
+        if (baseUrl == null)
         {
             RpcErrors.RpcErrors400.BotAppInvalid.ThrowRpcError();
         }
 
-        var queryId = await webViewSessionStore.CreateSessionAsync(lookup.Value.BotId, input.UserId, peer, url!);
+        if (obj.WriteAllowed)
+        {
+            var alreadyAllowed = await botWriteAccessService.CanSendAsync(input.UserId, botId);
+            await botWriteAccessService.GrantAsync(input.UserId, botId);
+            if (!alreadyAllowed)
+            {
+                var botApp = botAppStore.ToBotApp(lookup.Value.Document);
+                var action = new TMessageActionBotAllowed { App = botApp };
+                await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
+                    input.UserId,
+                    input.PermAuthKeyId,
+                    input.Layer,
+                    new Peer(PeerType.User, botId),
+                    string.Empty,
+                    Random.Shared.NextInt64(),
+                    SendMessageType.MessageService,
+                    MessageType.Text,
+                    MessageActionBytes: action.ToBytes()));
+            }
+        }
 
-        // Opening a mini app is what topPeerCategoryBotsApp ranks; nothing else records it.
-        // See https://corefork.telegram.org/api/top-rating
-        await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsApp, PeerType.User,
-            lookup.Value.BotId);
+        var user = await userAppService.GetAsync(input.UserId);
+        var botToken = await webViewSessionStore.GetBotTokenAsync(botId);
+        var channel = peer.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
+        var chatType = WebAppInitDataBuilder.ResolveChatType(peer, input.UserId, botId, channel);
+        var chatInstance = WebAppInitDataBuilder.ComputeChatInstance(botId, peer, botToken);
+        var allowsWrite = obj.WriteAllowed || await botWriteAccessService.CanSendAsync(input.UserId, botId);
 
+        var signedUrl = baseUrl!;
+        if (user != null)
+        {
+            var initData = WebAppInitDataBuilder.BuildInitData(
+                user,
+                CurrentDate,
+                botToken,
+                chatType: chatType,
+                chatInstance: chatInstance,
+                startParam: obj.StartParam,
+                allowsWriteToPm: allowsWrite);
+            signedUrl = WebAppInitDataBuilder.AppendInitDataFragment(baseUrl!, initData);
+        }
+
+        await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsApp, PeerType.User, botId);
+
+        // Per TDLib WebAppManager.cpp (RequestAppWebViewQuery): query_id MUST be unset (0) here.
         var result = new TWebViewResultUrl
         {
-            QueryId = queryId,
-            Url = url!,
+            Url = signedUrl,
+            Fullsize = !obj.Compact && !obj.Fullscreen,
             Fullscreen = obj.Fullscreen
         };
 
@@ -63,6 +138,11 @@ internal sealed class RequestAppWebViewHandler(
 
     private static long? ResolveBotId(IInputUser inputUser)
     {
-        return inputUser is TInputUser user ? user.UserId : null;
+        return inputUser switch
+        {
+            TInputUser user => user.UserId,
+            TInputUserFromMessage ufm => ufm.UserId,
+            _ => null
+        };
     }
 }

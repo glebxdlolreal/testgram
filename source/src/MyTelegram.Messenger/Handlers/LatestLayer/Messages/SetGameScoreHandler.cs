@@ -19,7 +19,7 @@ internal sealed class SetGameScoreHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
     IGameScoreStore gameScoreStore,
-    IMessageAppService messageAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetGameScore, MyTelegram.Schema.IUpdates>
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetGameScore, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSetGameScore obj)
     {
@@ -59,32 +59,31 @@ internal sealed class SetGameScoreHandler(
 
         if (obj.EditMessage)
         {
-            // Other chat members learn about the new score through this service message, which is
-            // the cue clients use to re-query the leaderboard.
-            var sendInput = new SendMessageInput(
-                input.ToRequestInfo() with { ReqMsgId = 0 },
+            var gameId = (messageReadModel!.Media2 as TMessageMediaGame)?.Game?.Id ?? 0;
+            var action = new TMessageActionGameScore
+            {
+                GameId = gameId,
+                Score = obj.Score
+            };
+
+            await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
                 input.UserId,
+                input.PermAuthKeyId,
+                input.Layer,
                 peer,
                 string.Empty,
                 Random.Shared.NextInt64(),
-                sendMessageType: SendMessageType.MessageService,
-                messageType: MessageType.Text,
-                messageAction: new TMessageActionGameScore
-                {
-                    GameId = 0,
-                    Score = obj.Score
-                });
-
-            await messageAppService.SendMessageAsync([sendInput]);
+                SendMessageType.MessageService,
+                MessageType.Text,
+                MessageActionBytes: action.ToBytes()));
         }
 
-        // The service message, if any, reaches clients through the push pipeline.
         return new TUpdates
         {
             Updates = new TVector<IUpdate>(),
             Users = new TVector<IUser>(),
             Chats = new TVector<IChat>(),
-            Date = DateTime.UtcNow.ToTimestamp(),
+            Date = CurrentDate,
             Seq = 0
         };
     }

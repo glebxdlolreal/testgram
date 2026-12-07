@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// <summary>
@@ -15,11 +16,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// Access: [User ✖] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class UpdateUserEmojiStatusHandler(
-    ICommandBus commandBus,
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor,
-    IUserAppService userAppService,
-    IEmojiStatusInputResolver emojiStatusInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestUpdateUserEmojiStatus, IBool>
+    IEmojiStatusInputResolver emojiStatusInputResolver,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestUpdateUserEmojiStatus, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestUpdateUserEmojiStatus obj)
     {
@@ -36,7 +36,7 @@ internal sealed class UpdateUserEmojiStatusHandler(
         }
 
         var targetUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
-        if (targetUser == null)
+        if (targetUser == null || targetUser.Bot || targetUser.IsDeleted == true)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
@@ -47,31 +47,30 @@ internal sealed class UpdateUserEmojiStatusHandler(
             Builders<BsonDocument>.Filter.Eq("UserId", inputUser.UserId)
         );
         var permissionDoc = await permissionCol.Find(permissionFilter).FirstOrDefaultAsync();
-        if (permissionDoc == null || !permissionDoc.Contains("Enabled") || !permissionDoc["Enabled"].AsBoolean)
+        if (permissionDoc == null ||
+            !permissionDoc.TryGetValue("Enabled", out var enabledVal) ||
+            !enabledVal.IsBoolean ||
+            !enabledVal.AsBoolean)
         {
             RpcErrors.RpcErrors403.UserPermissionDenied.ThrowRpcError();
         }
 
         // Collectibles belong to the target user, not to the bot setting the status.
         var emojiStatus = await emojiStatusInputResolver.ResolveAsync(obj.EmojiStatus, inputUser.UserId);
-
-        if (emojiStatus?.CollectibleId != null)
+        if (emojiStatus?.Until is int until && until <= CurrentDate)
         {
-            await commandBus.PublishAsync(new UpdateColorCommand(
-                UserId.Create(inputUser.UserId),
-                input.ToRequestInfo() with { ReqMsgId = 0 },
-                null,
-                true));
+            RpcErrors.RpcErrors400.UntilDateInvalid.ThrowRpcError();
         }
 
-        await commandBus.PublishAsync(new UpdateEmojiStatusCommand(
-            UserId.Create(inputUser.UserId),
+        // Dispatch onto the command server so UserAggregate commands run on the write host
+        // (which projects UserReadModel and emits UserEmojiStatusUpdatedEvent / RPC reply).
+        await eventBus.PublishAsync(new UpdateBotUserEmojiStatusCommandEvent(
             input.ToRequestInfo(),
+            inputUser.UserId,
             emojiStatus));
-        userAppService.InvalidateCache(inputUser.UserId);
 
         // The rpc result and the updateUserEmojiStatus pushes are emitted by UserDomainEventHandler
-        // once UserEmojiStatusUpdatedEvent is committed.
+        // once UserEmojiStatusUpdatedEvent is committed on the command server.
         return null!;
     }
 }

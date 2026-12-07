@@ -18,15 +18,18 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
     private readonly IIdGenerator _idGenerator;
     private readonly IMessageEncryptionHelper _encryptionHelper;
     private readonly IForwardedReplyMarkupProvider _forwardedReplyMarkupProvider;
+    private readonly IForwardedGameScoreCopier _forwardedGameScoreCopier;
     private readonly ForwardMessageState _state = new();
     private readonly Dictionary<long, long> _sourceToNewGroupId = new();
 
     public ForwardMessageSaga(ForwardMessageSagaId id, IEventStore eventStore, IIdGenerator idGenerator, IMessageEncryptionHelper encryptionHelper,
-        IForwardedReplyMarkupProvider forwardedReplyMarkupProvider) : base(id, eventStore)
+        IForwardedReplyMarkupProvider forwardedReplyMarkupProvider,
+        IForwardedGameScoreCopier forwardedGameScoreCopier) : base(id, eventStore)
     {
         _idGenerator = idGenerator;
         _encryptionHelper = encryptionHelper;
         _forwardedReplyMarkupProvider = forwardedReplyMarkupProvider;
+        _forwardedGameScoreCopier = forwardedGameScoreCopier;
         Register(_state);
     }
 
@@ -86,7 +89,8 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             e.DropAuthor,
             e.DropMediaCaptions,
             e.NoForwards,
-            sourceToNewMessageId
+            sourceToNewMessageId,
+            e.WithMyScore
         ));
         ForwardMessage(e);
     }
@@ -280,6 +284,16 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             [new SendMessageItem(messageItem)]);
 
         Publish(command);
+
+        if (_state.WithMyScore && item.Media is TMessageMediaGame)
+        {
+            await _forwardedGameScoreCopier.CopyScoreAsync(
+                selfUserId,
+                _state.FromPeer,
+                item.MessageId,
+                _state.ToPeer,
+                outMessageId);
+        }
 
         return outMessageId;
     }

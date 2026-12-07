@@ -1162,6 +1162,7 @@ public class MessageAppService(
             NoForwards: quickReplyItem == null && canSetMessageNoForwards,
             QuickReplyItem: quickReplyItem,
             IsBusinessAutoReply: input.IsBusinessAutoReply,
+            ViaBotId: input.ViaBotId,
             ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId,
             FromBoostsApplied: fromBoostsApplied
         );
@@ -1550,6 +1551,14 @@ public class MessageAppService(
             AddPeerIdIfNeeded(fwd?.SavedFromId);
             AddPeerIdIfNeeded(fwd?.SavedFromPeer);
             AddPeerIdIfNeeded(messageReadModel.SendAs);
+            if (messageReadModel.ViaBotId is > 0)
+            {
+                userIds.Add(messageReadModel.ViaBotId.Value);
+            }
+            if (messageReadModel.ViaBusinessBotId is > 0)
+            {
+                userIds.Add(messageReadModel.ViaBusinessBotId.Value);
+            }
             var senderPeer = peerHelper.GetPeer(messageReadModel.SenderPeerId);
             AddPeerIdIfNeeded(senderPeer);
 
@@ -1595,6 +1604,40 @@ public class MessageAppService(
 
                 case TMessageActionPrizeStars { BoostPeer: TPeerChannel prizeBoostChannel }:
                     channelIds.Add(prizeBoostChannel.ChannelId);
+                    break;
+
+                case TMessageActionManagedBotCreated managedBotCreated when managedBotCreated.BotId > 0:
+                    userIds.Add(managedBotCreated.BotId);
+                    break;
+
+                case TMessageActionRequestedPeer requestedPeer:
+                    foreach (var p in requestedPeer.Peers ?? [])
+                    {
+                        switch (p)
+                        {
+                            case TPeerUser pu:
+                                userIds.Add(pu.UserId);
+                                break;
+                            case TPeerChannel pch:
+                                channelIds.Add(pch.ChannelId);
+                                break;
+                        }
+                    }
+                    break;
+
+                case TMessageActionRequestedPeerSentMe requestedPeerSentMe:
+                    foreach (var rp in requestedPeerSentMe.Peers ?? [])
+                    {
+                        switch (rp)
+                        {
+                            case TRequestedPeerUser rpu:
+                                userIds.Add(rpu.UserId);
+                                break;
+                            case TRequestedPeerChannel rpch:
+                                channelIds.Add(rpch.ChannelId);
+                                break;
+                        }
+                    }
                     break;
             }
 

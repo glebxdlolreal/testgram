@@ -17,10 +17,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class SendWebViewResultMessageHandler(
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor,
-    IMessageAppService messageAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendWebViewResultMessage, MyTelegram.Schema.IWebViewMessageSent>
+    IMediaHelper mediaHelper,
+    MyTelegram.Messenger.Services.Gifs.IInlineResultMediaResolver mediaResolver,
+    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendWebViewResultMessage, MyTelegram.Schema.IWebViewMessageSent>
 {
-    private const string SessionCollection = "web_view_sessions";
-
     protected override async Task<MyTelegram.Schema.IWebViewMessageSent> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSendWebViewResultMessage obj)
     {
         var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
@@ -29,46 +29,77 @@ internal sealed class SendWebViewResultMessageHandler(
             RpcErrors.RpcErrors400.UserBotRequired.ThrowRpcError();
         }
 
-        if (!long.TryParse(obj.BotQueryId, out var queryId))
+        if (!long.TryParse(obj.BotQueryId, out var queryId) || queryId <= 0)
         {
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }
 
-        var collection = mongoDatabase.GetCollection<BsonDocument>(SessionCollection);
+        var inputSendMessage = GetSendMessage(obj.Result);
+        if (obj.Result is not TInputBotInlineResultGame && inputSendMessage is TInputBotInlineMessageGame)
+        {
+            RpcErrors.RpcErrors400.SendMessageGameInvalid.ThrowRpcError();
+        }
+
+        var collection = mongoDatabase.GetCollection<BsonDocument>(WebViewSessionStore.CollectionName);
         var filter = Builders<BsonDocument>.Filter.And(
             Builders<BsonDocument>.Filter.Eq("query_id", queryId),
             Builders<BsonDocument>.Filter.Eq("bot_id", input.UserId));
 
-        var session = await collection.Find(filter).FirstOrDefaultAsync();
+        // Atomically consume the session so repeated calls cannot double-post the message.
+        var session = await collection.FindOneAndDeleteAsync(filter);
         if (session == null)
+        {
+            RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
+        }
+
+        var expiresAt = GetInt32(session!, "expires_at");
+        if (expiresAt > 0 && expiresAt < CurrentDate)
         {
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }
 
         var userId = GetInt64(session!, "user_id");
         var peer = new Peer((PeerType)GetInt64(session!, "peer_type"), GetInt64(session!, "peer_id"));
-        var sendMessage = InlineResultConverter.ToBotInlineMessage(GetSendMessage(obj.Result));
+        var silent = session!.TryGetValue("silent", out var silentVal) && silentVal.IsBoolean && silentVal.AsBoolean;
+        var replyToBytes = session.TryGetValue("reply_to", out var replyVal) && replyVal.BsonType == BsonType.Binary
+            ? replyVal.AsBsonBinaryData.Bytes
+            : null;
+        Peer? sendAs = null;
+        if (session.TryGetValue("send_as_peer_type", out var sat) && !sat.IsBsonNull &&
+            session.TryGetValue("send_as_peer_id", out var sai) && !sai.IsBsonNull)
+        {
+            sendAs = new Peer((PeerType)GetInt64(session, "send_as_peer_type"), GetInt64(session, "send_as_peer_id"));
+        }
 
-        // The message is posted on behalf of the user who opened the webview, into the chat the
-        // session was opened for.
-        var sendInput = new SendMessageInput(
-            input.ToRequestInfo() with { ReqMsgId = 0, UserId = userId },
+        var sendMessage = InlineResultConverter.ToBotInlineMessage(inputSendMessage);
+        var media = await mediaResolver.ResolveSendMediaAsync(userId, obj.Result, input.Layer);
+        var entities = InlineResultConverter.GetMessageEntities(sendMessage);
+        var replyMarkup = InlineResultConverter.GetReplyMarkup(sendMessage);
+        var messageText = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
+            ? string.Empty
+            : InlineResultConverter.GetMessageText(sendMessage);
+
+        // Route onto command-server so message ids do not collide with query-server and
+        // updateWebViewResultSent is pushed right after the message is queued.
+        await eventBus.PublishAsync(new SendWebViewMessageCommandEvent(
             userId,
+            0,
+            input.Layer,
             peer,
-            InlineResultConverter.GetMessageText(sendMessage),
+            messageText,
             Random.Shared.NextInt64(),
-            entities: InlineResultConverter.GetMessageEntities(sendMessage),
-            replyMarkup: InlineResultConverter.GetReplyMarkup(sendMessage),
-            sendMessageType: SendMessageType.Text,
-            messageType: MessageType.Text);
+            media == null ? SendMessageType.Text : SendMessageType.Media,
+            media == null ? MessageType.Text : mediaHelper.GeMessageType(media),
+            EntitiesBytes: entities?.ToBytes(),
+            MediaBytes: media?.ToBytes(),
+            ReplyMarkupBytes: replyMarkup?.ToBytes(),
+            InputReplyToBytes: replyToBytes is { Length: > 0 } ? replyToBytes : null,
+            Silent: silent,
+            SendAs: sendAs,
+            ViaBotId: input.UserId,
+            NotifyWebViewResultUserId: userId,
+            NotifyWebViewQueryId: queryId));
 
-        await messageAppService.SendMessageAsync([sendInput]);
-
-        // The interaction is over, so the session is done regardless of what the client does next.
-        await collection.DeleteOneAsync(filter);
-
-        // msg_id would identify the sent message for later inline edits; the send pipeline is
-        // asynchronous and does not hand back an id, so it is left unset.
         return new TWebViewMessageSent();
     }
 
@@ -83,6 +114,8 @@ internal sealed class SendWebViewResultMessageHandler(
             _ => new TInputBotInlineMessageText { Message = string.Empty }
         };
     }
+
+    private static int GetInt32(BsonDocument doc, string name) => (int)GetInt64(doc, name);
 
     private static long GetInt64(BsonDocument doc, string name)
     {

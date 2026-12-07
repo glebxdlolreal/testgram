@@ -38,6 +38,12 @@ internal sealed class GetPreparedInlineMessageHandler(
 
         await accessHashHelper.CheckAccessHashAsync(input, inputBot.UserId, inputBot.AccessHash);
 
+        var botUser = await userAppService.GetAsync(inputBot.UserId);
+        if (botUser == null || !botUser.Bot || botUser.IsDeleted == true)
+        {
+            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        }
+
         if (string.IsNullOrEmpty(obj.Id))
         {
             RpcErrors.RpcErrors400.IdInvalid.ThrowRpcError();
@@ -70,7 +76,8 @@ internal sealed class GetPreparedInlineMessageHandler(
         // Resolve the media the result references, or the client is handed a media result with no
         // media in it and has nothing to preview.
         var document = await mediaResolver.ResolveDocumentAsync(inputResult!);
-        var result = InlineResultConverter.ToBotInlineResult(inputResult!, document: document,
+        var photo = await mediaResolver.ResolvePhotoAsync(inputResult!, input.Layer);
+        var result = InlineResultConverter.ToBotInlineResult(inputResult!, photo: photo, document: document,
             urlSigner: webDocumentProxy);
         if (result == null)
         {
@@ -98,11 +105,11 @@ internal sealed class GetPreparedInlineMessageHandler(
             ["switch_webview"] = Array.Empty<byte>(),
             ["results"] = new TVector<IBotInlineResult>(result!).ToBytes(),
             ["input_results"] = new TVector<IInputBotInlineResult>(inputResult!).ToBytes(),
+            ["peer_types"] = peerTypes.Count > 0 ? peerTypes.ToBytes() : Array.Empty<byte>(),
             ["expires_at"] = DateTime.UtcNow.Add(ResultsRetention).ToTimestamp()
         });
 
         var users = new TVector<IUser>();
-        var botUser = await userAppService.GetAsync(inputBot.UserId);
         if (botUser != null)
         {
             users.Add(userConverterService.ToUser(input, botUser, layer: input.Layer));

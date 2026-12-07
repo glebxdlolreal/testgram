@@ -785,6 +785,9 @@ public partial class MessageDomainEventHandler(
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, 0);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, 0);
 
         if (monoforumTopicUser != null)
         {
@@ -1374,11 +1377,43 @@ public partial class MessageDomainEventHandler(
         foreach (var item in items)
         {
             AddPeer(item.SavedPeerId);
+            if (item.ViaBotId is > 0 and var viaBotId)
+            {
+                extraUserIds.Add(viaBotId);
+            }
             if (item.FwdHeader != null)
             {
                 AddPeer(item.FwdHeader.FromId);
                 AddPeer(item.FwdHeader.SavedFromPeer);
                 AddPeer(item.FwdHeader.SavedFromId);
+            }
+
+            if (item.MessageAction is TMessageActionManagedBotCreated managedBotCreated && managedBotCreated.BotId > 0)
+            {
+                extraUserIds.Add(managedBotCreated.BotId);
+            }
+            else if (item.MessageAction is TMessageActionRequestedPeer requestedPeer && requestedPeer.Peers != null)
+            {
+                foreach (var p in requestedPeer.Peers)
+                {
+                    AddTlPeer(p);
+                }
+            }
+            else if (item.MessageAction is TMessageActionRequestedPeerSentMe requestedPeerSentMe &&
+                     requestedPeerSentMe.Peers != null)
+            {
+                foreach (var p in requestedPeerSentMe.Peers)
+                {
+                    switch (p)
+                    {
+                        case TRequestedPeerUser rpu when rpu.UserId > 0:
+                            extraUserIds.Add(rpu.UserId);
+                            break;
+                        case TRequestedPeerChannel rpc when rpc.ChannelId > 0:
+                            extraChannelIds.Add(rpc.ChannelId);
+                            break;
+                    }
+                }
             }
 
             if (item.MessageAction is TMessageActionSetChatTheme setChatThemeAction)

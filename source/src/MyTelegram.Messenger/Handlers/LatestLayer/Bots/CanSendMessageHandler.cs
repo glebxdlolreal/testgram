@@ -1,5 +1,4 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// <summary>
@@ -13,31 +12,12 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class CanSendMessageHandler(
-    IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCanSendMessage, IBool>
+    IBotWriteAccessService botWriteAccessService) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCanSendMessage, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestCanSendMessage obj)
     {
-        if (obj.Bot is not TInputUser)
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-
-        var inputUser = (TInputUser)obj.Bot;
-
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-
-        var collection = mongoDatabase.GetCollection<BsonDocument>("bot_allowed_users");
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("BotId", inputUser.UserId),
-            Builders<BsonDocument>.Filter.Eq("UserId", input.UserId)
-        );
-
-        var doc = await collection.Find(filter).FirstOrDefaultAsync();
-
-        if (doc != null && doc.Contains("Allowed") && doc["Allowed"].AsBoolean)
-            return new TBoolTrue();
-
-        return new TBoolFalse();
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
+        var canSend = await botWriteAccessService.CanSendAsync(input.UserId, botReadModel.UserId);
+        return canSend ? new TBoolTrue() : new TBoolFalse();
     }
 }

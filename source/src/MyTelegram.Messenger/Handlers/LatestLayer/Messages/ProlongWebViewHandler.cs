@@ -12,29 +12,29 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class ProlongWebViewHandler(
-    IQueryProcessor queryProcessor,
+    IBotWriteAccessService botWriteAccessService,
+    IPeerHelper peerHelper,
     IAccessHashHelper2 accessHashHelper,
     IWebViewSessionStore webViewSessionStore) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestProlongWebView, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestProlongWebView obj)
     {
-        if (obj.Bot is not TInputUser inputBot)
+        var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
+
+        Peer? sendAs = null;
+        if (obj.SendAs != null)
         {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-            return null!;
+            await accessHashHelper.CheckAccessHashAsync(input, obj.SendAs);
+            sendAs = peerHelper.GetPeer(obj.SendAs, input.UserId);
         }
 
-        await accessHashHelper.CheckAccessHashAsync(input, inputBot.UserId, inputBot.AccessHash);
-
-        var botReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputBot.UserId));
-        if (botReadModel == null || !botReadModel.Bot)
-        {
-            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-        }
-
-        // Clients treat QUERY_ID_INVALID as "close the webview", which is exactly what should
-        // happen once the session has lapsed.
-        if (!await webViewSessionStore.ProlongSessionAsync(obj.QueryId, input.UserId))
+        if (!await webViewSessionStore.ProlongSessionAsync(
+                obj.QueryId,
+                input.UserId,
+                botReadModel.UserId,
+                obj.Silent,
+                obj.ReplyTo,
+                sendAs))
         {
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }

@@ -257,5 +257,17 @@ public partial class ObjectIdConsts
       { 0xcff43f61, "SetContactSignUpNotificationHandler"},
       { 0x94c65c76, "SetBlockedHandler"},
       { 0x29a8962c, "BlockFromRepliesHandler"},
+      { 0xf132e3ef, "AllowSendMessageHandler"},
+      { 0x06de6392, "ToggleUserEmojiStatusPermissionHandler"},
+      { 0xed9f30c5, "UpdateUserEmojiStatusHandler"},
+      { 0xdc0242c8, "SendWebViewDataHandler"},
+      { 0x0a4314f5, "SendWebViewResultMessageHandler"},
+      { 0xc0cf7646, "SendInlineBotResultHandler"},
+      { 0x6c5cf2a7, "SendBotRequestedPeerHandler"},
+      { 0x69f59d69, "ToggleBotInAttachMenuHandler"},
+      { 0x67a3f0de, "AcceptUrlAuthHandler"},
+      { 0x35436bbc, "DeclineUrlAuthHandler"},
+      { 0x31a2a35e, "RequestWebViewButtonHandler"},
+      { 0xe5b17f2b, "CreateBotHandler"},
     }.ToFrozenDictionary();
 }

@@ -43,7 +43,32 @@ public class BotMethodPolicyTests
         new MyTelegram.Schema.Contacts.RequestGetSponsoredPeers(),
         new MyTelegram.Schema.Channels.RequestRestrictSponsoredMessages(),
         new MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions(),
-        new MyTelegram.Schema.Channels.RequestSetEmojiStickers()
+        new MyTelegram.Schema.Channels.RequestSetEmojiStickers(),
+        // Web Events / Mini Apps / OAuth user-only methods
+        new MyTelegram.Schema.Messages.RequestRequestWebView(),
+        new MyTelegram.Schema.Messages.RequestRequestSimpleWebView(),
+        new MyTelegram.Schema.Messages.RequestRequestAppWebView(),
+        new MyTelegram.Schema.Messages.RequestRequestMainWebView(),
+        new MyTelegram.Schema.Messages.RequestProlongWebView(),
+        new MyTelegram.Schema.Messages.RequestSendWebViewData(),
+        new MyTelegram.Schema.Messages.RequestGetBotApp(),
+        new MyTelegram.Schema.Messages.RequestGetAttachMenuBots(),
+        new MyTelegram.Schema.Messages.RequestGetAttachMenuBot(),
+        new MyTelegram.Schema.Messages.RequestToggleBotInAttachMenu(),
+        new MyTelegram.Schema.Messages.RequestGetPreparedInlineMessage(),
+        new MyTelegram.Schema.Messages.RequestSendInlineBotResult(),
+        new MyTelegram.Schema.Messages.RequestSendBotRequestedPeer(),
+        new MyTelegram.Schema.Messages.RequestRequestUrlAuth(),
+        new MyTelegram.Schema.Messages.RequestAcceptUrlAuth(),
+        new MyTelegram.Schema.Messages.RequestDeclineUrlAuth(),
+        new MyTelegram.Schema.Messages.RequestCheckUrlAuthMatchCode(),
+        new MyTelegram.Schema.Bots.RequestCanSendMessage(),
+        new MyTelegram.Schema.Bots.RequestAllowSendMessage(),
+        new MyTelegram.Schema.Bots.RequestInvokeWebViewCustomMethod(),
+        new MyTelegram.Schema.Bots.RequestCheckDownloadFileParams(),
+        new MyTelegram.Schema.Bots.RequestToggleUserEmojiStatusPermission(),
+        new MyTelegram.Schema.Bots.RequestGetRequestedWebViewButton(),
+        new MyTelegram.Schema.Bots.RequestCreateBot()
     };
 
     [Theory]
@@ -71,5 +96,9 @@ public class BotMethodPolicyTests
     {
         BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.Messages.RequestSendMessage()).ShouldBeFalse();
         BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.Channels.RequestEditBanned()).ShouldBeFalse();
+        BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.Messages.RequestSendWebViewResultMessage()).ShouldBeFalse();
+        BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.Messages.RequestSavePreparedInlineMessage()).ShouldBeFalse();
+        BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.Bots.RequestUpdateUserEmojiStatus()).ShouldBeFalse();
+        BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.Bots.RequestRequestWebViewButton()).ShouldBeFalse();
     }
 }

@@ -115,6 +115,30 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Payments.RequestGetStarsRevenueStats
             or MyTelegram.Schema.Payments.RequestGetStarsRevenueWithdrawalUrl
             or MyTelegram.Schema.Payments.RequestGetStarsRevenueAdsAccountUrl
-            or MyTelegram.Schema.Account.RequestGetPaidMessagesRevenue;
+            or MyTelegram.Schema.Account.RequestGetPaidMessagesRevenue
+            or MyTelegram.Schema.Bots.RequestCanSendMessage
+            or MyTelegram.Schema.Bots.RequestAllowSendMessage
+            or MyTelegram.Schema.Bots.RequestInvokeWebViewCustomMethod
+            or MyTelegram.Schema.Bots.RequestCheckDownloadFileParams
+            or MyTelegram.Schema.Bots.RequestToggleUserEmojiStatusPermission
+            or MyTelegram.Schema.Bots.RequestGetRequestedWebViewButton
+            or MyTelegram.Schema.Bots.RequestCreateBot
+            or MyTelegram.Schema.Messages.RequestRequestWebView
+            or MyTelegram.Schema.Messages.RequestRequestSimpleWebView
+            or MyTelegram.Schema.Messages.RequestRequestAppWebView
+            or MyTelegram.Schema.Messages.RequestRequestMainWebView
+            or MyTelegram.Schema.Messages.RequestProlongWebView
+            or MyTelegram.Schema.Messages.RequestSendWebViewData
+            or MyTelegram.Schema.Messages.RequestGetPreparedInlineMessage
+            or MyTelegram.Schema.Messages.RequestSendBotRequestedPeer
+            or MyTelegram.Schema.Messages.RequestRequestUrlAuth
+            or MyTelegram.Schema.Messages.RequestAcceptUrlAuth
+            or MyTelegram.Schema.Messages.RequestDeclineUrlAuth
+            or MyTelegram.Schema.Messages.RequestCheckUrlAuthMatchCode
+            or MyTelegram.Schema.Messages.RequestToggleBotInAttachMenu
+            or MyTelegram.Schema.Messages.RequestGetAttachMenuBots
+            or MyTelegram.Schema.Messages.RequestGetAttachMenuBot
+            or MyTelegram.Schema.Messages.RequestGetBotApp
+            or MyTelegram.Schema.Messages.RequestSendInlineBotResult;
     }
 }

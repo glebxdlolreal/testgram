@@ -81,6 +81,11 @@ public record MessageItem
     /// </summary>
     bool IsBusinessAutoReply = false,
     /// <summary>
+    /// The inline or Mini App bot that produced this message (<c>via_bot_id</c>).
+    /// See https://corefork.telegram.org/api/bots/inline and https://corefork.telegram.org/api/bots/webapps
+    /// </summary>
+    long? ViaBotId = null,
+    /// <summary>
     /// The connected business bot that sent this message on behalf of its owner (<c>via_business_bot_id</c>).
     /// See https://corefork.telegram.org/api/bots/connected-business-bots
     /// </summary>

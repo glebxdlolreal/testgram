@@ -530,8 +530,8 @@ public class MediaHelper(
                 return await CreateMediaOnFileServerAsync(media);
             case TInputMediaPaidMedia inputMediaPaidMedia:
                 return CreateMediaPaidMedia(inputMediaPaidMedia);
-            case TInputMediaGame:
-                throw new NotImplementedException();
+            case TInputMediaGame inputMediaGame:
+                return await CreateMediaGameAsync(inputMediaGame, selfUserId);
             case TInputMediaInvoice inputMediaInvoice:
                 return CreateMediaInvoice(inputMediaInvoice);
             case TInputMediaEmpty:
@@ -553,6 +553,107 @@ public class MediaHelper(
             default:
                 return null;
         }
+    }
+
+    private async Task<IMessageMedia> CreateMediaGameAsync(TInputMediaGame inputMediaGame, long selfUserId)
+    {
+        var collection = mongoDatabase.GetCollection<BsonDocument>("bot_games");
+        BsonDocument? doc = null;
+
+        switch (inputMediaGame.Id)
+        {
+            case TInputGameShortName shortName:
+            {
+                if (string.IsNullOrWhiteSpace(shortName.ShortName))
+                {
+                    RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
+                }
+
+                long botId = shortName.BotId switch
+                {
+                    TInputUserSelf => selfUserId,
+                    TInputUser u => u.UserId,
+                    TInputUserFromMessage ufm => ufm.UserId,
+                    _ => 0
+                };
+                if (botId <= 0)
+                {
+                    RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+                }
+
+                doc = await collection.Find(Builders<BsonDocument>.Filter.And(
+                        Builders<BsonDocument>.Filter.Eq("bot_id", botId),
+                        Builders<BsonDocument>.Filter.Eq("short_name", shortName.ShortName)))
+                    .FirstOrDefaultAsync();
+                break;
+            }
+
+            case TInputGameID gameId:
+            {
+                doc = await collection.Find(Builders<BsonDocument>.Filter.And(
+                        Builders<BsonDocument>.Filter.Eq("id", gameId.Id),
+                        Builders<BsonDocument>.Filter.Eq("access_hash", gameId.AccessHash)))
+                    .FirstOrDefaultAsync();
+                break;
+            }
+        }
+
+        if (doc == null)
+        {
+            RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
+        }
+
+        var id = ReadInt64(doc!, "id");
+        var accessHash = ReadInt64(doc!, "access_hash");
+        var shortNameStr = doc!.TryGetValue("short_name", out var sn) && sn.IsString ? sn.AsString : string.Empty;
+        var title = doc.TryGetValue("title", out var t) && t.IsString ? t.AsString : shortNameStr;
+        var description = doc.TryGetValue("description", out var d) && d.IsString ? d.AsString : string.Empty;
+
+        IPhoto photo = new TPhotoEmpty { Id = 0 };
+        if (doc.TryGetValue("photo", out var photoVal) && photoVal.BsonType == BsonType.Binary &&
+            photoVal.AsBsonBinaryData.Bytes.Length > 0)
+        {
+            var buf = new ReadOnlyMemory<byte>(photoVal.AsBsonBinaryData.Bytes);
+            photo = buf.Read<IPhoto>();
+        }
+
+        IDocument? document = null;
+        if (doc.TryGetValue("document", out var docVal) && docVal.BsonType == BsonType.Binary &&
+            docVal.AsBsonBinaryData.Bytes.Length > 0)
+        {
+            var buf = new ReadOnlyMemory<byte>(docVal.AsBsonBinaryData.Bytes);
+            document = buf.Read<IDocument>();
+        }
+
+        return new TMessageMediaGame
+        {
+            Game = new TGame
+            {
+                Id = id,
+                AccessHash = accessHash,
+                ShortName = shortNameStr,
+                Title = title,
+                Description = description,
+                Photo = photo,
+                Document = document
+            }
+        };
+    }
+
+    private static long ReadInt64(BsonDocument doc, string field)
+    {
+        if (!doc.TryGetValue(field, out var val) || val.IsBsonNull)
+        {
+            return 0;
+        }
+
+        return val.BsonType switch
+        {
+            BsonType.Int64 => val.AsInt64,
+            BsonType.Int32 => val.AsInt32,
+            BsonType.Double => (long)val.AsDouble,
+            _ => 0
+        };
     }
 
     private static IMessageMedia CreateMediaPaidMedia(TInputMediaPaidMedia inputMediaPaidMedia)

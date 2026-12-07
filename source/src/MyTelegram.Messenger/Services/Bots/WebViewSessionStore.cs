@@ -5,50 +5,62 @@ using Microsoft.Extensions.Options;
 namespace MyTelegram.Messenger.Services.Bots;
 
 /// <summary>
-/// Tracks open mini app (webview) sessions and resolves the URL a client should load.
+/// Tracks open mini app (webview) sessions, resolves the URL a client should load, and fetches the
+/// bot's token for signing <c>tgWebAppData</c>.
 /// </summary>
-/// <remarks>
-/// The mini app itself is an ordinary HTTPS page hosted outside this server; the server's job is
-/// to validate the request, hand back a URL and keep a session alive while the view is open.
-/// See https://corefork.telegram.org/api/bots/webapps .
-/// </remarks>
 public interface IWebViewSessionStore
 {
-    /// <summary>Opens a session and returns the query id the client echoes back when prolonging.</summary>
-    Task<long> CreateSessionAsync(long botId, long userId, Peer peer, string url);
+    /// <summary>Opens an interactive webview session (for <c>messages.requestWebView</c>) and returns its query id.</summary>
+    Task<long> CreateSessionAsync(
+        long botId,
+        long userId,
+        Peer peer,
+        string url,
+        bool silent = false,
+        IInputReplyTo? replyTo = null,
+        Peer? sendAs = null);
 
     /// <summary>
-    /// Extends a session's deadline. Returns false when the id is unknown or already expired, which
-    /// the caller surfaces as QUERY_ID_INVALID.
+    /// Extends a session's deadline and updates its delivery options. Returns false when the id is
+    /// unknown, belongs to a different user/bot, or has already expired (<c>QUERY_ID_INVALID</c>).
     /// </summary>
-    Task<bool> ProlongSessionAsync(long queryId, long userId);
+    Task<bool> ProlongSessionAsync(
+        long queryId,
+        long userId,
+        long botId,
+        bool? silent = null,
+        IInputReplyTo? replyTo = null,
+        Peer? sendAs = null);
 
     /// <summary>
     /// Resolves the mini app URL for a bot. Returns null when the bot's owner has not configured
-    /// one, which callers surface as BOT_INVALID: the server never invents a URL, since only the
-    /// bot's developer knows where their mini app is hosted.
+    /// one, which callers surface as BOT_INVALID or BOT_WEBVIEW_DISABLED.
     /// </summary>
-    /// <param name="requestedUrl">
-    /// URL supplied by the client (only allowed in the chat with the bot itself); wins when present.
-    /// </param>
-    /// <param name="shortName">
-    /// Short name of a specific mini app (<c>/newapp</c>); when null the bot's main mini app is used.
-    /// </param>
     Task<string?> ResolveBotUrlAsync(long botId, string? requestedUrl = null, string? shortName = null);
+
+    /// <summary>Returns the bot's BotFather token used to sign <c>tgWebAppData</c>, or null if none.</summary>
+    Task<string?> GetBotTokenAsync(long botId);
 }
 
 public class WebViewSessionStore(
     IMongoDatabase mongoDatabase,
     IOptions<MyTelegramMessengerServerOptions> options) : IWebViewSessionStore, ISingletonDependency
 {
-    private const string CollectionName = "web_view_sessions";
+    public const string CollectionName = "web_view_sessions";
 
-    public async Task<long> CreateSessionAsync(long botId, long userId, Peer peer, string url)
+    public async Task<long> CreateSessionAsync(
+        long botId,
+        long userId,
+        Peer peer,
+        string url,
+        bool silent = false,
+        IInputReplyTo? replyTo = null,
+        Peer? sendAs = null)
     {
-        var queryId = Random.Shared.NextInt64();
+        var queryId = Random.Shared.NextInt64(1, long.MaxValue);
         var timeout = options.Value.WebApps.SessionTimeoutSeconds;
 
-        await mongoDatabase.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(new BsonDocument
+        var doc = new BsonDocument
         {
             ["_id"] = $"webview-{queryId}",
             ["query_id"] = queryId,
@@ -57,18 +69,31 @@ public class WebViewSessionStore(
             ["peer_id"] = peer.PeerId,
             ["peer_type"] = (int)peer.PeerType,
             ["url"] = url,
+            ["silent"] = silent,
+            ["reply_to"] = replyTo != null ? new BsonBinaryData(replyTo.ToBytes()) : BsonNull.Value,
+            ["send_as_peer_type"] = sendAs != null ? (BsonValue)(int)sendAs.PeerType : BsonNull.Value,
+            ["send_as_peer_id"] = sendAs != null ? (BsonValue)sendAs.PeerId : BsonNull.Value,
             ["created_at"] = DateTime.UtcNow.ToTimestamp(),
             ["expires_at"] = DateTime.UtcNow.AddSeconds(timeout).ToTimestamp()
-        });
+        };
+
+        await mongoDatabase.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(doc);
 
         return queryId;
     }
 
-    public async Task<bool> ProlongSessionAsync(long queryId, long userId)
+    public async Task<bool> ProlongSessionAsync(
+        long queryId,
+        long userId,
+        long botId,
+        bool? silent = null,
+        IInputReplyTo? replyTo = null,
+        Peer? sendAs = null)
     {
         var filter = Builders<BsonDocument>.Filter.And(
             Builders<BsonDocument>.Filter.Eq("query_id", queryId),
-            Builders<BsonDocument>.Filter.Eq("user_id", userId));
+            Builders<BsonDocument>.Filter.Eq("user_id", userId),
+            Builders<BsonDocument>.Filter.Eq("bot_id", botId));
 
         var collection = mongoDatabase.GetCollection<BsonDocument>(CollectionName);
         var session = await collection.Find(filter).FirstOrDefaultAsync();
@@ -84,8 +109,27 @@ public class WebViewSessionStore(
             return false;
         }
 
-        await collection.UpdateOneAsync(filter, Builders<BsonDocument>.Update
-            .Set("expires_at", DateTime.UtcNow.AddSeconds(options.Value.WebApps.SessionTimeoutSeconds).ToTimestamp()));
+        var update = Builders<BsonDocument>.Update
+            .Set("expires_at", DateTime.UtcNow.AddSeconds(options.Value.WebApps.SessionTimeoutSeconds).ToTimestamp());
+
+        if (silent.HasValue)
+        {
+            update = update.Set("silent", silent.Value);
+        }
+
+        if (replyTo != null)
+        {
+            update = update.Set("reply_to", new BsonBinaryData(replyTo.ToBytes()));
+        }
+
+        if (sendAs != null)
+        {
+            update = update
+                .Set("send_as_peer_type", (int)sendAs.PeerType)
+                .Set("send_as_peer_id", sendAs.PeerId);
+        }
+
+        await collection.UpdateOneAsync(filter, update);
 
         return true;
     }
@@ -97,8 +141,6 @@ public class WebViewSessionStore(
             return requestedUrl;
         }
 
-        // A specific mini app (BotFather /newapp) is looked up by short name; without one, the bot's
-        // main mini app URL applies ("Configure Mini App").
         if (shortName != null)
         {
             var botApp = await mongoDatabase.GetCollection<BsonDocument>("bot_apps")
@@ -120,7 +162,21 @@ public class WebViewSessionStore(
             return mainUrl.AsString;
         }
 
-        // No URL configured by the owner: there is nothing honest to return.
+        return null;
+    }
+
+    public async Task<string?> GetBotTokenAsync(long botId)
+    {
+        var botState = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state")
+            .Find(Builders<BsonDocument>.Filter.Eq("BotUserId", botId))
+            .FirstOrDefaultAsync();
+
+        if (botState != null && botState.TryGetValue("Token", out var tokenVal) && tokenVal.IsString &&
+            !string.IsNullOrEmpty(tokenVal.AsString))
+        {
+            return tokenVal.AsString;
+        }
+
         return null;
     }
 
