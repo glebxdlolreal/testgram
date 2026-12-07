@@ -227,7 +227,10 @@ public partial class MessageDomainEventHandler(
                 Date = DateTime.UtcNow.ToTimestamp()
             };
 
-            await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.OwnerChannelId.ToChannelPeer(), updates);
+            await PushUpdatesToPeerAsync(
+                domainEvent.AggregateEvent.OwnerChannelId.ToChannelPeer(),
+                updates,
+                pts: domainEvent.AggregateEvent.Pts);
         }
     }
 

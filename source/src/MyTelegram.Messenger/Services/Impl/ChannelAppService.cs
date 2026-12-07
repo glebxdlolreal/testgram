@@ -45,7 +45,7 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
         var channelMemberReadModel = await queryProcessor
             .ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, userId));
 
-        return channelMemberReadModel != null;
+        return channelMemberReadModel is { Left: false, Kicked: false };
     }
 
 

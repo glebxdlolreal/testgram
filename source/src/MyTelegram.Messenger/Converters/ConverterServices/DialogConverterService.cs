@@ -26,6 +26,15 @@ public class DialogConverterService(
             }
 
             var dialog = ToDialog(dialogReadModel, channelReadModel, layer);
+            if (dialog is TDialog tDialog &&
+                dialogReadModel.ToPeerType == PeerType.Channel &&
+                output.ChannelPtsByChannelId != null &&
+                output.ChannelPtsByChannelId.TryGetValue(dialogReadModel.ToPeerId, out var latestChannelPts) &&
+                latestChannelPts > (tDialog.Pts ?? 0))
+            {
+                tDialog.Pts = latestChannelPts;
+            }
+
             dialogs.Add(dialog);
         }
 

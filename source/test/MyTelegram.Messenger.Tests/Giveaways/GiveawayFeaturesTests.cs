@@ -197,7 +197,8 @@ public class GiveawayFeaturesTests
             PremiumSubscriptionTests.StarsGate(blocked: false).Object,
             Mock.Of<MyTelegram.Messenger.Services.StarsSubscriptions.IStarsSubscriptionSuggestionService>(),
             Mock.Of<IUserAppService>(),
-            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>());
+            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>(),
+            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IFactCheckService>());
 
         var cfg = (MyTelegram.Schema.Help.TAppConfig)(await InvokeCoreAsync(handler, OwnerId,
             new MyTelegram.Schema.Help.RequestGetAppConfig { Hash = 0 }))!;

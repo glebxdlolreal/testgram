@@ -344,6 +344,8 @@ NullReferenceException.
 | `transcription_ratings` | `messages.rateTranscribedAudio` feedback | `_id` = `{UserId}:{TranscriptionId}`, DocumentId, Good, Date |
 | `translation_texts` | Translations already paid for (`messages.translateText`) | `_id` = SHA-256 of `{targetLang}\|{tone}\|{premium}\|{text}\|{entity fingerprint}`, Text, Entities (TL blob), Date (TTL `App__Translation__CacheDays`) |
 | `peer_translations_disabled` | `messages.togglePeerTranslations` per account, per peer | `_id` = `{UserId}:{PeerType}:{PeerId}`, Disabled, Date |
+| `factcheckers` | Independent fact-checkers allowed to edit/delete fact-checks | `_id` / UserId, Enabled, CanEditFactcheck, Country (2-letter ISO 3166-1 alpha-2) |
+| `message_factchecks` | Fact-checks attached to broadcast channel posts | `_id` = `{OwnerPeerId}:{MessageId}`, OwnerPeerId, MessageId, Country, Text, TextData (TL `TextWithEntities`), Hash (non-zero), EditorUserId, Date |
 | `eventflow-*` | Event sourcing | **do not modify directly** |
 
 ```bash
@@ -2185,6 +2187,17 @@ See https://corefork.telegram.org/api/suggested-posts.
 - `SuggestedPostRefundHelper` refunds 100% gross on early delete of scheduled (`DeleteScheduledMessagesHandler`) or published (`DeleteMessagesHandler`) posts before settlement, using the original `TransactionId` with `refund = true`, `title = "Suggested Post"`, `paid_messages = 1`, and emitting `messageActionSuggestedPostRefund`.
 - `SuggestedPostSettlementProcessor` (hosted by `SuggestedPostSettlementBackgroundService` on command-server) settles due `published` posts after `age_min`, verifies the broadcast post still exists (refunding if deleted), credits net proceeds + nanostars (`ChannelRevenueHelper` folds nanostars at `1_000_000_000` and sets `paid_messages = 1`, `title = "Suggested Post"`), pushes revenue status, and emits `messageActionSuggestedPostSuccess` with `from_id = broadcastChannel` and net price.
 - `EditMessageHandler` blocks editing published/scheduled `paid_suggested_post_*` posts and finalized (`accepted`/`rejected`) suggestions; `SendScheduledMessagesHandler` blocks forcing early send of paid suggested posts.
+
+---
+
+## Fact-checks
+
+See https://corefork.telegram.org/api/factcheck.
+
+- **Eligibility & AppConfig:** authorized accounts live in `factcheckers` (`_id` / `UserId`, `Enabled`, `CanEditFactcheck`, `Country` ISO 3166-1 alpha-2, fallback `"US"`). Shared `AppConfigHelper` serves `can_edit_factcheck = false` and `factcheck_length_limit = 1024`; `GetAppConfigHandler` overrides `can_edit_factcheck = true` per account via `IFactCheckService` and folds a salt into the config hash so granting/revoking eligibility invalidates client caches.
+- **Scope & validation:** all three methods (`messages.getFactCheck`, `messages.editFactCheck`, `messages.deleteFactCheck`) are user-only (`BOT_METHOD_INVALID` for bots) and verify `InputPeer` access hashes. Creating/editing/deleting is restricted to non-monoforum broadcast channels (`PEER_ID_INVALID` otherwise, `CHANNEL_PRIVATE` on private channels the checker has not joined) and eligible message types (rejecting service messages, scheduled/quick-reply/suggested posts, stickers, round video notes, polls, dice, geo, contacts, games, invoices, giveaways, paid media, stories, checklists). Text is non-empty (`MESSAGE_EMPTY`), measured in UTF-16 code units (`<= 1024`, `INPUT_TEXT_TOO_LONG`), validated via `MessageEntityValidator`, normalized via `MessageEntityNormalizer`, and filtered to `Bold`/`Italic`/`TextUrl`/`Url`.
+- **Wire contract & forwarding:** `MessageConverterService` attaches min `TFactCheck(need_check = true, hash)` across batch `ToMessageList`, single `ToMessage(IMessageReadModel)`, and `ToMessage(MessageItem)` (preserving fact-checks across edits/comments and resolving forwarded channel posts via `FwdHeader.FromId` + `ChannelPost`, while omitting them for bots). `messages.getFactCheck` enforces read access and peer scoping, resolves direct and forwarded channel posts, and returns a **strict positional 1:1 `Vector<FactCheck>`** with empty `TFactCheck(hash = 0, need_check = false)` sentinels for missing/deleted entries (required by TDLib, iOS, tdesktop, Android, tweb, telegram-tt). `ComputeHash` includes `Country` and never returns `0`.
+- **Routing, PTS & real-time updates:** `0x0589ee75` (`editFactCheck`) and `0xd1da940c` (`deleteFactCheck`) are registered in `ObjectIdConsts.CommandServerHandlers` and forwarded from QueryServer to CommandServer. `FactCheckUpdatePublisher` allocates monotonic channel PTS via `IIdGenerator`, persists durable `TUpdateEditChannelMessage` (`CreateUpdatesCommand` + `UpdatePtsCommand`) for `updates.getChannelDifference`, pushes live updates with full `TFactCheck(need_check = false)` (or `null` on delete) without touching `edit_date`, and propagates updates to the linked discussion group auto-forward when present. `deleteFactCheck` is idempotent when no fact-check exists. Deleting channel messages or channels removes orphaned `message_factchecks` rows.
 
 ---
 

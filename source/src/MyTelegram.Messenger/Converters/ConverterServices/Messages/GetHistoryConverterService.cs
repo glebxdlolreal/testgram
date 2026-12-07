@@ -43,7 +43,9 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
 
         if (hasMessages && output.MessageList.All(p => p.ToPeerType == PeerType.Channel) && !output.IsSearchGlobal)
         {
-            var channelPts = output.ChannelList.FirstOrDefault()?.Pts ?? output.Pts;
+            var targetChannelId = output.MessageList.First().ToPeerId;
+            var channelReadModelPts = output.ChannelList.FirstOrDefault(p => p.ChannelId == targetChannelId)?.Pts ?? 0;
+            var channelPts = Math.Max(channelReadModelPts, output.Pts);
 
             return new TChannelMessages
             {

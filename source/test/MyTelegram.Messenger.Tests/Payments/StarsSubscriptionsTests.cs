@@ -767,7 +767,8 @@ public class StarsSubscriptionsTests
             Mock.Of<IStarsPurchaseGate>(),
             Suggestions(db),
             Mock.Of<IUserAppService>(),
-            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>());
+            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>(),
+            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IFactCheckService>());
     }
 
     private static List<string> PendingSuggestions(MyTelegram.Schema.Help.TAppConfig config) =>

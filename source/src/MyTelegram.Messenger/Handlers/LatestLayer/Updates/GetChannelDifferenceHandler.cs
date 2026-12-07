@@ -62,9 +62,8 @@ internal sealed class GetChannelDifferenceHandler(IMessageAppService messageAppS
                 return null!;
             }
 
-            var isChannelMember = true;
             var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
-            isChannelMember = channelMemberReadModel != null;
+            var isChannelMember = channelMemberReadModel is { Left: false, Kicked: false };
             if (channelMemberReadModel != null && channelMemberReadModel.Kicked)
             {
                 RpcErrors.RpcErrors403.ChannelPublicGroupNa.ThrowRpcError();
@@ -72,10 +71,10 @@ internal sealed class GetChannelDifferenceHandler(IMessageAppService messageAppS
 
             // The shared membership helper intentionally lets non-members read broadcast channels,
             // which is right for public broadcasts (they have a username). A private broadcast
-            // channel (no username) must still require membership, otherwise getChannelDifference
-            // leaks its updates to anyone. This is a targeted check; the shared helper is left
-            // untouched so other read paths keep their public-channel policy.
-            if (channelMemberReadModel == null &&
+            // channel (no username) must still require active membership, otherwise getChannelDifference
+            // leaks its updates to non-members or ex-members who left. This is a targeted check;
+            // the shared helper is left untouched so other read paths keep their public-channel policy.
+            if (!isChannelMember &&
                 membershipCheckChannel!.Broadcast &&
                 string.IsNullOrEmpty(membershipCheckChannel.UserName) &&
                 // A chatInvitePeek grants read access; refusing the peeker's difference makes the

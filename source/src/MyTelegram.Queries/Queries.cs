@@ -343,6 +343,8 @@ public record GetPrivacyQuery(
 
 public record GetPtsByPeerIdQuery(long PeerId) : IQuery<IPtsReadModel?>;
 
+public record GetPtsByPeerIdListQuery(IReadOnlyCollection<long> PeerIds) : IQuery<IReadOnlyCollection<IPtsReadModel>>;
+
 public record GetPtsByPermAuthKeyIdQuery(
     long PeerId,
     long PermAuthKeyId) : IQuery<IPtsForAuthKeyIdReadModel?>;

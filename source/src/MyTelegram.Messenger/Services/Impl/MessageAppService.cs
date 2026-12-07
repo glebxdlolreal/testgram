@@ -1454,6 +1454,18 @@ public class MessageAppService(
         if (pts == 0 && messageList.Count > 0)
         {
             pts = messageList.Max(p => p.Pts);
+            if (!isSearchGlobal && messageList.All(p => p.ToPeerType == PeerType.Channel))
+            {
+                var targetChannelId = messageList.First().ToPeerId;
+                if (messageList.All(p => p.ToPeerId == targetChannelId))
+                {
+                    var channelPts = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(targetChannelId));
+                    if (channelPts != null && channelPts.Pts > pts)
+                    {
+                        pts = channelPts.Pts;
+                    }
+                }
+            }
         }
 
         var pollIdList = messageList.Where(p => p.PollId.HasValue).Select(p => p.PollId!.Value).ToList();

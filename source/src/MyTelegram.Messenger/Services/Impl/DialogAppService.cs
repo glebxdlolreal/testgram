@@ -85,6 +85,19 @@ public class DialogAppService(
 
         await SetDialogTtlPeriodAsync(dialogReadModels);
 
+        Dictionary<long, int>? channelPtsByChannelId = null;
+        if (channelReadModels.Count > 0)
+        {
+            var channelPtsList = await queryProcessor.ProcessAsync(
+                new GetPtsByPeerIdListQuery(channelReadModels.Select(p => p.ChannelId).Distinct().ToList()));
+            if (channelPtsList is { Count: > 0 })
+            {
+                channelPtsByChannelId = channelPtsList
+                    .GroupBy(p => p.PeerId)
+                    .ToDictionary(g => g.Key, g => g.Max(p => p.Pts));
+            }
+        }
+
         return new GetDialogOutput(input.OwnerId,
             dialogReadModels,
             messageReadModels,
@@ -99,7 +112,10 @@ public class DialogAppService(
             chosenOptions,
             [],
             input.Limit
-        );
+        )
+        {
+            ChannelPtsByChannelId = channelPtsByChannelId
+        };
     }
 
     public async Task ReorderPinnedDialogsAsync(ReorderPinnedDialogsInput input)

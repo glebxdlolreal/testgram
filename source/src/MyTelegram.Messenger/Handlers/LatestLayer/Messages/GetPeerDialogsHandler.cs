@@ -138,7 +138,10 @@ internal sealed class GetPeerDialogsHandler(
                     if (channels.TryGetValue(p.PeerId, out var channel))
                     {
                         d.TopMessage = channel.TopMessageId;
-                        d.Pts = channel.Pts;
+                        d.Pts = output.ChannelPtsByChannelId != null &&
+                                output.ChannelPtsByChannelId.TryGetValue(p.PeerId, out var latestChannelPts)
+                            ? Math.Max(channel.Pts, latestChannelPts)
+                            : channel.Pts;
                     }
                 }
 

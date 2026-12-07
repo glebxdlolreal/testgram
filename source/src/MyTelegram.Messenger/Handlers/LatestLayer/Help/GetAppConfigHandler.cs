@@ -20,7 +20,8 @@ internal sealed class GetAppConfigHandler(
     MyTelegram.Messenger.Services.Payments.IStarsPurchaseGate starsPurchaseGate,
     IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService,
     IUserAppService userAppService,
-    IDismissedSuggestionAppService dismissedSuggestionAppService)
+    IDismissedSuggestionAppService dismissedSuggestionAppService,
+    IFactCheckService factCheckService)
     : RpcResultObjectHandler<Schema.Help.RequestGetAppConfig, Schema.Help.IAppConfig>
 {
     private const string PremiumPurchaseBlockedKey = "premium_purchase_blocked";
@@ -30,10 +31,12 @@ internal sealed class GetAppConfigHandler(
     private const int StarsPurchaseBlockedHashSalt = 0x53545242;
     private const string PendingSuggestionsKey = "pending_suggestions";
     private const string DismissedSuggestionsKey = "dismissed_suggestions";
+    private const string CanEditFactcheckKey = "can_edit_factcheck";
     private const int StarsSubscriptionLowBalanceHashSalt = 0x5353424c;
     private const int BirthdaySetupHashSalt = 0x42445354;
     private const int BirthdayContactsTodayHashSalt = 0x42444354;
     private const int DismissedSuggestionsHashSalt = 0x44534d53;
+    private const int CanEditFactcheckHashSalt = 0x46434544;
 
     protected override async Task<Schema.Help.IAppConfig> HandleCoreAsync(IRequestInput input,
         Schema.Help.RequestGetAppConfig obj)
@@ -187,6 +190,24 @@ internal sealed class GetAppConfigHandler(
                     Value = new TVector<IJSONObjectValue>(updatedValues)
                 };
             }
+        }
+
+        // Per-account can_edit_factcheck: shared config always carries false; independent
+        // fact-checkers get true and fold a dedicated salt into the hash so granting or revoking
+        // eligibility invalidates client caches. See https://corefork.telegram.org/api/factcheck
+        if (input.UserId != 0 &&
+            !(input.UserId is >= MyTelegramConsts.BotUserInitId and <= MyTelegramConsts.ChatIdInitId) &&
+            await factCheckService.CanEditFactCheckAsync(input.UserId) &&
+            config is TJsonObject factCheckObject)
+        {
+            config = new TJsonObject
+            {
+                Value = new TVector<IJSONObjectValue>(factCheckObject.Value
+                    .Where(p => p is not TJsonObjectValue { Key: CanEditFactcheckKey })
+                    .Append(new TJsonObjectValue { Key = CanEditFactcheckKey, Value = new TJsonBool { Value = true } }))
+            };
+
+            hash = unchecked(hash * 31 + CanEditFactcheckHashSalt);
         }
 
         if (obj.Hash == hash)

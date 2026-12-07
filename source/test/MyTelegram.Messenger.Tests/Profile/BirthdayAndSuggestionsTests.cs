@@ -164,7 +164,8 @@ public class BirthdayAndSuggestionsTests
             Mock.Of<MyTelegram.Messenger.Services.Payments.IStarsPurchaseGate>(),
             Mock.Of<MyTelegram.Messenger.Services.StarsSubscriptions.IStarsSubscriptionSuggestionService>(),
             userAppService.Object,
-            dismissedService.Object);
+            dismissedService.Object,
+            Mock.Of<IFactCheckService>());
 
         static List<string> ExtractSuggestions(TAppConfig cfg) =>
             ((TJsonArray)((TJsonObject)cfg.Config).Value.OfType<TJsonObjectValue>()

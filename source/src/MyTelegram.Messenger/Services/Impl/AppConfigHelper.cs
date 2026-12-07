@@ -61,7 +61,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency
         SetConfig("giveaway_gifts_purchase_available", new TJsonBool { Value = true });
         SetConfig("settings_display_passkeys", new TJsonBool { Value = true });
         SetConfig("passkeys_account_passkeys_max", new TJsonNumber { Value = 20 });
-        SetConfig("factcheck_length_limit", new TJsonNumber { Value = 1024 });
+        SetConfig("factcheck_length_limit", new TJsonNumber { Value = FactCheckHelper.FactCheckLengthLimit });
 
         // GIF search runs through the built-in @gif inline bot. Only the legacy config#cc1a241e field
         // carried this before, and the generated appConfig mentions the key in a comment without ever

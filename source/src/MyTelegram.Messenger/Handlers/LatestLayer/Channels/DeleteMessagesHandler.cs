@@ -109,6 +109,8 @@ internal sealed class DeleteMessagesHandler(
                     actorUserId: input.UserId,
                     objectMessageSender: objectMessageSender);
 
+                await FactCheckHelper.DeleteManyAsync(mongoDatabase, inputChannel.ChannelId, ids);
+
                 // Pass null for messagesToLog - will read from deleted_messages_temp instead
                 var command = new StartDeleteChannelMessagesCommand(
                     TempId.New,

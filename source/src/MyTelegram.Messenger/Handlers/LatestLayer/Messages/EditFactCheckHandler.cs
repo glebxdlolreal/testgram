@@ -1,12 +1,18 @@
 using MongoDB.Driver;
-using System.Text;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
-/// Edit/create a <a href="https://corefork.telegram.org/api/factcheck">fact-check</a> on a message.Can only be used by independent fact-checkers as specified by the <a href="https://corefork.telegram.org/api/config#can-edit-factcheck">appConfig.can_edit_factcheck</a> configuration flag.
+/// Edit/create a <a href="https://corefork.telegram.org/api/factcheck">fact-check</a> on a message. Can only be used by independent fact-checkers as specified by the <a href="https://corefork.telegram.org/api/config#can-edit-factcheck">appConfig.can_edit_factcheck</a> configuration flag.
 /// Possible errors
 /// Code Type Description
+/// 400 BOT_METHOD_INVALID This method can't be used by a bot.
+/// 400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.
 /// 403 CHAT_ACTION_FORBIDDEN You cannot execute this action.
+/// 400 ENTITIES_TOO_LONG You provided too many styled message entities.
+/// 400 ENTITY_BOUNDS_INVALID A specified entity offset or length is invalid.
+/// 400 INPUT_TEXT_TOO_LONG The provided fact-check text exceeds appConfig.factcheck_length_limit.
+/// 400 MESSAGE_EMPTY The provided fact-check text is empty.
+/// 400 MESSAGE_ID_INVALID The provided message id is invalid.
 /// 400 PEER_ID_INVALID The provided peer id is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.editFactCheck"/> </c></para>
 /// </summary>
@@ -15,75 +21,90 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class EditFactCheckHandler(
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
+    IChannelAppService channelAppService,
     IQueryProcessor queryProcessor,
-    IMessageConverterService messageConverterService,
+    IFactCheckService factCheckService,
+    IFactCheckUpdatePublisher factCheckUpdatePublisher,
     IMongoDatabase mongoDatabase)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditFactCheck, MyTelegram.Schema.IUpdates>
 {
-    private const int FactCheckLengthLimit = 1024;
-
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestEditFactCheck obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestEditFactCheck obj)
     {
-        if (!await FactCheckHelper.CanEditFactCheckAsync(mongoDatabase, input.UserId))
+        if (peerHelper.IsBotUser(input.UserId))
+        {
+            RpcErrors.RpcErrors400.BotMethodInvalid.ThrowRpcError();
+        }
+
+        var editor = await factCheckService.GetEditorInfoAsync(input.UserId);
+        if (!editor.CanEdit)
         {
             RpcErrors.RpcErrors403.ChatActionForbidden.ThrowRpcError();
         }
 
-        var plainText = FactCheckHelper.ExtractPlainText(obj.Text);
-        if (Encoding.UTF8.GetByteCount(plainText) > FactCheckLengthLimit)
-        {
-            RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
-        }
+        var sanitizedText = FactCheckHelper.PrepareFactCheckText(obj.Text);
 
-        // A fact check is styled text like any other, so its entities have to be checked and legally
-        // nested before they are stored. See https://corefork.telegram.org/api/entities
-        MessageEntityValidator.Validate(obj.Text.Text, obj.Text.Entities);
-        obj.Text.Entities =
-            new TVector<IMessageEntity>(MessageEntityNormalizer.Normalize(obj.Text.Text, obj.Text.Entities));
-
-        var (ownerPeerId, messageReadModel) = await GetMessageAsync(input, obj.Peer, obj.MsgId);
-        var doc = await FactCheckHelper.UpsertAsync(mongoDatabase, ownerPeerId, obj.MsgId, obj.Text, input.UserId, CurrentDate);
-        return ToUpdates(input, messageReadModel, FactCheckHelper.ToFactCheck(doc, needCheck: false));
-    }
-
-    private async Task<(long OwnerPeerId, IMessageReadModel Message)> GetMessageAsync(IRequestInput input, IInputPeer inputPeer, int messageId)
-    {
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null)
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer == null || peer.PeerType != PeerType.Channel)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
-        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(ownerPeerId, messageId).Value));
-        if (messageReadModel == null)
+        var channel = await channelAppService.GetAsync((long?)peer!.PeerId);
+        if (channel == null || !channel.Broadcast || channel.IsMonoforum)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (channel!.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        var member = await queryProcessor.ProcessAsync(
+            new GetChannelMemberByUserIdQuery(channel.ChannelId, input.UserId));
+        if (member is { Kicked: true })
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (string.IsNullOrEmpty(channel.UserName) &&
+            member is not { Left: false, Kicked: false } &&
+            channel.CreatorId != input.UserId)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (obj.MsgId <= 0)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
-        return (ownerPeerId, messageReadModel!);
-    }
-
-    private IUpdates ToUpdates(IRequestInput input, IMessageReadModel messageReadModel, IFactCheck factCheck)
-    {
-        var message = messageConverterService.ToMessage(input.UserId, messageReadModel, layer: input.Layer);
-        if (message is not TMessage tMessage)
+        var messageReadModel = await queryProcessor.ProcessAsync(
+            new GetMessageByIdQuery(MessageId.Create(channel.ChannelId, obj.MsgId).Value));
+        if (messageReadModel == null || !FactCheckHelper.CanMessageHaveFactCheck(messageReadModel))
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-            return new TUpdates { Updates = [], Users = [], Chats = [], Date = CurrentDate };
         }
 
-        tMessage.Factcheck = factCheck;
-        IUpdate update = messageReadModel.ToPeerType == PeerType.Channel
-            ? new TUpdateEditChannelMessage { Message = tMessage, Pts = messageReadModel.Pts, PtsCount = 1 }
-            : new TUpdateEditMessage { Message = tMessage, Pts = messageReadModel.Pts, PtsCount = 1 };
+        var doc = await FactCheckHelper.UpsertAsync(
+            mongoDatabase,
+            channel.ChannelId,
+            obj.MsgId,
+            sanitizedText,
+            editor.CountryCode,
+            input.UserId,
+            CurrentDate);
 
-        return new TUpdates
-        {
-            Updates = [update],
-            Users = [],
-            Chats = [],
-            Date = CurrentDate,
-        };
+        var fullFactCheck = FactCheckHelper.ToFactCheck(doc, needCheck: false);
+        return await factCheckUpdatePublisher.PublishChannelFactCheckUpdateAsync(
+            input,
+            channel,
+            messageReadModel!,
+            fullFactCheck,
+            CurrentDate);
     }
 }

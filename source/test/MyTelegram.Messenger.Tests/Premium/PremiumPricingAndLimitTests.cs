@@ -215,7 +215,8 @@ public class PremiumPricingAndLimitTests
             Gate(blocked).Object, PremiumSubscriptionTests.StarsGate(blocked).Object,
             Mock.Of<MyTelegram.Messenger.Services.StarsSubscriptions.IStarsSubscriptionSuggestionService>(),
             Mock.Of<IUserAppService>(),
-            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>());
+            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>(),
+            Mock.Of<MyTelegram.Messenger.Services.Interfaces.IFactCheckService>());
 
         var result = (MyTelegram.Schema.Help.TAppConfig)(await InvokeAsync(handler, new MyTelegram.Schema.Help.RequestGetAppConfig { Hash = 0 }))!;
         var values = ((TJsonObject)result.Config).Value.OfType<TJsonObjectValue>().ToList();

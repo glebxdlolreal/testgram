@@ -59,6 +59,7 @@ public class MessageConverterService(
         IReadOnlySet<long>? adminChannelIds = null
     )
     {
+        factChecks ??= LoadFactChecks(selfUserId, [readModel]);
         threadReadMaxIds ??= LoadThreadReadMaxIds(selfUserId, [readModel]);
         fromRanks ??= LoadFromRanks(ToFromRankKeys([readModel]));
         mentionReadStates ??= LoadMentionReadStates(selfUserId, [readModel]);
@@ -210,7 +211,7 @@ public class MessageConverterService(
 
                     if (m is TMessage message)
                     {
-                        ApplyFactCheck(message, factChecks, readModel.OwnerPeerId, readModel.MessageId);
+                        ApplyFactCheck(message, factChecks, readModel);
                     }
 
                     ApplyFromRank(m, fromRanks, readModel.ToPeerType, readModel.ToPeerId, readModel.Post);
@@ -283,7 +284,7 @@ public class MessageConverterService(
                 .ToDictionary(k => k.Key, v => v.Select(x => x.Option).ToList()) ?? [];
 
         var pollConverter = pollLayeredService.GetConverter(layer);
-        var factChecks = LoadFactChecks(messageReadModels);
+        var factChecks = LoadFactChecks(selfUserId, messageReadModels);
         var threadReadMaxIds = LoadThreadReadMaxIds(selfUserId, messageReadModels);
         var fromRanks = LoadFromRanks(ToFromRankKeys(messageReadModels));
         var mentionReadStates = LoadMentionReadStates(selfUserId, messageReadModels);
@@ -463,55 +464,142 @@ public class MessageConverterService(
                             item.ToPeer.PeerType, item.ToPeer.PeerId, item.Post);
                     }
 
+                    if (m is TMessage itemMessage && !IsBotUserId(selfUserId))
+                    {
+                        var factCheck = LoadFactCheckForItem(item);
+                        if (factCheck != null)
+                        {
+                            itemMessage.Factcheck = factCheck;
+                        }
+                    }
+
                     return m;
                 }
         }
     }
 
+    private static bool IsBotUserId(long userId) =>
+        userId is >= MyTelegramConsts.BotUserInitId and <= MyTelegramConsts.ChatIdInitId;
+
     private IReadOnlyDictionary<string, IFactCheck> LoadFactChecks(
+        long selfUserId,
         IReadOnlyCollection<IMessageReadModel> messageReadModels)
     {
+        if (IsBotUserId(selfUserId) || messageReadModels.Count == 0)
+        {
+            return new Dictionary<string, IFactCheck>(StringComparer.Ordinal);
+        }
+
         try
         {
-            var keys = messageReadModels
-                .Where(p => p.SendMessageType != SendMessageType.MessageService)
-                .Select(p => (p.OwnerPeerId, p.MessageId))
-                .Distinct()
-                .ToList();
+            var keys = new HashSet<(long OwnerPeerId, int MessageId)>();
+            foreach (var readModel in messageReadModels)
+            {
+                if (!FactCheckHelper.CanMessageHaveFactCheck(readModel))
+                {
+                    continue;
+                }
+
+                keys.Add((readModel.OwnerPeerId, readModel.MessageId));
+                if (FactCheckHelper.TryGetForwardedChannelPostKey(readModel.FwdHeader, out var forwardedKey))
+                {
+                    keys.Add(forwardedKey);
+                }
+            }
+
+            if (keys.Count == 0)
+            {
+                return new Dictionary<string, IFactCheck>(StringComparer.Ordinal);
+            }
+
             var docs = FactCheckHelper.FindMany(mongoDatabase, keys);
-            return docs.ToDictionary(
-                p => FactCheckHelper.Key(
-                    p.GetValue("OwnerPeerId", 0L).ToInt64(),
-                    p.GetValue("MessageId", 0).ToInt32()),
-                p => (IFactCheck)FactCheckHelper.ToFactCheck(p, needCheck: true),
-                StringComparer.Ordinal);
+            var map = new Dictionary<string, IFactCheck>(docs.Count, StringComparer.Ordinal);
+            foreach (var doc in docs)
+            {
+                var key = FactCheckHelper.Key(
+                    FactCheckHelper.GetInt64(doc, "OwnerPeerId"),
+                    FactCheckHelper.GetInt32(doc, "MessageId"));
+                map[key] = FactCheckHelper.ToFactCheck(doc, needCheck: true);
+            }
+
+            return map;
         }
-        catch (MongoException ex)
+        catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to load factcheck batch");
-            return new Dictionary<string, IFactCheck>();
+            return new Dictionary<string, IFactCheck>(StringComparer.Ordinal);
         }
-        catch (BsonException ex)
+    }
+
+    private IFactCheck? LoadFactCheckForItem(MessageItem item)
+    {
+        if (!FactCheckHelper.CanMessageHaveFactCheck(item))
         {
-            logger.LogWarning(ex, "Failed to deserialize factcheck batch");
-            return new Dictionary<string, IFactCheck>();
+            return null;
         }
-        catch (InvalidOperationException ex)
+
+        try
         {
-            logger.LogWarning(ex, "Failed to map factcheck batch");
-            return new Dictionary<string, IFactCheck>();
+            var directKey = (item.OwnerPeer.PeerId, item.MessageId);
+            var keys = new List<(long OwnerPeerId, int MessageId)>(2) { directKey };
+            var hasForwarded = FactCheckHelper.TryGetForwardedChannelPostKey(item.FwdHeader, out var forwardedKey);
+            if (hasForwarded && forwardedKey != directKey)
+            {
+                keys.Add(forwardedKey);
+            }
+
+            var docs = FactCheckHelper.FindMany(mongoDatabase, keys);
+            if (docs.Count == 0)
+            {
+                return null;
+            }
+
+            BsonDocument? forwardedDoc = null;
+            foreach (var doc in docs)
+            {
+                var ownerId = FactCheckHelper.GetInt64(doc, "OwnerPeerId");
+                var msgId = FactCheckHelper.GetInt32(doc, "MessageId");
+                if (ownerId == directKey.PeerId && msgId == directKey.MessageId)
+                {
+                    return FactCheckHelper.ToFactCheck(doc, needCheck: true);
+                }
+
+                if (hasForwarded && ownerId == forwardedKey.OwnerPeerId && msgId == forwardedKey.MessageId)
+                {
+                    forwardedDoc = doc;
+                }
+            }
+
+            return forwardedDoc != null ? FactCheckHelper.ToFactCheck(forwardedDoc, needCheck: true) : null;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to load factcheck for item: ownerPeerId={OwnerPeerId}, msgId={MsgId}",
+                item.OwnerPeer.PeerId, item.MessageId);
+            return null;
         }
     }
 
     private static void ApplyFactCheck(
         TMessage message,
         IReadOnlyDictionary<string, IFactCheck>? factChecks,
-        long ownerPeerId,
-        int messageId)
+        IMessageReadModel readModel)
     {
-        if (factChecks?.TryGetValue(FactCheckHelper.Key(ownerPeerId, messageId), out var factCheck) == true)
+        if (factChecks == null || factChecks.Count == 0 || !FactCheckHelper.CanMessageHaveFactCheck(readModel))
         {
-            message.Factcheck = factCheck;
+            return;
+        }
+
+        if (factChecks.TryGetValue(FactCheckHelper.Key(readModel.OwnerPeerId, readModel.MessageId), out var direct))
+        {
+            message.Factcheck = direct;
+            return;
+        }
+
+        if (FactCheckHelper.TryGetForwardedChannelPostKey(readModel.FwdHeader, out var forwardedKey) &&
+            factChecks.TryGetValue(FactCheckHelper.Key(forwardedKey.OwnerPeerId, forwardedKey.MessageId), out var forwarded))
+        {
+            message.Factcheck = forwarded;
         }
     }
 

@@ -104,6 +104,14 @@ internal sealed class GetFullChannelHandler(
             var fullChat = chatFull.FullChat;
             if (fullChat is ILayeredChannelFull layeredChannelFull)
             {
+                // ChannelReadModel.Pts only advances on SetChannelPtsEvent (new posts), whereas
+                // edits, deletes, pins, reply updates, and fact-checks advance PtsReadModel via UpdatePtsCommand.
+                var channelPts = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(channelId));
+                if (channelPts != null && channelPts.Pts > layeredChannelFull.Pts)
+                {
+                    layeredChannelFull.Pts = channelPts.Pts;
+                }
+
                 layeredChannelFull.ViewForumAsMessages = dialogReadModel?.ViewForumAsMessages ?? false;
                 layeredChannelFull.ParticipantsHidden = channelReadModel.ParticipantsHidden;
                 if (channelMemberReadModel == null || channelMemberReadModel.Left || channelMemberReadModel.Kicked)

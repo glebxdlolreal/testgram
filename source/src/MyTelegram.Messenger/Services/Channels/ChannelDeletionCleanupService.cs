@@ -39,5 +39,7 @@ public sealed class ChannelDeletionCleanupService(IMongoDatabase mongoDatabase)
             memberFilter,
             Builders<BsonDocument>.Update.Set("Left", true),
             cancellationToken: cancellationToken);
+
+        await FactCheckHelper.DeleteByOwnerAsync(mongoDatabase, channelId, cancellationToken);
     }
 }
