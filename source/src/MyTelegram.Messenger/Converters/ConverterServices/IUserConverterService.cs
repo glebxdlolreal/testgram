@@ -30,6 +30,14 @@ public interface IUserConverterService
         IReadOnlyCollection<IContactReadModel> contactReadModels,
         IReadOnlyCollection<IPrivacyReadModel> privacyReadModels, int layer = 0);
 
+    Task<List<ILayeredUser>> ToUserListAsync(IRequestWithAccessHashKeyId request,
+        IReadOnlyCollection<IUserReadModel> userReadModels,
+        IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
+        IReadOnlyCollection<IContactReadModel>? contactReadModels = null,
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null,
+        int layer = 0) =>
+        Task.FromResult(ToUserList(request, userReadModels, photoReadModels ?? [], contactReadModels ?? [], privacyReadModels ?? [], layer));
+
     Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<ILayeredUser> users,
         IReadOnlyCollection<IContactReadModel>? contactReadModels) => Task.CompletedTask;
 }

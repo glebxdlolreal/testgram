@@ -65,8 +65,9 @@ public class UserConverterService(
             privacyReadModels = await privacyAppService.GetPrivacyListAsync(userId);
         }
 
+        var (closeFriendIds, storiesHiddenUserIds) = await LoadViewerUserFlagsAsync(request.UserId);
         var user = ToUserCore(request, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel,
-            privacyReadModels, layer);
+            privacyReadModels, layer, closeFriendIds, storiesHiddenUserIds);
 
         if (!skipCheckPrivacy && request.UserId > 0 && request.UserId != userId && !userReadModel.Bot &&
             userReadModel.IsDeleted != true &&
@@ -283,6 +284,7 @@ public class UserConverterService(
     {
         var userIds = userReadModels.Select(u => u.UserId).ToList();
         var storyMaxIdsWithLive = await GetStoriesMaxIdsAsync(userIds);
+        var (closeFriendIds, storiesHiddenUserIds) = await LoadViewerUserFlagsAsync(request.UserId);
         await botVerificationCache.EnsureFreshAsync();
 
         var users = new List<ILayeredUser>();
@@ -309,7 +311,7 @@ public class UserConverterService(
             targetUserContacts.TryGetValue(userReadModel.UserId, out var targetUserContactReadModel);
             groupedPrivacyReadModels.TryGetValue(userReadModel.UserId, out var currentUserPrivacyReadModels);
             var user = ToUserCore(request, userReadModel, photos, myContactReadModel,
-                targetUserContactReadModel, currentUserPrivacyReadModels, layer);
+                targetUserContactReadModel, currentUserPrivacyReadModels, layer, closeFriendIds, storiesHiddenUserIds);
 
             if (user is TUser { Deleted: false } tUser)
             {
@@ -395,11 +397,74 @@ public class UserConverterService(
         return result;
     }
 
+    private async Task<(HashSet<long> CloseFriends, HashSet<long> StoriesHidden)> LoadViewerUserFlagsAsync(long viewerUserId)
+    {
+        if (viewerUserId <= 0 || mongoDatabase == null)
+        {
+            return ([], []);
+        }
+
+        var closeFriendIds = new HashSet<long>();
+        var storiesHiddenUserIds = new HashSet<long>();
+
+        try
+        {
+            var closeFriendsCollection = mongoDatabase.GetCollection<CloseFriendDocument>("close_friends");
+            if (closeFriendsCollection != null)
+            {
+                var doc = await closeFriendsCollection
+                    .Find(p => p.SelfUserId == viewerUserId)
+                    .FirstOrDefaultAsync();
+                if (doc?.UserIds != null)
+                {
+                    foreach (var id in doc.UserIds)
+                    {
+                        closeFriendIds.Add(id);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep conversion resilient when MongoDB is mocked or unavailable in unit tests.
+        }
+
+        try
+        {
+            var hiddenCollection = mongoDatabase.GetCollection<BsonDocument>("story_hidden_peers");
+            if (hiddenCollection != null)
+            {
+                var filter = Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("userId", viewerUserId),
+                    Builders<BsonDocument>.Filter.Eq("hidden", true),
+                    Builders<BsonDocument>.Filter.Or(
+                        Builders<BsonDocument>.Filter.Eq("peerType", StoryHelper.PeerTypeUser),
+                        Builders<BsonDocument>.Filter.Exists("peerType", false)));
+                var hiddenDocs = await hiddenCollection.Find(filter).ToListAsync();
+                foreach (var hiddenDoc in hiddenDocs)
+                {
+                    if (hiddenDoc.TryGetValue("peerId", out var peerIdVal) && !peerIdVal.IsBsonNull)
+                    {
+                        storiesHiddenUserIds.Add(peerIdVal.ToInt64());
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep conversion resilient when MongoDB is mocked or unavailable in unit tests.
+        }
+
+        return (closeFriendIds, storiesHiddenUserIds);
+    }
+
     private ILayeredUser ToUserCore(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel,
         Dictionary<long, IPhotoReadModel>? photoReadModels = null,
         IContactReadModel? myContactReadModel = null,
         IContactReadModel? targetUserContactReadModel = null,
-        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0,
+        HashSet<long>? closeFriendIds = null,
+        HashSet<long>? storiesHiddenUserIds = null)
     {
         var user = userLayeredService.GetConverter(layer).ToUser(userReadModel);
         user.AccessHash = 0;
@@ -487,6 +552,18 @@ public class UserConverterService(
         ApplyPrivacyToUser(request.UserId, userReadModel, user, photos, contactType, privacyReadModels, layer);
         // Personal contact photo overrides any target profile/fallback photo (and sets contact name).
         SetContactPersonalProfilePhoto(user, photos, myContactReadModel, layer);
+
+        if (!user.Self && user is TUser tUserFlags)
+        {
+            // TDLib invariant: close_friend may only be set when user.contact is true.
+            tUserFlags.CloseFriend = myContactReadModel != null &&
+                                     closeFriendIds != null &&
+                                     closeFriendIds.Contains(userReadModel.UserId);
+            if (storiesHiddenUserIds != null && storiesHiddenUserIds.Contains(userReadModel.UserId))
+            {
+                tUserFlags.StoriesHidden = true;
+            }
+        }
 
         return user;
     }

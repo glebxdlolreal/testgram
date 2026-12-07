@@ -8,4 +8,5 @@ public interface IImportedContactReadModel : IReadModel
     string Phone { get; }
     long SelfUserId { get; }
     long TargetUserId { get; }
+    int Date { get; }
 }

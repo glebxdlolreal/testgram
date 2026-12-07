@@ -1,6 +1,8 @@
+using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Privacy;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
+
 /// <summary>
 /// Use this method to obtain the online statuses of all contacts with an accessible Telegram account.
 /// <para><c>See <a href="https://corefork.telegram.org/method/contacts.getStatuses"/> </c></para>
@@ -12,28 +14,64 @@ internal sealed class GetStatusesHandler(
     IUserStatusCacheAppService userStatusAppService,
     IQueryProcessor queryProcessor,
     IPrivacyAppService privacyAppService,
-    IUserAppService userAppService) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestGetStatuses, TVector<MyTelegram.Schema.IContactStatus>>
+    IPrivacyHelper privacyHelper,
+    IContactHelper contactHelper,
+    IUserAppService userAppService,
+    IBlockCacheAppService blockCacheAppService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestGetStatuses, TVector<MyTelegram.Schema.IContactStatus>>
 {
     protected override async Task<TVector<IContactStatus>> HandleCoreAsync(IRequestInput input, RequestGetStatuses obj)
     {
         var contactReadModels = await queryProcessor.ProcessAsync(new GetContactsByUserIdQuery(input.UserId), default);
-        var targetUserIds = contactReadModels.Select(p => p.TargetUserId).Distinct().ToList();
+        var rawTargetUserIds = contactReadModels
+            .Select(p => p.TargetUserId)
+            .Where(id => id > 0 && id != input.UserId)
+            .Distinct()
+            .ToList();
 
-        // This method bypassed privacyKeyStatusTimestamp entirely: exact last seen timestamps
-        // were returned for every contact, even those who hid them. Users who disallowed us
-        // are coarsened, and non-Premium callers who hide their own last seen from a contact
-        // see the contact's status coarsened with by_me=true (reciprocity rule).
-        var restrictedByTarget = new HashSet<long>();
-        var restrictedBySelf = new HashSet<long>();
-        if (targetUserIds.Count > 0)
+        if (rawTargetUserIds.Count == 0)
         {
-            await privacyAppService.ApplyPrivacyListAsync(input.UserId, targetUserIds,
-                (_, restrictedUserId) => restrictedByTarget.Add(restrictedUserId),
-                [PrivacyType.StatusTimestamp]);
+            return [];
+        }
 
-            var selfUser = await userAppService.GetAsync(input.UserId);
-            if (selfUser?.Premium != true)
+        var userReadModels = await userAppService.GetListAsync(rawTargetUserIds);
+        var targetUserIds = userReadModels
+            .Where(u => u.IsDeleted != true && !u.Bot && !PeerKindHelper.IsSystemUserId(u.UserId))
+            .Select(u => u.UserId)
+            .Distinct()
+            .ToList();
+
+        if (targetUserIds.Count == 0)
+        {
+            return [];
+        }
+
+        var restrictedByTarget = new HashSet<long>();
+        await privacyAppService.ApplyPrivacyListAsync(input.UserId, targetUserIds,
+            (_, restrictedUserId) => restrictedByTarget.Add(restrictedUserId),
+            [PrivacyType.StatusTimestamp]);
+
+        // Reciprocity rule: non-Premium callers who hide their own last seen from a contact see
+        // that contact's status coarsened with by_me=true. Evaluate in O(1) DB queries instead of N+1.
+        var restrictedBySelf = new HashSet<long>();
+        var selfUser = await userAppService.GetAsync(input.UserId);
+        if (selfUser?.Premium != true)
+        {
+            var selfPrivacyList = await privacyAppService.GetPrivacyListAsync(input.UserId);
+            var selfStatusPrivacy = selfPrivacyList.FirstOrDefault(p => p.PrivacyType == PrivacyType.StatusTimestamp);
+            if (selfStatusPrivacy != null)
             {
+                var bidirectionalContacts = await queryProcessor.ProcessAsync(
+                    new GetContactListQuery(input.UserId, targetUserIds));
+                var myContacts = bidirectionalContacts
+                    .Where(p => p.SelfUserId == input.UserId)
+                    .DistinctBy(p => p.TargetUserId)
+                    .ToDictionary(p => p.TargetUserId);
+                var targetContacts = bidirectionalContacts
+                    .Where(p => p.TargetUserId == input.UserId)
+                    .DistinctBy(p => p.SelfUserId)
+                    .ToDictionary(p => p.SelfUserId);
+
                 foreach (var targetId in targetUserIds)
                 {
                     if (restrictedByTarget.Contains(targetId))
@@ -41,27 +79,39 @@ internal sealed class GetStatusesHandler(
                         continue;
                     }
 
-                    await privacyAppService.ApplyPrivacyAsync(targetId, input.UserId,
-                        _ => restrictedBySelf.Add(targetId),
-                        PrivacyType.StatusTimestamp);
+                    myContacts.TryGetValue(targetId, out var selfHasTarget);
+                    targetContacts.TryGetValue(targetId, out var targetHasSelf);
+                    var reverseContactType = contactHelper.GetContactType(targetHasSelf, selfHasTarget);
+                    if (!privacyHelper.IsAllowedByPrivacy(targetId, selfStatusPrivacy, reverseContactType))
+                    {
+                        restrictedBySelf.Add(targetId);
+                    }
                 }
             }
         }
 
-        var statusList = new List<IContactStatus>();
-        foreach (var contactReadModel in contactReadModels)
+        var statusList = new List<IContactStatus>(targetUserIds.Count);
+        foreach (var targetUserId in targetUserIds)
         {
-            var status = userStatusAppService.GetUserStatus(contactReadModel.TargetUserId);
-            if (restrictedByTarget.Contains(contactReadModel.TargetUserId))
+            IUserStatus status;
+            if (await blockCacheAppService.IsBlockedAsync(targetUserId, input.UserId))
             {
-                status = PrivacyMaskingHelper.MaskStatusTimestamp(status, byMe: false);
+                status = new TUserStatusEmpty();
             }
-            else if (restrictedBySelf.Contains(contactReadModel.TargetUserId))
+            else
             {
-                status = PrivacyMaskingHelper.MaskStatusTimestamp(status, byMe: true);
+                status = userStatusAppService.GetUserStatus(targetUserId);
+                if (restrictedByTarget.Contains(targetUserId))
+                {
+                    status = PrivacyMaskingHelper.MaskStatusTimestamp(status, byMe: false);
+                }
+                else if (restrictedBySelf.Contains(targetUserId))
+                {
+                    status = PrivacyMaskingHelper.MaskStatusTimestamp(status, byMe: true);
+                }
             }
 
-            statusList.Add(new TContactStatus { Status = status, UserId = contactReadModel.TargetUserId });
+            statusList.Add(new TContactStatus { Status = status, UserId = targetUserId });
         }
 
         return [.. statusList];

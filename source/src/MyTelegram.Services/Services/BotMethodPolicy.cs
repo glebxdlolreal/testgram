@@ -42,6 +42,22 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Account.RequestReportPeer
             or MyTelegram.Schema.Contacts.RequestAcceptContact
             or MyTelegram.Schema.Contacts.RequestAddContact
+            or MyTelegram.Schema.Contacts.LayerN.RequestAddContact
+            or MyTelegram.Schema.Contacts.RequestImportContacts
+            or MyTelegram.Schema.Contacts.RequestResolvePhone
+            or MyTelegram.Schema.Contacts.RequestGetContacts
+            or MyTelegram.Schema.Contacts.RequestGetContactIDs
+            or MyTelegram.Schema.Contacts.RequestGetSaved
+            or MyTelegram.Schema.Contacts.RequestSearch
+            or MyTelegram.Schema.Contacts.LayerN.RequestSearch
+            or MyTelegram.Schema.Contacts.RequestDeleteContacts
+            or MyTelegram.Schema.Contacts.RequestDeleteByPhones
+            or MyTelegram.Schema.Contacts.RequestResetSaved
+            or MyTelegram.Schema.Contacts.RequestExportContactToken
+            or MyTelegram.Schema.Contacts.RequestImportContactToken
+            or MyTelegram.Schema.Contacts.RequestEditCloseFriends
+            or MyTelegram.Schema.Contacts.RequestGetBlocked
+            or MyTelegram.Schema.Contacts.RequestSetBlocked
             or MyTelegram.Schema.Contacts.RequestBlock
             or MyTelegram.Schema.Contacts.RequestUnblock
             or MyTelegram.Schema.Account.RequestToggleConnectedBotPaused

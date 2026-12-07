@@ -34,8 +34,8 @@ public class ContactDomainEventHandler(
 
         var user = await userConverterService.GetUserAsync(req,
             targetUserId,
-            true,
-            false,
+            skipSetContactProperties: false,
+            skipPrivacy: false,
             req.Layer
         );
         user.Contact = true;
@@ -67,12 +67,27 @@ public class ContactDomainEventHandler(
         await SendRpcMessageToClientAsync(req, r);
         await PushMessageToPeerAsync(req.UserId.ToUserPeer(), r, excludeAuthKeyId: req.PermAuthKeyId);
         await peerSettingsService.PushUpdateAsync(targetUserId, new Peer(PeerType.User, req.UserId));
+        await PushMessageToPeerAsync(targetPeer, new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateUser { UserId = req.UserId }),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = DateTime.UtcNow.ToTimestamp(),
+            Seq = 0
+        });
     }
 
     public async Task HandleAsync(IDomainEvent<ContactAggregate, ContactId, ContactDeletedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
         var req = domainEvent.AggregateEvent.RequestInfo;
+        // Consolidated delete handlers (DeleteContactsHandler / DeleteByPhonesHandler) publish
+        // with ReqMsgId == 0 after sending a single combined TUpdates and target notifications.
+        if (req.ReqMsgId == 0)
+        {
+            return;
+        }
+
         var targetUserId = domainEvent.AggregateEvent.TargetUserId;
         var targetPeer = new Peer(PeerType.User, targetUserId);
 
@@ -189,7 +204,7 @@ public class ContactDomainEventHandler(
             .Select(p => new TImportedContact { ClientId = p.ClientId, UserId = p.UserId }).ToList();
         var userIds = importedContacts.Select(p => p.UserId).Distinct().ToList();
         var users = await userConverterService.GetUserListAsync(req,
-            userIds, true, false, req.Layer
+            userIds, skipSetContactProperties: false, skipCheckPrivacy: false, req.Layer
         );
 
         foreach (var layeredUser in users)

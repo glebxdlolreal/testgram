@@ -1,6 +1,8 @@
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Contacts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
+
 /// <summary>
 /// Get all contacts, requires a <a href="https://corefork.telegram.org/api/takeout">takeout session, see here » for more info</a>.
 /// <para><c>See <a href="https://corefork.telegram.org/method/contacts.getSaved"/> </c></para>
@@ -8,22 +10,42 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetSavedHandler(IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestGetSaved, TVector<MyTelegram.Schema.ISavedContact>>
+internal sealed class GetSavedHandler(IQueryProcessor queryProcessor)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestGetSaved, TVector<MyTelegram.Schema.ISavedContact>>
 {
-    protected override async Task<TVector<MyTelegram.Schema.ISavedContact>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestGetSaved obj)
+    protected override async Task<TVector<MyTelegram.Schema.ISavedContact>> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Contacts.RequestGetSaved obj)
     {
         if (TakeoutContext.CurrentSession is not { Contacts: true })
         {
             RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
         }
 
-        var contacts = await queryProcessor.ProcessAsync(new GetImportedContactsByUserIdQuery(input.UserId), CancellationToken.None);
-        return [.. contacts.Select(p => new TSavedPhoneContact
+        var importedContacts = await queryProcessor.ProcessAsync(new GetImportedContactsByUserIdQuery(input.UserId), CancellationToken.None);
+
+        var result = new TVector<ISavedContact>();
+        var seenPhones = new HashSet<string>(StringComparer.Ordinal);
+
+        // contacts.getSaved exports the user's synced phonebook (ImportedContactReadModel), matching
+        // getContacts.saved_count and resetSaved semantics without leaking deleted/non-phonebook contacts.
+        foreach (var item in importedContacts)
         {
-            Phone = p.Phone,
-            FirstName = p.FirstName,
-            LastName = p.LastName ?? string.Empty,
-            Date = 0,
-        })];
+            var normalized = ContactPhoneHelper.NormalizePhone(item.Phone);
+            if (!string.IsNullOrEmpty(normalized) && !seenPhones.Add(normalized))
+            {
+                continue;
+            }
+
+            result.Add(new TSavedPhoneContact
+            {
+                Phone = item.Phone,
+                FirstName = item.FirstName,
+                LastName = item.LastName ?? string.Empty,
+                Date = item.Date
+            });
+        }
+
+        return result;
     }
 }

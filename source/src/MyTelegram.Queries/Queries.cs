@@ -124,6 +124,17 @@ public record GetContactsByPhonesQuery(long SelfUserId, List<string> Phones)
 
 public record GetImportedContactsByUserIdQuery(long UserId) : IQuery<IReadOnlyCollection<IImportedContactReadModel>>;
 
+public record GetImportedContactCountByUserIdQuery(long UserId) : IQuery<int>;
+
+public record GetImportedContactsByPhonesQuery(long SelfUserId, List<string> Phones)
+    : IQuery<IReadOnlyCollection<IImportedContactReadModel>>;
+
+public record GetImportedContactsByPhoneQuery(string Phone)
+    : IQuery<IReadOnlyCollection<IImportedContactReadModel>>;
+
+public record GetImportedContactCountsByPhonesQuery(List<string> Phones)
+    : IQuery<IReadOnlyDictionary<string, int>>;
+
 //public record GetDeviceByAuthKeyIdQuery(long AuthKeyId) : IQuery<IDeviceReadModel?>;
 
 //public record GetDeviceByHashQuery(long UserId, long Hash) : IQuery<IDeviceReadModel?>;

@@ -32,7 +32,8 @@ public class UserReadModel : IUserReadModel,
     IAmReadModelFor<UserAggregate, UserId, BusinessGreetingMessageUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessAwayMessageUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessIntroUpdatedEvent>,
-    IAmReadModelFor<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>
+    IAmReadModelFor<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, UserPhoneNumberChangedEvent>
 {
     public virtual string? About { get; private set; }
     public virtual long AccessHash { get; private set; }
@@ -153,7 +154,7 @@ public class UserReadModel : IUserReadModel,
         Bot = domainEvent.AggregateEvent.Bot;
         AccountTtl = domainEvent.AggregateEvent.AccountTtl;
         SensitiveCanChange = true;
-        ShowContactSignUpNotification = false;
+        ShowContactSignUpNotification = !domainEvent.AggregateEvent.Bot;
         UserName = domainEvent.AggregateEvent.UserName;
         CreationTime = domainEvent.AggregateEvent.CreationTime;
         if (!string.IsNullOrEmpty(domainEvent.AggregateEvent.UserName))
@@ -389,6 +390,13 @@ public class UserReadModel : IUserReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserMainProfileTabUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
         MainProfileTab = domainEvent.AggregateEvent.MainProfileTab;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserPhoneNumberChangedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        PhoneNumber = domainEvent.AggregateEvent.PhoneNumber;
 
         return Task.CompletedTask;
     }

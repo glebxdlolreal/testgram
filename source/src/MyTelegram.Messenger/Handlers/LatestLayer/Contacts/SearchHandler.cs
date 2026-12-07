@@ -1,8 +1,9 @@
 using RequestSearch = MyTelegram.Schema.Contacts.RequestSearch;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
+
 /// <summary>
-/// Returns users found by username substring.
+/// Returns users and chats found by username/name substring.
 /// Possible errors
 /// Code Type Description
 /// 400 QUERY_TOO_SHORT The query string is too short.
@@ -12,14 +13,16 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SearchHandler(IContactAppService contactAppService, ISearchConverterService searchConverterService) : RpcResultObjectHandler<RequestSearch, Schema.Contacts.IFound>
+internal sealed class SearchHandler(
+    IContactAppService contactAppService,
+    ISearchConverterService searchConverterService)
+    : RpcResultObjectHandler<RequestSearch, Schema.Contacts.IFound>
 {
-    private const int MinQueryLength = 2;
-    private const int MaxSearchLimit = 50;
+    internal const int MinQueryLength = 2;
+    internal const int MaxSearchLimit = 50;
 
     protected override async Task<IFound> HandleCoreAsync(IRequestInput input, RequestSearch obj)
     {
-        var userId = input.UserId;
         var q = NormalizeQuery(obj.Q);
         if (q.Length == 0)
         {
@@ -32,13 +35,13 @@ internal sealed class SearchHandler(IContactAppService contactAppService, ISearc
         }
 
         var limit = obj.Limit <= 0 ? 20 : Math.Min(obj.Limit, MaxSearchLimit);
-        var searchResult = await contactAppService.SearchAsync(userId, q, limit);
-        return searchConverterService.ToFound(input, searchResult, input.Layer);
+        var searchResult = await contactAppService.SearchAsync(input.UserId, q, limit);
+        return await searchConverterService.ToFoundAsync(input, searchResult, input.Layer);
     }
 
-    private static string NormalizeQuery(string? query)
+    internal static string NormalizeQuery(string? query)
     {
         var q = query?.Trim() ?? string.Empty;
-        return q.StartsWith("@") ? q[1..].Trim() : q;
+        return q.StartsWith('@') ? q[1..].Trim() : q;
     }
 }

@@ -5,6 +5,7 @@ public class ContactReadModel : IContactReadModel,
     IAmReadModelFor<ContactAggregate, ContactId, ContactDeletedEvent>,
     IAmReadModelFor<ContactAggregate, ContactId, ContactProfilePhotoChangedEvent>,
     IAmReadModelFor<ContactAggregate, ContactId, ContactNoteUpdatedEvent>,
+    IAmReadModelFor<ContactAggregate, ContactId, ContactPhoneUpdatedEvent>,
     IAmReadModelFor<ContactAggregate, ContactId, ContactCreatedEvent>
 {
     public virtual string FirstName { get; private set; } = default!;
@@ -60,6 +61,13 @@ public class ContactReadModel : IContactReadModel,
     {
         NoteText = domainEvent.AggregateEvent.NoteText;
         NoteEntities = domainEvent.AggregateEvent.NoteEntities;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ContactAggregate, ContactId, ContactPhoneUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Phone = domainEvent.AggregateEvent.Phone;
 
         return Task.CompletedTask;
     }

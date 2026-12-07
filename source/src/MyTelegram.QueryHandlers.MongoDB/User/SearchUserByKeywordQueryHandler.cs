@@ -30,16 +30,11 @@ public class SearchUserByKeywordQueryHandler(IQueryOnlyReadModelStore<UserReadMo
         var limit = query.Limit <= 0 ? 20 : Math.Min(query.Limit, MaxLimit);
 
         var qLower = q.ToLowerInvariant();
-        var qUpper = q.ToUpperInvariant();
 
-        // Use case-sensitive search in MongoDB, then filter in memory
         Expression<Func<UserReadModel, bool>> predicate = p =>
-            // Username matches
-            (p.UserName != null && (p.UserName.StartsWith(q) || p.UserName.StartsWith(qLower) || p.UserName.StartsWith(qUpper) || p.UserName.Contains(q) || p.UserName.Contains(qLower))) ||
-            // First name matches
-            (p.FirstName.StartsWith(q) || p.FirstName.StartsWith(qLower) || p.FirstName.StartsWith(qUpper) || p.FirstName.Contains(q) || p.FirstName.Contains(qLower)) ||
-            // Last name matches
-            (p.LastName != null && (p.LastName.StartsWith(q) || p.LastName.StartsWith(qLower) || p.LastName.StartsWith(qUpper) || p.LastName.Contains(q) || p.LastName.Contains(qLower)));
+            (p.UserName != null && p.UserName.ToLower().Contains(qLower)) ||
+            p.FirstName.ToLower().Contains(qLower) ||
+            (p.LastName != null && p.LastName.ToLower().Contains(qLower));
         // A deleted account (a bot deleted through BotFather keeps its row) is never a search result.
         predicate = predicate.And(p => p.IsDeleted != true);
         predicate = predicate.WhereIf(query.OnlyPublicUsers, p =>

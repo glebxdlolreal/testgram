@@ -1,10 +1,11 @@
 ﻿namespace MyTelegram.Domain.Aggregates.Contact;
 
 public class ImportedContactState : AggregateState<ImportedContactAggregate, ImportedContactId, ImportedContactState>,
-    //IApply<ContactAddedEvent>,
-    //IApply<ContactDeletedEvent>,
     IApply<SingleContactImportedEvent>,
-    IApply<ContactsImportedEvent>
+    IApply<ImportedContactSavedEvent>,
+    IApply<ContactsImportedEvent>,
+    IApply<ImportedContactDeletedEvent>,
+    IApply<ImportedContactTargetUserUpdatedEvent>
 
 {
     public string FirstName { get; private set; } = null!;
@@ -12,10 +13,11 @@ public class ImportedContactState : AggregateState<ImportedContactAggregate, Imp
     public string Phone { get; private set; } = null!;
     public long SelfUserId { get; private set; }
     public long TargetUserId { get; private set; }
+    public int Date { get; private set; }
+    public bool IsDeleted { get; private set; }
 
     public void Apply(ContactsImportedEvent aggregateEvent)
     {
-        //throw new NotImplementedException();
     }
 
     public void Apply(SingleContactImportedEvent aggregateEvent)
@@ -25,9 +27,30 @@ public class ImportedContactState : AggregateState<ImportedContactAggregate, Imp
         Phone = aggregateEvent.PhoneContact.Phone;
         FirstName = aggregateEvent.PhoneContact.FirstName;
         LastName = aggregateEvent.PhoneContact.LastName;
-        //throw new NotImplementedException();
+        Date = aggregateEvent.PhoneContact.Date;
+        IsDeleted = false;
     }
-    //public bool AddPhonePrivacyException { get; private set;}
+
+    public void Apply(ImportedContactSavedEvent aggregateEvent)
+    {
+        SelfUserId = aggregateEvent.SelfUserId;
+        TargetUserId = aggregateEvent.PhoneContact.UserId;
+        Phone = aggregateEvent.PhoneContact.Phone;
+        FirstName = aggregateEvent.PhoneContact.FirstName;
+        LastName = aggregateEvent.PhoneContact.LastName;
+        Date = aggregateEvent.PhoneContact.Date;
+        IsDeleted = false;
+    }
+
+    public void Apply(ImportedContactDeletedEvent aggregateEvent)
+    {
+        IsDeleted = true;
+    }
+
+    public void Apply(ImportedContactTargetUserUpdatedEvent aggregateEvent)
+    {
+        TargetUserId = aggregateEvent.TargetUserId;
+    }
 
     public void LoadSnapshot(ImportedContactSnapshot snapshot)
     {
@@ -36,6 +59,7 @@ public class ImportedContactState : AggregateState<ImportedContactAggregate, Imp
         Phone = snapshot.Phone;
         FirstName = snapshot.FirstName;
         LastName = snapshot.LastName;
-        //AddPhonePrivacyException = snapshot.AddPhonePrivacyException;
+        Date = snapshot.Date;
+        IsDeleted = snapshot.IsDeleted;
     }
 }

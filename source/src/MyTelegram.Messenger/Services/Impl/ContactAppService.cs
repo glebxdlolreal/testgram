@@ -1,4 +1,6 @@
-﻿namespace MyTelegram.Messenger.Services.Impl;
+﻿using MyTelegram.Messenger.Services.Contacts;
+
+namespace MyTelegram.Messenger.Services.Impl;
 
 public interface IContactHelper
 {
@@ -76,18 +78,13 @@ public class ContactAppService(
         var targetUserContactReadModel =
             contactReadModels.FirstOrDefault(p => p.SelfUserId == targetUserId && p.TargetUserId == selfUserId);
 
-        var contactType = (myContactReadModel, targetUserContactReadModel)
-            switch
+        return (myContactReadModel, targetUserContactReadModel) switch
         {
             { myContactReadModel: not null, targetUserContactReadModel: not null } => ContactType.Mutual,
-            { myContactReadModel: null, targetUserContactReadModel: not null } => ContactType
-                .ContactOfTargetUser,
-            { myContactReadModel: not null, targetUserContactReadModel: null } => ContactType
-                .TargetUserIsMyContact,
+            { myContactReadModel: null, targetUserContactReadModel: not null } => ContactType.ContactOfTargetUser,
+            { myContactReadModel: not null, targetUserContactReadModel: null } => ContactType.TargetUserIsMyContact,
             _ => ContactType.None
         };
-
-        return contactType;
     }
 
     public async Task<ContactType> GetContactTypeAsync(long selfUserId, long targetUserId)
@@ -105,6 +102,11 @@ public class ContactAppService(
     private async Task<List<IUserNameReadModel>> ExcludeDisabledCollectiblesAsync(long selfUserId,
         IReadOnlyCollection<IUserNameReadModel> matches)
     {
+        if (matches.Count == 0)
+        {
+            return [];
+        }
+
         var users = (await userAppService.GetListAsync(matches
                 .Where(p => p.PeerType == PeerType.User && p.PeerId != selfUserId)
                 .Select(p => p.PeerId).Distinct()))
@@ -125,95 +127,252 @@ public class ContactAppService(
         }).ToList();
     }
 
-    public async Task<SearchContactOutput> SearchAsync(long selfUserId,
-        string keyword, int limit)
+    public Task<SearchContactOutput> SearchAsync(long selfUserId, string keyword, int limit)
+    {
+        return SearchAsync(selfUserId, keyword, limit, onlyBroadcasts: false, onlyBots: false);
+    }
+
+    public async Task<SearchContactOutput> SearchAsync(
+        long selfUserId,
+        string keyword,
+        int limit,
+        bool onlyBroadcasts,
+        bool onlyBots)
     {
         var searchKeyword = NormalizeSearchKeyword(keyword);
-        if (searchKeyword.Length >= MinSearchKeywordLength)
+        if (searchKeyword.Length < MinSearchKeywordLength)
         {
-            var defaultLimit = NormalizeLimit(limit);
+            return EmptyOutput(selfUserId);
+        }
 
-            var contactReadModels = await queryProcessor
-                .ProcessAsync(new SearchContactQuery(selfUserId, searchKeyword, defaultLimit));
-            var userNameReadModels = await ExcludeDisabledCollectiblesAsync(selfUserId,
-                await queryProcessor.ProcessAsync(new SearchUserNameQuery(searchKeyword)));
+        var defaultLimit = NormalizeLimit(limit);
 
-            // Collect channel IDs from username search and keyword search
-            var channelIdList = userNameReadModels.Where(p => p.PeerType == PeerType.Channel).Select(p => p.PeerId)
+        var matchedContacts = onlyBroadcasts
+            ? []
+            : await queryProcessor.ProcessAsync(new SearchContactQuery(selfUserId, searchKeyword, defaultLimit));
+
+        var myContactIds = (await queryProcessor.ProcessAsync(new GetContactUserIdListQuery(selfUserId)))?
+            .ToHashSet() ?? [];
+        foreach (var contact in matchedContacts)
+        {
+            myContactIds.Add(contact.TargetUserId);
+        }
+
+        var userNameReadModels = await ExcludeDisabledCollectiblesAsync(
+            selfUserId,
+            await queryProcessor.ProcessAsync(new SearchUserNameQuery(searchKeyword)));
+
+        var myUserIds = new List<long>();
+        var myUserIdSet = new HashSet<long>();
+        var globalUserIds = new List<long>();
+        var globalUserIdSet = new HashSet<long>();
+
+        void AddUserCandidate(long userId)
+        {
+            if (userId <= 0 || userId == selfUserId)
+            {
+                return;
+            }
+
+            if (myContactIds.Contains(userId))
+            {
+                if (myUserIdSet.Add(userId))
+                {
+                    myUserIds.Add(userId);
+                }
+            }
+            else if (!myUserIdSet.Contains(userId) && globalUserIdSet.Add(userId))
+            {
+                globalUserIds.Add(userId);
+            }
+        }
+
+        if (!onlyBroadcasts)
+        {
+            foreach (var c in matchedContacts)
+            {
+                AddUserCandidate(c.TargetUserId);
+            }
+
+            foreach (var u in userNameReadModels.Where(p => p.PeerType == PeerType.User))
+            {
+                AddUserCandidate(u.PeerId);
+            }
+        }
+
+        var directMatchedUsers = new Dictionary<long, IUserReadModel>();
+        if (!onlyBroadcasts &&
+            options.CurrentValue.EnableSearchNonContacts &&
+            searchKeyword.Length >= MinNonContactSearchKeywordLength)
+        {
+            var userReadModels2 = await queryProcessor.ProcessAsync(
+                new SearchUserByKeywordQuery(searchKeyword, defaultLimit, OnlyPublicUsers: true));
+            foreach (var u in userReadModels2)
+            {
+                if (u.IsDeleted == true)
+                {
+                    continue;
+                }
+
+                directMatchedUsers[u.UserId] = u;
+                AddUserCandidate(u.UserId);
+            }
+        }
+
+        // Non-contacts are only discoverable by their complete phone number, and only when their
+        // privacyKeyAddedByPhone rule allows it (same as contacts.resolvePhone). Partial numbers must
+        // never match, otherwise a prefix such as "7999" enumerates every account in that range.
+        if (!onlyBroadcasts)
+        {
+            var phoneMatch = await FindUserByExactPhoneAsync(selfUserId, keyword);
+            if (phoneMatch != null && phoneMatch.IsDeleted != true && !phoneMatch.Bot &&
+                !PeerKindHelper.IsSystemUserId(phoneMatch.UserId))
+            {
+                directMatchedUsers[phoneMatch.UserId] = phoneMatch;
+                AddUserCandidate(phoneMatch.UserId);
+            }
+        }
+
+        var candidateUserIds = myUserIds.Concat(globalUserIds).Distinct().ToList();
+        var usersById = new Dictionary<long, IUserReadModel>();
+        if (candidateUserIds.Count > 0)
+        {
+            var loadedUsers = await userAppService.GetListAsync(candidateUserIds);
+            foreach (var u in loadedUsers)
+            {
+                usersById[u.UserId] = u;
+            }
+        }
+
+        foreach (var (uid, u) in directMatchedUsers)
+        {
+            usersById.TryAdd(uid, u);
+        }
+
+        bool IsEligibleUser(long userId)
+        {
+            if (!usersById.TryGetValue(userId, out var u) || u.IsDeleted == true)
+            {
+                return false;
+            }
+
+            if (onlyBots && !u.Bot)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        var finalMyUserIds = myUserIds.Where(IsEligibleUser).Take(defaultLimit).ToList();
+        var finalMyUserIdSet = finalMyUserIds.ToHashSet();
+        var finalGlobalUserIds = globalUserIds
+            .Where(id => !finalMyUserIdSet.Contains(id) && IsEligibleUser(id))
+            .Take(defaultLimit)
+            .ToList();
+
+        var allUserReadModels = finalMyUserIds
+            .Concat(finalGlobalUserIds)
+            .Distinct()
+            .Select(id => usersById[id])
+            .ToList();
+
+        var myChannelReadModels = new List<IChannelReadModel>();
+        var globalChannelReadModels = new List<IChannelReadModel>();
+        IReadOnlyCollection<IChannelMemberReadModel> channelMemberList = [];
+
+        if (!onlyBots)
+        {
+            var channelIdList = userNameReadModels
+                .Where(p => p.PeerType == PeerType.Channel)
+                .Select(p => p.PeerId)
                 .ToList();
-            var channelIds2 =
-                await queryProcessor.ProcessAsync(new GetChannelIdsByKeywordQuery(selfUserId, searchKeyword, defaultLimit));
+            var channelIds2 = await queryProcessor.ProcessAsync(
+                new GetChannelIdsByKeywordQuery(selfUserId, searchKeyword, defaultLimit));
             channelIdList.AddRange(channelIds2);
             channelIdList = channelIdList.Distinct().ToList();
 
-            // Collect user IDs from contacts and username search (includes both users and bots)
-            var userIdList = contactReadModels.Select(p => p.TargetUserId).ToList();
-            userIdList.AddRange(userNameReadModels.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId));
-
-            var userReadModels = await userAppService.GetListAsync(userIdList);
-            var allUserReadModels = userReadModels.ToList();
-
-            if (options.CurrentValue.EnableSearchNonContacts &&
-                searchKeyword.Length >= MinNonContactSearchKeywordLength)
+            if (channelIdList.Count > 0)
             {
-                var userReadModels2 =
-                    await queryProcessor.ProcessAsync(new SearchUserByKeywordQuery(searchKeyword, defaultLimit, OnlyPublicUsers: true));
-                allUserReadModels.AddRange(userReadModels2);
-                allUserReadModels = allUserReadModels.DistinctBy(p => p.UserId).ToList();
-            }
+                var joinedChannelIds = (await queryProcessor.ProcessAsync(
+                    new GetAllJoinedChannelIdListQuery(selfUserId)))?.ToHashSet() ?? [];
 
-            // Non-contacts are only discoverable by their complete phone number, and only when their
-            // privacyKeyAddedByPhone rule allows it (same as contacts.resolvePhone). Partial numbers must
-            // never match, otherwise a prefix such as "7999" enumerates every account in that range.
-            var phoneMatch = await FindUserByExactPhoneAsync(selfUserId, keyword);
-            if (phoneMatch != null && allUserReadModels.All(p => p.UserId != phoneMatch.UserId))
-            {
-                allUserReadModels.Add(phoneMatch);
-            }
+                var loadedChannels = await channelAppService.GetListAsync(channelIdList);
+                var eligibleChannels = loadedChannels
+                    .Where(c => !c.IsDeleted && !c.IsMonoforum && (!onlyBroadcasts || c.Broadcast))
+                    .DistinctBy(c => c.ChannelId)
+                    .ToList();
 
-            var channelReadModels = await channelAppService.GetListAsync(channelIdList);
-
-            // Also search for chats (groups) by keyword
-            var chatReadModels = new List<IChannelReadModel>();
-            try
-            {
-                var chatIds = await queryProcessor.ProcessAsync(new GetChannelIdsByKeywordQuery(selfUserId, searchKeyword, defaultLimit));
-                if (chatIds.Any())
+                foreach (var channel in eligibleChannels)
                 {
-                    var chats = await channelAppService.GetListAsync(chatIds);
-                    chatReadModels = chats.Where(c => !c.Broadcast).ToList(); // Groups are non-broadcast channels
+                    if (joinedChannelIds.Contains(channel.ChannelId) || channel.CreatorId == selfUserId)
+                    {
+                        if (myChannelReadModels.Count < defaultLimit)
+                        {
+                            myChannelReadModels.Add(channel);
+                        }
+                    }
+                    else if (HasActivePublicUsername(channel))
+                    {
+                        if (globalChannelReadModels.Count < defaultLimit)
+                        {
+                            globalChannelReadModels.Add(channel);
+                        }
+                    }
+                }
+
+                if (myChannelReadModels.Count > 0)
+                {
+                    var myChannelIds = myChannelReadModels.Select(c => c.ChannelId).ToList();
+                    channelMemberList = await queryProcessor.ProcessAsync(
+                        new GetChannelMemberListByChannelIdListQuery(selfUserId, myChannelIds)) ?? [];
                 }
             }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Chat search failed while resolving contacts search results");
-            }
-
-            var photoReadModels =
-                await photoAppService.GetPhotosAsync(allUserReadModels, contactReadModels, channelReadModels);
-            var privacyReadModels = allUserReadModels.Count == 0
-                ? []
-                : await privacyAppService.GetPrivacyListAsync(allUserReadModels.Select(p => p.UserId).ToList());
-
-            return new SearchContactOutput(selfUserId,
-                allUserReadModels,
-                photoReadModels,
-                contactReadModels,
-                chatReadModels,
-                channelReadModels,
-                privacyReadModels,
-                []
-            );
         }
 
-        return new SearchContactOutput(selfUserId,
-            new List<IUserReadModel>(),
-            new List<IPhotoReadModel>(),
-            new List<IContactReadModel>(),
-            new List<IChannelReadModel>(),
-            new List<IChannelReadModel>(),
-            new List<IPrivacyReadModel>(),
-            new List<IChannelMemberReadModel>());
+        // Load bidirectional contacts for all returned users so MutualContact and AllowContacts privacy work.
+        var allUserIds = allUserReadModels.Select(p => p.UserId).ToList();
+        IReadOnlyCollection<IContactReadModel> contactReadModels = matchedContacts;
+        if (allUserIds.Count > 0)
+        {
+            var bidirectionalContacts = await queryProcessor.ProcessAsync(
+                new GetContactListQuery(selfUserId, allUserIds));
+            if (bidirectionalContacts != null && bidirectionalContacts.Count > 0)
+            {
+                contactReadModels = bidirectionalContacts;
+            }
+        }
+
+        var allChannelsForPhotos = myChannelReadModels.Concat(globalChannelReadModels).ToList();
+        var photoReadModels = await photoAppService.GetPhotosAsync(
+            allUserReadModels,
+            contactReadModels,
+            allChannelsForPhotos);
+        var privacyReadModels = allUserIds.Count == 0
+            ? []
+            : await privacyAppService.GetPrivacyListAsync(allUserIds);
+
+        return new SearchContactOutput(
+            selfUserId,
+            allUserReadModels,
+            photoReadModels,
+            contactReadModels,
+            myChannelReadModels,
+            globalChannelReadModels,
+            privacyReadModels,
+            channelMemberList,
+            finalMyUserIds,
+            finalGlobalUserIds);
+    }
+
+    private static bool HasActivePublicUsername(IChannelReadModel channel)
+    {
+        if (!string.IsNullOrEmpty(channel.UserName))
+        {
+            return true;
+        }
+
+        return channel.Usernames?.Any(u => u.Active && !string.IsNullOrEmpty(u.Username)) ?? false;
     }
 
     private async Task<IUserReadModel?> FindUserByExactPhoneAsync(long selfUserId, string? keyword)
@@ -243,6 +402,18 @@ public class ContactAppService(
         return allowed ? user : null;
     }
 
+    private static SearchContactOutput EmptyOutput(long selfUserId) => new(
+        selfUserId,
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        []);
+
     private static int NormalizeLimit(int limit)
     {
         return limit <= 0 ? 20 : Math.Min(limit, MaxSearchResultLimit);
@@ -251,6 +422,6 @@ public class ContactAppService(
     private static string NormalizeSearchKeyword(string? keyword)
     {
         var q = keyword?.Trim() ?? string.Empty;
-        return q.StartsWith("@") ? q[1..].Trim() : q;
+        return q.StartsWith('@') ? q[1..].Trim() : q;
     }
 }

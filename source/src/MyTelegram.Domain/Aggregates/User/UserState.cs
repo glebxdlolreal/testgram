@@ -27,6 +27,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     IApply<UserAboutUpdatedEvent>,
     IApply<UserFirstNameUpdatedEvent>,
     IApply<UserMainProfileTabUpdatedEvent>,
+    IApply<UserPhoneNumberChangedEvent>,
     IApply<UserDeletedEvent>
 {
     public string? About { get; private set; }
@@ -91,6 +92,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         SensitiveEnabled = true;
         AccessHash = aggregateEvent.AccessHash;
         IsBot = aggregateEvent.Bot;
+        ShowContactSignUpNotification = !aggregateEvent.Bot;
         UserName = aggregateEvent.UserName;
         if (!string.IsNullOrEmpty(aggregateEvent.UserName))
         {
@@ -297,6 +299,11 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     public void Apply(UserMainProfileTabUpdatedEvent aggregateEvent)
     {
         MainProfileTab = aggregateEvent.MainProfileTab;
+    }
+
+    public void Apply(UserPhoneNumberChangedEvent aggregateEvent)
+    {
+        PhoneNumber = aggregateEvent.PhoneNumber;
     }
 
     /// <summary>

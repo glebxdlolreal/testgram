@@ -82,6 +82,28 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         if (input.UserId != targetUserId)
         {
             await userConverterService.ApplyStatusReciprocityAsync(input.UserId, [user], contactReadModels);
+            if (user is TUser { Deleted: false } targetTUser)
+            {
+                if (myContactReadModel != null)
+                {
+                    var closeFriendsDoc = await mongoDatabase.GetCollection<CloseFriendDocument>("close_friends")
+                        .Find(p => p.SelfUserId == input.UserId)
+                        .FirstOrDefaultAsync();
+                    targetTUser.CloseFriend = closeFriendsDoc?.UserIds?.Contains(targetUserId) == true;
+                }
+
+                var hiddenFilter = Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("userId", input.UserId),
+                    Builders<BsonDocument>.Filter.Eq("peerId", targetUserId),
+                    Builders<BsonDocument>.Filter.Eq("hidden", true),
+                    Builders<BsonDocument>.Filter.Or(
+                        Builders<BsonDocument>.Filter.Eq("peerType", StoryHelper.PeerTypeUser),
+                        Builders<BsonDocument>.Filter.Exists("peerType", false)));
+                targetTUser.StoriesHidden = await mongoDatabase.GetCollection<BsonDocument>("story_hidden_peers")
+                    .Find(hiddenFilter)
+                    .Limit(1)
+                    .AnyAsync();
+            }
         }
         await businessProfileService.FillUserFullAsync(userReadModel, userFull, input.UserId == targetUserId);
         var personalChannel = await SetPersonalChannelAsync(input, userReadModel, userFull);

@@ -73,7 +73,23 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
         long targetUserId)
     {
         Specs.AggregateIsCreated.ThrowFirstDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            return;
+        }
+
         Emit(new ContactDeletedEvent(requestInfo, targetUserId));
+    }
+
+    public void UpdateContactPhone(long selfUserId, long targetUserId, string phone)
+    {
+        Specs.AggregateIsCreated.ThrowFirstDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            return;
+        }
+
+        Emit(new ContactPhoneUpdatedEvent(selfUserId, targetUserId, phone));
     }
 
     protected override Task<ContactSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)
@@ -85,7 +101,8 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
             _state.LastName,
             _state.PhotoId,
             _state.NoteText,
-            _state.NoteEntities
+            _state.NoteEntities,
+            _state.IsDeleted
         ));
     }
 

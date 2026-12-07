@@ -8,7 +8,9 @@ public class SearchContactOutput(
     IReadOnlyCollection<IChannelReadModel> myChannelList,
     IReadOnlyCollection<IChannelReadModel> channelList,
     IReadOnlyCollection<IPrivacyReadModel> privacyList,
-    IReadOnlyCollection<IChannelMemberReadModel> channelMemberList)
+    IReadOnlyCollection<IChannelMemberReadModel> channelMemberList,
+    IReadOnlyCollection<long>? myUserIdList = null,
+    IReadOnlyCollection<long>? globalUserIdList = null)
 {
     public IReadOnlyCollection<IChannelReadModel> ChannelList { get; } = channelList;
     public IReadOnlyCollection<IChannelMemberReadModel> ChannelMemberList { get; } = channelMemberList;
@@ -19,4 +21,9 @@ public class SearchContactOutput(
     public long SelfUserId { get; } = selfUserId;
     public IReadOnlyCollection<IUserReadModel> UserList { get; } = userList;
     public IReadOnlyCollection<IPhotoReadModel> PhotoList { get; } = photoList;
+
+    public IReadOnlyCollection<long> MyUserIdList { get; } =
+        myUserIdList ?? (globalUserIdList == null ? userList.Select(u => u.UserId).ToList() : []);
+
+    public IReadOnlyCollection<long> GlobalUserIdList { get; } = globalUserIdList ?? [];
 }

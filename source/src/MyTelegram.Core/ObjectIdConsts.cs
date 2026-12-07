@@ -137,6 +137,7 @@ public partial class ObjectIdConsts
       { 0x9fab0d1a, "ResetAuthorizationsHandler"},
       { 0x3d8de0f9, "ResetBotCommandsHandler"},
       { 0x7e960193, "ResetLoginEmailHandler"},
+      { 0x879537f1, "ResetSavedHandler"},
       { 0xbb3b9804, "ResetWallPapersHandler"},
       { 0x2d01b9ef, "ResetWebAuthorizationHandler"},
       { 0x682d2594, "ResetWebAuthorizationsHandler"},
@@ -252,5 +253,7 @@ public partial class ObjectIdConsts
       { 0xad399cee, "SetBoostsToUnblockRestrictionsHandler"},
       { 0x0589ee75, "EditFactCheckHandler"},
       { 0xd1da940c, "DeleteFactCheckHandler"},
+      { 0x139f63fb, "UpdateContactNoteHandler"},
+      { 0xcff43f61, "SetContactSignUpNotificationHandler"},
     }.ToFrozenDictionary();
 }

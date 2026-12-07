@@ -5,6 +5,6 @@ public class GetContactUserIdListByTargetUserIdListQueryHandler(IQueryOnlyReadMo
     public async Task<IReadOnlyCollection<long>> ExecuteQueryAsync(GetContactUserIdListByTargetUserIdListQuery query,
         CancellationToken cancellationToken)
     {
-        return await store.FindAsync(p => query.TargetUserIdList.Contains(p.SelfUserId) && p.TargetUserId == query.SelfUserId, createResult: p => p.TargetUserId, cancellationToken: cancellationToken);
+        return await store.FindAsync(p => query.TargetUserIdList.Contains(p.SelfUserId) && p.TargetUserId == query.SelfUserId, createResult: p => p.SelfUserId, cancellationToken: cancellationToken);
     }
 }

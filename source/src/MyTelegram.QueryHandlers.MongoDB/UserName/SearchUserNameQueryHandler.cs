@@ -14,7 +14,6 @@ public class SearchUserNameQueryHandler(IQueryOnlyReadModelStore<UserNameReadMod
             return Array.Empty<IUserNameReadModel>();
         }
 
-        // Remove @ prefix if present
         if (q.StartsWith('@'))
         {
             q = q[1..].Trim();
@@ -27,18 +26,11 @@ public class SearchUserNameQueryHandler(IQueryOnlyReadModelStore<UserNameReadMod
 
         var qLower = q.ToLowerInvariant();
 
-        // Use case-insensitive search without ToLower() in query
-        // MongoDB will do case-sensitive comparison, so we search in memory after fetching
         var results = await store.FindAsync(
-            p => p.UserName.StartsWith(q) ||
-                 p.UserName.StartsWith(q.ToUpper()) ||
-                 p.UserName.StartsWith(qLower) ||
-                 p.UserName.Contains(q) ||
-                 p.UserName.Contains(qLower),
-            limit: MaxLimit,
+            p => p.UserName.ToLower().Contains(qLower),
+            limit: MaxLimit * 3,
             cancellationToken: cancellationToken);
 
-        // Filter and sort by relevance in memory with case-insensitive comparison
         return results
             .Where(u => u.UserName.Contains(q, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(u => u.UserName.Equals(qLower, StringComparison.OrdinalIgnoreCase) ? 3 : 0)

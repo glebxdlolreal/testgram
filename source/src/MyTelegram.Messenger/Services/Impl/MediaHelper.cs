@@ -3,6 +3,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Photo;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Contacts;
 using MyTelegram.Messenger.Services.Dice;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Stories;
@@ -177,16 +178,33 @@ public class MediaHelper(
 
     private async Task<TMessageMediaContact> CreateMediaContactAsync(TInputMediaContact inputMediaContact)
     {
-        var cachedUserItem = await cacheManager
-                .GetAsync(UserCacheItem.GetCacheKey(inputMediaContact.PhoneNumber))
-            ;
+        var normalizedPhone = ContactPhoneHelper.NormalizePhone(inputMediaContact.PhoneNumber);
+        long resolvedUserId = 0;
+        if (!string.IsNullOrEmpty(normalizedPhone))
+        {
+            var cachedUserItem = await cacheManager.GetAsync(UserCacheItem.GetCacheKey(normalizedPhone));
+            if (cachedUserItem is { UserId: > 0 })
+            {
+                resolvedUserId = cachedUserItem.UserId;
+            }
+            else
+            {
+                var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(normalizedPhone));
+                if (userReadModel != null && userReadModel.IsDeleted != true && !userReadModel.Bot &&
+                    !PeerKindHelper.IsSystemUserId(userReadModel.UserId))
+                {
+                    resolvedUserId = userReadModel.UserId;
+                }
+            }
+        }
+
         return new TMessageMediaContact
         {
             FirstName = inputMediaContact.FirstName,
             LastName = inputMediaContact.LastName ?? string.Empty,
             PhoneNumber = inputMediaContact.PhoneNumber?.Replace(" ", string.Empty) ?? string.Empty,
             Vcard = inputMediaContact.Vcard ?? string.Empty,
-            UserId = cachedUserItem?.UserId ?? 0
+            UserId = resolvedUserId
         };
     }
 

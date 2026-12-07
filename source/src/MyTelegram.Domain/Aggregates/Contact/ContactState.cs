@@ -7,7 +7,8 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         IApply<ContactCreatedEvent>,
         IApply<ContactDeletedEvent>,
         IApply<ContactProfilePhotoChangedEvent>,
-        IApply<ContactNoteUpdatedEvent>
+        IApply<ContactNoteUpdatedEvent>,
+        IApply<ContactPhoneUpdatedEvent>
 
 {
     public string FirstName { get; private set; }
@@ -21,6 +22,7 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
     public long? PhotoId { get; private set; }
     public string? NoteText { get; private set; }
     public byte[]? NoteEntities { get; private set; }
+    public bool IsDeleted { get; private set; }
 
     public void Apply(ContactAddedEvent aggregateEvent)
     {
@@ -29,6 +31,7 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         Phone = aggregateEvent.Phone;
         FirstName = aggregateEvent.FirstName;
         LastName = aggregateEvent.LastName;
+        IsDeleted = false;
         if (aggregateEvent.UpdateNote)
         {
             NoteText = aggregateEvent.NoteText;
@@ -38,6 +41,7 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
 
     public void Apply(ContactDeletedEvent aggregateEvent)
     {
+        IsDeleted = true;
         NoteText = null;
         NoteEntities = null;
         PhotoId = null;
@@ -53,6 +57,7 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         PhotoId = snapshot.PhotoId;
         NoteText = snapshot.NoteText;
         NoteEntities = snapshot.NoteEntities;
+        IsDeleted = snapshot.IsDeleted;
         //AddPhonePrivacyException = snapshot.AddPhonePrivacyException;
     }
 
@@ -70,6 +75,11 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         NoteEntities = aggregateEvent.NoteEntities;
     }
 
+    public void Apply(ContactPhoneUpdatedEvent aggregateEvent)
+    {
+        Phone = aggregateEvent.Phone;
+    }
+
     public void Apply(ContactCreatedEvent aggregateEvent)
     {
         SelfUserId = aggregateEvent.SelfUserId;
@@ -77,6 +87,7 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         Phone = aggregateEvent.Phone;
         FirstName = aggregateEvent.FirstName;
         LastName = aggregateEvent.LastName;
+        IsDeleted = false;
         if (aggregateEvent.UpdateNote)
         {
             NoteText = aggregateEvent.NoteText;

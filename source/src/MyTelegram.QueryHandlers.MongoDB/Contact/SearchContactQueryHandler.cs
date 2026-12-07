@@ -15,31 +15,25 @@ public class SearchContactQueryHandler(IQueryOnlyReadModelStore<ContactReadModel
         }
 
         var limit = query.Limit <= 0 ? 20 : Math.Min(query.Limit, MaxLimit);
-
         var qLower = q.ToLowerInvariant();
-        var qUpper = q.ToUpperInvariant();
+        var qDigits = new string(q.Where(char.IsAsciiDigit).ToArray());
 
-        // Use case-sensitive search in MongoDB
-        var results = await store.FindAsync(p =>
-            p.SelfUserId == query.SelfUserId && (
-                // First name contains query
-                p.FirstName.Contains(q) || p.FirstName.Contains(qLower) || p.FirstName.Contains(qUpper) ||
-                // Last name contains query
-                (p.LastName != null && (p.LastName.Contains(q) || p.LastName.Contains(qLower) || p.LastName.Contains(qUpper))) ||
-                // Phone contains query
-                (p.Phone != null && p.Phone.Contains(q))
-            ),
-            limit: limit,
+        // A user's contact list is indexed by SelfUserId; loading it and matching with
+        // OrdinalIgnoreCase avoids case-sensitivity misses (e.g. searching "alice" for "Alice"
+        // or Cyrillic/Unicode mixed case) and matches full "First Last" names cleanly.
+        var results = await store.FindAsync(p => p.SelfUserId == query.SelfUserId,
             cancellationToken: cancellationToken);
 
-        // Sort by relevance in memory with case-insensitive comparison
         return results
             .Where(c =>
                 c.FirstName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                (c.LastName != null && c.LastName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
-                (c.Phone != null && c.Phone.Contains(q)))
-            .OrderByDescending(c => c.FirstName.StartsWith(qLower, StringComparison.OrdinalIgnoreCase) ? 1 : 0)
-            .ThenBy(c => c.FirstName)
+                (!string.IsNullOrEmpty(c.LastName) && c.LastName.Contains(q, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(c.LastName) && $"{c.FirstName} {c.LastName}".Contains(q, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(c.Phone) && (c.Phone.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                                                    (qDigits.Length >= MinKeywordLength && c.Phone.Contains(qDigits, StringComparison.Ordinal)))))
+            .OrderByDescending(c => c.FirstName.StartsWith(qLower, StringComparison.OrdinalIgnoreCase) ? 2 :
+                                    (!string.IsNullOrEmpty(c.LastName) && c.LastName.StartsWith(qLower, StringComparison.OrdinalIgnoreCase)) ? 1 : 0)
+            .ThenBy(c => c.FirstName, StringComparer.OrdinalIgnoreCase)
             .Take(limit)
             .ToList();
     }

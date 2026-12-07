@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services.Contacts;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
+
 /// <summary>
 /// Resolve a phone number to get user info, if their privacy settings allow it.
 /// Possible errors
@@ -9,31 +12,47 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ResolvePhoneHandler(IQueryProcessor queryProcessor, IPrivacyAppService privacyAppService, IUserConverterService userConverterService, IPhotoAppService photoAppService) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestResolvePhone, MyTelegram.Schema.Contacts.IResolvedPeer>
+internal sealed class ResolvePhoneHandler(
+    IQueryProcessor queryProcessor,
+    IPrivacyAppService privacyAppService,
+    IUserConverterService userConverterService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestResolvePhone, MyTelegram.Schema.Contacts.IResolvedPeer>
 {
-    protected override async Task<MyTelegram.Schema.Contacts.IResolvedPeer> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestResolvePhone obj)
+    protected override async Task<MyTelegram.Schema.Contacts.IResolvedPeer> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Contacts.RequestResolvePhone obj)
     {
-        var phone = obj.Phone;
-        if (phone.StartsWith("+"))
+        var phone = ContactPhoneHelper.NormalizePhone(obj.Phone);
+        if (string.IsNullOrEmpty(phone))
         {
-            phone = phone[1..];
+            RpcErrors.RpcErrors400.PhoneNotOccupied.ThrowRpcError();
         }
 
         var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phone));
-        if (userReadModel == null)
+        if (userReadModel == null ||
+            userReadModel.IsDeleted == true ||
+            userReadModel.Bot ||
+            PeerKindHelper.IsSystemUserId(userReadModel.UserId))
         {
             RpcErrors.RpcErrors400.PhoneNotOccupied.ThrowRpcError();
         }
 
-        await privacyAppService.ApplyPrivacyAsync(input.UserId, userReadModel!.UserId, _ =>
+        if (userReadModel!.UserId != input.UserId)
         {
-            RpcErrors.RpcErrors400.PhoneNotOccupied.ThrowRpcError();
-        }, [PrivacyType.AddedByPhone]);
-        var privacyList = await privacyAppService.GetPrivacyListAsync(userReadModel.UserId);
-        var contactReadModel = await queryProcessor.ProcessAsync(new GetContactQuery(input.UserId, userReadModel.UserId));
-        var photos = await photoAppService.GetPhotosAsync(userReadModel, contactReadModel);
-        var user = userConverterService.ToUser(input, userReadModel, photos, contactReadModel, null, privacyList, input.Layer);
-        var r = new TResolvedPeer
+            await privacyAppService.ApplyPrivacyAsync(input.UserId, userReadModel.UserId, _ =>
+            {
+                RpcErrors.RpcErrors400.PhoneNotOccupied.ThrowRpcError();
+            }, [PrivacyType.AddedByPhone]);
+        }
+
+        var user = await userConverterService.GetUserAsync(
+            input,
+            userReadModel.UserId,
+            skipSetContactProperties: false,
+            skipPrivacy: false,
+            layer: input.Layer);
+
+        return new TResolvedPeer
         {
             Chats = new TVector<IChat>(),
             Peer = new TPeerUser
@@ -42,6 +61,5 @@ internal sealed class ResolvePhoneHandler(IQueryProcessor queryProcessor, IPriva
             },
             Users = new TVector<IUser>(user)
         };
-        return r;
     }
 }

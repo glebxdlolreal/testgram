@@ -9,4 +9,8 @@ public interface IContactAppService
 
     Task<SearchContactOutput> SearchAsync(long selfUserId,
             string keyword, int limit);
+
+    Task<SearchContactOutput> SearchAsync(long selfUserId,
+        string keyword, int limit, bool onlyBroadcasts, bool onlyBots) =>
+        SearchAsync(selfUserId, keyword, limit);
 }

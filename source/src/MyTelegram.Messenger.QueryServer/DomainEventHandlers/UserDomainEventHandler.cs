@@ -34,7 +34,9 @@ public class UserDomainEventHandler(
         ISubscribeSynchronousTo<UserAggregate, UserId, UserPremiumStatusChangedEvent>,
         ISubscribeSynchronousTo<UserAggregate, UserId, BirthdayUpdatedEvent>,
         ISubscribeSynchronousTo<UserAggregate, UserId, PersonalChannelUpdatedEvent>,
-        ISubscribeSynchronousTo<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>
+        ISubscribeSynchronousTo<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>,
+        ISubscribeSynchronousTo<UserAggregate, UserId, UserContactSignUpNotificationUpdatedEvent>,
+        ISubscribeSynchronousTo<UserAggregate, UserId, UserPhoneNumberChangedEvent>
 {
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserCreatedEvent> domainEvent,
         CancellationToken cancellationToken)
@@ -333,6 +335,26 @@ public class UserDomainEventHandler(
         }
 
         await PushUpdateUserAsync(userId, req.PermAuthKeyId, includeUser: false, cancellationToken: cancellationToken);
+    }
+
+    public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserContactSignUpNotificationUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var userId = domainEvent.AggregateEvent.UserId;
+        if (userId > 0)
+        {
+            await InvalidateUserCacheAsync(userId);
+        }
+    }
+
+    public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserPhoneNumberChangedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var userId = domainEvent.AggregateEvent.UserId;
+        if (userId > 0)
+        {
+            await InvalidateUserCacheAsync(userId);
+        }
     }
 
     private async Task InvalidateUserCacheAsync(long userId)

@@ -6,12 +6,21 @@
      That method is bot-only (tdlib: editUserStarSubscription is CHECK_IS_BOT()), but
      errors.json lists it as user_only, causing session-server to answer bots USER_REQUIRED
      before dispatch. Removing it lets the messenger handler enforce bot-only access.
-   - messages.toggleNoForwards#b2081a35 -> unused #b2081a36:
-     Removing it from session-server's pre-dispatch USER_REQUIRED check lets bot callers reach
-     messenger's BotMethodPolicy / ToggleNoForwardsHandler, which answers 400 BOT_METHOD_INVALID
-     per https://corefork.telegram.org/method/messages.toggleNoForwards.
+   - messages.toggleNoForwards#b2081a35 -> unused #b2081a36 and all 23 user-only contacts.*
+     constructors -> unused (cid ^ 1):
+     Removing them from session-server's pre-dispatch USER_REQUIRED check lets bot callers reach
+     messenger's BotMethodPolicy, which answers 400 BOT_METHOD_INVALID per Telegram's spec.
 
-2. Legacy messages.toggleNoForwards#b11eafa2 (Layers 135-222 -> Layer 223+ #b2081a35):
+2. RequestInvokeWithTakeout#aca9fd2e forwarding (SessionDataDispatcher.DispatchSessionDataAsync):
+   SessionDataDispatcher checks `data is IHasSubQuery` and only exempts
+   RequestInvokeWithBusinessConnection#dd289f8e from local HandlerHelper.TryGetHandler, causing
+   invokeWithTakeout#aca9fd2e to throw NotImplementedException (500 API NotImplemented) before it
+   can reach messenger-query-server's InvokeWithTakeoutHandler. Two leaf patches (zero moved/added
+   call instructions; reusing the constructorId already returned in %eax at 0xa4297a instead of
+   calling get_ConstructorId a second time at 0xa42995) exempt both #dd289f8e and #aca9fd2e so
+   invokeWithTakeout forwards to messenger-query-server cleanly.
+
+3. Legacy messages.toggleNoForwards#b11eafa2 (Layers 135-222 -> Layer 223+ #b2081a35):
    The vendor session-server only knows the Layer 223+ constructor #b2081a35
    (flags:# peer:InputPeer enabled:Bool request_msg_id:flags.0?int), so older clients sending
    #b11eafa2 (peer:InputPeer enabled:Bool) fail with 400 "Not supported request" (top-level)
@@ -51,6 +60,58 @@ PATCHES = [
         # mov esi, 0xb2081a35; lea rdx, [rip+...] -> mov esi, 0xb2081a36; ...
         bytes.fromhex("be351a08b2488d15"),
         bytes.fromhex("be361a08b2488d15"),
+    ),
+    # Remove all 23 user-only contacts.* methods from UserOnlyHandlers so bots reach BotMethodPolicy (BOT_METHOD_INVALID).
+    ("RpcErrors..cctor: remove contacts.acceptContact#f831a20f", 0x52DFCB, bytes.fromhex("be0fa231f8488d15"), bytes.fromhex("be0ea231f8488d15")),
+    ("RpcErrors..cctor: remove contacts.addContact#d9ba2e54", 0x52E07A, bytes.fromhex("be542ebad9488d15"), bytes.fromhex("be552ebad9488d15")),
+    ("RpcErrors..cctor: remove contacts.block#2e2e8734", 0x52E142, bytes.fromhex("be34872e2e488d15"), bytes.fromhex("be35872e2e488d15")),
+    ("RpcErrors..cctor: remove contacts.deleteByPhones#1013fd9e", 0x52E6A1, bytes.fromhex("be9efd1310488d15"), bytes.fromhex("be9ffd1310488d15")),
+    ("RpcErrors..cctor: remove contacts.deleteContacts#096a0e00", 0x52E705, bytes.fromhex("be000e6a09488d15"), bytes.fromhex("be010e6a09488d15")),
+    ("RpcErrors..cctor: remove contacts.editCloseFriends#ba6705f0", 0x52E9C1, bytes.fromhex("bef00567ba488d15"), bytes.fromhex("bef10567ba488d15")),
+    ("RpcErrors..cctor: remove contacts.exportContactToken#f8654027", 0x52EAED, bytes.fromhex("be274065f8488d15"), bytes.fromhex("be264065f8488d15")),
+    ("RpcErrors..cctor: remove contacts.getBirthdays#daeda864", 0x52EE58, bytes.fromhex("be64a8edda488d15"), bytes.fromhex("be65a8edda488d15")),
+    ("RpcErrors..cctor: remove contacts.getBlocked#9a868f80", 0x52EE71, bytes.fromhex("be808f869a488d15"), bytes.fromhex("be818f869a488d15")),
+    ("RpcErrors..cctor: remove contacts.getContactIDs#7adc669d", 0x52F097, bytes.fromhex("be9d66dc7a488d15"), bytes.fromhex("be9c66dc7a488d15")),
+    ("RpcErrors..cctor: remove contacts.getContacts#5dd69e12", 0x52F0B0, bytes.fromhex("be129ed65d488d15"), bytes.fromhex("be139ed65d488d15")),
+    ("RpcErrors..cctor: remove contacts.getLocated#d348bc44", 0x52F641, bytes.fromhex("be44bc48d3488d15"), bytes.fromhex("be45bc48d3488d15")),
+    ("RpcErrors..cctor: remove contacts.getSaved#82f1e39f", 0x52FBD2, bytes.fromhex("be9fe3f182488d15"), bytes.fromhex("be9ee3f182488d15")),
+    ("RpcErrors..cctor: remove contacts.getSponsoredPeers#b6c8c393", 0x52FDDF, bytes.fromhex("be93c3c8b6488d15"), bytes.fromhex("be92c3c8b6488d15")),
+    ("RpcErrors..cctor: remove contacts.getStatuses#c4a353ee", 0x52FFA1, bytes.fromhex("beee53a3c4488d15"), bytes.fromhex("beef53a3c4488d15")),
+    ("RpcErrors..cctor: remove contacts.importContacts#2c800be5", 0x53033E, bytes.fromhex("bee50b802c488d15"), bytes.fromhex("bee40b802c488d15")),
+    ("RpcErrors..cctor: remove contacts.importContactToken#13005788", 0x530357, bytes.fromhex("be88570013488d15"), bytes.fromhex("be89570013488d15")),
+    ("RpcErrors..cctor: remove contacts.resetSaved#879537f1", 0x530C08, bytes.fromhex("bef1379587488d15"), bytes.fromhex("bef0379587488d15")),
+    ("RpcErrors..cctor: remove contacts.resolvePhone#8af94344", 0x530C9E, bytes.fromhex("be4443f98a488d15"), bytes.fromhex("be4543f98a488d15")),
+    ("RpcErrors..cctor: remove contacts.search#11f812d8", 0x530E79, bytes.fromhex("bed812f811488d15"), bytes.fromhex("bed912f811488d15")),
+    ("RpcErrors..cctor: remove contacts.setBlocked#94c65c76", 0x5311E4, bytes.fromhex("be765cc694488d15"), bytes.fromhex("be775cc694488d15")),
+    ("RpcErrors..cctor: remove contacts.unblock#b550d328", 0x53186F, bytes.fromhex("be28d350b5488d15"), bytes.fromhex("be29d350b5488d15")),
+    ("RpcErrors..cctor: remove contacts.updateContactNote#139f63fb", 0x5319B4, bytes.fromhex("befb639f13488d15"), bytes.fromhex("befa639f13488d15")),
+    (
+        "SessionDataDispatcher.DispatchSessionDataAsync: jump IHasSubQuery check to shared #dd289f8e/#aca9fd2e bypass",
+        0xA42962,
+        # cmp eax, 0xdd289f8e; jne 0xa4299f
+        bytes.fromhex("3d8e9f28dd7536"),
+        # jmp 0xa4298d; nop x 5
+        bytes.fromhex("eb299090909090"),
+    ),
+    (
+        "SessionDataDispatcher.DispatchSessionDataAsync: forward invokeWithTakeout#aca9fd2e alongside invokeWithBusinessConnection#dd289f8e",
+        0xA4297D,
+        # Original gzip check + redundant get_ConstructorId call + msg_container check (34B)
+        bytes.fromhex(
+            "3da1cf7230741b"
+            "488bbd60ffffff488b3f4c8d1d0b3f770341ff13"
+            "3ddcf8f1737530"
+        ),
+        # Reuse eax from 0xa4297a for gzip/msg_container; check #dd289f8e and #aca9fd2e for IHasSubQuery at 0xa4298d
+        bytes.fromhex(
+            "3da1cf7230741b"
+            "3ddcf8f1737414"
+            "eb42"
+            "3d8e9f28dd743b"
+            "3d2efda9ac7434"
+            "eb02"
+            "9090"
+        ),
     ),
     (
         "EncryptedMessageProcessor.ProcessUnknownMessageAsync: accept #b11eafa2 as #b2081a35",

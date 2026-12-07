@@ -8,7 +8,8 @@ public class PhoneContact(
     long clientId,
     bool updateNote = false,
     string? noteText = null,
-    byte[]? noteEntities = null)
+    byte[]? noteEntities = null,
+    int date = 0)
 {
     public long ClientId { get; } = clientId;
     public string FirstName { get; } = firstName;
@@ -19,4 +20,5 @@ public class PhoneContact(
     public bool UpdateNote { get; } = updateNote;
     public string? NoteText { get; } = noteText;
     public byte[]? NoteEntities { get; } = noteEntities;
+    public int Date { get; } = date;
 }

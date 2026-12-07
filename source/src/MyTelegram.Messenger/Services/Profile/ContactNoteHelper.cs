@@ -19,13 +19,13 @@ public static class ContactNoteHelper
     /// </summary>
     public static (string? Text, byte[]? EntitiesBytes) Normalize(ITextWithEntities? note)
     {
-        if (note == null || string.IsNullOrEmpty(note.Text))
+        if (note == null || string.IsNullOrWhiteSpace(note.Text))
         {
             return (null, null);
         }
 
         var text = TruncateCodePoints(note.Text, MaxLengthCodePoints);
-        if (string.IsNullOrEmpty(text))
+        if (string.IsNullOrWhiteSpace(text))
         {
             return (null, null);
         }
@@ -105,8 +105,9 @@ public static class ContactNoteHelper
     }
 
     /// <summary>
-    /// Drops quote entities (matching TDLib <c>remove_unallowed_quote_entities</c>) and clips any
-    /// entity that extends past the truncated UTF-16 text length.
+    /// Keeps only the formatting entities allowed by TDLib's <c>is_allowed_quote_entity_type</c>
+    /// (called by <c>UserManager::set_user_note</c> via <c>remove_unallowed_quote_entities</c>) and
+    /// clips any entity that extends past the truncated UTF-16 text length.
     /// </summary>
     private static TVector<IMessageEntity> SanitizeEntities(string text, TVector<IMessageEntity>? entities)
     {
@@ -119,7 +120,7 @@ public static class ContactNoteHelper
         var textLength = text.Length;
         foreach (var entity in entities)
         {
-            if (entity is TMessageEntityBlockquote)
+            if (!IsAllowedNoteEntity(entity))
             {
                 continue;
             }
@@ -142,4 +143,13 @@ public static class ContactNoteHelper
 
         return result;
     }
+
+    private static bool IsAllowedNoteEntity(IMessageEntity entity) => entity is
+        TMessageEntityBold or
+        TMessageEntityItalic or
+        TMessageEntityUnderline or
+        TMessageEntityStrike or
+        TMessageEntitySpoiler or
+        TMessageEntityCustomEmoji or
+        TMessageEntityFormattedDate;
 }

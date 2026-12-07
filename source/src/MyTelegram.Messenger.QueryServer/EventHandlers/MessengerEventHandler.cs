@@ -34,6 +34,8 @@ public class MessengerEventHandler(
     private const uint ChannelsSetEmojiStickersConstructorId = 0x3cd930b7;
     private const uint MessagesEditFactCheckConstructorId = 0x0589ee75;
     private const uint MessagesDeleteFactCheckConstructorId = 0xd1da940c;
+    private const uint ContactsResetSavedConstructorId = 0x879537f1;
+    private const uint AccountSetContactSignUpNotificationConstructorId = 0xcff43f61;
 
     private static bool ShouldForwardToCommandServer(uint objectId) => objectId is
         DeleteSavedHistoryConstructorId
@@ -45,7 +47,9 @@ public class MessengerEventHandler(
         or ChannelsSetBoostsToUnblockRestrictionsConstructorId
         or ChannelsSetEmojiStickersConstructorId
         or MessagesEditFactCheckConstructorId
-        or MessagesDeleteFactCheckConstructorId;
+        or MessagesDeleteFactCheckConstructorId
+        or ContactsResetSavedConstructorId
+        or AccountSetContactSignUpNotificationConstructorId;
 
     public async Task HandleEventAsync(MessengerQueryDataReceivedEvent eventData)
     {

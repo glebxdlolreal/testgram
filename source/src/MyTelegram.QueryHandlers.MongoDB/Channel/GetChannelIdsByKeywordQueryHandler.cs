@@ -16,8 +16,13 @@ public class GetChannelIdsByKeywordQueryHandler(IQueryOnlyReadModelStore<Channel
         }
 
         var limit = query.Limit <= 0 ? 20 : Math.Min(query.Limit, MaxLimit);
-        return await store.FindAsync(p => p.Title.Contains(q) &&
-                                          (!string.IsNullOrEmpty(p.UserName) || p.CreatorId == query.UserId),
+        var qLower = q.ToLowerInvariant();
+        return await store.FindAsync(p => !p.IsDeleted &&
+                                          !p.IsMonoforum &&
+                                          p.Title.ToLower().Contains(qLower) &&
+                                          (!string.IsNullOrEmpty(p.UserName) ||
+                                           (p.Usernames != null && p.Usernames.Any(u => u.Active)) ||
+                                           p.CreatorId == query.UserId),
             createResult: p => p.ChannelId,
             limit: limit, cancellationToken: cancellationToken);
     }

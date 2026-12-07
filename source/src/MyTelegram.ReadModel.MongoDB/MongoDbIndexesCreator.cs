@@ -84,6 +84,8 @@ public class MongoDbIndexesCreator(
 
         await CreateIndexAsync<ContactReadModel>(p => p.SelfUserId);
         await CreateIndexAsync<ContactReadModel>(p => p.TargetUserId);
+        await CreateIndexAsync<ImportedContactReadModel>(p => p.SelfUserId);
+        await CreateIndexAsync<ImportedContactReadModel>(p => p.Phone);
         //await CreateIndexAsync<FileReadModel>(p => p.UserId);
         //await CreateIndexAsync<FileReadModel>(p => p.FileId);
         //await CreateIndexAsync<FileReadModel>(p => p.ServerFileId);

@@ -295,6 +295,14 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         Emit(new UserPremiumStatusChangedEvent(_state.UserId, _state.PhoneNumber, premium));
     }
+
+    public void ChangePhoneNumber(string phoneNumber)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        CheckUserDeletionState();
+        var oldPhoneNumber = _state.PhoneNumber;
+        Emit(new UserPhoneNumberChangedEvent(_state.UserId, oldPhoneNumber, phoneNumber));
+    }
     public void UploadProfilePhoto(RequestInfo requestInfo,
         long photoId,
         bool fallback,
