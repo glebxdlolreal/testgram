@@ -16,7 +16,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class SendScheduledMessagesHandler(
     IPeerHelper peerHelper,
     IScheduledMessageStore scheduledMessageStore,
-    IScheduledMessageDispatcher scheduledMessageDispatcher)
+    IScheduledMessageDispatcher scheduledMessageDispatcher,
+    IBlockCacheAppService blockCacheAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendScheduledMessages, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
@@ -26,6 +27,19 @@ internal sealed class SendScheduledMessagesHandler(
         if (peer == null)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (peer!.PeerType == PeerType.User && peer.PeerId != input.UserId)
+        {
+            if (await blockCacheAppService.IsBlockedAsync(peer.PeerId, input.UserId))
+            {
+                RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+            }
+
+            if (await blockCacheAppService.IsBlockedAsync(input.UserId, peer.PeerId))
+            {
+                RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+            }
         }
 
         var sharedQueue = await scheduledMessageStore.CheckQueueAccessAsync(peer, input.UserId);

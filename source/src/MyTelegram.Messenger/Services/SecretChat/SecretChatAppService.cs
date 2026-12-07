@@ -372,6 +372,11 @@ public class SecretChatAppService(
             }
         }
 
+        if (await blockCacheAppService.IsBlockedAsync(access.OtherUserId, input.UserId))
+        {
+            RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+        }
+
         // The only seq_no-adjacent check a blind relay can make: the outer envelope must at least be
         // large enough to hold key_fingerprint + msg_key + one AES block. Anything shorter cannot be
         // decrypted by any client, so relaying it would burn a qts on a message the recipient can only

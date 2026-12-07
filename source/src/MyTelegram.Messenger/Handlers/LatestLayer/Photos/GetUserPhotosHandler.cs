@@ -24,7 +24,8 @@ internal sealed class GetUserPhotosHandler(
     IPrivacyAppService privacyAppService,
     IAccessHashHelper2 accessHashHelper,
     IFromMessagePeerResolver fromMessagePeerResolver,
-    IPeerHelper peerHelper)
+    IPeerHelper peerHelper,
+    IBlockCacheAppService blockCacheAppService)
     : RpcResultObjectHandler<Schema.Photos.RequestGetUserPhotos, Schema.Photos.IPhotos>
 {
     private const int DefaultLimit = 100;
@@ -70,6 +71,17 @@ internal sealed class GetUserPhotosHandler(
         var user = await userConverterService.GetUserAsync(input, peer.PeerId, skipSetContactProperties: false,
             skipPrivacy: false, layer: input.Layer);
         var users = new TVector<IUser>(user);
+
+        // Peers in the target's main blocklist cannot view any of the target's profile or fallback photos.
+        // See https://corefork.telegram.org/api/block
+        if (peer.PeerId != input.UserId && await blockCacheAppService.IsBlockedAsync(peer.PeerId, input.UserId))
+        {
+            return new TPhotos
+            {
+                Photos = [],
+                Users = users
+            };
+        }
 
         var hiddenByPrivacy = false;
         if (peer.PeerId != input.UserId)

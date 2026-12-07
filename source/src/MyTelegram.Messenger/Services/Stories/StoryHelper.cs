@@ -941,6 +941,13 @@ public static partial class StoryHelper
             return true;
         }
 
+        // Main blocklist and story blocklist override all story privacy rules (even AllowAll).
+        // See https://corefork.telegram.org/api/block
+        if (context.IsBlockedBy(doc.OwnerPeerId))
+        {
+            return false;
+        }
+
         var rules = doc.PrivacyRules;
         if (rules == null || rules.Count == 0)
         {

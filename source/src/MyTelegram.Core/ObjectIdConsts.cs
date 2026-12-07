@@ -255,5 +255,7 @@ public partial class ObjectIdConsts
       { 0xd1da940c, "DeleteFactCheckHandler"},
       { 0x139f63fb, "UpdateContactNoteHandler"},
       { 0xcff43f61, "SetContactSignUpNotificationHandler"},
+      { 0x94c65c76, "SetBlockedHandler"},
+      { 0x29a8962c, "BlockFromRepliesHandler"},
     }.ToFrozenDictionary();
 }

@@ -90,11 +90,12 @@ internal sealed class GetStatusesHandler(
             }
         }
 
+        var blockedByTargets = await blockCacheAppService.GetBlockedByUserIdsAsync(input.UserId, targetUserIds) ?? [];
         var statusList = new List<IContactStatus>(targetUserIds.Count);
         foreach (var targetUserId in targetUserIds)
         {
             IUserStatus status;
-            if (await blockCacheAppService.IsBlockedAsync(targetUserId, input.UserId))
+            if (blockedByTargets.Contains(targetUserId))
             {
                 status = new TUserStatusEmpty();
             }

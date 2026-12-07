@@ -51,7 +51,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService, IMediaHelper mediaHelper, //IRequestCacheAppService requestCacheAppService,
- IPeerHelper peerHelper, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, IUserAppService userAppService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMultiMedia, MyTelegram.Schema.IUpdates>
+ IPeerHelper peerHelper, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, IUserAppService userAppService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMultiMedia, MyTelegram.Schema.IUpdates>
 {
     //private readonly IRequestCacheAppService _requestCacheAppService;
     //_requestCacheAppService = requestCacheAppService;
@@ -83,13 +83,19 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         // a blocked user could spam media albums while their text messages 403'd.
         if (toPeerForPaid.PeerType == PeerType.User && toPeerForPaid.PeerId != input.UserId)
         {
-            var blocksCol = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("user-blocks");
-            var blockedByThemFilter = MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("_id", $"{toPeerForPaid.PeerId}-{input.UserId}");
-            if (await blocksCol.Find(blockedByThemFilter).Limit(1).AnyAsync())
-                RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
-            var blockedByUsFilter = MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("_id", $"{input.UserId}-{toPeerForPaid.PeerId}");
-            if (await blocksCol.Find(blockedByUsFilter).Limit(1).AnyAsync())
-                RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+            var blocks = blockCacheAppService ?? (mongoDatabase != null ? new BlockCacheAppService(mongoDatabase) : null);
+            if (blocks != null)
+            {
+                if (await blocks.IsBlockedAsync(toPeerForPaid.PeerId, input.UserId))
+                {
+                    RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+                }
+
+                if (await blocks.IsBlockedAsync(input.UserId, toPeerForPaid.PeerId))
+                {
+                    RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+                }
+            }
         }
 
         // Albums bypassed privacyKeyVoiceMessages: only sendMedia checked it, so bundling a

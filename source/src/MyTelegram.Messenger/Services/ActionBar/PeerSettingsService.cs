@@ -114,7 +114,7 @@ public sealed class PeerSettingsService(
         await objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, ownerUserId),
             updates,
-            excludeAuthKeyId: excludeAuthKeyId);
+            excludeAuthKeyId: excludeAuthKeyId == 0 ? null : excludeAuthKeyId);
     }
 
     public async Task<bool> IsPhoneVisibleToAsync(long ownerUserId, long viewerUserId)

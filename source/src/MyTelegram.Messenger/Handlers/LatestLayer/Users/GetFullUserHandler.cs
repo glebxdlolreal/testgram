@@ -19,7 +19,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
 /// Returns extended user info by ID.
 /// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
 /// </summary>
-internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IChatThemeService chatThemeService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ISavedMusicService savedMusicService, IChannelAppService channelAppService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
+internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IChatThemeService chatThemeService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ISavedMusicService savedMusicService, IChannelAppService channelAppService, IStoryAccessService storyAccessService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
 {
     protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
     {
@@ -59,10 +59,23 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         var userFull = userConverterService.ToUserFull(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels, input.Layer);
         userFull.Settings = peerSettingsResult.Settings;
         userFull.NotifySettings = peerNotifySettings;
-        userFull.Blocked = await blockCacheAppService.IsBlockedAsync(input.UserId, targetPeer.PeerId);
+        var (isBlocked, isBlockedMyStoriesFrom) = input.UserId != targetUserId
+            ? await blockCacheAppService.GetPeerBlockStateAsync(input.UserId, targetPeer.PeerId)
+            : (false, false);
+        var blockedByTarget = input.UserId != targetUserId &&
+                              await blockCacheAppService.IsBlockedAsync(targetUserId, input.UserId);
+        userFull.Blocked = isBlocked;
         if (input.UserId != targetUserId)
         {
-            userFull.BlockedMyStoriesFrom = await blockCacheAppService.IsBlockedMyStoriesFromAsync(input.UserId, targetPeer.PeerId);
+            userFull.BlockedMyStoriesFrom = isBlockedMyStoriesFrom;
+            if (blockedByTarget)
+            {
+                userFull.ProfilePhoto = null;
+                userFull.FallbackPhoto = null;
+                userFull.PhoneCallsAvailable = false;
+                userFull.VideoCallsAvailable = false;
+                userFull.PhoneCallsPrivate = true;
+            }
             if (myContactReadModel != null)
             {
                 userFull.Note = ContactNoteHelper.ToTextWithEntities(myContactReadModel.NoteText, myContactReadModel.NoteEntities);
@@ -81,6 +94,14 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         var user = userConverterService.ToUser(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels, input.Layer);
         if (input.UserId != targetUserId)
         {
+            if (blockedByTarget && user is TUser { Deleted: false } blockedTargetUser)
+            {
+                blockedTargetUser.Status = new TUserStatusEmpty();
+                if (myContactReadModel?.PhotoId == null)
+                {
+                    blockedTargetUser.Photo = null;
+                }
+            }
             await userConverterService.ApplyStatusReciprocityAsync(input.UserId, [user], contactReadModels);
             if (user is TUser { Deleted: false } targetTUser)
             {
@@ -113,7 +134,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         await SetDisallowedGiftsAsync(targetUserId, userFull);
         await SetBotVerificationAsync(targetUserId, userFull, user);
         await SetBotInfoAsync(targetUserId, userFull);
-        await SetUserStoriesAsync(targetUserId, userFull, input.UserId);
+        await SetUserStoriesAsync(targetUserId, userFull, user as TUser, input.UserId);
         await SetSavedMusicAsync(targetUserId, userFull, input.UserId);
         await SetChatThemeAsync(input.UserId, targetUserId, userFull);
         await SetNoForwardsAsync(input.UserId, targetUserId, userReadModel, userFull);
@@ -185,8 +206,21 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         };
     }
     
-    private async Task SetUserStoriesAsync(long targetUserId, IUserFull userFull, long requesterId)
+    private async Task SetUserStoriesAsync(long targetUserId, IUserFull userFull, TUser? targetUser, long requesterId)
     {
+        var context = await storyAccessService.GetViewerContextAsync(requesterId, [targetUserId]);
+        if (targetUserId != requesterId && context.IsBlockedBy(targetUserId))
+        {
+            userFull.Stories = null;
+            userFull.StoriesPinnedAvailable = false;
+            if (targetUser is { Deleted: false })
+            {
+                targetUser.StoriesMaxId = null;
+                targetUser.StoriesUnavailable = true;
+            }
+            return;
+        }
+
         var storyCollection = mongoDatabase.GetCollection<StoryDocument>("stories");
         var currentTime = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         
@@ -196,16 +230,16 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, targetUserId),
             Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, 0),
             Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
-            Builders<StoryDocument>.Filter.Eq(s => s.Archived, false),
             Builders<StoryDocument>.Filter.Lte(s => s.Date, currentTime),
             Builders<StoryDocument>.Filter.Gte(s => s.ExpireDate, currentTime)
         );
         
-        var stories = await storyCollection.Find(filter)
+        var allStories = await storyCollection.Find(filter)
             .SortByDescending(s => s.StoryId)
             .ToListAsync();
+        var stories = storyAccessService.FilterVisible(allStories, requesterId, context);
         
-        logger.LogDebug("SetUserStoriesAsync: Found {Count} stories for targetUserId={TargetUserId}", stories.Count, targetUserId);
+        logger.LogDebug("SetUserStoriesAsync: Found {Count} visible stories for targetUserId={TargetUserId}", stories.Count, targetUserId);
         
         if (stories.Count > 0)
         {
@@ -218,7 +252,8 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             var storyItems = new TVector<MyTelegram.Schema.IStoryItem>();
             foreach (var story in stories)
             {
-                storyItems.Add(StoryHelper.ConvertToStoryItem(fileReferenceHelper, story, requesterId));
+                storyItems.Add(StoryHelper.ConvertToStoryItem(fileReferenceHelper, story, requesterId,
+                    includePrivacy: targetUserId == requesterId));
             }
             
             var peerStories = new MyTelegram.Schema.TPeerStories
@@ -228,11 +263,27 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             };
             
             userFull.Stories = peerStories;
+            if (targetUser is { Deleted: false })
+            {
+                var maxStory = stories[0];
+                targetUser.StoriesMaxId = new TRecentStory
+                {
+                    MaxId = maxStory.StoryId,
+                    Live = maxStory.IsLive
+                };
+                targetUser.StoriesUnavailable = false;
+            }
             logger.LogDebug("SetUserStoriesAsync: Set Stories on userFull with {Count} story items", storyItems.Count);
+        }
+        else if (targetUser is { Deleted: false })
+        {
+            targetUser.StoriesMaxId = null;
+            targetUser.StoriesUnavailable = true;
         }
 
         // Pinned stories remain accessible in the profile Stories/Posts tab after expiration,
-        // so stories_pinned_available must check all non-deleted pinned stories regardless of ExpireDate/Archived.
+        // so stories_pinned_available must check all non-deleted pinned stories regardless of ExpireDate/Archived,
+        // while still honoring story privacy and blocklists.
         var hasPinnedStories = stories.Any(s => s.Pinned);
         if (!hasPinnedStories)
         {
@@ -241,10 +292,8 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
                 Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, 0),
                 Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
                 Builders<StoryDocument>.Filter.Eq(s => s.Pinned, true));
-            hasPinnedStories = await storyCollection.Find(pinnedFilter)
-                .Project(Builders<StoryDocument>.Projection.Include(s => s.StoryId))
-                .Limit(1)
-                .AnyAsync();
+            var pinnedStories = await storyCollection.Find(pinnedFilter).ToListAsync();
+            hasPinnedStories = storyAccessService.FilterVisible(pinnedStories, requesterId, context).Count > 0;
         }
 
         userFull.StoriesPinnedAvailable = hasPinnedStories;

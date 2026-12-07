@@ -923,7 +923,7 @@ public class SuggestedPostTests
                 }
             ]);
 
-        var handler = new SendScheduledMessagesHandler(peerHelper.Object, store.Object, Mock.Of<IScheduledMessageDispatcher>());
+        var handler = new SendScheduledMessagesHandler(peerHelper.Object, store.Object, Mock.Of<IScheduledMessageDispatcher>(), Mock.Of<MyTelegram.Messenger.Services.Caching.IBlockCacheAppService>());
 
         await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(
             CreateRequestInput(CreatorUserId),

@@ -29,7 +29,8 @@ internal sealed class SendInlineBotResultHandler(
     ITopPeerUsageRecorder topPeerUsageRecorder,
     IChannelAppService channelAppService,
     IQueryProcessor queryProcessor,
-    IBoostService boostService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
+    IBoostService boostService,
+    IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
     private const string ResultsCollection = "inline_bot_results";
 
@@ -70,6 +71,18 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer.PeerType == PeerType.User && peer.PeerId != input.UserId)
+        {
+            if (await blockCacheAppService.IsBlockedAsync(peer.PeerId, input.UserId))
+            {
+                RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+            }
+
+            if (await blockCacheAppService.IsBlockedAsync(input.UserId, peer.PeerId))
+            {
+                RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+            }
+        }
         await CheckSendInlineRightAsync(input.UserId, peer);
         var sendMessage = InlineResultConverter.ToBotInlineMessage(GetSendMessage(selected!));
 

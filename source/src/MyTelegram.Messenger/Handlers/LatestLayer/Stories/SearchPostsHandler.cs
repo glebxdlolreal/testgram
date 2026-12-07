@@ -24,7 +24,8 @@ internal sealed class SearchPostsHandler(
     IMongoDatabase mongoDatabase,
     IChannelAppService channelAppService,
     IStoryResponseBuilder storyResponseBuilder,
-    IFileReferenceHelper fileReferenceHelper)
+    IFileReferenceHelper fileReferenceHelper,
+    IBlockCacheAppService blockCacheAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Stories.RequestSearchPosts, IFoundStories>
 {
     private const int MaxLimit = 100;
@@ -107,12 +108,27 @@ internal sealed class SearchPostsHandler(
                 .ToList();
         }
 
+        var candidateUserOwnerIds = candidates
+            .Where(s => s.OwnerPeerType == StoryHelper.PeerTypeUser && s.OwnerPeerId != input.UserId)
+            .Select(s => s.OwnerPeerId)
+            .Distinct()
+            .ToList();
+        var ownersWhoBlockedSearcher =
+            await blockCacheAppService.GetBlockedByUserIdsAsync(input.UserId, candidateUserOwnerIds, includeMyStoriesFrom: true)
+            ?? [];
+
         var publicStories = new List<StoryDocument>();
         foreach (var story in candidates)
         {
             if (publicStories.Count == limit)
             {
                 break;
+            }
+
+            if (story.OwnerPeerType == StoryHelper.PeerTypeUser &&
+                ownersWhoBlockedSearcher.Contains(story.OwnerPeerId))
+            {
+                continue;
             }
 
             if (await IsPubliclySearchableAsync(story))

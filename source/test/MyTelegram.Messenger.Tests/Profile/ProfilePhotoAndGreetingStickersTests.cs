@@ -9,6 +9,7 @@ using MyTelegram.Converters.TLObjects.Interfaces;
 using MyTelegram.Domain.Aggregates.User;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Handlers.LatestLayer.Photos;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -178,7 +179,8 @@ public class ProfilePhotoAndGreetingStickersTests
             Mock.Of<IPrivacyAppService>(),
             Mock.Of<IAccessHashHelper2>(),
             Mock.Of<IFromMessagePeerResolver>(),
-            peerHelper.Object);
+            peerHelper.Object,
+            Mock.Of<IBlockCacheAppService>());
 
         // Negative max_id rejected
         var badMaxEx = await Should.ThrowAsync<RpcException>(() =>

@@ -42,6 +42,11 @@ internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSen
             case PeerType.User:
                 if (await blockCacheAppService.IsBlockedAsync(peer.PeerId, userId))
                 {
+                    RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+                }
+
+                if (await blockCacheAppService.IsBlockedAsync(userId, peer.PeerId))
+                {
                     return new TBoolTrue();
                 }
 

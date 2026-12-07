@@ -24,7 +24,8 @@ public class StoryUpdatesSender(
     IMongoDatabase mongoDatabase,
     IObjectMessageSender objectMessageSender,
     IQueryProcessor queryProcessor,
-    IStoryAccessService storyAccessService)
+    IStoryAccessService storyAccessService,
+    IBlockCacheAppService blockCacheAppService)
     : IStoryUpdatesSender, ITransientDependency
 {
     private readonly IMongoCollection<CloseFriendDocument> _closeFriendCollection =
@@ -88,10 +89,14 @@ public class StoryUpdatesSender(
             .FirstOrDefaultAsync();
 
         var closeFriendIds = closeFriendDoc?.UserIds ?? [];
+        var distinctContactIds = contactIds.Where(id => id != ownerId && id > 0).Distinct().ToList();
+        var blockedContactIds =
+            await blockCacheAppService.GetBlockedUserIdsAsync(ownerId, distinctContactIds, includeMyStoriesFrom: true)
+            ?? [];
 
-        foreach (var contactId in contactIds.Distinct())
+        foreach (var contactId in distinctContactIds)
         {
-            if (contactId == ownerId || contactId <= 0)
+            if (blockedContactIds.Contains(contactId))
             {
                 continue;
             }

@@ -16,7 +16,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class CreateChatHandler(ICommandBus commandBus, IIdGenerator idGenerator, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IPeerHelper peerHelper, IPrivacyAppService privacyAppService) : RpcResultObjectHandler<Schema.Messages.RequestCreateChat, Schema.Messages.IInvitedUsers>
+internal sealed class CreateChatHandler(ICommandBus commandBus, IIdGenerator idGenerator, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IPeerHelper peerHelper, IPrivacyAppService privacyAppService, IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<Schema.Messages.RequestCreateChat, Schema.Messages.IInvitedUsers>
 {
     protected override async Task<Schema.Messages.IInvitedUsers> HandleCoreAsync(IRequestInput input, RequestCreateChat obj)
     {
@@ -46,6 +46,14 @@ internal sealed class CreateChatHandler(ICommandBus commandBus, IIdGenerator idG
         var accessHash = randomHelper.NextInt64();
         var date = DateTime.UtcNow.ToTimestamp();
         var privacyRestrictedUserIdList = new List<long>();
+        var blockedByTargets = await blockCacheAppService.GetBlockedByUserIdsAsync(input.UserId, memberUserIds) ?? [];
+        if (blockedByTargets.Count > 0)
+        {
+            privacyRestrictedUserIdList.AddRange(blockedByTargets);
+            memberUserIds.RemoveAll(blockedByTargets.Contains);
+            botUserIds.RemoveAll(blockedByTargets.Contains);
+        }
+
         await privacyAppService.ApplyPrivacyListAsync(input.UserId, memberUserIds, (_, restrictedUserId) => privacyRestrictedUserIdList.Add(restrictedUserId), new List<PrivacyType> { PrivacyType.ChatInvite });
         memberUserIds.RemoveAll(privacyRestrictedUserIdList.Contains);
         if (botUserIds.Count > 0)

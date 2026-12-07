@@ -1,7 +1,8 @@
-using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
+
 /// <summary>
 /// Adds a peer to a blocklist, see <a href="https://corefork.telegram.org/api/block">here »</a> for more info.
 /// Possible errors
@@ -40,14 +41,21 @@ internal sealed class BlockHandler(
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        if (target!.PeerType == PeerType.Self || target.PeerId == input.UserId)
+        if (target!.PeerType == PeerType.Self ||
+            (target.PeerType == PeerType.User &&
+             (target.PeerId == input.UserId || PeerKindHelper.IsSystemUserId(target.PeerId))))
         {
-            return new TBoolTrue();
+            RpcErrors.RpcErrors400.ContactIdInvalid.ThrowRpcError();
+        }
+
+        if (target.PeerType == PeerType.Chat)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
         if (target.PeerType == PeerType.User)
         {
-            var user = await userAppService.GetAsync(target.PeerId);
+            var user = await userAppService.GetAsync((long?)target.PeerId);
             if (user == null)
             {
                 RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
@@ -58,30 +66,44 @@ internal sealed class BlockHandler(
                 RpcErrors.RpcErrors400.InputUserDeactivated.ThrowRpcError();
             }
         }
-        else if (target.PeerType is PeerType.Channel or PeerType.Chat)
+        else if (target.PeerType == PeerType.Channel)
         {
-            var channel = await channelAppService.GetAsync(target.PeerId);
+            var channel = await channelAppService.GetAsync((long?)target.PeerId);
             if (channel == null || channel.IsDeleted)
             {
                 RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
             }
+
+            if (string.IsNullOrEmpty(channel!.UserName) &&
+                obj.Id is not TInputPeerChannelFromMessage &&
+                !await channelAppService.IsChannelMemberAsync(input.UserId, channel.ChannelId))
+            {
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+            }
+        }
+        else
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        // Item 22: actually persist the block so SendMessage / SetTyping can refuse the
-        // sender, and notify the blocker's other sessions via updatePeerBlocked so all
-        // devices show the user as blocked immediately.
         await blockCacheAppService.BlockAsync(input.UserId, target.PeerId, target.PeerType, obj.MyStoriesFrom);
+
+        // updatePeerBlocked reports the combined current state of BOTH blocklists so clients
+        // never overwrite the other flag (e.g. story-blocking a peer must not set blocked=true).
+        var (isBlocked, isBlockedMyStoriesFrom) = await blockCacheAppService.GetPeerBlockStateAsync(
+            input.UserId,
+            target.PeerId,
+            target.PeerType);
 
         IPeer targetPeer = target.PeerType switch
         {
             PeerType.Channel => new TPeerChannel { ChannelId = target.PeerId },
-            PeerType.Chat => new TPeerChat { ChatId = target.PeerId },
             _ => new TPeerUser { UserId = target.PeerId },
         };
         var update = new TUpdatePeerBlocked
         {
-            Blocked = true,
-            BlockedMyStoriesFrom = obj.MyStoriesFrom,
+            Blocked = isBlocked,
+            BlockedMyStoriesFrom = isBlockedMyStoriesFrom,
             PeerId = targetPeer,
         };
         var updates = new TUpdates
@@ -89,16 +111,19 @@ internal sealed class BlockHandler(
             Updates = new TVector<IUpdate>(update),
             Users = new TVector<IUser>(),
             Chats = new TVector<IChat>(),
-            Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Date = CurrentDate,
+            Seq = 0,
         };
+
+        // Per https://corefork.telegram.org/api/block, emit updatePeerBlocked to ALL currently
+        // logged-in sessions of the caller (and never to the blocked peer).
         await objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, input.UserId),
-            updates,
-            excludeAuthKeyId: input.PermAuthKeyId);
+            updates);
 
         if (!obj.MyStoriesFrom)
         {
-            await peerSettingsService.PushUpdateAsync(input.UserId, target, excludeAuthKeyId: input.PermAuthKeyId, layer: input.Layer);
+            await peerSettingsService.PushUpdateAsync(input.UserId, target, excludeAuthKeyId: 0, layer: input.Layer);
         }
 
         return new TBoolTrue();

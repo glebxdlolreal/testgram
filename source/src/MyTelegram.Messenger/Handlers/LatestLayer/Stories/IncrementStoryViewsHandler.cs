@@ -42,6 +42,11 @@ internal sealed class IncrementStoryViewsHandler(
         var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var context = await storyAccessService.GetViewerContextAsync(input.UserId, [peerId]);
 
+        if (peerType == StoryHelper.PeerTypeUser && peerId != input.UserId && context.IsBlockedBy(peerId))
+        {
+            return new TBoolTrue();
+        }
+
         await storyViewRecorder.RecordViewsAsync(
             peerId,
             peerType,

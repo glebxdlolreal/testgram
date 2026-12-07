@@ -25,7 +25,8 @@ internal sealed class GetStoryViewsListHandler(
     IMongoDatabase mongoDatabase,
     IUserConverterService userConverterService,
     IQueryProcessor queryProcessor,
-    IStoryAccessService storyAccessService)
+    IStoryAccessService storyAccessService,
+    IBlockCacheAppService blockCacheAppService)
     : RpcResultObjectHandler<RequestGetStoryViewsList, IStoryViewsList>
 {
     private const int MaxLimit = 100;
@@ -100,18 +101,26 @@ internal sealed class GetStoryViewsListHandler(
         var limit = obj.Limit > 0 ? Math.Min(obj.Limit, MaxLimit) : DefaultLimit;
         var page = entries.Skip(offset).Take(limit).ToList();
 
+        var blockStates = await blockCacheAppService.GetPeerBlockStatesAsync(
+                              input.UserId,
+                              page.Select(e => e.UserId).ToList())
+                          ?? new Dictionary<long, (bool Blocked, bool BlockedMyStoriesFrom)>();
+
         var storyViews = new TVector<IStoryView>();
         var pageUsers = new TVector<IUser>();
 
         foreach (var entry in page)
         {
             reactions.TryGetValue(entry.UserId, out var reaction);
+            blockStates.TryGetValue(entry.UserId, out var blockState);
 
             storyViews.Add(new TStoryView
             {
                 UserId = entry.UserId,
                 Date = entry.Date,
-                Reaction = reaction
+                Reaction = reaction,
+                Blocked = blockState.Blocked,
+                BlockedMyStoriesFrom = blockState.BlockedMyStoriesFrom
             });
 
             if (usersById.TryGetValue(entry.UserId, out var user))

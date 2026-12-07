@@ -27,7 +27,8 @@ public sealed class UserStatusUpdateNotifier(
     IPrivacyAppService privacyAppService,
     IUserAppService userAppService,
     IQueryProcessor queryProcessor,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IBlockCacheAppService blockCacheAppService)
     : IUserStatusUpdateNotifier, ITransientDependency
 {
     public async Task NotifyStatusChangedAsync(IRequestInput input, long userId)
@@ -47,6 +48,7 @@ public sealed class UserStatusUpdateNotifier(
             return;
         }
 
+        var blockedViewerIds = await blockCacheAppService.GetBlockedUserIdsAsync(userId, distinctViewerIds) ?? [];
         var viewerUsers = (await userAppService.GetListAsync(distinctViewerIds) ?? [])
             .ToDictionary(u => u.UserId);
         var maskedByTarget = PrivacyMaskingHelper.MaskStatusTimestamp(status, byMe: false);
@@ -54,6 +56,12 @@ public sealed class UserStatusUpdateNotifier(
 
         foreach (var viewerId in distinctViewerIds)
         {
+            // Blocked peers must never receive online/offline status pushes from the blocker.
+            if (blockedViewerIds.Contains(viewerId))
+            {
+                continue;
+            }
+
             var hiddenByTarget = false;
             await privacyAppService.ApplyPrivacyAsync(viewerId, userId, _ => hiddenByTarget = true,
                 PrivacyType.StatusTimestamp);

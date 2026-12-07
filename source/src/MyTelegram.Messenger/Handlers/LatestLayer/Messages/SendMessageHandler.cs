@@ -90,7 +90,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
+internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendMessage obj)
     {
@@ -149,14 +149,19 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         // entire pipeline even after contacts.block has been called.
         if (toPeer.PeerType == PeerType.User && toPeer.PeerId != input.UserId)
         {
-            var blocksCol = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("user-blocks");
-            var blockedByThemFilter = MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("_id", $"{toPeer.PeerId}-{input.UserId}");
-            var blockedByThem = await blocksCol.Find(blockedByThemFilter).Limit(1).AnyAsync();
-            if (blockedByThem) RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+            var blocks = blockCacheAppService ?? (mongoDatabase != null ? new BlockCacheAppService(mongoDatabase) : null);
+            if (blocks != null)
+            {
+                if (await blocks.IsBlockedAsync(toPeer.PeerId, input.UserId))
+                {
+                    RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+                }
 
-            var blockedByUsFilter = MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("_id", $"{input.UserId}-{toPeer.PeerId}");
-            var blockedByUs = await blocksCol.Find(blockedByUsFilter).Limit(1).AnyAsync();
-            if (blockedByUs) RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+                if (await blocks.IsBlockedAsync(input.UserId, toPeer.PeerId))
+                {
+                    RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+                }
+            }
         }
 
         var (topMsgId, savedPeerId) = await ResolveThreadRoutingAsync(input, toPeer, obj.ReplyTo);

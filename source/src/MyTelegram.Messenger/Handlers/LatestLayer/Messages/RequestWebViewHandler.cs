@@ -27,7 +27,8 @@ internal sealed class RequestWebViewHandler(
     IAccessHashHelper2 accessHashHelper,
     IWebViewSessionStore webViewSessionStore,
     ITopPeerUsageRecorder topPeerUsageRecorder,
-    ILayeredService<IWebViewResultUrlResponseConverter> webViewResultsLayeredService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestRequestWebView, MyTelegram.Schema.IWebViewResult>
+    ILayeredService<IWebViewResultUrlResponseConverter> webViewResultsLayeredService,
+    IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestRequestWebView, MyTelegram.Schema.IWebViewResult>
 {
     protected override async Task<MyTelegram.Schema.IWebViewResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestRequestWebView obj)
     {
@@ -43,6 +44,11 @@ internal sealed class RequestWebViewHandler(
         if (botReadModel == null || !botReadModel.Bot)
         {
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        }
+
+        if (await blockCacheAppService.IsBlockedAsync(input.UserId, inputBot.UserId))
+        {
+            RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
         }
 
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);

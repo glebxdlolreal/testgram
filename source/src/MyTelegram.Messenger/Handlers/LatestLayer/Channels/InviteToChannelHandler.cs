@@ -32,7 +32,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class InviteToChannelHandler(ICommandBus commandBus, IPeerHelper peerHelper, IPrivacyAppService privacyAppService, IChannelAppService channelAppService, IUserAppService userAppService, IQueryProcessor queryProcessor, IChannelAdminRightsChecker channelAdminRightsChecker, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<RequestInviteToChannel, IInvitedUsers>
+internal sealed class InviteToChannelHandler(ICommandBus commandBus, IPeerHelper peerHelper, IPrivacyAppService privacyAppService, IChannelAppService channelAppService, IUserAppService userAppService, IQueryProcessor queryProcessor, IChannelAdminRightsChecker channelAdminRightsChecker, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard, IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<RequestInviteToChannel, IInvitedUsers>
 {
     protected override async Task<IInvitedUsers> HandleCoreAsync(IRequestInput input, RequestInviteToChannel obj)
     {
@@ -69,11 +69,26 @@ internal sealed class InviteToChannelHandler(ICommandBus commandBus, IPeerHelper
                 }
             }
 
+            // Users who blocked the inviter cannot be added to the channel/supergroup.
+            var blockedByTargets = await blockCacheAppService.GetBlockedByUserIdsAsync(input.UserId, userIds) ?? [];
+            if (blockedByTargets.Count > 0)
+            {
+                userIds.RemoveAll(blockedByTargets.Contains);
+                if (userIds.Count == 0)
+                {
+                    RpcErrors.RpcErrors400.UserBlocked.ThrowRpcError();
+                }
+            }
+
             // Users whose privacy settings forbid the invite are reported back as missingInvitee
             // rather than failing the request, so the remaining users still get added.
             var privacyRestrictedUserIdList = new List<long>();
             await privacyAppService.ApplyPrivacyListAsync(input.UserId, userIds, (_, restrictedUserId) => privacyRestrictedUserIdList.Add(restrictedUserId), new List<PrivacyType> { PrivacyType.ChatInvite });
             userIds.RemoveAll(privacyRestrictedUserIdList.Contains);
+            if (blockedByTargets.Count > 0)
+            {
+                privacyRestrictedUserIdList.AddRange(blockedByTargets);
+            }
 
             // Users already in as many channels as their channels_limit allows cannot be added.
             var atChannelLimit = new List<long>();

@@ -19,6 +19,7 @@ public class RepliesNotificationSubscriber(
     IChannelAppService channelAppService,
     IMessageAppService messageAppService,
     IRepliesBlockService repliesBlockService,
+    IBlockCacheAppService blockCacheAppService,
     ILogger<RepliesNotificationSubscriber> logger)
     : ISubscribeSynchronousTo<SendMessageSaga, SendMessageSagaId, SendOutboxMessageCompletedSagaEvent>
 {
@@ -83,12 +84,16 @@ public class RepliesNotificationSubscriber(
             return;
         }
 
-        if (await repliesBlockService.IsBlockedAsync(authorUserId, item.SenderUserId))
+        var replierPeer = item.SendAs ?? new Peer(PeerType.User, item.SenderUserId);
+        if (await repliesBlockService.IsBlockedAsync(authorUserId, replierPeer.PeerId) ||
+            (replierPeer.PeerId != item.SenderUserId &&
+             await repliesBlockService.IsBlockedAsync(authorUserId, item.SenderUserId)) ||
+            await blockCacheAppService.IsBlockedAsync(authorUserId, replierPeer.PeerId, replierPeer.PeerType) ||
+            (replierPeer.PeerType != PeerType.User &&
+             await blockCacheAppService.IsBlockedAsync(authorUserId, item.SenderUserId)))
         {
             return;
         }
-
-        var replierPeer = item.SendAs ?? new Peer(PeerType.User, item.SenderUserId);
         var threadRootId = MessageThreadHelper.GetThreadRootMessageId(item) ?? inputReplyToMessage.ReplyToMsgId;
 
         var fwdHeader = new MessageFwdHeader

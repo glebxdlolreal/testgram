@@ -19,7 +19,8 @@ internal sealed class SendQuickReplyMessagesHandler(
     IAccessHashHelper2 accessHashHelper,
     IUserAppService userAppService,
     IQuickReplyService quickReplyService,
-    IMessageAppService messageAppService)
+    IMessageAppService messageAppService,
+    IBlockCacheAppService blockCacheAppService)
     : RpcResultObjectHandler<RequestSendQuickReplyMessages, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendQuickReplyMessages obj)
@@ -30,6 +31,19 @@ internal sealed class SendQuickReplyMessagesHandler(
         if (peer.PeerType is not (PeerType.User or PeerType.Self))
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (peer.PeerType == PeerType.User && peer.PeerId != userId)
+        {
+            if (await blockCacheAppService.IsBlockedAsync(peer.PeerId, userId))
+            {
+                RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+            }
+
+            if (await blockCacheAppService.IsBlockedAsync(userId, peer.PeerId))
+            {
+                RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+            }
         }
 
         await userAppService.CheckAccountPremiumStatusAsync(userId);

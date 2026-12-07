@@ -28,6 +28,7 @@ public class UserConverterService(
     IEmojiStatusResolver emojiStatusResolver,
     ILayeredService<IPhotoConverter> photoLayeredService,
     IBotVerificationCache botVerificationCache,
+    IBlockCacheAppService blockCacheAppService,
     IMongoDatabase mongoDatabase) : IUserConverterService, ITransientDependency
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -66,8 +67,11 @@ public class UserConverterService(
         }
 
         var (closeFriendIds, storiesHiddenUserIds) = await LoadViewerUserFlagsAsync(request.UserId);
+        var blockedByOwnerIds = request.UserId > 0 && request.UserId != userId
+            ? await blockCacheAppService.GetBlockedByUserIdsAsync(request.UserId, [userId]) ?? []
+            : [];
         var user = ToUserCore(request, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel,
-            privacyReadModels, layer, closeFriendIds, storiesHiddenUserIds);
+            privacyReadModels, layer, closeFriendIds, storiesHiddenUserIds, blockedByOwnerIds);
 
         if (!skipCheckPrivacy && request.UserId > 0 && request.UserId != userId && !userReadModel.Bot &&
             userReadModel.IsDeleted != true &&
@@ -219,6 +223,17 @@ public class UserConverterService(
                 userFull.FallbackPhoto = null;
             }
 
+            var blockedByTarget = request.UserId > 0 &&
+                                  (blockCacheAppService.GetBlockedByUserIds(request.UserId, [userId]) ?? []).Contains(userId);
+            if (blockedByTarget)
+            {
+                userFull.ProfilePhoto = null;
+                userFull.FallbackPhoto = null;
+                userFull.PhoneCallsAvailable = false;
+                userFull.VideoCallsAvailable = false;
+                userFull.PhoneCallsPrivate = true;
+            }
+
             if (myContactReadModel is { PhotoId: not null })
             {
                 if (photos.TryGetValue(myContactReadModel.PhotoId.Value, out var photoReadModel))
@@ -274,16 +289,27 @@ public class UserConverterService(
         IContactReadModel? contactReadModel = null, IContactReadModel? targetUserContactReadModel = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
     {
         var photos = photoReadModels?.ToDictionary(k => k.PhotoId);
+        var blockedByOwnerIds = request.UserId > 0 && request.UserId != userReadModel.UserId
+            ? blockCacheAppService.GetBlockedByUserIds(request.UserId, [userReadModel.UserId]) ?? []
+            : [];
 
         return ToUserCore(request, userReadModel, photos, contactReadModel, targetUserContactReadModel,
-            privacyReadModels, layer);
+            privacyReadModels, layer, blockedByOwnerIds: blockedByOwnerIds);
     }
 
     public async Task<List<ILayeredUser>> ToUserListAsync(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
         IReadOnlyCollection<IContactReadModel>? contactReadModels = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
     {
         var userIds = userReadModels.Select(u => u.UserId).ToList();
-        var storyMaxIdsWithLive = await GetStoriesMaxIdsAsync(userIds);
+        var otherUserIds = userIds.Where(id => id > 0 && id != request.UserId).Distinct().ToList();
+        var blockedByOwnerIds = request.UserId > 0 && otherUserIds.Count > 0
+            ? await blockCacheAppService.GetBlockedByUserIdsAsync(request.UserId, otherUserIds) ?? []
+            : [];
+        var storiesBlockedByOwnerIds = request.UserId > 0 && otherUserIds.Count > 0
+            ? await blockCacheAppService.GetBlockedByUserIdsAsync(request.UserId, otherUserIds, includeMyStoriesFrom: true) ?? []
+            : [];
+        var storyCandidateUserIds = userIds.Where(id => !storiesBlockedByOwnerIds.Contains(id)).ToList();
+        var storyMaxIdsWithLive = await GetStoriesMaxIdsAsync(storyCandidateUserIds);
         var (closeFriendIds, storiesHiddenUserIds) = await LoadViewerUserFlagsAsync(request.UserId);
         await botVerificationCache.EnsureFreshAsync();
 
@@ -311,11 +337,13 @@ public class UserConverterService(
             targetUserContacts.TryGetValue(userReadModel.UserId, out var targetUserContactReadModel);
             groupedPrivacyReadModels.TryGetValue(userReadModel.UserId, out var currentUserPrivacyReadModels);
             var user = ToUserCore(request, userReadModel, photos, myContactReadModel,
-                targetUserContactReadModel, currentUserPrivacyReadModels, layer, closeFriendIds, storiesHiddenUserIds);
+                targetUserContactReadModel, currentUserPrivacyReadModels, layer, closeFriendIds, storiesHiddenUserIds,
+                blockedByOwnerIds);
 
             if (user is TUser { Deleted: false } tUser)
             {
-                if (storyMaxIdsWithLive.TryGetValue(userReadModel.UserId, out var storyInfo))
+                if (!storiesBlockedByOwnerIds.Contains(userReadModel.UserId) &&
+                    storyMaxIdsWithLive.TryGetValue(userReadModel.UserId, out var storyInfo))
                 {
                     tUser.StoriesMaxId = new TRecentStory
                     {
@@ -339,6 +367,14 @@ public class UserConverterService(
         IReadOnlyCollection<IContactReadModel>? contactReadModels = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
     {
         var users = new List<ILayeredUser>();
+        var otherUserIds = userReadModels
+            .Select(u => u.UserId)
+            .Where(id => id > 0 && id != request.UserId)
+            .Distinct()
+            .ToList();
+        var blockedByOwnerIds = request.UserId > 0 && otherUserIds.Count > 0
+            ? blockCacheAppService.GetBlockedByUserIds(request.UserId, otherUserIds) ?? []
+            : [];
 
         var photos = photoReadModels?
             .DistinctBy(p => p.PhotoId)
@@ -362,7 +398,7 @@ public class UserConverterService(
             targetUserContacts.TryGetValue(userReadModel.UserId, out var targetUserContactReadModel);
             groupedPrivacyReadModels.TryGetValue(userReadModel.UserId, out var currentUserPrivacyReadModels);
             var user = ToUserCore(request, userReadModel, photos, myContactReadModel,
-                targetUserContactReadModel, currentUserPrivacyReadModels, layer);
+                targetUserContactReadModel, currentUserPrivacyReadModels, layer, blockedByOwnerIds: blockedByOwnerIds);
             users.Add(user);
         }
 
@@ -464,7 +500,8 @@ public class UserConverterService(
         IContactReadModel? targetUserContactReadModel = null,
         IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0,
         HashSet<long>? closeFriendIds = null,
-        HashSet<long>? storiesHiddenUserIds = null)
+        HashSet<long>? storiesHiddenUserIds = null,
+        HashSet<long>? blockedByOwnerIds = null)
     {
         var user = userLayeredService.GetConverter(layer).ToUser(userReadModel);
         user.AccessHash = 0;
@@ -550,6 +587,14 @@ public class UserConverterService(
         SetUserProfilePhoto(userReadModel, user, photos, layer);
         SetMutualContact(user, contactType);
         ApplyPrivacyToUser(request.UserId, userReadModel, user, photos, contactType, privacyReadModels, layer);
+        // Peers in the target's main blocklist cannot see the target's status or profile/fallback photo.
+        // Personal contact photo (set by the viewer themselves) still overrides below.
+        // See https://corefork.telegram.org/api/block
+        if (!user.Self && blockedByOwnerIds != null && blockedByOwnerIds.Contains(userReadModel.UserId))
+        {
+            user.Status = new TUserStatusEmpty();
+            user.Photo = null;
+        }
         // Personal contact photo overrides any target profile/fallback photo (and sets contact name).
         SetContactPersonalProfilePhoto(user, photos, myContactReadModel, layer);
 

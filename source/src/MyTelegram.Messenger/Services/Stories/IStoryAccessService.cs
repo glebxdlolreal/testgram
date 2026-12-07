@@ -32,6 +32,9 @@ public sealed class StoryViewerContext
     /// <summary>Owners who have the viewer in their close-friends list, keyed by owner user id.</summary>
     public HashSet<long> OwnersWhoHaveViewerAsCloseFriend { get; init; } = [];
 
+    /// <summary>Owners who have blocked the viewer in either their main or story blocklist.</summary>
+    public HashSet<long> OwnersWhoBlockedViewer { get; init; } = [];
+
     /// <summary>Stealth mode state of the viewer; views are not recorded while it is active.</summary>
     public StoryStealthDocument? StealthMode { get; init; }
 
@@ -42,6 +45,8 @@ public sealed class StoryViewerContext
     public bool IsContactOf(long ownerUserId) => OwnersWhoHaveViewerAsContact.Contains(ownerUserId);
 
     public bool IsCloseFriendOf(long ownerUserId) => OwnersWhoHaveViewerAsCloseFriend.Contains(ownerUserId);
+
+    public bool IsBlockedBy(long ownerUserId) => OwnersWhoBlockedViewer.Contains(ownerUserId);
 
     public bool IsStealthActive(long currentUnixTime) => StealthMode?.IsActive(currentUnixTime) ?? false;
 

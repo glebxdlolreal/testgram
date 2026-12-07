@@ -40,7 +40,8 @@ internal sealed class AddChatUserHandler(
     IChannelAppService channelAppService,
     IQueryProcessor queryProcessor,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IUserAppService userAppService)
+    IUserAppService userAppService,
+    IBlockCacheAppService blockCacheAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestAddChatUser, MyTelegram.Schema.Messages.IInvitedUsers>
 {
     protected override async Task<MyTelegram.Schema.Messages.IInvitedUsers> HandleCoreAsync(IRequestInput input, RequestAddChatUser obj)
@@ -72,6 +73,19 @@ internal sealed class AddChatUserHandler(
         if (channelMember is { Left: false, Kicked: false })
         {
             RpcErrors.RpcErrors400.UserAlreadyParticipant.ThrowRpcError();
+        }
+
+        if (targetUserId != input.UserId)
+        {
+            if (await blockCacheAppService.IsBlockedAsync(targetUserId, input.UserId))
+            {
+                RpcErrors.RpcErrors400.UserIsBlocked.ThrowRpcError();
+            }
+
+            if (await blockCacheAppService.IsBlockedAsync(input.UserId, targetUserId))
+            {
+                RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+            }
         }
 
         // With a single invitee there is nothing left to add when privacy blocks them, so this

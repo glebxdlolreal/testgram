@@ -376,6 +376,8 @@ public class ContactsApiHandlersTests
 
         var blockCache = new Mock<IBlockCacheAppService>();
         blockCache.Setup(b => b.IsBlockedAsync(UserCId, SelfId)).ReturnsAsync(true);
+        blockCache.Setup(b => b.GetBlockedByUserIdsAsync(SelfId, It.IsAny<IReadOnlyCollection<long>>(), false))
+            .ReturnsAsync([UserCId]);
 
         var handler = new GetStatusesHandler(
             statusCache.Object,
@@ -663,7 +665,8 @@ public class ContactsApiHandlersTests
             new RequestImportContactToken { Token = "abc" },
             new RequestEditCloseFriends { Id = [] },
             new RequestGetBlocked(),
-            new RequestSetBlocked { Id = [] }
+            new RequestSetBlocked { Id = [] },
+            new RequestBlockFromReplies()
         ];
 
         foreach (var req in forbiddenForBots)
@@ -674,6 +677,8 @@ public class ContactsApiHandlersTests
 
         ObjectIdConsts.CommandServerHandlers.ContainsKey(0x879537f1).ShouldBeTrue();
         ObjectIdConsts.CommandServerHandlers.ContainsKey(0x139f63fb).ShouldBeTrue();
+        ObjectIdConsts.CommandServerHandlers.ContainsKey(0x94c65c76).ShouldBeTrue();
+        ObjectIdConsts.CommandServerHandlers.ContainsKey(0x29a8962c).ShouldBeTrue();
     }
 
     [Fact]

@@ -60,6 +60,7 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Contacts.RequestSetBlocked
             or MyTelegram.Schema.Contacts.RequestBlock
             or MyTelegram.Schema.Contacts.RequestUnblock
+            or MyTelegram.Schema.Contacts.RequestBlockFromReplies
             or MyTelegram.Schema.Account.RequestToggleConnectedBotPaused
             or MyTelegram.Schema.Account.RequestDisablePeerConnectedBot
             or MyTelegram.Schema.Account.RequestToggleNoPaidMessagesException

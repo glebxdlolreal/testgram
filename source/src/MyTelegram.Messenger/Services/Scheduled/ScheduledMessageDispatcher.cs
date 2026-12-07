@@ -14,7 +14,8 @@ public class ScheduledMessageDispatcher(
     IObjectMessageSender objectMessageSender,
     IPaidMediaService paidMediaService,
     IMongoDatabase mongoDatabase,
-    ILogger<ScheduledMessageDispatcher> logger)
+    ILogger<ScheduledMessageDispatcher> logger,
+    IBlockCacheAppService? blockCacheAppService = null)
     : IScheduledMessageDispatcher, ITransientDependency
 {
     public async Task<IUpdates> FlushAsync(IReadOnlyList<ScheduledMessageDocument> documents,
@@ -27,11 +28,43 @@ public class ScheduledMessageDispatcher(
         }
 
         var sentMessageIds = new Dictionary<string, int>();
+        var droppedBlockedIds = new HashSet<string>(StringComparer.Ordinal);
 
         // An album has to stay one send call, so the grouped messages keep their grouped_id semantics.
         foreach (var group in documents.GroupBy(p => new { p.SenderUserId, p.PeerId, p.PeerType, p.Item.GroupId }))
         {
             var groupDocuments = group.ToList();
+            var groupToPeer = groupDocuments[0].Item.ToPeer;
+            if (groupToPeer.PeerType == PeerType.User &&
+                groupToPeer.PeerId != group.Key.SenderUserId &&
+                blockCacheAppService != null)
+            {
+                var blockedByRecipient = await blockCacheAppService.IsBlockedAsync(groupToPeer.PeerId, group.Key.SenderUserId);
+                var blockedBySender = !blockedByRecipient &&
+                                      await blockCacheAppService.IsBlockedAsync(group.Key.SenderUserId, groupToPeer.PeerId);
+                if (blockedByRecipient || blockedBySender)
+                {
+                    if (requestInfo != null)
+                    {
+                        if (blockedByRecipient)
+                        {
+                            RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+                        }
+
+                        RpcErrors.RpcErrors400.YouBlockedUser.ThrowRpcError();
+                    }
+
+                    // Background timer flush: drop without delivering past the blocklist so the
+                    // scheduled entry does not retry forever.
+                    foreach (var doc in groupDocuments)
+                    {
+                        droppedBlockedIds.Add(doc.Id);
+                    }
+
+                    continue;
+                }
+            }
+
             var groupRequestInfo = BuildRequestInfo(groupDocuments[0], requestInfo);
             var inputs = new List<SendMessageInput>();
 
@@ -64,9 +97,13 @@ public class ScheduledMessageDispatcher(
             var peerDocuments = peerGroup.ToList();
             var peer = peerDocuments[0].Item.ToPeer;
 
+            var sentIdsForPeer = peerDocuments
+                .Where(p => sentMessageIds.ContainsKey(p.Id))
+                .Select(p => sentMessageIds[p.Id])
+                .ToList();
             var deleteUpdates = store.BuildDeleteScheduledUpdates(peer,
                 peerDocuments.Select(p => p.ScheduledMessageId).ToList(),
-                peerDocuments.Select(p => sentMessageIds[p.Id]).ToList());
+                sentIdsForPeer.Count > 0 ? sentIdsForPeer : null);
 
             foreach (var update in deleteUpdates.Updates)
             {
@@ -84,7 +121,7 @@ public class ScheduledMessageDispatcher(
                     excludeAuthKeyId: userId == requestInfo?.UserId ? requestInfo.AuthKeyId : null);
             }
 
-            var repeated = await RescheduleRepeatingAsync(peerDocuments);
+            var repeated = await RescheduleRepeatingAsync(peerDocuments.Where(p => !droppedBlockedIds.Contains(p.Id)).ToList());
             if (repeated.Count > 0)
             {
                 var newScheduledUpdates = store.BuildNewScheduledUpdates(repeated, peerGroup.Key.SenderUserId,

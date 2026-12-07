@@ -28,16 +28,17 @@ internal sealed class BlockFromRepliesHandler(
             new GetMessageByIdQuery(MessageId.Create(input.UserId, obj.MsgId).Value));
 
         if (messageReadModel == null ||
+            messageReadModel.Out ||
             messageReadModel.ToPeerId != MyTelegramConsts.RepliesServiceUserId ||
             messageReadModel.ToPeerType != PeerType.User)
         {
-            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
         }
 
         var blockedUserId = messageReadModel!.FwdHeader?.FromId?.PeerId ?? 0;
         if (blockedUserId <= 0)
         {
-            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
         }
 
         await repliesBlockService.BlockAsync(input.UserId, blockedUserId, obj.ReportSpam);
@@ -65,7 +66,11 @@ internal sealed class BlockFromRepliesHandler(
 
         var messageItemsToBeDeletedList =
             await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery(input.UserId, messageIds, false));
-        var command = new StartDeleteMessagesCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeletedList,
+        // Detach ReqMsgId/PermAuthKeyId so DeleteMessagesEventHandler does NOT send a bogus
+        // messages.affectedMessages RPC result on this contacts.blockFromReplies ReqMsgId (which
+        // must return IUpdates) and delivers updateDeleteMessages to all sessions of the caller.
+        var detachedRequestInfo = input.ToRequestInfo() with { ReqMsgId = 0, PermAuthKeyId = 0 };
+        var command = new StartDeleteMessagesCommand(TempId.New, detachedRequestInfo, messageItemsToBeDeletedList,
             false, false, null, null);
         await commandBus.PublishAsync(command);
 
@@ -76,7 +81,8 @@ internal sealed class BlockFromRepliesHandler(
             Updates = new TVector<IUpdate>(),
             Chats = new TVector<IChat>(),
             Users = new TVector<IUser>(),
-            Date = CurrentDate
+            Date = CurrentDate,
+            Seq = 0
         };
     }
 

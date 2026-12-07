@@ -17,7 +17,8 @@ public class StoryAccessService(
     IQueryProcessor queryProcessor,
     IUserAppService userAppService,
     IChannelAppService channelAppService,
-    IChannelAdminRightsChecker channelAdminRightsChecker)
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IBlockCacheAppService blockCacheAppService)
     : IStoryAccessService, ITransientDependency
 {
     private readonly IMongoCollection<CloseFriendDocument> _closeFriendCollection =
@@ -153,6 +154,11 @@ public class StoryAccessService(
             .Select(d => d.SelfUserId)
             .ToHashSet();
 
+        // Both main blocklist and story blocklist prevent a peer from viewing the owner's stories.
+        // See https://corefork.telegram.org/api/block
+        var ownersWhoBlockedViewer =
+            await blockCacheAppService.GetBlockedByUserIdsAsync(userId, owners, includeMyStoriesFrom: true) ?? [];
+
         return new StoryViewerContext
         {
             UserId = userId,
@@ -160,6 +166,7 @@ public class StoryAccessService(
             IsBot = userReadModel?.Bot ?? false,
             OwnersWhoHaveViewerAsContact = ownersWithViewerAsContact.ToHashSet(),
             OwnersWhoHaveViewerAsCloseFriend = ownersWithViewerAsCloseFriend,
+            OwnersWhoBlockedViewer = ownersWhoBlockedViewer,
             StealthMode = stealth
         };
     }

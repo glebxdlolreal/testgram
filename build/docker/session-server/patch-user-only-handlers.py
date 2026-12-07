@@ -6,7 +6,7 @@
      That method is bot-only (tdlib: editUserStarSubscription is CHECK_IS_BOT()), but
      errors.json lists it as user_only, causing session-server to answer bots USER_REQUIRED
      before dispatch. Removing it lets the messenger handler enforce bot-only access.
-   - messages.toggleNoForwards#b2081a35 -> unused #b2081a36 and all 23 user-only contacts.*
+   - messages.toggleNoForwards#b2081a35 -> unused #b2081a36 and all 24 user-only contacts.*
      constructors -> unused (cid ^ 1):
      Removing them from session-server's pre-dispatch USER_REQUIRED check lets bot callers reach
      messenger's BotMethodPolicy, which answers 400 BOT_METHOD_INVALID per Telegram's spec.
@@ -61,10 +61,11 @@ PATCHES = [
         bytes.fromhex("be351a08b2488d15"),
         bytes.fromhex("be361a08b2488d15"),
     ),
-    # Remove all 23 user-only contacts.* methods from UserOnlyHandlers so bots reach BotMethodPolicy (BOT_METHOD_INVALID).
+    # Remove all 24 user-only contacts.* methods from UserOnlyHandlers so bots reach BotMethodPolicy (BOT_METHOD_INVALID).
     ("RpcErrors..cctor: remove contacts.acceptContact#f831a20f", 0x52DFCB, bytes.fromhex("be0fa231f8488d15"), bytes.fromhex("be0ea231f8488d15")),
     ("RpcErrors..cctor: remove contacts.addContact#d9ba2e54", 0x52E07A, bytes.fromhex("be542ebad9488d15"), bytes.fromhex("be552ebad9488d15")),
     ("RpcErrors..cctor: remove contacts.block#2e2e8734", 0x52E142, bytes.fromhex("be34872e2e488d15"), bytes.fromhex("be35872e2e488d15")),
+    ("RpcErrors..cctor: remove contacts.blockFromReplies#29a8962c", 0x52E15B, bytes.fromhex("be2c96a829488d15"), bytes.fromhex("be2d96a829488d15")),
     ("RpcErrors..cctor: remove contacts.deleteByPhones#1013fd9e", 0x52E6A1, bytes.fromhex("be9efd1310488d15"), bytes.fromhex("be9ffd1310488d15")),
     ("RpcErrors..cctor: remove contacts.deleteContacts#096a0e00", 0x52E705, bytes.fromhex("be000e6a09488d15"), bytes.fromhex("be010e6a09488d15")),
     ("RpcErrors..cctor: remove contacts.editCloseFriends#ba6705f0", 0x52E9C1, bytes.fromhex("bef00567ba488d15"), bytes.fromhex("bef10567ba488d15")),
