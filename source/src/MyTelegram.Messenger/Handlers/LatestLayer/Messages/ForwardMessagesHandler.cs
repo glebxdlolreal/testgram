@@ -3,6 +3,7 @@ using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
@@ -74,7 +75,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
     public async Task<IUpdates> HandleAsync(IRequestInput input, RequestForwardMessages obj)
     {
@@ -105,6 +106,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         var post = false;
         IChannelReadModel? targetChannelReadModel = null;
         var isMonoforum = false;
+        var shouldRecordSlowMode = false;
 
         if (toPeer.PeerType == PeerType.Channel)
         {
@@ -160,10 +162,31 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
                             if (targetChannelReadModel.SlowModeEnabled
                                 && !targetChannelReadModel.IsMonoforum
-                                && !obj.ScheduleDate.HasValue
-                                && obj.Id.Count > 1)
+                                && !obj.ScheduleDate.HasValue)
                             {
-                                RpcErrors.RpcErrors400.SlowModeMultiMsgsDisabled.ThrowRpcError();
+                                if (obj.Id.Count > 1)
+                                {
+                                    RpcErrors.RpcErrors400.SlowModeMultiMsgsDisabled.ThrowRpcError();
+                                }
+
+                                if (slowModeTracker != null)
+                                {
+                                    var channelFull = await channelAppService.GetChannelFullAsync(targetChannelReadModel.ChannelId);
+                                    if (channelFull?.SlowModeSeconds is > 0)
+                                    {
+                                        var waitSeconds = await slowModeTracker.GetWaitSecondsAsync(
+                                            targetChannelReadModel.ChannelId,
+                                            input.UserId,
+                                            channelFull.SlowModeSeconds.Value,
+                                            CurrentDate);
+                                        if (waitSeconds > 0)
+                                        {
+                                            RpcErrors.RpcErrors420.SlowModeWaitX.ThrowRpcError(waitSeconds);
+                                        }
+
+                                        shouldRecordSlowMode = true;
+                                    }
+                                }
                             }
                         }
                     }
@@ -322,6 +345,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         // See https://corefork.telegram.org/api/scheduled-messages
         if (!isMonoforum && !obj.ScheduleDate.HasValue)
         {
+            if (shouldRecordSlowMode && slowModeTracker != null)
+            {
+                await slowModeTracker.RecordSendAsync(toPeer.PeerId, input.UserId, CurrentDate);
+            }
+
             var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames);
             await commandBus.PublishAsync(command);
             await RecordForwardUsageAsync(input, toPeer);

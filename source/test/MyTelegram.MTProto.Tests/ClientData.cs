@@ -16,5 +16,6 @@ public class ClientData : IClientData
     public ulong ReceiveCount { get; set; }
     public ulong SendCount { get; set; }
     public bool QuickAckRequested { get; set; }
+    public MtpTransportState TransportState { get; } = new();
     public ArrayPool<byte> ArrayPool { get; set; } = ArrayPool<byte>.Shared;
 }

@@ -13,6 +13,8 @@
   <ItemGroup>
     <PackageReference Include="EventFlow.MongoDB" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
+    <PackageReference Include="SharpCompress" />
+    <PackageReference Include="Snappier" />
     <ProjectReference Include="..\MyTelegram.EventFlow\MyTelegram.EventFlow.csproj" />
   </ItemGroup>
 

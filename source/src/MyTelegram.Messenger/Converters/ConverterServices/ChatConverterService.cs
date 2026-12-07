@@ -673,18 +673,19 @@ public class ChatConverterService(
         //if (admin != null)
         if (channelMemberReadModel.IsAdmin)
         {
+            var isSelf = channelMemberReadModel.UserId == request.UserId;
             return new TChannelParticipantAdmin
             {
                 //AdminRights = admin.AdminRights.ToChatAdminRights(),
                 AdminRights = new ChatAdminRights(channelMemberReadModel.AdminRights).ToChatAdminRights(),
                 Date = channelMemberReadModel.Date,
-                InviterId = channelMemberReadModel.InviterId,
+                InviterId = isSelf ? channelMemberReadModel.InviterId : null,
                 // No tag means no flag at all: clients then show the default "Admin" label.
                 // See https://corefork.telegram.org/api/rank
                 Rank = string.IsNullOrEmpty(channelMemberReadModel.Rank) ? null : channelMemberReadModel.Rank,
                 UserId = channelMemberReadModel.UserId,
-                Self = channelMemberReadModel.UserId == request.UserId,
-                CanEdit = channelMemberReadModel.CanEdit,
+                Self = isSelf,
+                CanEdit = channelMemberReadModel.CanEdit || channelReadModel.CreatorId == request.UserId,
                 PromotedBy = channelMemberReadModel.PromotedBy ?? 0
             };
         }

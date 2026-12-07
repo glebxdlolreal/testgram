@@ -212,6 +212,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
 
     public void Apply(ChannelTitleEditedEvent aggregateEvent)
     {
+        Title = aggregateEvent.Title;
     }
 
     /// <summary>

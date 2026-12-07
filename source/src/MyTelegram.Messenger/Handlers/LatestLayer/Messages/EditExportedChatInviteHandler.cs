@@ -63,6 +63,12 @@ internal sealed class EditExportedChatInviteHandler(IQueryProcessor queryProcess
             RpcErrors.RpcErrors403.EditBotInviteForbidden.ThrowRpcError();
         }
 
+        // Non-creator admins can only edit their own invite links
+        if (chatInviteReadModel.AdminId != input.UserId)
+        {
+            await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(inputPeerChannel.ChannelId, input.UserId);
+        }
+
         // Revoking a permanent link replaces it with a freshly generated one: the saga exports the
         // new hash and the client is answered with messages.exportedChatInviteReplaced.
         var newHash = obj.Revoked ? chatInviteLinkHelper.GenerateInviteLink() : null;

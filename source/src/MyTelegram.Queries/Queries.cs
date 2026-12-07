@@ -302,21 +302,22 @@ public record GetMessagesQuery(
     int RangeMinId = 0,
     int RangeMaxId = 0,
     // messages.search with from_id pointing to a channel (e.g. monoforum broadcast channel or SendAs).
-    long FilterSenderChannelId = 0
+    long FilterSenderChannelId = 0,
+    bool SortByPtsAscending = false
 )
     : IQuery<IReadOnlyCollection<IMessageReadModel>>
 {
     public bool IsSearchGlobal { get; set; }
     public OffsetInfo? Offset { get; set; } = Offset;
+    public int OffsetRate { get; set; } = OffsetRate;
+    public int OffsetRateId { get; set; }
 }
 
-public record MessageCountResult(int TotalCount, int OffsetIdOffset);
-
 /// <summary>
-/// Computes the unpaged total count and <c>offset_id_offset</c> (count of messages strictly newer
-/// than the pagination anchor) for a <see cref="GetMessagesQuery"/>.
+/// Computes the unpaged total count (or count of messages with <c>MessageId &gt; GreaterThanMessageId</c>
+/// for <c>offset_id_offset</c>) for a <see cref="GetMessagesQuery"/>.
 /// </summary>
-public record GetMessagesCountQuery(GetMessagesQuery Query) : IQuery<MessageCountResult>;
+public record GetMessagesCountQuery(GetMessagesQuery Query, int GreaterThanMessageId = 0) : IQuery<int>;
 
 public record GetMessagesReactionsQuery(long OwnerPeerId, List<int> MessageIds)
     : IQuery<IReadOnlyCollection<IReactionItem>>;

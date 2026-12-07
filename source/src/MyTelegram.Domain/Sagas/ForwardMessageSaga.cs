@@ -183,8 +183,8 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             message = string.Empty;
         }
 
-        // Decrypt if message is stored encrypted
-        if (string.IsNullOrEmpty(message) && item.EncryptedData != null)
+        // Decrypt if message is stored encrypted (unless captions were explicitly dropped)
+        if (!_state.DropMediaCaptions && string.IsNullOrEmpty(message) && item.EncryptedData != null)
         {
             message = _encryptionHelper.Decrypt(item.OwnerPeer.PeerId, item.MessageId, item.EncryptedData.Value);
         }

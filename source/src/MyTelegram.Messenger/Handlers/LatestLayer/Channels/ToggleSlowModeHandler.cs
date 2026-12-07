@@ -27,7 +27,7 @@ internal sealed class ToggleSlowModeHandler(
     {
         if (obj.Channel is TInputChannel inputChannel)
         {
-            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, p => p.ChangeInfo);
+            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, p => p.BanUsers);
 
             // Get previous value for admin log
             var collection = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-channelreadmodel");

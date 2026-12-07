@@ -34,15 +34,7 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
         minConstructorReducer.Reduce(request, output.MessageList, users, channels);
 
         var hasMessages = messages.Count > 0;
-
-        var fallbackOffsetId = hasMessages ? output.MessageList.Max(p => p.MessageId) : 0;
-        if (output.OffsetInfo?.LoadType == LoadType.Backward)
-        {
-            fallbackOffsetId = hasMessages ? output.MessageList.Min(p => p.MessageId) : 0;
-        }
-
         var totalCount = Math.Max(output.TotalCount ?? messages.Count, messages.Count);
-        var offsetIdOffset = output.OffsetIdOffset ?? fallbackOffsetId;
 
         if (hasMessages && output.MessageList.All(p => p.ToPeerType == PeerType.Channel) && !output.IsSearchGlobal)
         {
@@ -57,31 +49,34 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
                 Users = [.. users],
                 Pts = channelPts,
                 Count = totalCount,
-                OffsetIdOffset = offsetIdOffset,
+                OffsetIdOffset = output.OffsetIdOffset,
                 Topics = [],
                 Inexact = false
             };
         }
 
-        var isSlice = hasMessages &&
-                      (totalCount > messages.Count ||
-                       (output.TotalCount == null && messages.Count == output.Limit));
+        var isSlice = output.TotalCount.HasValue
+            ? output.TotalCount.Value > messages.Count
+            : output.Limit > 0 && messages.Count == output.Limit;
         if (isSlice)
         {
-            // next_rate is the paging cursor for messages.searchGlobal: the date of the oldest
-            // message in this page, which the client sends back as offset_rate.
-            // See https://corefork.telegram.org/method/messages.searchGlobal
-            var nextRate = output.MessageList.Min(p => p.Date);
+            int? nextRate = null;
+            if (output.IsSearchGlobal && hasMessages)
+            {
+                // The client passes it back as offset_rate together with the peer and id of the last message
+                // See https://corefork.telegram.org/method/messages.searchGlobal
+                nextRate = output.MessageList.Min(p => p.Date);
+            }
 
             return new TMessagesSlice
             {
                 Chats = [.. channels],
                 Count = totalCount,
-                Inexact = output.TotalCount == null,
+                Inexact = !output.TotalCount.HasValue,
                 NextRate = nextRate,
                 Messages = [.. messages],
                 Users = [.. users],
-                OffsetIdOffset = offsetIdOffset,
+                OffsetIdOffset = output.OffsetIdOffset,
                 Topics = []
             };
         }

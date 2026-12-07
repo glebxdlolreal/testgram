@@ -57,6 +57,14 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
             var messageIds = obj.Id.ToList();
 
             var messageItemsToBeDeletedList = await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery(input.UserId, messageIds, obj.Revoke));
+            if (messageItemsToBeDeletedList.Count == 0)
+            {
+                return new TAffectedMessages
+                {
+                    Pts = ptsHelper.GetCachedPts(input.UserId),
+                    PtsCount = 0
+                };
+            }
 
             int? newTopMessageId = null;
 

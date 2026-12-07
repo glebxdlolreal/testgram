@@ -15,7 +15,9 @@ public class ClientDataSender(
             return Task.CompletedTask;
         }
 
-        d.UnencryptedMessageResponseQueue?.Writer.WriteAsync(data);
+        // TryWrite never blocks on an unbounded channel and does not create a faulted task when the
+        // channel has been completed because the connection is closing.
+        d.UnencryptedMessageResponseQueue?.Writer.TryWrite(data);
 
         return Task.CompletedTask;
     }
@@ -76,8 +78,8 @@ public class ClientDataSender(
 
     public int GetEncodedDataMaxLength(int messageDataLength)
     {
-        // LengthBytes=1~19 Abridged:1/4 | Intermediate:4 | Padded intermediate:4+(0~15) | Full:12
-        // length(use max length 20),authKeyId(8),messageId(8),messageDataLength(4),messageData
-        return 20 + 8 + 8 + 4 + messageDataLength;
+        // Transport overhead: Abridged 1/4 | Intermediate 4 | Padded intermediate 4 + (0~15) | Full 12
+        // plus the unencrypted header: authKeyId(8), messageId(8), messageDataLength(4), messageData
+        return MtpMessageEncoder.MaxTransportOverhead + 8 + 8 + 4 + messageDataLength;
     }
 }

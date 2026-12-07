@@ -26,5 +26,6 @@ public record EncryptedMessage(long AuthKeyId,
     public ConnectionType ConnectionType { get; set; } = ConnectionType;
     public int DcId { get; set; } = DcId;
     public string ClientIp { get; set; } = ClientIp;
+    public bool QuickAckRequested { get; set; }
     [JsonIgnore] public IMemoryOwner<byte>? MemoryOwner { get; set; }
 }

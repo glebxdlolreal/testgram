@@ -38,9 +38,21 @@ public class Step2Helper(
         CheckRequestData(cachedAuthKey.P, req.P);
         CheckRequestData(cachedAuthKey.Q, req.Q);
 
+        if (cachedAuthKey.A != null)
+        {
+            // req_DH_params was already processed for this server_nonce. Generating a new a would make the
+            // first response unusable, and every repeat would cost another RSA private key operation.
+            // The client restarts the handshake after the -404 error.
+            throw new InvalidOperationException(
+                $"req_DH_params has already been processed, server_nonce: {req.ServerNonce.ToHexString()}");
+        }
+
         var tInnerData = DeserializeRequestTpqInnerData(req, rsaKeyProvider.GetRsaPrivateKey());
         CheckRequestData(cachedAuthKey.P, tInnerData.P);
         CheckRequestData(cachedAuthKey.Q, tInnerData.Q);
+        var expectedPq = (cachedAuthKey.P.ToBigEndianBigInteger() * cachedAuthKey.Q.ToBigEndianBigInteger())
+            .ToByteArray(true, true);
+        CheckRequestData(expectedPq, tInnerData.Pq);
         CheckRequestData(cachedAuthKey.ServerNonce, tInnerData.ServerNonce);
         CheckRequestData(cachedAuthKey.Nonce, tInnerData.Nonce);
 
@@ -108,11 +120,18 @@ public class Step2Helper(
         // 255 bytes wide, so it is always zero-prefixed - only then is the legacy fallback even possible.
         try
         {
-            return ParsePqInnerData(innerDataWithHash);
+            try
+            {
+                return ParsePqInnerData(innerDataWithHash);
+            }
+            catch (DhHandshakeRejectedException) when (innerDataWithHash[0] == 0)
+            {
+                return ParsePqInnerDataOld(innerDataWithHash.AsSpan(1).ToArray());
+            }
         }
-        catch (DhHandshakeRejectedException) when (innerDataWithHash[0] == 0)
+        finally
         {
-            return ParsePqInnerDataOld(innerDataWithHash.AsSpan(1).ToArray());
+            CryptographicOperations.ZeroMemory(innerDataWithHash);
         }
     }
 
@@ -207,7 +226,8 @@ public class Step2Helper(
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(tempBytes);
+            // The buffer contains new_nonce.
+            ArrayPool<byte>.Shared.Return(tempBytes, clearArray: true);
         }
     }
 
@@ -272,7 +292,7 @@ public class Step2Helper(
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(tempBytes);
+            ArrayPool<byte>.Shared.Return(tempBytes, clearArray: true);
         }
     }
 

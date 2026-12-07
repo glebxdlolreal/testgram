@@ -39,6 +39,7 @@ internal sealed class GetSavedHistoryHandler(
                 MaxId = obj.MaxId,
                 MinId = obj.MinId,
                 OffsetId = obj.OffsetId,
+                OffsetDate = obj.OffsetDate,
                 Peer = monoforumPeer,
                 SavedPeerId = topicPeer
             });

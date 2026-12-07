@@ -172,6 +172,12 @@ public class QueuedObjectMessageSender(
             return;
         }
 
+        if (data is TRpcResult rpcResult)
+        {
+            UpdateAccessHashIfNeeded(requestInfo, rpcResult.Result);
+            return;
+        }
+
         if (data is IHasAccessHash hasAccessHash)
         {
             UpdateAccessHash(requestInfo, hasAccessHash);

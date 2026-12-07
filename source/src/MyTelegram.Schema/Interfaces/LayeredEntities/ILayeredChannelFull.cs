@@ -45,7 +45,7 @@ public interface ILayeredChannelFull : IChatFull
     //MyTelegram.Schema.IStickerSet? Stickerset { get; set; }
     //int? AvailableMinId { get; set; }
     //int? FolderId { get; set; }
-    //long? LinkedChatId { get; set; }
+    long? LinkedChatId { get; set; }
 
     /////<summary>
     /////See <a href="https://core.telegram.org/type/ChannelLocation" />

@@ -21,5 +21,6 @@ global using MyTelegram.Services.Services;
 global using Serilog;
 global using Serilog.Sinks.SystemConsole.Themes;
 global using System.Buffers;
+global using System.Collections.Concurrent;
 global using System.Numerics;
 global using System.Security.Cryptography;

@@ -36,9 +36,23 @@ internal sealed class DeleteMessagesHandler(
     {
         if (obj.Channel is TInputChannel inputChannel)
         {
+            if (obj.Id.Count > 100)
+            {
+                RpcErrors.RpcErrors400.LimitInvalid.ThrowRpcError();
+            }
+
             if (obj.Id.Count > 0)
             {
                 var ids = obj.Id.ToList();
+
+                if (!await channelAdminRightsChecker.HasChatAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.DeleteMessages))
+                {
+                    var firstInboxMessageId = await queryProcessor.ProcessAsync(new GetFirstInboxMessageIdByMessageIdListQuery(input.UserId, inputChannel.ChannelId, ids));
+                    if (firstInboxMessageId > 0)
+                    {
+                        RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+                    }
+                }
 
                 // Read messages from read model BEFORE deletion for admin log
                 var messagesQuery = new GetMessagesQuery(
@@ -58,8 +72,6 @@ internal sealed class DeleteMessagesHandler(
                 // Create admin log entries immediately
                 if (messages.Count > 0)
                 {
-                    var peer = new Peer(PeerType.Channel, inputChannel.ChannelId);
-
                     foreach (var msg in messages)
                     {
                         var message = messageConverterService.ToMessage(input.UserId, msg, layer: input.Layer);
@@ -69,15 +81,6 @@ internal sealed class DeleteMessagesHandler(
                     // Read models are gone once the delete command lands, so the mention counters of
                     // everyone mentioned in them have to be settled while the messages still exist.
                     await mentionCleanupService.OnMessagesDeletedAsync(messages);
-                }
-
-                if (!await channelAdminRightsChecker.HasChatAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.DeleteMessages))
-                {
-                    var firstInboxMessageId = await queryProcessor.ProcessAsync(new GetFirstInboxMessageIdByMessageIdListQuery(input.UserId, inputChannel.ChannelId, ids));
-                    if (firstInboxMessageId > 0)
-                    {
-                        RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
-                    }
                 }
 
                 // Delete channel post message: delete all repies

@@ -25,10 +25,22 @@ internal sealed class EditTitleHandler(
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditTitle, MyTelegram.Schema.IUpdates>
 {
+    private const int MaxTitleLength = 128;
+
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditTitle obj)
     {
         if (obj.Channel is TInputChannel inputChannel)
         {
+            if (string.IsNullOrWhiteSpace(obj.Title))
+            {
+                RpcErrors.RpcErrors400.ChatTitleEmpty.ThrowRpcError();
+            }
+
+            if (obj.Title.Length > MaxTitleLength)
+            {
+                RpcErrors.RpcErrors400.TitleInvalid.ThrowRpcError();
+            }
+
             await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, adminRights => adminRights.ChangeInfo);
 
             // Get current title for admin log

@@ -50,6 +50,12 @@ public sealed class FileReferenceStamper(IFileReferenceHelper fileReferenceHelpe
             return;
         }
 
+        if (node is TRpcResult rpcResult)
+        {
+            Walk(rpcResult.Result, depth + 1);
+            return;
+        }
+
         switch (node)
         {
             case TDocument document:

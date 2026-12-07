@@ -130,6 +130,7 @@ public class MongoDbIndexesCreator(
         await CreateIndexAsync<PtsForAuthKeyIdReadModel>(p => p.Pts);
 
         await CreateIndexAsync<RpcResultReadModel>(p => p.ReqMsgId);
+        await CreateIndexAsync<RpcResultReadModel>(p => p.UserId);
 
         await CreateIndexAsync<ReplyReadModel>(p => p.ChannelId);
         await CreateIndexAsync<ReplyReadModel>(p => p.MessageId);

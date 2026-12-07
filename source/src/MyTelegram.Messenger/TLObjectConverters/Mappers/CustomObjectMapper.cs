@@ -85,7 +85,8 @@ public class CustomObjectMapper : ILayeredMapper,
             MinDate: source.MinDate,
             MaxDate: source.MaxDate,
             MinId: source.MinId,
-            MaxId: source.MaxId);
+            MaxId: source.MaxId,
+            OffsetDate: source.OffsetDate);
     }
 
     public TState Map(IPtsReadModel source)

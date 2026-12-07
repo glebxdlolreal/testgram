@@ -47,7 +47,7 @@ internal sealed class UpdateUsernameHandler(ICommandBus commandBus, IQueryProces
             await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
             var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
             var oldUserName = channelReadModel.UserName;
-            if (string.Equals(obj.Username, oldUserName, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(obj.Username ?? string.Empty, oldUserName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
             {
                 RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
             }

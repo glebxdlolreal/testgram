@@ -2,53 +2,42 @@ using MyTelegram.ReadModel.MongoDB;
 
 namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 
+// ReSharper disable once UnusedMember.Global
 public class GetMessagesCountQueryHandler(
     IQueryOnlyReadModelStore<MessageReadModel> store,
     IQueryOnlyReadModelStore<MessageTokenReadModel> messageTokenStore)
-    : IQueryHandler<GetMessagesCountQuery, MessageCountResult>
+    : IQueryHandler<GetMessagesCountQuery, int>
 {
-    public async Task<MessageCountResult> ExecuteQueryAsync(GetMessagesCountQuery request, CancellationToken cancellationToken)
+    public async Task<int> ExecuteQueryAsync(GetMessagesCountQuery query, CancellationToken cancellationToken)
     {
-        var query = request.Query;
-        if (query.Tokens?.Count > 0 && query.FilterSenderChannelId <= 0)
+        var messagesQuery = query.Query;
+        if (messagesQuery.Tokens?.Count > 0 && messagesQuery.FilterSenderChannelId <= 0)
         {
-            var tokenBase = GetMessagesQueryHandler.BuildTokenBasePredicate(query);
-            var tokenTotal = (int)await messageTokenStore.CountAsync(tokenBase, cancellationToken);
-            var tokenOffset = 0;
-            if (query.OffsetDate > 0)
+            var tokenPredicate = GetMessagesQueryHandler.BuildTokenBasePredicate(messagesQuery);
+            if (messagesQuery.Offset != null)
             {
-                tokenOffset = (int)await messageTokenStore.CountAsync(
-                    tokenBase.And(p => p.Date > query.OffsetDate),
-                    cancellationToken);
-            }
-            else if (query.Offset?.OffsetId > 0)
-            {
-                var offsetId = query.Offset.OffsetId;
-                tokenOffset = (int)await messageTokenStore.CountAsync(
-                    tokenBase.And(p => p.MessageId >= offsetId),
-                    cancellationToken);
+                tokenPredicate = OffsetPagination.ApplyFilters(tokenPredicate, messagesQuery.Offset, p => p.MessageId, p => p.Date);
             }
 
-            return new MessageCountResult(tokenTotal, tokenOffset);
+            if (query.GreaterThanMessageId > 0)
+            {
+                tokenPredicate = tokenPredicate.And(p => p.MessageId > query.GreaterThanMessageId);
+            }
+
+            return (int)await messageTokenStore.CountAsync(tokenPredicate, cancellationToken);
         }
 
-        var basePredicate = GetMessagesQueryHandler.BuildBasePredicate(query);
-        var total = (int)await store.CountAsync(basePredicate, cancellationToken);
-        var offsetIdOffset = 0;
-        if (query.OffsetDate > 0)
+        var predicate = GetMessagesQueryHandler.BuildBasePredicate(messagesQuery);
+        if (messagesQuery.Offset != null)
         {
-            offsetIdOffset = (int)await store.CountAsync(
-                basePredicate.And(p => p.Date > query.OffsetDate),
-                cancellationToken);
-        }
-        else if (query.Offset?.OffsetId > 0)
-        {
-            var offsetId = query.Offset.OffsetId;
-            offsetIdOffset = (int)await store.CountAsync(
-                basePredicate.And(p => p.MessageId >= offsetId),
-                cancellationToken);
+            predicate = OffsetPagination.ApplyFilters(predicate, messagesQuery.Offset, p => p.MessageId, p => p.Date);
         }
 
-        return new MessageCountResult(total, offsetIdOffset);
+        if (query.GreaterThanMessageId > 0)
+        {
+            predicate = predicate.And(p => p.MessageId > query.GreaterThanMessageId);
+        }
+
+        return (int)await store.CountAsync(predicate, cancellationToken);
     }
 }

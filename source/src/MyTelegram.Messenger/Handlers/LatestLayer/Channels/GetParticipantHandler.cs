@@ -22,16 +22,32 @@ internal sealed class GetParticipantHandler(IQueryProcessor queryProcessor, IPee
         var peer = peerHelper.GetPeer(obj.Participant, input.UserId);
         if (obj.Channel is TInputChannel inputChannel)
         {
+            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
+            channelReadModel.ThrowExceptionIfChannelDeleted();
+
+            if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel))
+            {
+                return null!;
+            }
+
+            // In a broadcast channel, only admins can query other participants
+            if (peer.PeerId != input.UserId &&
+                channelReadModel.Broadcast &&
+                channelReadModel.CreatorId != input.UserId &&
+                channelReadModel.AdminList.All(p => p.UserId != input.UserId))
+            {
+                RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+            }
+
             var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(inputChannel.ChannelId, peer.PeerId));
-            var channelReadModel2 = await channelAppService.GetAsync(inputChannel.ChannelId);
             if (channelMemberReadModel == null)
             {
                 // Monoforums don't require joining - return a self participant
-                if (channelReadModel2?.IsMonoforum == true)
+                if (channelReadModel.IsMonoforum)
                 {
                     var monoforumUser = await userConverterService.GetUserAsync(input, input.UserId, false, false, input.Layer);
-                    var monoforumPhoto = await photoAppService.GetAsync(channelReadModel2.PhotoId);
-                    var monoforumChannel = chatConverterService.ToChannel(input, channelReadModel2, monoforumPhoto, null, true, input.Layer);
+                    var monoforumPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
+                    var monoforumChannel = chatConverterService.ToChannel(input, channelReadModel, monoforumPhoto, null, true, input.Layer);
                     return new MyTelegram.Schema.Channels.TChannelParticipant
                     {
                         Chats = new TVector<IChat>(monoforumChannel),
@@ -46,12 +62,12 @@ internal sealed class GetParticipantHandler(IQueryProcessor queryProcessor, IPee
                 // USER_NOT_PARTICIPANT. Without this, clients block secondary calls
                 // (messages.getStickers, etc.) thinking the user is banned.
                 var isSelfQuery = peer.PeerId == input.UserId;
-                var isPublicChannel = channelReadModel2 != null && !string.IsNullOrEmpty(channelReadModel2.UserName);
+                var isPublicChannel = !string.IsNullOrEmpty(channelReadModel.UserName);
                 if (isSelfQuery && isPublicChannel)
                 {
                     var selfUser = await userConverterService.GetUserAsync(input, input.UserId, false, false, input.Layer);
-                    var selfPhoto = await photoAppService.GetAsync(channelReadModel2!.PhotoId);
-                    var selfChannel = chatConverterService.ToChannel(input, channelReadModel2, selfPhoto, null, true, input.Layer);
+                    var selfPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
+                    var selfChannel = chatConverterService.ToChannel(input, channelReadModel, selfPhoto, null, true, input.Layer);
                     return new MyTelegram.Schema.Channels.TChannelParticipant
                     {
                         Chats = new TVector<IChat>(selfChannel),
@@ -64,10 +80,8 @@ internal sealed class GetParticipantHandler(IQueryProcessor queryProcessor, IPee
             }
 
             var userId = channelMemberReadModel?.UserId ?? input.UserId;
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
-            channelReadModel.ThrowExceptionIfChannelDeleted();
             var user = await userConverterService.GetUserAsync(input, userId, false, false, input.Layer);
-            var photoReadModel = await photoAppService.GetAsync(channelReadModel!.PhotoId);
+            var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
             var r = chatConverterService.ToChannelParticipant(input, channelReadModel, photoReadModel, channelMemberReadModel!, user, input.Layer);
             return r;
         }

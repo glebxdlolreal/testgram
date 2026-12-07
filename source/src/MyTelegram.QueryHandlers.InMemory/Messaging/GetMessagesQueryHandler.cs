@@ -23,6 +23,9 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
             predicate = x => x.OwnerPeerId == query.OwnerPeerId;
         }
 
+        var offsetRate = query.OffsetRate;
+        var offsetRateId = query.OffsetRateId;
+
         return predicate
             .WhereIf(true, p => !p.IsQuickReplyMessage)
             .WhereIf(query.MessageActionType.HasValue, p => p.MessageActionType == query.MessageActionType)
@@ -33,13 +36,13 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
             .WhereIf(query.MessageType == MessageType.Pinned, p => p.Pinned)
             .WhereIf(query.MessageTypes?.Count > 0, p => query.MessageTypes!.Contains(p.MessageType))
             .WhereIf(query.GeoLiveOnly, p => p.GeoLivePeriod != null)
-            .WhereIf(query.MinDate > 0, p => p.Date >= query.MinDate)
-            .WhereIf(query.MaxDate > 0, p => p.Date <= query.MaxDate)
-            .WhereIf(query.MinId > 0, p => p.MessageId > query.MinId)
-            .WhereIf(query.MaxId > 0, p => p.MessageId < query.MaxId)
+            .WhereIf(query.Offset == null && query.MinDate > 0, p => p.Date >= query.MinDate)
+            .WhereIf(query.Offset == null && query.MaxDate > 0, p => p.Date <= query.MaxDate)
+            .WhereIf(query.Offset == null && query.MinId > 0, p => p.MessageId > query.MinId)
+            .WhereIf(query.Offset == null && query.MaxId > 0, p => p.MessageId < query.MaxId)
             .WhereIf(query.RangeMinId > 0, p => p.MessageId >= query.RangeMinId)
             .WhereIf(query.RangeMaxId > 0 && query.RangeMaxId < int.MaxValue, p => p.MessageId <= query.RangeMaxId)
-            .WhereIf(query.OffsetRate > 0, p => p.Date < query.OffsetRate)
+            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || (p.Date == offsetRate && p.MessageId < offsetRateId))
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
             .WhereIf(query.Pts > 0, p => p.Pts > query.Pts)
@@ -66,74 +69,48 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
     {
         var predicate = BuildBasePredicate(query);
 
-        if (query.Offset?.LoadType == LoadType.AroundMessage)
+        if (query.IsSearchGlobal)
         {
-            var aroundMessageId = query.Offset.OffsetId;
-            var predicate1 = predicate.And(p => p.MessageId <= aroundMessageId);
-            var sortOptions1 = new SortOptions<MessageReadModel>(p => p.MessageId, SortType.Descending);
-            var predicate2 = predicate.And(p => p.MessageId > aroundMessageId);
-            var sortOptions2 = new SortOptions<MessageReadModel>(p => p.MessageId, SortType.Ascending);
-            var limit2 = query.Offset.AddOffset < -1 && -query.Offset.AddOffset < query.Limit
-                ? (-query.Offset.AddOffset) - 1
-                : query.Limit / 2;
-            var limit1 = Math.Max(1, query.Limit - limit2);
+            // Message ids of different peers are unrelated, so searchGlobal pages by (offset_rate, offset_id) instead of offset_id/add_offset.
+            if (query.Offset != null)
+            {
+                predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
+            }
 
-            var part1Result = await store.FindAsync(predicate1,
+            return await store.FindAsync(predicate,
                 0,
-                limit1,
-                sort: sortOptions1,
+                query.Offset?.Limit ?? query.Limit,
+                sort: new SortOptions<MessageReadModel>(p => p.Date).ThenBy(p => p.MessageId, SortType.Descending),
                 cancellationToken: cancellationToken);
-
-            var part2Result = limit2 > 0
-                ? await store.FindAsync(predicate2,
-                    0,
-                    limit2,
-                    sort: sortOptions2,
-                    cancellationToken: cancellationToken)
-                : [];
-
-            return part1Result.Concat(part2Result).OrderByDescending(p => p.MessageId).ToList();
         }
 
-        if (query.Offset?.LoadType == LoadType.Forward)
+        if (query.Offset != null)
         {
-            if (query.OffsetDate > 0 && query.Offset.FromId <= 0)
-            {
-                predicate = predicate.And(p => p.Date > query.OffsetDate);
-            }
-            else if (query.Offset.FromId > 0)
-            {
-                var fromId = query.Offset.FromId;
-                predicate = query.Offset.Inclusive
-                    ? predicate.And(p => p.MessageId >= fromId)
-                    : predicate.And(p => p.MessageId > fromId);
-            }
+            return await OffsetPagination.FindAsync(query.Offset,
+                predicate,
+                p => p.MessageId,
+                p => p.Date,
+                (filter, skip, limit, ascending) => store.FindAsync(filter,
+                    skip,
+                    limit,
+                    sort: new SortOptions<MessageReadModel>(p => p.MessageId, ascending ? SortType.Ascending : SortType.Descending),
+                    cancellationToken: cancellationToken));
         }
-        else
+
+        if (query.SortByPtsAscending)
         {
-            if (query.Offset is { LoadType: LoadType.Backward, MaxId: > 0 })
-            {
-                var maxId = query.Offset.MaxId;
-                predicate = query.Offset.Inclusive
-                    ? predicate.And(p => p.MessageId <= maxId)
-                    : predicate.And(p => p.MessageId < maxId);
-            }
-
-            if (query.OffsetDate > 0)
-            {
-                predicate = predicate.And(p => p.Date <= query.OffsetDate);
-            }
+            // updates.getDifference/getChannelDifference: the oldest changes after the client pts must be returned first
+            return await store.FindAsync(predicate,
+                0,
+                query.Limit,
+                sort: new SortOptions<MessageReadModel>(p => p.Pts, SortType.Ascending),
+                cancellationToken: cancellationToken);
         }
-
-        var sortOptions = query.Offset?.LoadType == LoadType.Forward
-            ? new SortOptions<MessageReadModel>(p => p.MessageId, SortType.Ascending)
-            : new SortOptions<MessageReadModel>(p => p.MessageId, SortType.Descending);
-        var skip = Math.Max(0, query.Offset?.Skip ?? 0);
 
         var result = await store.FindAsync(predicate,
-            skip,
+            0,
             query.Limit,
-            sort: sortOptions,
+            sort: new SortOptions<MessageReadModel>(p => p.MessageId, SortType.Descending),
             cancellationToken: cancellationToken);
 
         return result.OrderByDescending(p => p.MessageId).ToList();

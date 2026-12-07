@@ -116,15 +116,28 @@ public class MongoDbQueryOnlyReadModelStore<TReadModel, TDbContext>(
 
         if (sort != null)
         {
-            findOptions.Sort = sort.SortType switch
+            var sortList = sort.GetAll();
+            if (sortList.Count == 1)
             {
-                SortType.None or SortType.Ascending => Builders<T1>.Sort.Ascending(sort.Sort),
-                SortType.Descending => Builders<T1>.Sort.Descending(sort.Sort),
-                _ => throw new ArgumentOutOfRangeException()
-            };
+                findOptions.Sort = ToSortDefinition(sortList[0]);
+            }
+            else
+            {
+                findOptions.Sort = Builders<T1>.Sort.Combine(sortList.Select(ToSortDefinition));
+            }
         }
 
         return findOptions;
+    }
+
+    private static SortDefinition<T1> ToSortDefinition<T1>(SortOptions<T1> sort)
+    {
+        return sort.SortType switch
+        {
+            SortType.None or SortType.Ascending => Builders<T1>.Sort.Ascending(sort.Sort),
+            SortType.Descending => Builders<T1>.Sort.Descending(sort.Sort),
+            _ => throw new ArgumentOutOfRangeException()
+        };
     }
 
     private async Task<IAsyncCursor<TResult>> FindCoreAsync<TResult>(Expression<Func<TReadModel, bool>> filter,

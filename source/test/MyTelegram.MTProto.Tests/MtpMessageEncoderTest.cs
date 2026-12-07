@@ -1,4 +1,6 @@
-﻿using MyTelegram.Abstractions;
+﻿using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using MyTelegram.Abstractions;
 
 namespace MyTelegram.MTProto.Tests;
 
@@ -10,6 +12,7 @@ public class MtpMessageEncoderTest : TestsFor<MtpMessageEncoder>
         _messageIdHelperMock = new();
         Inject<IAesHelper>(new AesHelper());
         Inject(_messageIdHelperMock.Object);
+        Inject<ILogger<MtpMessageEncoder>>(NullLogger<MtpMessageEncoder>.Instance);
     }
 
     [Theory]

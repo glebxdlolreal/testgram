@@ -324,6 +324,12 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
                 await CompleteAsync();
             }
         }
+        else if (_state.IsSendOutboxMessageCompleted &&
+                 outboxMessageItem.ToPeer.PeerType is PeerType.User or PeerType.Self &&
+                 outboxMessageItem.OwnerPeer.PeerId == outboxMessageItem.ToPeer.PeerId)
+        {
+            await CompleteAsync();
+        }
     }
 
 

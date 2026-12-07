@@ -2,137 +2,82 @@
 
 public class OffsetHelper : IOffsetHelper, ITransientDependency
 {
+    public const int DefaultLimit = 20;
+    public const int MaxLimit = 100;
+
     public OffsetInfo GetOffsetInfo(GetPagedListInput input)
     {
         return GetOffsetInfo(input.AddOffset, input.OffsetId, input.Limit, input.MinId, input.MaxId, input.MinDate,
-            input.MaxDate);
+            input.MaxDate, input.OffsetDate);
     }
 
     public OffsetInfo GetOffsetInfo(int addOffset, int offsetId, int limit, int minId, int maxId, int minDate, int maxDate)
     {
-        var effectiveLimit = limit > 0 ? limit : 20;
-        var loadType = GetOffsetLoadType(effectiveLimit, addOffset);
-        var newMaxId = 0;
-        var fromId = 0;
-        var inclusive = false;
-        var skip = 0;
+        return GetOffsetInfo(addOffset, offsetId, limit, minId, maxId, minDate, maxDate, 0);
+    }
 
-        switch (loadType)
+    /// <summary>
+    /// The result is the window [offsetFromID(offset_id) + add_offset, +limit) of the list sorted by descending id,
+    /// where offsetFromID(offset_id) is the number of results with id &gt;= offset_id.
+    /// The part of the window above the anchor is the newer slice (id &gt;= offset_id, ascending),
+    /// the part below the anchor is the older slice (id &lt; offset_id, descending).
+    /// </summary>
+    public OffsetInfo GetOffsetInfo(int addOffset, int offsetId, int limit, int minId, int maxId, int minDate,
+        int maxDate, int offsetDate)
+    {
+        limit = limit <= 0 ? DefaultLimit : Math.Min(limit, MaxLimit);
+        // Clamp to avoid overflows with malicious values; a window this far away is empty anyway.
+        addOffset = Math.Clamp(addOffset, -1_000_000, 1_000_000);
+
+        var newerSkip = 0;
+        var newerTake = 0;
+        if (addOffset < 0)
         {
-            case LoadType.Backward:
-                if (offsetId > 0)
-                {
-                    if (addOffset == -1)
-                    {
-                        newMaxId = offsetId;
-                        inclusive = true;
-                    }
-                    else
-                    {
-                        newMaxId = offsetId;
-                        inclusive = false;
-                    }
+            newerSkip = Math.Max(0, -addOffset - limit);
+            newerTake = Math.Min(-addOffset, limit);
+        }
 
-                    fromId = Math.Max(0, offsetId - effectiveLimit);
-                }
+        var olderSkip = Math.Max(0, addOffset);
+        var olderTake = Math.Max(0, limit + Math.Min(addOffset, 0));
 
-                if (addOffset > 0)
-                {
-                    skip = addOffset;
-                }
-
-                break;
-
-            case LoadType.Forward:
-                fromId = offsetId;
-                // Per https://corefork.telegram.org/api/offsets: offsetFromID(id) is inclusive of id.
-                // add_offset == -limit shifts the window up by `limit` items ending at id, so the
-                // result starts AT id (inclusive: MessageId >= offsetId).
-                // add_offset == -limit - 1 starts strictly above id (MessageId > offsetId).
-                if (addOffset == -effectiveLimit)
-                {
-                    inclusive = true;
-                }
-                else if (addOffset < -effectiveLimit)
-                {
-                    inclusive = false;
-                    skip = (-addOffset) - effectiveLimit - 1;
-                }
-                else
-                {
-                    inclusive = true;
-                }
-
-                break;
-
-            case LoadType.FirstUnread:
-                break;
-
-            case LoadType.AroundMessage:
-                fromId = offsetId + addOffset;
-                newMaxId = offsetId + addOffset + effectiveLimit;
-                break;
-
-            case LoadType.AroundDate:
-                break;
-
-            case LoadType.LimitIs1:
-                break;
-
-            case LoadType.FromUnread:
-                break;
-
-            default:
-                throw new ArgumentOutOfRangeException($"Unsupported load type: {loadType}");
+        var hasAnchor = offsetId > 0 || offsetDate > 0;
+        if (!hasAnchor)
+        {
+            // There is nothing newer than the top of the list.
+            newerSkip = 0;
+            newerTake = 0;
         }
 
         return new OffsetInfo
         {
-            OffsetId = offsetId,
-            MaxId = newMaxId,
-            FromId = fromId,
-            LoadType = loadType,
+            OffsetId = Math.Max(offsetId, 0),
+            OffsetDate = Math.Max(offsetDate, 0),
             AddOffset = addOffset,
-            Inclusive = inclusive,
-            Skip = skip
+            Limit = limit,
+            MinId = Math.Max(minId, 0),
+            MaxId = Math.Max(maxId, 0),
+            MinDate = Math.Max(minDate, 0),
+            MaxDate = Math.Max(maxDate, 0),
+            NewerSkip = newerSkip,
+            NewerTake = newerTake,
+            OlderSkip = olderSkip,
+            OlderTake = olderTake,
+            LoadType = GetLoadType(newerTake, olderTake, offsetId)
         };
     }
 
-    private static LoadType GetOffsetLoadType(int limit, int addOffset)
+    private static LoadType GetLoadType(int newerTake, int olderTake, int offsetId)
     {
-        // Order matters: when limit == 1 and addOffset == -1 (e.g. tdesktop's checkFirstMessageDate
-        // calling offset_id=1, add_offset=-1, limit=1), addOffset == -limit MUST resolve to Forward
-        // rather than falling into the backward addOffset == -1 arm.
-        if (addOffset >= 0)
+        if (newerTake == 0)
         {
             return LoadType.Backward;
         }
 
-        if (addOffset <= -limit)
+        if (olderTake == 0)
         {
             return LoadType.Forward;
         }
 
-        if (addOffset == -1)
-        {
-            return LoadType.Backward;
-        }
-
-        if (addOffset == -limit / 2 || addOffset == -(limit / 2 + 1))
-        {
-            return LoadType.AroundMessage;
-        }
-
-        if (addOffset == -limit + 5)
-        {
-            return LoadType.AroundDate;
-        }
-
-        if (addOffset == -limit + 10 || addOffset == -limit + 6)
-        {
-            return LoadType.FromUnread;
-        }
-
-        return LoadType.AroundMessage;
+        return offsetId > 0 ? LoadType.AroundMessage : LoadType.AroundDate;
     }
 }

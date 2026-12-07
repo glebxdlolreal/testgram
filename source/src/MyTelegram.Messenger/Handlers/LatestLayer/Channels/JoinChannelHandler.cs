@@ -41,6 +41,28 @@ internal sealed class JoinChannelHandler(
         {
             var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
             channelReadModel.ThrowExceptionIfChannelDeleted();
+
+            // Private channels/groups (no username) can only be joined via an invite link,
+            // except for discussion groups linked to a public channel or a channel the user is already in
+            if (string.IsNullOrEmpty(channelReadModel.UserName))
+            {
+                var canJoinAsDiscussionGroup = false;
+                if (!channelReadModel.Broadcast && channelReadModel.LinkedChatId is > 0)
+                {
+                    var linkedChannel = await channelAppService.GetAsync((long?)channelReadModel.LinkedChatId.Value);
+                    if (linkedChannel is { IsDeleted: false })
+                    {
+                        canJoinAsDiscussionGroup = !string.IsNullOrEmpty(linkedChannel.UserName) ||
+                            await channelAppService.IsChannelMemberAsync(input.UserId, linkedChannel.ChannelId);
+                    }
+                }
+
+                if (!canJoinAsDiscussionGroup)
+                {
+                    RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+                }
+            }
+
             var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
             if (channelMemberReadModel != null)
             {

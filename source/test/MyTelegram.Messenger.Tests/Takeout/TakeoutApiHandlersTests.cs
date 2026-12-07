@@ -542,35 +542,41 @@ public class TakeoutApiHandlersTests
     {
         var helper = new OffsetHelper();
 
-        // tdesktop checkFirstMessageDate: offset_id=1, add_offset=-1, limit=1 -> Forward inclusive (>= 1)
+        // tdesktop checkFirstMessageDate: offset_id=1, add_offset=-1, limit=1 -> Forward newer slice (>= 1, skip=0, take=1)
         var firstMsg = helper.GetOffsetInfo(addOffset: -1, offsetId: 1, limit: 1, minId: 0, maxId: 0, minDate: 0, maxDate: 0);
         firstMsg.LoadType.ShouldBe(LoadType.Forward);
-        firstMsg.FromId.ShouldBe(1);
-        firstMsg.Inclusive.ShouldBeTrue();
+        firstMsg.NewerSkip.ShouldBe(0);
+        firstMsg.NewerTake.ShouldBe(1);
+        firstMsg.OlderTake.ShouldBe(0);
 
-        // tdesktop forward slice: offset_id=101, add_offset=-100, limit=100 -> Forward inclusive (>= 101)
+        // tdesktop forward slice: offset_id=101, add_offset=-100, limit=100 -> Forward newer slice (>= 101, skip=0, take=100)
         var slice = helper.GetOffsetInfo(addOffset: -100, offsetId: 101, limit: 100, minId: 0, maxId: 0, minDate: 0, maxDate: 0);
         slice.LoadType.ShouldBe(LoadType.Forward);
-        slice.FromId.ShouldBe(101);
-        slice.Inclusive.ShouldBeTrue();
+        slice.NewerSkip.ShouldBe(0);
+        slice.NewerTake.ShouldBe(100);
+        slice.OlderTake.ShouldBe(0);
 
-        // add_offset == -limit - 1 -> Forward exclusive (> offset_id)
+        // add_offset == -limit - 1 -> Forward skipping 1 newer item (excludes offset_id when present)
         var strictForward = helper.GetOffsetInfo(addOffset: -101, offsetId: 100, limit: 100, minId: 0, maxId: 0, minDate: 0, maxDate: 0);
         strictForward.LoadType.ShouldBe(LoadType.Forward);
-        strictForward.FromId.ShouldBe(100);
-        strictForward.Inclusive.ShouldBeFalse();
+        strictForward.NewerSkip.ShouldBe(1);
+        strictForward.NewerTake.ShouldBe(100);
+        strictForward.OlderTake.ShouldBe(0);
 
-        // add_offset == -1 with limit > 1 -> Backward inclusive (<= offset_id)
+        // add_offset == -1 with limit > 1 -> AroundMessage (1 newer >= offset_id + 19 older < offset_id)
         var backwardInclusive = helper.GetOffsetInfo(addOffset: -1, offsetId: 50, limit: 20, minId: 0, maxId: 0, minDate: 0, maxDate: 0);
-        backwardInclusive.LoadType.ShouldBe(LoadType.Backward);
-        backwardInclusive.MaxId.ShouldBe(50);
-        backwardInclusive.Inclusive.ShouldBeTrue();
+        backwardInclusive.LoadType.ShouldBe(LoadType.AroundMessage);
+        backwardInclusive.NewerSkip.ShouldBe(0);
+        backwardInclusive.NewerTake.ShouldBe(1);
+        backwardInclusive.OlderSkip.ShouldBe(0);
+        backwardInclusive.OlderTake.ShouldBe(19);
 
-        // Positive add_offset -> Backward with Skip
+        // Positive add_offset -> Backward with OlderSkip
         var positiveSkip = helper.GetOffsetInfo(addOffset: 10, offsetId: 50, limit: 20, minId: 0, maxId: 0, minDate: 0, maxDate: 0);
         positiveSkip.LoadType.ShouldBe(LoadType.Backward);
-        positiveSkip.Skip.ShouldBe(10);
-        positiveSkip.MaxId.ShouldBe(50);
+        positiveSkip.OlderSkip.ShouldBe(10);
+        positiveSkip.OlderTake.ShouldBe(20);
+        positiveSkip.OffsetId.ShouldBe(50);
     }
 
     // ─────────────────────────── GetHistory / GetMessages / Search / GetReplies ───────────────────────────
@@ -944,14 +950,15 @@ public class TakeoutApiHandlersTests
             new GetMessagesQuery(SelfId, MessageType.Unknown, null, [], 0, 2, page2Offset, peer, SelfId, 0), default);
         page2.Select(m => m.MessageId).ShouldBe([4, 3]);
 
-        // 3. offset_date query + exact TotalCount & OffsetIdOffset (messages strictly newer than offset_date=2999 -> msgs 3,4,5 => 3)
+        // 3. offset_date query + exact TotalCount & OffsetIdOffset (messages strictly newer than msg 2 -> msgs 3,4,5 => 3)
         var dateQuery = new GetMessagesQuery(SelfId, MessageType.Unknown, null, [], 0, 1,
-            offsetHelper.GetOffsetInfo(0, 0, 1, 0, 0, 0, 0), peer, SelfId, 0, OffsetDate: 2999);
+            offsetHelper.GetOffsetInfo(0, 0, 1, 0, 0, 0, 0, offsetDate: 2999), peer, SelfId, 0, OffsetDate: 2999);
         var dateRes = await queryHandler.ExecuteQueryAsync(dateQuery, default);
         dateRes.Select(m => m.MessageId).ShouldBe([2]);
         var dateCount = await countHandler.ExecuteQueryAsync(new GetMessagesCountQuery(dateQuery), default);
-        dateCount.TotalCount.ShouldBe(5);
-        dateCount.OffsetIdOffset.ShouldBe(3);
+        dateCount.ShouldBe(5);
+        var dateOffsetIdOffset = await countHandler.ExecuteQueryAsync(new GetMessagesCountQuery(dateQuery, GreaterThanMessageId: 2), default);
+        dateOffsetIdOffset.ShouldBe(3);
 
         // 4. RangeMinId/RangeMaxId clipping (inclusive [2, 4])
         var rangeQuery = new GetMessagesQuery(SelfId, MessageType.Unknown, null, [], 0, 10, null, peer, SelfId, 0,
@@ -959,7 +966,7 @@ public class TakeoutApiHandlersTests
         var rangeRes = await queryHandler.ExecuteQueryAsync(rangeQuery, default);
         rangeRes.Select(m => m.MessageId).ShouldBe([4, 3, 2]);
         var rangeCount = await countHandler.ExecuteQueryAsync(new GetMessagesCountQuery(rangeQuery), default);
-        rangeCount.TotalCount.ShouldBe(3);
+        rangeCount.ShouldBe(3);
 
         // 5. FilterSenderChannelId
         var chSenderQuery = new GetMessagesQuery(ChannelId, MessageType.Unknown, null, [], 0, 10, null,
@@ -1400,10 +1407,16 @@ public class TakeoutApiHandlersTests
         private static IEnumerable<T> ApplySort(IEnumerable<T> seq, SortOptions<T>? sort)
         {
             if (sort == null) return seq;
-            var keyFn = sort.Sort.Compile();
-            return sort.SortType == SortType.Ascending
-                ? seq.OrderBy(keyFn)
-                : seq.OrderByDescending(keyFn);
+            IOrderedEnumerable<T>? ordered = null;
+            foreach (var item in sort.GetAll())
+            {
+                var keyFn = item.Sort.Compile();
+                ordered = ordered == null
+                    ? (item.SortType == SortType.Ascending ? seq.OrderBy(keyFn) : seq.OrderByDescending(keyFn))
+                    : (item.SortType == SortType.Ascending ? ordered.ThenBy(keyFn) : ordered.ThenByDescending(keyFn));
+            }
+
+            return ordered ?? seq;
         }
     }
 

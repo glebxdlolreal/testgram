@@ -11,9 +11,8 @@ public class EditBannedSaga(
         CancellationToken cancellationToken)
     {
         // view message rights is banned,should remove from bots
-        if (domainEvent.AggregateEvent.BannedRights.ViewMessages)
+        if (domainEvent.AggregateEvent.BannedRights.ViewMessages && domainEvent.AggregateEvent.WasActiveMember)
         {
-
             var updateParticipantCountCommand = new UpdateParticipantCountCommand(ChannelId.Create(domainEvent.AggregateEvent.ChannelId), -1);
             Publish(updateParticipantCountCommand);
         }

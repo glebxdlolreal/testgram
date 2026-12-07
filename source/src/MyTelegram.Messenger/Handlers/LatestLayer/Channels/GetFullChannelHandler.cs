@@ -163,6 +163,10 @@ internal sealed class GetFullChannelHandler(
                     linkedChannel = chatConverterService.ToChannel(input, linkedChannelReadModel, linkedChannelPhotoReadModel, linkedChannelMemberReadModel, linkedChannelMemberReadModel == null || linkedChannelMemberReadModel.Left, input.Layer);
                 //r.Chats.Add(linkedChannel);
                 }
+                else if (fullChat is ILayeredChannelFull full)
+                {
+                    full.LinkedChatId = null;
+                }
             }
 
             if (linkedChannel != null)

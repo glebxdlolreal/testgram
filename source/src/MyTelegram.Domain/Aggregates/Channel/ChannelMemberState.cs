@@ -22,6 +22,7 @@ public class ChannelMemberState : AggregateState<ChannelMemberAggregate, Channel
     public bool IsBot { get; private set; }
     public bool Broadcast { get; private set; }
     public bool IsAdmin { get; private set; }
+    public int UntilDate { get; private set; }
 
     public void Apply(ChannelCreatorCreatedEvent aggregateEvent)
     {
@@ -30,22 +31,25 @@ public class ChannelMemberState : AggregateState<ChannelMemberAggregate, Channel
     public void Apply(ChannelMemberBannedRightsChangedEvent aggregateEvent)
     {
         BannedRights = aggregateEvent.BannedRights;
+        UntilDate = aggregateEvent.BannedRights.UntilDate;
         Kicked = aggregateEvent.Kicked;
         KickedBy = aggregateEvent.KickedBy;
         Left = aggregateEvent.Left;
         Banned = aggregateEvent.Banned;
+        IsAdmin = false;
     }
 
     public void Apply(ChannelMemberCreatedEvent aggregateEvent)
     {
-        Kicked = false;
-        KickedBy = 0;
+        Kicked = aggregateEvent.Kicked;
+        KickedBy = aggregateEvent.KickedBy;
         Left = false;
-        Banned = false;
+        BannedRights = aggregateEvent.BannedRights;
+        UntilDate = aggregateEvent.UntilDate;
+        Banned = aggregateEvent.BannedRights != null &&
+                 aggregateEvent.BannedRights.ToIntValue() != ChatBannedRights.CreateDefaultBannedRights().ToIntValue();
         IsBot = aggregateEvent.IsBot;
         Broadcast = aggregateEvent.IsBroadcast;
-
-        BannedRights = null;
     }
 
     //public void Apply(ChannelMemberJoinedEvent aggregateEvent)
@@ -66,6 +70,8 @@ public class ChannelMemberState : AggregateState<ChannelMemberAggregate, Channel
         Banned = snapshot.Banned;
         IsBot = snapshot.IsBot;
         Broadcast = snapshot.Broadcast;
+        UntilDate = snapshot.UntilDate;
+        IsAdmin = snapshot.IsAdmin;
     }
 
     public void Apply(ChannelMemberLeftEvent2 aggregateEvent)

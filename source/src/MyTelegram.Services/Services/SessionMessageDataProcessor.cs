@@ -4,9 +4,11 @@ public class SessionMessageDataProcessor(IEventBus eventBus, IGZipHelper gZipHel
 {
     //private static readonly IGZipHelper gZipHelper = new GZipHelper();
 
-    public async Task ProcessAsync(ISessionMessage data)
+    public async Task ProcessAsync(ISessionMessage data, CancellationToken cancellationToken = default)
     {
-        switch (data)
+        try
+        {
+            switch (data)
         {
             case DataResultResponseReceivedEvent dataResultResponseReceivedEvent:
 
@@ -84,8 +86,11 @@ public class SessionMessageDataProcessor(IEventBus eventBus, IGZipHelper gZipHel
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(data));
+            }
         }
-
-        //return Task.CompletedTask;
+        finally
+        {
+            data.MemoryOwner?.Dispose();
+        }
     }
 }

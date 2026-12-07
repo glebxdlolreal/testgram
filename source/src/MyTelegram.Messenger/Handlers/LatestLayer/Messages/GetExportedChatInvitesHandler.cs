@@ -35,13 +35,20 @@ internal sealed class GetExportedChatInvitesHandler(IPeerHelper peerHelper, IQue
         }
 
         var admin = peerHelper.GetPeer(obj.AdminId, input.UserId);
+        // Non-creator admins can only view their own invite links
+        if (admin.PeerId != input.UserId && channelReadModel.CreatorId != input.UserId)
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
         // The read model stores bare hashes, but offset_link comes back from the client as the
         // full https://…/+hash form.
         var offsetLink = string.IsNullOrEmpty(obj.OffsetLink)
             ? string.Empty
             : chatInviteLinkHelper.GetHashFromLink(obj.OffsetLink);
 
-        var invites = await queryProcessor.ProcessAsync(new GetChatInvitesQuery(obj.Revoked, peer.PeerId, admin.PeerId, obj.OffsetDate, offsetLink, obj.Limit));
+        var limit = obj.Limit is > 0 and <= 100 ? obj.Limit : 100;
+        var invites = await queryProcessor.ProcessAsync(new GetChatInvitesQuery(obj.Revoked, peer.PeerId, admin.PeerId, obj.OffsetDate, offsetLink, limit));
 
         // count is the total number of matching links, not the size of this page.
         var count = await queryProcessor.ProcessAsync(new GetChatInvitesCountQuery(obj.Revoked, peer.PeerId, admin.PeerId));

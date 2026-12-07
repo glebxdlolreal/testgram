@@ -77,6 +77,7 @@ internal sealed class HideAllChatJoinRequestsHandler(IQueryProcessor queryProces
     {
         var pageSize = 1000;
         var hasMoreData = true;
+        var processedUserIds = new HashSet<long>();
 
         // Requests approved in bulk usually share a handful of links at most, so the admin log
         // entries below reuse the invite objects instead of re-reading one per requester.
@@ -84,9 +85,11 @@ internal sealed class HideAllChatJoinRequestsHandler(IQueryProcessor queryProces
         while (hasMoreData)
         {
             var chatInviteImporters = await queryProcessor.ProcessAsync(new GetChatInviteImportersQuery(channelId, ChatInviteRequestState.WaitingForApproval, inviteId, null, null, null, pageSize));
+            var hasNewItem = false;
             foreach (var joinChannelRequestReadModel in chatInviteImporters)
             {
-                if (joinChannelRequestReadModel.IsJoinRequestProcessed)
+                if (joinChannelRequestReadModel.IsJoinRequestProcessed ||
+                    !processedUserIds.Add(joinChannelRequestReadModel.UserId))
                 {
                     continue;
                 }
@@ -98,6 +101,7 @@ internal sealed class HideAllChatJoinRequestsHandler(IQueryProcessor queryProces
                     continue;
                 }
 
+                hasNewItem = true;
                 var command = new HideChatJoinRequestCommand(JoinChannelId.Create(channelId, joinChannelRequestReadModel.UserId), requestInfo, joinChannelRequestReadModel.UserId, approved, topMessageId, channelHistoryMinId, broadcast);
                 await commandBus.PublishAsync(command);
 
@@ -116,7 +120,7 @@ internal sealed class HideAllChatJoinRequestsHandler(IQueryProcessor queryProces
                 }
             }
 
-            hasMoreData = chatInviteImporters.Count == pageSize;
+            hasMoreData = hasNewItem && chatInviteImporters.Count == pageSize;
         }
     }
 }

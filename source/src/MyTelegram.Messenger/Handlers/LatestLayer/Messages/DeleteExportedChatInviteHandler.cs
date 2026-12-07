@@ -34,8 +34,14 @@ internal sealed class DeleteExportedChatInviteHandler(IQueryProcessor queryProce
 
         await channelAdminRightsChecker.CheckAdminRightAsync(inputPeerChannel.ChannelId, input.UserId, (p) => p.InviteUsers, RpcErrors.RpcErrors403.ChatAdminRequired);
 
+        // Non-creator admins can only delete their own invite links
+        if (chatInviteReadModel!.AdminId != input.UserId)
+        {
+            await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(inputPeerChannel.ChannelId, input.UserId);
+        }
+
         // Only a revoked link can be deleted; an active one has to be revoked first.
-        if (!chatInviteReadModel!.Revoked)
+        if (!chatInviteReadModel.Revoked)
         {
             RpcErrors.RpcErrors400.InviteRevokedMissing.ThrowRpcError();
         }

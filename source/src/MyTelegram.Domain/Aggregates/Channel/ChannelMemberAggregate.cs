@@ -41,10 +41,10 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
         ChatJoinType chatJoinType = ChatJoinType.InvitedByAdmin
         )
     {
-        // Kicked user can not join channel by invite link, unless the ban carried an until_date
-        // that has already passed. See https://corefork.telegram.org/api/rights
+        // Kicked user can not join channel by himself until the ban expires (until_date 0 means forever).
+        // See https://corefork.telegram.org/api/rights
         var banExpired = _state.BannedRights?.IsExpired(date) == true;
-        if (_state.KickedBy != 0 && !banExpired && userId == inviterId)
+        if (_state.Kicked && !banExpired && userId == inviterId)
         {
             //ThrowHelper.ThrowUserFriendlyException(RpcErrorMessages.ChannelPrivate);
             RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
@@ -56,6 +56,14 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
             RpcErrors.RpcErrors400.UserAlreadyParticipant.ThrowRpcError();
         }
         var isRejoin = !IsNew;
+        var preserveRestrictions = !_state.Kicked
+            && _state.BannedRights != null
+            && !_state.BannedRights.ViewMessages
+            && !banExpired;
+        var bannedRights = preserveRestrictions ? _state.BannedRights : null;
+        var untilDate = preserveRestrictions ? _state.BannedRights!.UntilDate : 0;
+        var kicked = false;
+        var kickedBy = preserveRestrictions ? _state.KickedBy : 0;
         Emit(new ChannelMemberCreatedEvent(
             requestInfo,
             channelId,
@@ -63,12 +71,15 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
             inviterId,
             date,
             isRejoin,
-            _state.BannedRights,
+            bannedRights,
             isBot,
             chatInviteId,
             chatJoinType,
             isBroadcast,
-            subscriptionUntilDate
+            subscriptionUntilDate,
+            untilDate,
+            kicked,
+            kickedBy
             ));
     }
 
@@ -116,6 +127,8 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
         bool left = _state.Left;
         bool removedFromKicked = false;
         bool removedFromBanned = false;
+        // Only an active member affects the participant count when kicked
+        var wasActiveMember = !_state.Left && !_state.Kicked;
         // User is banned all rights
         if (bannedRights.ViewMessages)
         {
@@ -126,7 +139,7 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
         else
         {
             kicked = false;
-            kickedBy = adminId;
+            kickedBy = 0;
         }
 
         if (_state.BannedRights != null)
@@ -154,7 +167,8 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
             removedFromKicked,
             removedFromBanned,
             bannedRights,
-            _state.IsAdmin
+            _state.IsAdmin,
+            wasActiveMember
             ));
     }
 
@@ -165,6 +179,11 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
         )
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.Left || _state.Kicked)
+        {
+            RpcErrors.RpcErrors400.UserNotParticipant.ThrowRpcError();
+        }
+
         Emit(new ChannelMemberLeftEvent(requestInfo, channelId, memberUserId, _state.IsBot, _state.Broadcast, notifyOtherParticipants));
     }
 
@@ -179,7 +198,7 @@ public class ChannelMemberAggregate : SnapshotAggregateRoot<ChannelMemberAggrega
     protected override Task<ChannelMemberSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)
     {
         return Task.FromResult(new ChannelMemberSnapshot(_state.Banned, _state.BannedRights, _state.Kicked,
-            _state.KickedBy, _state.Left, _state.IsBot, _state.Broadcast));
+            _state.KickedBy, _state.Left, _state.IsBot, _state.Broadcast, _state.UntilDate, _state.IsAdmin));
     }
 
     protected override Task LoadSnapshotAsync(ChannelMemberSnapshot snapshot, ISnapshotMetadata metadata, CancellationToken cancellationToken)

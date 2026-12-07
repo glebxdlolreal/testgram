@@ -43,10 +43,38 @@ internal sealed class InviteToChannelHandler(ICommandBus commandBus, IPeerHelper
         }
 
         {
-            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, adminRights => adminRights.InviteUsers);
+            if (obj.Users.Count > 20)
+            {
+                RpcErrors.RpcErrors400.UsersTooMuch.ThrowRpcError();
+            }
+
             var channelId = inputChannel.ChannelId;
             var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
             channelReadModel.ThrowExceptionIfChannelDeleted();
+
+            // Admins with InviteUsers right can always invite; regular members of a supergroup can invite if not restricted
+            var canInvite = await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, adminRights => adminRights.InviteUsers);
+            if (!canInvite && !channelReadModel.Broadcast)
+            {
+                var defaultBannedRights = channelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
+                if (!defaultBannedRights.InviteUsers && await channelAppService.IsChannelMemberAsync(input.UserId, channelId))
+                {
+                    var callerMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
+                    var memberBannedRights = BannedRightsHelper.GetEffectiveBannedRights(callerMember, CurrentDate);
+                    canInvite = memberBannedRights?.InviteUsers != true;
+                }
+            }
+
+            if (!canInvite)
+            {
+                RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
+            }
+
+            // Broadcast channels can have at most 200 directly invited members
+            if (channelReadModel.Broadcast && channelReadModel.ParticipantsCount >= 200)
+            {
+                RpcErrors.RpcErrors400.ChatMemberAddFailed.ThrowRpcError();
+            }
             var userReadModel = await userAppService.GetAsync(input.UserId);
             var userIds = new List<long>();
             var botUserIds = new List<long>();

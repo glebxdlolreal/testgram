@@ -60,14 +60,14 @@ internal sealed class UpdateDialogFilterHandler(
         {
             TDialogFilter f => new DialogFilter(obj.Id, f.Contacts, f.NonContacts, f.Groups, f.Broadcasts, f.Bots,
                 f.ExcludeMuted, f.ExcludeRead, f.ExcludeArchived, f.TitleNoanimate, f.Title, f.Emoticon, f.Color,
-                GetInputPeers(f.PinnedPeers), GetInputPeers(f.IncludePeers), GetInputPeers(f.ExcludePeers), false),
+                GetInputPeers(input, f.PinnedPeers), GetInputPeers(input, f.IncludePeers), GetInputPeers(input, f.ExcludePeers), false),
 
             // An imported folder is edited with the constructor it was served as: renaming or recolouring a
             // shared folder arrives here as dialogFilterChatlist, which used to throw
             // NotImplementedException. Its peer list and the invite it came from are kept.
             TDialogFilterChatlist c => new DialogFilter(obj.Id, false, false, false, false, false, false, false,
-                false, c.TitleNoanimate, c.Title, c.Emoticon, c.Color, GetInputPeers(c.PinnedPeers),
-                GetInputPeers(c.IncludePeers), [], true, existing?.ImportedFromSlug),
+                false, c.TitleNoanimate, c.Title, c.Emoticon, c.Color, GetInputPeers(input, c.PinnedPeers),
+                GetInputPeers(input, c.IncludePeers), [], true, existing?.ImportedFromSlug),
 
             _ => null
         };
@@ -84,14 +84,14 @@ internal sealed class UpdateDialogFilterHandler(
         return new TBoolTrue();
     }
 
-    private List<InputPeer> GetInputPeers(TVector<IInputPeer> peers)
+    private List<InputPeer> GetInputPeers(IRequestInput input, TVector<IInputPeer> peers)
     {
-        return [.. peers.Select(GetInputPeer)];
+        return [.. peers.Select(p => GetInputPeer(input, p))];
     }
 
-    private InputPeer GetInputPeer(IInputPeer inputPeer)
+    private InputPeer GetInputPeer(IRequestInput input, IInputPeer inputPeer)
     {
-        var peer = peerHelper.GetPeer(inputPeer);
+        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
         long accessHash = 0;
         switch (inputPeer)
         {

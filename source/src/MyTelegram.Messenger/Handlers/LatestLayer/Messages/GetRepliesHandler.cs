@@ -70,9 +70,7 @@ internal sealed class GetRepliesHandler(
             AddOffset = obj.AddOffset,
             Limit = limit,
             OffsetId = obj.OffsetId,
-            // offset_date is an upper bound ("only messages older than this date"), exactly as in
-            // messages.getHistory - reading it as a lower bound paged the thread in the wrong direction.
-            MaxDate = obj.OffsetDate,
+            OffsetDate = obj.OffsetDate,
             MaxId = obj.MaxId,
             MinId = obj.MinId,
             SelfUserId = input.UserId

@@ -448,7 +448,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         }
 
         var channelId = userReadModel.PersonalChannelId.Value;
-        var channelReadModel = await channelAppService.GetAsync(channelId);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
         if (channelReadModel == null || channelReadModel.IsDeleted || !channelReadModel.Broadcast)
         {
             return null;

@@ -35,6 +35,7 @@ public class TVector<T> : IObject, IList<T>
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
     {
         var count = buffer.ReadInt32();
+        TVectorCountGuard.Validate(count, buffer.Length);
         if (count > 0)
         {
             _list.Capacity = count;
@@ -110,5 +111,18 @@ public class TVector<T> : IObject, IList<T>
     {
         get => _list[index];
         set => _list[index] = value;
+    }
+}
+
+internal static class TVectorCountGuard
+{
+    // Every vector element takes at least 4 bytes, so a count larger than remaining/4 is invalid.
+    // Checked before the list is pre-allocated with the (untrusted) count.
+    public static void Validate(int count, int remainingLength)
+    {
+        if (count < 0 || count > remainingLength / 4)
+        {
+            throw new InvalidDataException($"Invalid vector count {count}, remaining bytes {remainingLength}");
+        }
     }
 }

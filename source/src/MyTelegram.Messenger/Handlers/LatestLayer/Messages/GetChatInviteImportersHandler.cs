@@ -17,7 +17,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetChatInviteImportersHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IUserConverterService userConverterService, IChatInviteLinkHelper chatInviteLinkHelper) : RpcResultObjectHandler<RequestGetChatInviteImporters, IChatInviteImporters>
+internal sealed class GetChatInviteImportersHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IUserConverterService userConverterService, IChatInviteLinkHelper chatInviteLinkHelper, IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<RequestGetChatInviteImporters, IChatInviteImporters>
 {
     protected override async Task<IChatInviteImporters> HandleCoreAsync(IRequestInput input, RequestGetChatInviteImporters obj)
     {
@@ -32,11 +32,7 @@ internal sealed class GetChatInviteImportersHandler(IQueryProcessor queryProcess
             RpcErrors.RpcErrors400.SearchWithLinkNotSupported.ThrowRpcError();
         }
 
-        var channelAdminReadModel = await queryProcessor.ProcessAsync(new GetChatAdminQuery(inputPeerChannel.ChannelId, input.UserId));
-        if (channelAdminReadModel == null)
-        {
-            RpcErrors.RpcErrors403.ChatAdminRequired.ThrowRpcError();
-        }
+        await channelAdminRightsChecker.CheckAdminRightAsync(inputPeerChannel.ChannelId, input.UserId, p => true, RpcErrors.RpcErrors403.ChatAdminRequired);
 
         long? inviteId = null;
         if (!string.IsNullOrEmpty(obj.Link))
@@ -65,9 +61,10 @@ internal sealed class GetChatInviteImportersHandler(IQueryProcessor queryProcess
         var offsetUserId = offsetUserPeer.PeerId > 0 ? offsetUserPeer.PeerId : (long?)null;
         var offsetDate = obj.OffsetDate > 0 ? obj.OffsetDate : (int?)null;
 
+        var limit = obj.Limit is > 0 and <= 100 ? obj.Limit : 100;
         var (importers, count) = obj.Requested
-            ? await GetPendingRequestsAsync(inputPeerChannel.ChannelId, inviteId, offsetDate, offsetUserId, searchUserIds, obj.Limit)
-            : await GetJoinedImportersAsync(inputPeerChannel.ChannelId, inviteId, offsetDate, offsetUserId, searchUserIds, obj.SubscriptionExpired, obj.Limit);
+            ? await GetPendingRequestsAsync(inputPeerChannel.ChannelId, inviteId, offsetDate, offsetUserId, searchUserIds, limit)
+            : await GetJoinedImportersAsync(inputPeerChannel.ChannelId, inviteId, offsetDate, offsetUserId, searchUserIds, obj.SubscriptionExpired, limit);
 
         var userIds = importers.Select(p => p.UserId).Distinct().ToList();
         var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);

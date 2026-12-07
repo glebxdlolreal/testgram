@@ -193,7 +193,8 @@ public class MessageAppService(
 
     public Task<GetMessageOutput> GetMessagesAsync(GetMessagesInput input)
     {
-        return GetMessagesCoreAsync(input);
+        // Messages are selected by id list, no pagination window is applied.
+        return GetMessagesInternalAsync(objectMapper.Map<GetMessagesInput, GetMessagesQuery>(input));
     }
 
     public Task<GetMessageOutput> GetRepliesAsync(GetRepliesInput input)
@@ -341,6 +342,7 @@ public class MessageAppService(
         await ValidateScheduledMessagesAsync(inputs);
         var quickReplies = new Dictionary<string, QuickReplyItem>(StringComparer.OrdinalIgnoreCase);
 
+        var isMultiNonGroupedBatch = inputs.Count > 1 && !firstInput.IsSendGroupedMessage;
         foreach (var input in inputs)
         {
             CheckBotPermission(input.RequestInfo.UserId, input.ToPeer);
@@ -355,7 +357,7 @@ public class MessageAppService(
                 ? CurrentDate + videoProcessingService.EstimateConversionSeconds(input.Media)
                 : (int?)null;
 
-            var item = await CreateSendMessageItemAsync(input, conversionDate, quickReplies);
+            var item = await CreateSendMessageItemAsync(input, conversionDate, quickReplies, isMultiNonGroupedBatch);
 
             // Separate scheduled messages from immediate messages
             if (item.MessageItem.ScheduleDate.HasValue)
@@ -382,22 +384,25 @@ public class MessageAppService(
             // (after every item in the batch passed validation) so an immediate GetFullChannel call
             // right after the RPC reply never races ahead of the slowmode write, while albums
             // (multiple items in one batch) still never trip slowmode against themselves.
-            var recordedSlowModePairs = new HashSet<(long ChannelId, long UserId)>();
-            foreach (var sent in sendMessageItems)
+            if (!requestInfo.IsSubRequest)
             {
-                var msg = sent.MessageItem;
-                if (msg.ToPeer.PeerType != PeerType.Channel
-                    || msg.Post
-                    || msg.SendMessageType == SendMessageType.MessageService
-                    || !recordedSlowModePairs.Add((msg.ToPeer.PeerId, msg.SenderUserId)))
+                var recordedSlowModePairs = new HashSet<(long ChannelId, long UserId)>();
+                foreach (var sent in sendMessageItems)
                 {
-                    continue;
-                }
+                    var msg = sent.MessageItem;
+                    if (msg.ToPeer.PeerType != PeerType.Channel
+                        || msg.Post
+                        || msg.SendMessageType == SendMessageType.MessageService
+                        || !recordedSlowModePairs.Add((msg.ToPeer.PeerId, msg.SenderUserId)))
+                    {
+                        continue;
+                    }
 
-                var ch = await channelAppService.GetAsync((long?)msg.ToPeer.PeerId);
-                if (ch is { SlowModeEnabled: true, Broadcast: false, IsMonoforum: false })
-                {
-                    await slowModeTracker.RecordSendAsync(msg.ToPeer.PeerId, msg.SenderUserId, msg.Date);
+                    var ch = await channelAppService.GetAsync((long?)msg.ToPeer.PeerId);
+                    if (ch is { SlowModeEnabled: true, Broadcast: false, IsMonoforum: false })
+                    {
+                        await slowModeTracker.RecordSendAsync(msg.ToPeer.PeerId, msg.SenderUserId, msg.Date);
+                    }
                 }
             }
 
@@ -435,7 +440,7 @@ public class MessageAppService(
         input.Media is TMessageMediaGiveaway or TMessageMediaGiveawayResults
         || input.MessageAction is TMessageActionGiveawayLaunch or TMessageActionGiveawayResults;
 
-    private async Task<IChannelReadModel?> CheckChannelBannedRightsAsync(SendMessageInput input)
+    private async Task<IChannelReadModel?> CheckChannelBannedRightsAsync(SendMessageInput input, bool isMultiNonGroupedBatch = false)
     {
         if (input.ToPeer.PeerType != PeerType.Channel)
         {
@@ -545,8 +550,14 @@ public class MessageAppService(
                 && !channelReadModel.Broadcast
                 && !channelReadModel.IsMonoforum
                 && !hasUnrestrictBoosts
-                && !input.ScheduleDate.HasValue)
+                && !input.ScheduleDate.HasValue
+                && !input.RequestInfo.IsSubRequest)
             {
+                if (isMultiNonGroupedBatch)
+                {
+                    RpcErrors.RpcErrors400.SlowModeMultiMsgsDisabled.ThrowRpcError();
+                }
+
                 var channelFull = await channelAppService.GetChannelFullAsync(channelReadModel.ChannelId);
                 if (channelFull?.SlowModeSeconds is > 0)
                 {
@@ -917,7 +928,8 @@ public class MessageAppService(
     /// </param>
     private async Task<SendMessageItem> CreateSendMessageItemAsync(SendMessageInput input,
         int? scheduleDateOverride = null,
-        Dictionary<string, QuickReplyItem>? quickReplies = null)
+        Dictionary<string, QuickReplyItem>? quickReplies = null,
+        bool isMultiNonGroupedBatch = false)
     {
         // A message sent with quick_reply_shortcut is not delivered anywhere: it is stored as a message of
         // that shortcut. Clients address it to inputPeerSelf.
@@ -938,7 +950,7 @@ public class MessageAppService(
         //await CheckSendAsAsync(input);
         await CheckGlobalPrivacySettingsAsync(input);
         await ValidateReplyToAsync(input.SenderUserId, input.ToPeer, input.InputReplyTo);
-        var channelReadModel = await CheckChannelBannedRightsAsync(input);
+        var channelReadModel = await CheckChannelBannedRightsAsync(input, isMultiNonGroupedBatch);
 
         var entityResult = await ProcessMessageEntitiesAsync(input.Message, input.Entities, input.ToPeer);
         var entities = entityResult.Entities;
@@ -1354,11 +1366,61 @@ public class MessageAppService(
     private Task<GetMessageOutput> GetMessagesCoreAsync<TRequest>(TRequest input)
         where TRequest : GetPagedListInput
     {
-        var offset = offsetHelper.GetOffsetInfo(input);
         var query = objectMapper.Map<TRequest, GetMessagesQuery>(input);
-        query.Offset = offset;
+        if (input is SearchGlobalInput searchGlobalInput)
+        {
+            // Message ids of different peers are unrelated, so searchGlobal pages by (offset_rate, offset_id).
+            query.Offset = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate);
+            if (searchGlobalInput.OffsetRate > 0)
+            {
+                query.OffsetRate = searchGlobalInput.OffsetRate;
+                query.OffsetRateId = input.OffsetId > 0 ? input.OffsetId : int.MaxValue;
+            }
+        }
+        else
+        {
+            query.Offset = offsetHelper.GetOffsetInfo(input);
+        }
 
         return GetMessagesInternalAsync(query);
+    }
+
+    private async Task<(int? Count, int? OffsetIdOffset)> GetPaginationCountsAsync(GetMessagesQuery query,
+        IReadOnlyCollection<IMessageReadModel> messageList)
+    {
+        var offset = query.Offset;
+        if (offset == null || query.SortByPtsAscending || query.Pts > 0 || query.MessageIdList?.Count > 0)
+        {
+            return (null, null);
+        }
+
+        if (query.IsSearchGlobal)
+        {
+            if (query.OffsetRate == 0 && messageList.Count < offset.Limit)
+            {
+                return (messageList.Count, null);
+            }
+
+            return (await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query)), null);
+        }
+
+        if (offset.StartsFromTop && messageList.Count < offset.OlderTake)
+        {
+            // All matched messages are returned
+            return (messageList.Count, 0);
+        }
+
+        var count = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query));
+        if (messageList.Count == 0)
+        {
+            return (count, null);
+        }
+
+        // offset_id_offset is the position of messages[0] (the newest returned message) in the whole list
+        var newestMessageId = messageList.Max(p => p.MessageId);
+        var offsetIdOffset = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query, newestMessageId));
+
+        return (count, offsetIdOffset);
     }
 
     public Task<GetMessageOutput> BuildMessageOutputAsync(
@@ -1387,28 +1449,22 @@ public class MessageAppService(
         IReadOnlyCollection<long>? chats = null)
     {
         var messageList = await queryProcessor.ProcessAsync(query);
-        MessageCountResult? countResult = null;
-        if ((query.MessageIdList == null || query.MessageIdList.Count == 0) && query.Pts <= 0)
-        {
-            countResult = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query));
-        }
+        var (totalCount, offsetIdOffset) = await GetPaginationCountsAsync(query, messageList);
+        var limit = query.Offset?.Limit ?? query.Limit;
 
         var output = await BuildMessageOutputInternalAsync(
             query.SelfUserId,
             messageList,
-            query.Limit,
+            limit,
             query.IsSearchGlobal,
             query.Pts,
             query.Offset,
             users,
             chats,
-            hasMoreData: countResult != null ? countResult.TotalCount > messageList.Count : null);
+            hasMoreData: totalCount.HasValue ? totalCount.Value > messageList.Count : limit > 0 && limit == messageList.Count);
 
-        if (countResult != null)
-        {
-            output.TotalCount = countResult.TotalCount;
-            output.OffsetIdOffset = countResult.OffsetIdOffset;
-        }
+        output.TotalCount = totalCount;
+        output.OffsetIdOffset = offsetIdOffset;
 
         return output;
     }

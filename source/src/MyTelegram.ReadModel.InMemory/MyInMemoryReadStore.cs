@@ -174,18 +174,31 @@ public class MyInMemoryReadStore<TReadModel>(ILogger<MyInMemoryReadStore<TReadMo
     {
         if (sort != null)
         {
-            switch (sort.SortType)
+            IOrderedQueryable<T1>? ordered = null;
+            foreach (var sortOption in sort.GetAll())
             {
-                case SortType.None:
-                    break;
-                case SortType.Ascending:
-                    query = query.OrderBy(sort.Sort);
-                    break;
-                case SortType.Descending:
-                    query = query.OrderByDescending(sort.Sort);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(sort));
+                switch (sortOption.SortType)
+                {
+                    case SortType.None:
+                        break;
+                    case SortType.Ascending:
+                        ordered = ordered == null
+                            ? query.OrderBy(sortOption.Sort)
+                            : ordered.ThenBy(sortOption.Sort);
+                        break;
+                    case SortType.Descending:
+                        ordered = ordered == null
+                            ? query.OrderByDescending(sortOption.Sort)
+                            : ordered.ThenByDescending(sortOption.Sort);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(sort));
+                }
+            }
+
+            if (ordered != null)
+            {
+                query = ordered;
             }
         }
 

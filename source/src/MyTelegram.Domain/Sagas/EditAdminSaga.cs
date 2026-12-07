@@ -62,7 +62,7 @@ public class EditAdminSaga : MyInMemoryAggregateSaga<EditAdminSaga, EditAdminSag
             );
             Publish(command);
 
-            HandleEditAdminCompleted();
+            await HandleEditAdminCompletedAsync(cancellationToken);
         }
 
         if (domainEvent.AggregateEvent.ShouldCreatePermanentChatInvite)
@@ -92,10 +92,10 @@ public class EditAdminSaga : MyInMemoryAggregateSaga<EditAdminSaga, EditAdminSag
         }
     }
 
-    private void HandleEditAdminCompleted()
+    private Task HandleEditAdminCompletedAsync(CancellationToken cancellationToken)
     {
         Emit(new EditAdminCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.IsBroadcast, _state.UserId, _state.IsBot, _state.IsNewAdmin, _state.PromotedBy, _state.AdminRights));
-        Complete();
+        return CompleteAsync(cancellationToken);
     }
 
     public Task HandleAsync(IDomainEvent<ChannelMemberAggregate, ChannelMemberId, ChannelMemberCreatedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
@@ -108,9 +108,7 @@ public class EditAdminSaga : MyInMemoryAggregateSaga<EditAdminSaga, EditAdminSag
         );
         Publish(command);
 
-        HandleEditAdminCompleted();
-
-        return Task.CompletedTask;
+        return HandleEditAdminCompletedAsync(cancellationToken);
     }
 }
 

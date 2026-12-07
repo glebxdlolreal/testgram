@@ -22,8 +22,25 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class CreateChannelHandler(ICommandBus commandBus, IIdGenerator idGenerator, IRandomHelper randomHelper, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestCreateChannel, MyTelegram.Schema.IUpdates>
 {
+    private const int MaxTitleLength = 128;
+
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestCreateChannel obj)
     {
+        if (string.IsNullOrWhiteSpace(obj.Title))
+        {
+            RpcErrors.RpcErrors400.ChatTitleEmpty.ThrowRpcError();
+        }
+
+        if (obj.Title.Length > MaxTitleLength)
+        {
+            RpcErrors.RpcErrors400.TitleInvalid.ThrowRpcError();
+        }
+
+        if (obj.About?.Length > MyTelegramConsts.ChatAboutMaxLength)
+        {
+            RpcErrors.RpcErrors400.ChatAboutTooLong.ThrowRpcError();
+        }
+
         // The creator becomes a member, so channels_limit applies.
         await premiumLimitGuard.EnsureCanJoinChannelAsync(input.UserId);
 

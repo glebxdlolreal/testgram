@@ -375,8 +375,10 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         )
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        // Quick reply messages are templates, editable at any time.
+        // Quick reply templates, broadcast channel posts, and Saved Messages have no 48-hour edit window.
         if (_state.MessageItem.QuickReplyItem == null &&
+            !_state.MessageItem.Post &&
+            !SavedMessagesHelper.IsSavedMessagesPeer(_state.MessageItem.ToPeer, _state.MessageItem.OwnerPeer.PeerId) &&
             _state.MessageItem.Date + MyTelegramConsts.EditTimeLimit < DateTime.UtcNow.ToTimestamp())
         {
             RpcErrors.RpcErrors400.MessageEditTimeExpired.ThrowRpcError();

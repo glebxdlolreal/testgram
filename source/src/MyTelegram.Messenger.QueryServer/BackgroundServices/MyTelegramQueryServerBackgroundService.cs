@@ -9,12 +9,14 @@ public class MyTelegramQueryServerBackgroundService(
     IInMemoryCacheLoader inMemoryCacheLoader,
     ILanguageCacheService languageCacheService,
     IUserStatusCacheAppService userStatusCacheAppService,
+    IMongoDbIndexesCreator mongoDbIndexesCreator,
     IBotVerificationCache botVerificationCache)
     : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Query server starting...");
+        await mongoDbIndexesCreator.CreateAllIndexesAsync();
         await inMemoryCacheLoader.LoadAsync();
         await languageCacheService.LoadAllLanguagesAsync();
         await languageCacheService.LoadAllLanguageTextAsync();

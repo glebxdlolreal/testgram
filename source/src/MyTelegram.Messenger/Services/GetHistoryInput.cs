@@ -9,11 +9,6 @@ public class GetHistoryInput : GetPagedListInput
     public long FilterSenderUserId { get; set; }
     public Peer? SavedPeerId { get; set; }
 
-    /// <summary>
-    /// <c>messages.getHistory.offset_date</c>: anchor timestamp for date-based history navigation.
-    /// </summary>
-    public int OffsetDate { get; set; }
-
     /// <summary>Inclusive lower bound from <c>invokeWithMessagesRange</c> (personal mailbox only).</summary>
     public int RangeMinId { get; set; }
 

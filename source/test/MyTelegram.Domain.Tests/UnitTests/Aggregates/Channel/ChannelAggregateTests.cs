@@ -281,10 +281,9 @@ public class ChannelAggregateTests : TestsFor<ChannelAggregate>
     }
 
     [Fact]
-    public void CheckChannelState_For_Enabled_Slow_Mode_Test()
+    public void ToggleSlowMode_Validates_Rights_Megagroup_And_Allowed_Seconds_Test()
     {
         var creatorId = 1;
-        var senderPeerId = 2;
         Sut.CreateChannel(A<RequestInfo>(),
             1,
             creatorId,
@@ -305,22 +304,14 @@ public class ChannelAggregateTests : TestsFor<ChannelAggregate>
             0,
             false, null, null, null,
             false, false, [], []);
-        Sut.ToggleSlowMode(A<RequestInfo>(), 60, 1);
-        var checkStateCompletedEvent = new CheckChannelStateCompletedEvent(
-            A<RequestInfo>(),
-            senderPeerId,
-            1,
-            DateTime.UtcNow.ToTimestamp(),
-            false,
-            0,
-            new List<long>(),
-            null);
-        var domainEvent = ADomainEvent<ChannelAggregate, ChannelId, CheckChannelStateCompletedEvent>(checkStateCompletedEvent, 3);
-        Sut.ApplyEvents(new IDomainEvent[] { domainEvent });
 
-        var exception = Assert.Throws<RpcException>(() => Sut.CheckChannelState(A<RequestInfo>(), senderPeerId, 2, DateTime.UtcNow.ToTimestamp(), MessageSubType.Normal));
+        Sut.ToggleSlowMode(A<RequestInfo>(), 60, creatorId);
 
-        exception.RpcError.Message.ShouldStartWith("SLOWMODE_WAIT_");
+        var invalidSecondsException = Assert.Throws<RpcException>(() => Sut.ToggleSlowMode(A<RequestInfo>(), 45, creatorId));
+        invalidSecondsException.RpcError.ShouldBe(RpcErrors.RpcErrors400.SecondsInvalid);
+
+        var nonAdminException = Assert.Throws<RpcException>(() => Sut.ToggleSlowMode(A<RequestInfo>(), 30, creatorId + 1));
+        nonAdminException.RpcError.ShouldBe(RpcErrors.RpcErrors400.ChatAdminRequired);
     }
 
     [Fact]

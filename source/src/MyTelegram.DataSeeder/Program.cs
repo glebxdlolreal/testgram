@@ -12,6 +12,12 @@ Log.Information("MyTelegram data seeder starting...");
 var builder = Host.CreateDefaultBuilder(args);
 builder.ConfigureAppConfiguration(options =>
 {
+    var configFile = Environment.GetEnvironmentVariable("MYTELEGRAM_CONFIG");
+    if (!string.IsNullOrEmpty(configFile) && File.Exists(configFile))
+    {
+        options.AddJsonFile(configFile, optional: false, reloadOnChange: true);
+    }
+
     options.AddEnvironmentVariables();
     options.AddCommandLine(args);
 });

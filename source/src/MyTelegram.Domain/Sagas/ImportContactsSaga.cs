@@ -1,20 +1,19 @@
 ﻿namespace MyTelegram.Domain.Sagas;
 
-public class ImportContactsSaga : AggregateSaga<ImportContactsSaga, ImportContactsSagaId, ImportContactsSagaLocator>,
+public class ImportContactsSaga : MyInMemoryAggregateSaga<ImportContactsSaga, ImportContactsSagaId, ImportContactsSagaLocator>,
     ISagaIsStartedBy<ImportedContactAggregate, ImportedContactId, ContactsImportedEvent>,
     ISagaHandles<ImportedContactAggregate, ImportedContactId, SingleContactImportedEvent>,
     IApply<ImportContactsCompletedSagaEvent>
 {
     private readonly ImportContactsSagaState _state = new();
 
-    public ImportContactsSaga(ImportContactsSagaId id) : base(id)
+    public ImportContactsSaga(ImportContactsSagaId id, IEventStore eventStore) : base(id, eventStore)
     {
         Register(_state);
     }
 
     public void Apply(ImportContactsCompletedSagaEvent aggregateEvent)
     {
-        Complete();
     }
 
     public Task HandleAsync(
@@ -23,8 +22,7 @@ public class ImportContactsSaga : AggregateSaga<ImportContactsSaga, ImportContac
         CancellationToken cancellationToken)
     {
         Emit(new ImportContactsSagaSingleContactImportedSagaEvent(domainEvent.AggregateEvent.PhoneContact));
-        HandleImportContactsCompleted();
-        return Task.CompletedTask;
+        return HandleImportContactsCompletedAsync(cancellationToken);
     }
 
     public Task HandleAsync(
@@ -63,11 +61,14 @@ public class ImportContactsSaga : AggregateSaga<ImportContactsSaga, ImportContac
         return Task.CompletedTask;
     }
 
-    private void HandleImportContactsCompleted()
+    private Task HandleImportContactsCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.IsCompleted())
         {
             Emit(new ImportContactsCompletedSagaEvent(_state.RequestInfo, _state.PhoneContacts));
+            return CompleteAsync(cancellationToken);
         }
+
+        return Task.CompletedTask;
     }
 }

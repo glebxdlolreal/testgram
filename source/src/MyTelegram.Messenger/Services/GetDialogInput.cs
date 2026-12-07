@@ -4,8 +4,6 @@ public class GetDialogInput : GetPagedListInput
 {
     public int? FolderId { get; set; }
 
-    public int OffsetDate { get; set; }
-
     public Peer? OffsetPeer { get; set; }
 
     public long OwnerId { get; set; }

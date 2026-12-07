@@ -53,7 +53,6 @@ public class LeaveChannelSaga(LeaveChannelSagaId id, IEventStore eventStore) : M
             Publish(command);
         }
 
-        Complete();
-        return Task.CompletedTask;
+        return CompleteAsync(cancellationToken);
     }
 }

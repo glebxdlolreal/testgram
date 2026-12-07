@@ -4,6 +4,7 @@ public class GetPagedListInput
 {
     public int AddOffset { get; set; }
     public int OffsetId { get; set; }
+    public int OffsetDate { get; set; }
     public int Limit { get; set; }
 
     /// <summary>

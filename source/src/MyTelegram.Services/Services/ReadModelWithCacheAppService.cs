@@ -18,7 +18,8 @@ public abstract class ReadModelWithCacheAppService<TReadModel>(IReadModelCacheHe
 
     public async Task<TReadModel> GetAsync(long id)
     {
-        var readModel = await cacheHelper.GetOrCreateAsync(id, () => GetReadModelAsync(id), GetReadModelId);
+        var readModel = await cacheHelper.GetOrCreateAsync(id, () => GetReadModelAsync(id), GetReadModelId)
+            ?? await CreateNonExistsReadModelAsync(id);
 
         return readModel ?? throw new ArgumentException($"ReadModel({typeof(TReadModel).Name}) with id {id} not exists");
     }
@@ -82,7 +83,6 @@ public abstract class ReadModelWithCacheAppService<TReadModel>(IReadModelCacheHe
                     }
 
                     readModels.TryAdd(id, readModel);
-                    cacheHelper.Add(id, GetReadModelId(readModel), readModel);
                 }
             }
         }

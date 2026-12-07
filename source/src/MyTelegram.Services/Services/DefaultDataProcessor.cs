@@ -16,7 +16,7 @@ public class DefaultDataProcessor<TData>(
     : IDataProcessor<TData>
     where TData : DataReceivedEvent
 {
-    public virtual Task ProcessAsync(TData obj)
+    public virtual Task ProcessAsync(TData obj, CancellationToken cancellationToken = default)
     {
         Task.Run(async () =>
         {

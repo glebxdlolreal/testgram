@@ -7,7 +7,9 @@ public class ChannelMemberSnapshot(
     long kickedBy,
     bool left,
     bool isBot,
-    bool broadcast
+    bool broadcast,
+    int untilDate = 0,
+    bool isAdmin = false
     )
     : ISnapshot
 {
@@ -20,4 +22,6 @@ public class ChannelMemberSnapshot(
     public bool Left { get; } = left;
     public bool IsBot { get; } = isBot;
     public bool Broadcast { get; } = broadcast;
+    public int UntilDate { get; } = untilDate;
+    public bool IsAdmin { get; } = isAdmin;
 }

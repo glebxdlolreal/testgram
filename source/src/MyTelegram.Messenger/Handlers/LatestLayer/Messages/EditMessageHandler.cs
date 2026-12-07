@@ -209,6 +209,15 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             RpcErrors.RpcErrors400.MediaNewInvalid.ThrowRpcError();
         }
 
+        if (!isQuickReply &&
+            !messageReadModel.Post &&
+            !SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId) &&
+            obj.Media is not TInputMediaPoll &&
+            messageReadModel.Date + MyTelegramConsts.EditTimeLimit < CurrentDate)
+        {
+            RpcErrors.RpcErrors400.MessageEditTimeExpired.ThrowRpcError();
+        }
+
         // Now that the stored message is known, a text attached to media is a caption and is bound by
         // the (tighter) caption limit instead of the 4096 already checked above.
         if (media is not null and not TMessageMediaEmpty ||

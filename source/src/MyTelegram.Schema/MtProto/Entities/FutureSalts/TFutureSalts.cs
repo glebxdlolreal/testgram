@@ -4,7 +4,7 @@ namespace MyTelegram.Schema;
 
 
 [TlObject(0xae500895)]
-public sealed class TFutureSalts : IFutureSalts
+public sealed partial class TFutureSalts : IFutureSalts
 {
     public uint ConstructorId => 0xae500895;
     public long ReqMsgId { get; set; }
@@ -44,7 +44,8 @@ public sealed class TFutureSalts : IFutureSalts
         Salts = new TVector<IFutureSalt>();
         for (int i = 0; i < count; i++)
         {
-            var futureSalt=buffer.Read<IFutureSalt>();
+            var futureSalt = new TFutureSalt();
+            futureSalt.Deserialize(ref buffer);
             Salts.Add(futureSalt);
         }
     }

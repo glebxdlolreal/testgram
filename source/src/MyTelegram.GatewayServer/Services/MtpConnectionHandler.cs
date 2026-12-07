@@ -1,11 +1,12 @@
 ﻿namespace MyTelegram.GatewayServer.Services;
 
-public class MtpConnectionHandler(
+public sealed class MtpConnectionHandler(
     IClientManager clientManager,
     IMtpMessageParser messageParser,
     IMtpMessageDispatcher messageDispatcher,
     ILogger<MtpConnectionHandler> logger,
     IClientDataSender clientDataSender,
+    IHostApplicationLifetime applicationLifetime,
     IMessageQueueProcessor<ClientDisconnectedEvent> messageQueueProcessor)
     : ConnectionHandler
 {
@@ -60,144 +61,381 @@ public class MtpConnectionHandler(
             ClientType = ClientType.Tcp,
             ClientIp = clientIp,
             ConnectionType = connectionTypeFeature?.ConnectionType ?? ConnectionType.Generic,
-            DcId = connectionTypeFeature?.DcId ?? 0,
+            DcId = connectionTypeFeature?.DcId ?? 0
         };
+
         clientManager.AddClient(connection.ConnectionId, clientData);
 
-        connection.ConnectionClosed.Register(() =>
+        var connectionClosedRegistration = connection.ConnectionClosed.Register(() =>
         {
-            if (clientManager.TryRemoveClient(connection.ConnectionId, out _))
-            {
-                messageQueueProcessor.Enqueue(
-                    new ClientDisconnectedEvent(clientData.ConnectionId, clientData.AuthKeyId, 0),
-                    clientData.AuthKeyId);
-            }
-
-            logger.ClientDisconnected(
-                connection.ConnectionId,
-                connectionTypeFeature?.DcId,
-                remoteEndPoint,
-                clientData.AuthKeyId);
+            OnConnectionClosed(connection, clientData, connectionTypeFeature, remoteEndPoint);
         });
 
-        var processSendUnencryptedDataTask = ProcessSendUnencryptedDataAsync(clientData, connection);
-        var processSendDataTask = ProcessSendDataAsync(clientData, connection);
-        var processReceiveDataTask = ProcessReceiveDataAsync(clientData, connection);
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(
+                connection.ConnectionClosed,
+                applicationLifetime.ApplicationStopping);
 
-        await Task.WhenAny(processSendUnencryptedDataTask, processSendDataTask, processReceiveDataTask);
+            var cancellationToken = cts.Token;
+
+            var processSendUnencryptedDataTask = ProcessSendUnencryptedDataAsync(clientData, connection, cancellationToken);
+            var processSendDataTask = ProcessSendDataAsync(clientData, connection, cancellationToken);
+            var processReceiveDataTask = ProcessReceiveDataAsync(clientData, connection, cancellationToken);
+
+            var tasks = new[]
+            {
+                processSendUnencryptedDataTask,
+                processSendDataTask,
+                processReceiveDataTask
+            };
+
+            // If any worker exits, stop the other workers.
+            await Task.WhenAny(tasks).ConfigureAwait(false);
+
+            // Stop the remaining workers deterministically (for example after a transport error the
+            // send loops would otherwise wait until Kestrel reports the connection as closed).
+            await cts.CancelAsync().ConfigureAwait(false);
+
+            await StopConnectionAsync(connection, clientData, tasks).ConfigureAwait(false);
+        }
+        finally
+        {
+            await connectionClosedRegistration.DisposeAsync();
+        }
     }
 
-    private async Task ProcessReceiveDataAsync(ClientData clientData, ConnectionContext connection)
+    private void OnConnectionClosed(
+        ConnectionContext connection,
+        ClientData clientData,
+        ConnectionTypeFeature? connectionTypeFeature,
+        EndPoint? remoteEndPoint)
     {
-        var input = connection.Transport.Input;
-        while (!connection.ConnectionClosed.IsCancellationRequested)
+        if (clientManager.TryRemoveClient(connection.ConnectionId, out _))
         {
-            var result = await input.ReadAsync();
-            if (result.IsCanceled)
-            {
-                break;
-            }
-
-            var buffer = result.Buffer;
-            if (buffer.Length == 0)
-            {
-                continue;
-            }
-
-            if (!clientManager.TryGetClientData(connection.ConnectionId, out _))
-            {
-                //logger.LogWarning("Cannot find client data, connectionId: {ConnectionId}", connection.ConnectionId);
-                break;
-            }
-
-            if (!clientData.IsFirstPacketParsed)
-            {
-                messageParser.ProcessFirstUnencryptedPacket(ref buffer, clientData);
-            }
-
-            while (TryParseMessage(ref buffer, clientData, out var mtpMessage))
-            {
-                await ProcessDataAsync(mtpMessage, clientData);
-            }
-
-            input.AdvanceTo(buffer.Start, buffer.End);
-            if (result.IsCompleted || result.IsCanceled)
-            {
-                break;
-            }
+            messageQueueProcessor.Enqueue(
+                new ClientDisconnectedEvent(clientData.ConnectionId, clientData.AuthKeyId, 0),
+                clientData.AuthKeyId);
         }
 
-        await input.CompleteAsync();
+        clientData.UnencryptedMessageResponseQueue.Writer.TryComplete();
+        clientData.EncryptedMessageResponseQueue.Writer.TryComplete();
+
+        logger.ClientDisconnected(
+            connection.ConnectionId,
+            connectionTypeFeature?.DcId,
+            remoteEndPoint,
+            clientData.AuthKeyId);
     }
 
-    private async Task ProcessSendUnencryptedDataAsync(ClientData clientData,
-        ConnectionContext connectionContext)
+    private async Task StopConnectionAsync(
+        ConnectionContext connection,
+        ClientData clientData,
+        Task[] tasks)
     {
-        var queue = clientData.UnencryptedMessageResponseQueue;
-        while (await queue.Reader.WaitToReadAsync() && !connectionContext.ConnectionClosed.IsCancellationRequested)
+        // Unblock any in-flight PipeReader/PipeWriter calls first; only complete the pipe ends
+        // AFTER all worker tasks have exited so ProcessReceiveDataAsync never observes a
+        // completed PipeReader while reading or advancing.
+        try
         {
-            while (queue.Reader.TryRead(out var response))
+            connection.Transport.Input.CancelPendingRead();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            connection.Transport.Output.CancelPendingFlush();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected when the connection is closed.
+        }
+        catch (IOException)
+        {
+            // Expected when the TCP connection is closed.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected when the transport is already disposed.
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "[ConnectionId: {ConnectionId}] Connection worker failed",
+                clientData.ConnectionId);
+        }
+
+        try
+        {
+            await connection.Transport.Input.CompleteAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // The transport may already be completed.
+        }
+
+        try
+        {
+            await connection.Transport.Output.CompleteAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            // The transport may already be completed.
+        }
+    }
+
+    private async Task ProcessReceiveDataAsync(
+        ClientData clientData,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
+    {
+        var input = connection.Transport.Input;
+
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
             {
+                ReadResult result;
+
                 try
                 {
-                    if (!clientManager.TryGetClientData(clientData.ConnectionId, out var d))
+                    result = await input.ReadAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                    when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                var buffer = result.Buffer;
+
+                try
+                {
+                    if (result.IsCanceled)
                     {
-                        logger.CachedClientInfoNotFound(clientData.ConnectionId);
+                        break;
+                    }
+
+                    if (buffer.Length == 0)
+                    {
+                        if (result.IsCompleted)
+                        {
+                            break;
+                        }
+
                         continue;
                     }
 
-                    var encodedBytes = ArrayPool<byte>.Shared.Rent(clientDataSender.GetEncodedDataMaxLength(response.Data.Length));
+                    if (!clientManager.TryGetClientData(connection.ConnectionId, out _))
+                    {
+                        break;
+                    }
+
+                    if (!clientData.IsFirstPacketParsed)
+                    {
+                        messageParser.ProcessFirstUnencryptedPacket(ref buffer, clientData);
+                    }
+
+                    while (messageParser.TryParse(ref buffer, clientData, out var mtpMessage))
+                    {
+                        await ProcessDataAsync(mtpMessage, clientData).ConfigureAwait(false);
+                    }
+
+                    if (result.IsCompleted)
+                    {
+                        if (!buffer.IsEmpty)
+                        {
+                            logger.LogDebug(
+                                "[ConnectionId: {ConnectionId}] Connection closed by the client with {Count} unprocessed byte(s)",
+                                clientData.ConnectionId,
+                                buffer.Length);
+                        }
+
+                        break;
+                    }
+                }
+                finally
+                {
+                    input.AdvanceTo(buffer.Start, buffer.End);
+                }
+            }
+        }
+        catch (MtpTransportException ex)
+        {
+            logger.LogWarning(
+                "[ConnectionId: {ConnectionId}] Closing connection because of an MTProto transport error: {Message}",
+                clientData.ConnectionId,
+                ex.Message);
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (IOException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "[ConnectionId: {ConnectionId}] Failed to process received data, closing connection",
+                clientData.ConnectionId);
+        }
+        finally
+        {
+            try
+            {
+                await input.CompleteAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // The transport may already be completed.
+            }
+        }
+    }
+
+    private async Task ProcessSendUnencryptedDataAsync(
+        ClientData clientData,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
+    {
+        var queue = clientData.UnencryptedMessageResponseQueue;
+
+        try
+        {
+            while (await queue.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                while (queue.Reader.TryRead(out var response))
+                {
                     try
                     {
-                        var totalCount = clientDataSender.EncodeData(response, d, encodedBytes);
-                        await SendAsync(encodedBytes.AsMemory()[..totalCount], connectionContext);
+                        if (!clientManager.TryGetClientData(clientData.ConnectionId, out var currentClientData))
+                        {
+                            logger.CachedClientInfoNotFound(clientData.ConnectionId);
+                            continue;
+                        }
+
+                        var maxLength = clientDataSender.GetEncodedDataMaxLength(response.Data.Length);
+                        var encodedBytes = ArrayPool<byte>.Shared.Rent(maxLength);
+
+                        try
+                        {
+                            await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                            try
+                            {
+                                var totalCount = clientDataSender.EncodeData(response, currentClientData, encodedBytes);
+                                await SendAsync(encodedBytes.AsMemory(0, totalCount), connection, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                clientData.SendLock.Release();
+                            }
+                        }
+                        finally
+                        {
+                            ArrayPool<byte>.Shared.Return(encodedBytes);
+                        }
                     }
                     finally
                     {
-                        ArrayPool<byte>.Shared.Return(encodedBytes);
+                        response.MemoryOwner?.Dispose();
                     }
                 }
-                finally
-                {
-                    response.MemoryOwner?.Dispose();
-                }
             }
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (IOException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException)
+            when (cancellationToken.IsCancellationRequested)
+        {
         }
     }
 
-    private async Task ProcessSendDataAsync(ClientData clientData, ConnectionContext connectionContext)
+    private async Task ProcessSendDataAsync(
+        ClientData clientData,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
     {
         var queue = clientData.EncryptedMessageResponseQueue;
-        while (await queue.Reader.WaitToReadAsync() && !connectionContext.ConnectionClosed.IsCancellationRequested)
-        {
-            while (queue.Reader.TryRead(out var response))
-            {
-                try
-                {
-                    using var memoryOwner =
-                        MemoryPool<byte>.Shared.Rent(clientDataSender.GetEncodedDataMaxLength(response.Data.Length));
-                    var encodedBytes = memoryOwner.Memory;
-                    clientManager.UpdateAuthKeyId(clientData, response.AuthKeyId, clientData.ConnectionId);
-                    var totalCount = clientDataSender.EncodeData(response, clientData, encodedBytes);
 
-                    await SendAsync(encodedBytes[..totalCount], connectionContext);
-                }
-                finally
+        try
+        {
+            while (await queue.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                while (queue.Reader.TryRead(out var response))
                 {
-                    response.MemoryOwner?.Dispose();
+                    try
+                    {
+                        using var memoryOwner = MemoryPool<byte>.Shared.Rent(
+                            clientDataSender.GetEncodedDataMaxLength(response.Data.Length));
+                        var encodedBytes = memoryOwner.Memory;
+
+                        clientManager.UpdateAuthKeyId(clientData, response.AuthKeyId, clientData.ConnectionId);
+
+                        await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        try
+                        {
+                            var totalCount = clientDataSender.EncodeData(response, clientData, encodedBytes);
+                            await SendAsync(encodedBytes[..totalCount], connection, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            clientData.SendLock.Release();
+                        }
+                    }
+                    finally
+                    {
+                        response.MemoryOwner?.Dispose();
+                    }
                 }
             }
         }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (IOException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+        }
     }
 
-    private async Task SendAsync(ReadOnlyMemory<byte> data, ConnectionContext connectionContext)
+    private static async Task SendAsync(
+        ReadOnlyMemory<byte> data,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
     {
-        await connectionContext.Transport.Output.WriteAsync(data);
-        await connectionContext.Transport.Output.FlushAsync();
+        await connection.Transport.Output.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+        await connection.Transport.Output.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private Task ProcessDataAsync(IMtpMessage mtpMessage,
-        ClientData clientData)
+    private Task ProcessDataAsync(IMtpMessage mtpMessage, ClientData clientData)
     {
         mtpMessage.ConnectionType = clientData.ConnectionType;
         mtpMessage.DcId = clientData.DcId;
@@ -210,27 +448,5 @@ public class MtpConnectionHandler(
         }
 
         return Task.CompletedTask;
-    }
-
-    private bool TryParseMessage(ref ReadOnlySequence<byte> buffer,
-        ClientData clientData,
-        [NotNullWhen(true)] out IMtpMessage? mtpMessage)
-    {
-        if (buffer.Length == 0)
-        {
-            mtpMessage = null;
-            return false;
-        }
-
-        var reader = new SequenceReader<byte>(buffer);
-
-        if (reader.Remaining < 4)
-        {
-            mtpMessage = null;
-
-            return false;
-        }
-
-        return messageParser.TryParse(ref buffer, clientData, out mtpMessage);
     }
 }

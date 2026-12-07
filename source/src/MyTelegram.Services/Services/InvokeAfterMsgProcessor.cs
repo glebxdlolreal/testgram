@@ -13,7 +13,7 @@ public class InvokeAfterMsgProcessor(
     ILogger<InvokeAfterMsgProcessor> logger) : IInvokeAfterMsgProcessor
     , ISingletonDependency
 {
-    private readonly CircularBuffer<long> _recentMessageIds = new(50000);
+    private readonly CircularBuffer<long> _recentMessageIds = new(100000);
     private readonly ConcurrentDictionary<long, InvokeAfterMsgItem> _requests = new();
     private readonly System.Threading.Channels.Channel<long> _completedReqMsgIds = Channel.CreateUnbounded<long>();
 
@@ -187,24 +187,41 @@ public class InvokeAfterMsgProcessor(
 
     public ValueTask AddCompletedReqMsgIdAsync(long reqMsgId)
     {
+        _recentMessageIds.Put(reqMsgId);
         return _completedReqMsgIds.Writer.WriteAsync(reqMsgId);
     }
 
-    public async Task ProcessAsync()
+    public async Task ProcessAsync(CancellationToken cancellationToken = default)
     {
-        while (await _completedReqMsgIds.Reader.WaitToReadAsync().ConfigureAwait(false))
+        try
         {
-            if (_completedReqMsgIds.Reader.TryRead(out var reqMsgId))
+            while (await _completedReqMsgIds.Reader
+                       .WaitToReadAsync(cancellationToken)
+                       .ConfigureAwait(false))
             {
-                try
+                while (_completedReqMsgIds.Reader.TryRead(out var reqMsgId))
                 {
-                    await HandleAsync(reqMsgId);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "InvokeAfterMsg failed");
+                    try
+                    {
+                        await HandleAsync(reqMsgId);
+                    }
+                    catch (OperationCanceledException)
+                        when (cancellationToken.IsCancellationRequested)
+                    {
+                        // Normal shutdown.
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "InvokeAfterMsg failed.");
+                    }
                 }
             }
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            // Normal shutdown.
         }
     }
 
@@ -215,7 +232,7 @@ public class InvokeAfterMsgProcessor(
         // invoked before the early return below.
         CompleteMultiWaits(reqMsgId);
 
-        if (_requests.TryGetValue(reqMsgId, out var item))
+        if (_requests.TryRemove(reqMsgId, out var item))
         {
             if (!handlerHelper.TryGetHandler(item.Query.ConstructorId, out var handler))
             {

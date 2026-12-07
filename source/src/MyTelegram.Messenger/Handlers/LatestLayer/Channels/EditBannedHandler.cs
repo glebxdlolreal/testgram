@@ -32,16 +32,40 @@ internal sealed class EditBannedHandler(IPeerHelper peerHelper, ICommandBus comm
             var channel = peerHelper.GetChannel(obj.Channel);
             var peer = peerHelper.GetPeer(obj.Participant);
             var channelReadModel = await channelAppService.GetAsync(channel.PeerId);
-            await channelAdminRightsChecker.CheckAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.BanUsers && peer.PeerId != channelReadModel.CreatorId, RpcErrors.RpcErrors400.ChatAdminRequired);
+            channelReadModel.ThrowExceptionIfChannelDeleted();
+
+            long memberUserId;
+            switch (peer.PeerType)
+            {
+                case PeerType.User:
+                    memberUserId = peer.PeerId;
+                    break;
+                case PeerType.Channel:
+                    var sendAsChannelReadModel = await channelAppService.GetAsync(peer.PeerId);
+                    memberUserId = sendAsChannelReadModel.CreatorId;
+                    break;
+                default:
+                    RpcErrors.RpcErrors400.ParticipantIdInvalid.ThrowRpcError();
+                    return null!;
+            }
+
+            await channelAdminRightsChecker.CheckAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.BanUsers, RpcErrors.RpcErrors400.ChatAdminRequired);
+
+            if (memberUserId == channelReadModel.CreatorId || memberUserId == input.UserId)
+            {
+                RpcErrors.RpcErrors400.UserAdminInvalid.ThrowRpcError();
+            }
 
             if (obj.BannedRights.UntilDate < 0)
             {
                 RpcErrors.RpcErrors400.UntilDateInvalid.ThrowRpcError();
             }
 
-            // Only the owner may restrict another admin.
-            if (channelReadModel.CreatorId != input.UserId &&
-                channelReadModel.AdminList.Any(p => p.UserId == peer.PeerId))
+            // Only the owner or the admin who promoted them may restrict another admin.
+            var targetAdmin = channelReadModel.AdminList.FirstOrDefault(p => p.UserId == memberUserId);
+            if (targetAdmin != null &&
+                channelReadModel.CreatorId != input.UserId &&
+                targetAdmin.PromotedBy != input.UserId)
             {
                 RpcErrors.RpcErrors400.UserAdminInvalid.ThrowRpcError();
             }
@@ -60,19 +84,12 @@ internal sealed class EditBannedHandler(IPeerHelper peerHelper, ICommandBus comm
             obj.BannedRights.UntilDate = untilDate;
             var bannedRights = ChatBannedRights.FromValue(obj.BannedRights.Flags, untilDate);
 
-            var memberUserId = peer.PeerId;
-            if (peer.PeerType == PeerType.Channel)
-            {
-                var sendAsChannelReadModel = await channelAppService.GetAsync(peer.PeerId);
-                memberUserId = sendAsChannelReadModel.CreatorId;
-            }
-
             // Get previous state for admin log
-            var channelMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channel.PeerId, peer.PeerId));
+            var channelMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channel.PeerId, memberUserId));
             var prevParticipant = channelMember != null && channelMember.BannedRights != 0
                 ? new MyTelegram.Schema.TChannelParticipantBanned
                 {
-                    Peer = new TPeerUser { UserId = peer.PeerId },
+                    Peer = new TPeerUser { UserId = memberUserId },
                     BannedRights = new TChatBannedRights
                     {
                         Flags = channelMember.BannedRights,
@@ -83,13 +100,13 @@ internal sealed class EditBannedHandler(IPeerHelper peerHelper, ICommandBus comm
                 }
                 : (MyTelegram.Schema.IChannelParticipant)new MyTelegram.Schema.TChannelParticipant
                 {
-                    UserId = peer.PeerId,
+                    UserId = memberUserId,
                     Date = channelMember?.Date ?? CurrentDate
                 };
 
             var newParticipant = new MyTelegram.Schema.TChannelParticipantBanned
             {
-                Peer = new TPeerUser { UserId = peer.PeerId },
+                Peer = new TPeerUser { UserId = memberUserId },
                 BannedRights = obj.BannedRights,
                 KickedBy = input.UserId,
                 Date = CurrentDate

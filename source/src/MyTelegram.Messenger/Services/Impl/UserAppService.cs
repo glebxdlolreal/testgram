@@ -31,16 +31,9 @@ public class UserAppService(IQueryProcessor queryProcessor,
         userFullReadModelCacheHelper.RemoveById(userId);
     }
 
-    protected override async Task<IUserReadModel?> GetReadModelAsync(long id)
+    protected override Task<IUserReadModel?> GetReadModelAsync(long id)
     {
-        var userReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(id));
-
-        if (userReadModel == null)
-        {
-            return await CreateNonExistsReadModelAsync(id);
-        }
-
-        return userReadModel;
+        return queryProcessor.ProcessAsync(new GetUserByIdQuery(id));
     }
 
     protected override string GetReadModelId(IUserReadModel readModel) => readModel.Id;

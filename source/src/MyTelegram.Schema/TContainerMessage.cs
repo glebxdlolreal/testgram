@@ -46,7 +46,9 @@ public sealed class TContainerMessage : IObject
                 $"Invalid container message body length: {Bytes}, remaining buffer: {buffer.Length}.");
         }
 
-        Body = buffer.Read<IObject>();
+        var body = buffer[..Bytes];
+        Body = body.Read<IObject>();
+        buffer = buffer[Bytes..];
     }
 
 

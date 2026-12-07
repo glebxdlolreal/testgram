@@ -51,14 +51,19 @@ internal sealed class SetDiscussionGroupHandler(ICommandBus commandBus, IChannel
             }
 
             var groupReadModel = await channelAppService.GetAsync((long?)groupId!.Value);
-            if (groupReadModel == null || !groupReadModel.MegaGroup)
+            if (groupReadModel == null || !groupReadModel.MegaGroup || groupReadModel.Forum)
+            {
+                RpcErrors.RpcErrors400.MegagroupIdInvalid.ThrowRpcError();
+            }
+
+            if (groupReadModel!.LinkedChatId.HasValue && groupReadModel.LinkedChatId != broadcastChannelId)
             {
                 RpcErrors.RpcErrors400.MegagroupIdInvalid.ThrowRpcError();
             }
 
             // Access to the group's old messages must be enabled before it can host a comment
             // section, otherwise users reaching a thread from the channel would see nothing.
-            if (groupReadModel!.HiddenPreHistory)
+            if (groupReadModel.HiddenPreHistory)
             {
                 RpcErrors.RpcErrors400.MegagroupPrehistoryHidden.ThrowRpcError();
             }
