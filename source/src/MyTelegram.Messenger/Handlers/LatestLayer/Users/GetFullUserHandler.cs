@@ -5,6 +5,7 @@ using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Profile;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Schema;
@@ -17,7 +18,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Users;
 /// Returns extended user info by ID.
 /// <para><c>See <a href="https://corefork.telegram.org/method/users.getFullUser"/> </c></para>
 /// </summary>
-internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
+internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor queryProcessor, IUserConverterService userConverterService, ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService, IBlockCacheAppService blockCacheAppService, IPeerSettingsService peerSettingsService, IPaidMessagesPolicyService paidMessagesPolicyService, ISponsoredMessagesService sponsoredMessagesService, IPhotoAppService photoAppService, IUserAppService userAppService, IPrivacyAppService privacyAppService, IMongoDatabase mongoDatabase, IBotVerificationStore botVerificationStore, IPinnedMessageResolver pinnedMessageResolver, IAccessHashHelper2 accessHashHelper, IFromMessagePeerResolver fromMessagePeerResolver, IChatWallPaperService chatWallPaperService, IPeerTranslationSettingsStore peerTranslationSettings, IFileReferenceHelper fileReferenceHelper, IChatConverterService chatConverterService, IBusinessProfileService businessProfileService, IPrivateChatNoForwardsService privateChatNoForwardsService, ISavedMusicService savedMusicService, IChannelAppService channelAppService, ILogger<GetFullUserHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetFullUser, MyTelegram.Schema.Users.IUserFull>
 {
     protected override async Task<MyTelegram.Schema.Users.IUserFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Users.RequestGetFullUser obj)
     {
@@ -44,11 +45,11 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             throw new RpcException(RpcErrors.RpcErrors400.UserIdInvalid);
         }
 
-        var photoReadModels = await photoAppService.GetPhotosAsync(userReadModel);
         var privacyReadModels = await privacyAppService.GetPrivacyListAsync(targetUserId);
         var contactReadModels = await queryProcessor.ProcessAsync(new GetContactListBySelfIdAndTargetUserIdQuery(input.UserId, targetUserId));
         var myContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == selfUserId && p.TargetUserId == targetUserId);
         var targetUserContactReadModel = contactReadModels?.FirstOrDefault(p => p.SelfUserId == targetUserId && p.TargetUserId == selfUserId);
+        var photoReadModels = await photoAppService.GetPhotosAsync(userReadModel, myContactReadModel);
         var peerNotifySettingsId = PeerNotifySettingsId.Create(selfUserId, targetPeer.PeerType, targetPeer.PeerId);
         var peerNotifySettingReadModel = await queryProcessor.ProcessAsync(new GetPeerNotifySettingsByIdQuery(peerNotifySettingsId.Value));
         var peerSettingsResult = await peerSettingsService.BuildAsync(input, targetPeer, input.Layer);
@@ -60,6 +61,12 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         userFull.Blocked = await blockCacheAppService.IsBlockedAsync(input.UserId, targetPeer.PeerId);
         if (input.UserId != targetUserId)
         {
+            userFull.BlockedMyStoriesFrom = await blockCacheAppService.IsBlockedMyStoriesFromAsync(input.UserId, targetPeer.PeerId);
+            if (myContactReadModel != null)
+            {
+                userFull.Note = ContactNoteHelper.ToTextWithEntities(myContactReadModel.NoteText, myContactReadModel.NoteEntities);
+            }
+
             // Per https://corefork.telegram.org/api/paid-messages: null when target does not charge,
             // 0 when caller is exempted, >0 when caller must pay.
             userFull.SendPaidMessagesStars = await paidMessagesPolicyService.GetRequiredStarsToSendAsync(input.UserId, targetUserId);
@@ -70,6 +77,10 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             userFull.SponsoredEnabled = await sponsoredMessagesService.IsSponsoredEnabledForUserAsync(input.UserId);
         }
         var user = userConverterService.ToUser(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels, input.Layer);
+        if (input.UserId != targetUserId)
+        {
+            await userConverterService.ApplyStatusReciprocityAsync(input.UserId, [user], contactReadModels);
+        }
         await businessProfileService.FillUserFullAsync(userReadModel, userFull, input.UserId == targetUserId);
         var personalChannel = await SetPersonalChannelAsync(input, userReadModel, userFull);
         await SetCommonChatCountAsync(input, userReadModel, userFull);
@@ -164,9 +175,26 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             };
             
             userFull.Stories = peerStories;
-            userFull.StoriesPinnedAvailable = stories.Any(s => s.Pinned);
             logger.LogDebug("SetUserStoriesAsync: Set Stories on userFull with {Count} story items", storyItems.Count);
         }
+
+        // Pinned stories remain accessible in the profile Stories/Posts tab after expiration,
+        // so stories_pinned_available must check all non-deleted pinned stories regardless of ExpireDate/Archived.
+        var hasPinnedStories = stories.Any(s => s.Pinned);
+        if (!hasPinnedStories)
+        {
+            var pinnedFilter = Builders<StoryDocument>.Filter.And(
+                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, targetUserId),
+                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, 0),
+                Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
+                Builders<StoryDocument>.Filter.Eq(s => s.Pinned, true));
+            hasPinnedStories = await storyCollection.Find(pinnedFilter)
+                .Project(Builders<StoryDocument>.Projection.Include(s => s.StoryId))
+                .Limit(1)
+                .AnyAsync();
+        }
+
+        userFull.StoriesPinnedAvailable = hasPinnedStories;
     }
 
     private async Task SetStarGiftsCountAsync(long userId, IUserFull userFull, long requesterId)
@@ -250,22 +278,35 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             Level = level,
             CurrentLevelStars = currentLevelStars,
             Stars = totalStars,
-            NextLevelStars = nextLevelStars ?? currentLevelStars * 3,
+            NextLevelStars = nextLevelStars
         };
 
-        // Pending rating only visible to self
+        // Pending rating is only exposed to self when an actual pending rating change is scheduled.
         if (isSelf)
         {
-            var nextThreshold = nextLevelStars ?? currentLevelStars * 3;
-            var (nextLevel, nextCurrent, nextNext) = CalcRatingLevel(nextThreshold);
-            userFull.StarsMyPendingRating = new TStarsRating
+            var pendingCollection = mongoDatabase.GetCollection<BsonDocument>("user-pending-ratings");
+            var pendingDoc = await pendingCollection
+                .Find(Builders<BsonDocument>.Filter.Eq("UserId", userId))
+                .FirstOrDefaultAsync();
+            var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (pendingDoc != null &&
+                pendingDoc.TryGetValue("PendingDate", out var pendingDateVal) &&
+                pendingDateVal.IsInt32 &&
+                pendingDateVal.AsInt32 > now &&
+                pendingDoc.TryGetValue("PendingStars", out var pendingStarsVal) &&
+                (pendingStarsVal.IsInt64 || pendingStarsVal.IsInt32))
             {
-                Level = nextLevel,
-                CurrentLevelStars = nextCurrent,
-                Stars = nextThreshold,
-                NextLevelStars = nextNext ?? nextCurrent * 3,
-            };
-            userFull.StarsMyPendingRatingDate = (int)DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds();
+                var pendingStars = pendingStarsVal.ToInt64();
+                var (pLevel, pCurrent, pNext) = CalcRatingLevel(pendingStars);
+                userFull.StarsMyPendingRating = new TStarsRating
+                {
+                    Level = pLevel,
+                    CurrentLevelStars = pCurrent,
+                    Stars = pendingStars,
+                    NextLevelStars = pNext
+                };
+                userFull.StarsMyPendingRatingDate = pendingDateVal.AsInt32;
+            }
         }
     }
 
@@ -305,11 +346,21 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         }
 
         var channelId = userReadModel.PersonalChannelId.Value;
-        var channelTopMessageId = await queryProcessor.ProcessAsync(new GetChannelTopMessageIdQuery(channelId));
-        if (!channelTopMessageId.HasValue)
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted || !channelReadModel.Broadcast)
         {
             return null;
         }
+
+        var hasPublicUsername = !string.IsNullOrEmpty(channelReadModel.UserName) ||
+            (channelReadModel.Usernames?.Any(u => u.Active && !string.IsNullOrEmpty(u.Username)) ?? false);
+        if (!hasPublicUsername)
+        {
+            return null;
+        }
+
+        var channelTopMessageId = await queryProcessor.ProcessAsync(new GetChannelTopMessageIdQuery(channelId))
+            ?? channelReadModel.TopMessageId;
 
         var channel = await chatConverterService.GetChannelAsync(input, channelId, true, null, input.Layer, throwIfNotFound: false);
         if (channel == null)
@@ -318,7 +369,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         }
 
         userFull.PersonalChannelId = channelId;
-        userFull.PersonalChannelMessage = channelTopMessageId.Value;
+        userFull.PersonalChannelMessage = channelTopMessageId;
         return channel;
     }
 
@@ -406,6 +457,22 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         }
 
         userFull.BotInfo = botInfo;
+
+        var botUserDoc = await mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel")
+            .Find(Builders<BsonDocument>.Filter.Eq("UserId", botUserId))
+            .Project(Builders<BsonDocument>.Projection.Include("BotManagerId"))
+            .FirstOrDefaultAsync();
+        if (botUserDoc != null &&
+            botUserDoc.TryGetValue("BotManagerId", out var managerVal) &&
+            !managerVal.IsBsonNull &&
+            (managerVal.IsInt64 || managerVal.IsInt32))
+        {
+            var managerId = managerVal.ToInt64();
+            if (managerId > 0)
+            {
+                userFull.BotManagerId = managerId;
+            }
+        }
     }
 
     /// <summary>
@@ -487,95 +554,12 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
                 }
             }
 
-            // Query saved music from MongoDB
-            var collection = mongoDatabase.GetCollection<BsonDocument>("saved_music");
-            var filter = Builders<BsonDocument>.Filter.Eq("UserId", targetUserId);
-            var sort = Builders<BsonDocument>.Sort.Ascending("Order"); // Sort by Order field
-
-            // Get the first (lowest order = most recent) saved music document
-            var savedMusicDoc = await collection.Find(filter)
-                .Sort(sort)
-                .Limit(1)
-                .FirstOrDefaultAsync();
-
-            if (savedMusicDoc != null)
-            {
-                var documentId = savedMusicDoc["DocumentId"].AsInt64;
-
-                // Load document from eventflow-documentreadmodel
-                var docCollection = mongoDatabase.GetCollection<BsonDocument>("eventflow-documentreadmodel");
-                var docFilter = Builders<BsonDocument>.Filter.Eq("DocumentId", documentId);
-                var docDoc = await docCollection.Find(docFilter).FirstOrDefaultAsync();
-
-                if (docDoc != null)
-                {
-                    userFull.SavedMusic = ConvertToDocument(docDoc);
-                }
-            }
+            userFull.SavedMusic = await savedMusicService.GetFirstAsync(targetUserId);
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to load saved music for user {UserId}", targetUserId);
         }
-    }
-
-    private IDocument ConvertToDocument(BsonDocument doc)
-    {
-        var attributes = new TVector<IDocumentAttribute>();
-
-        // Use Attributes2 if available (proper serialization)
-        if (doc.Contains("Attributes2") && !doc["Attributes2"].IsBsonNull)
-        {
-            var attrs2 = doc["Attributes2"].AsBsonArray;
-            foreach (var attrBson in attrs2)
-            {
-                if (attrBson.IsBsonDocument)
-                {
-                    var attrDoc = attrBson.AsBsonDocument;
-                    var typeName = attrDoc["_t"].AsString;
-
-                    // Handle audio attributes
-                    if (typeName.EndsWith("TDocumentAttributeAudio"))
-                    {
-                        var audioAttr = new TDocumentAttributeAudio
-                        {
-                            Voice = attrDoc.Contains("Voice") && attrDoc["Voice"].AsBoolean,
-                            Duration = attrDoc.Contains("Duration") ? attrDoc["Duration"].AsInt32 : 0,
-                            Title = attrDoc.Contains("Title") ? attrDoc["Title"].AsString : null,
-                            Performer = attrDoc.Contains("Performer") ? attrDoc["Performer"].AsString : null,
-                            Waveform = attrDoc.Contains("Waveform") && !attrDoc["Waveform"].IsBsonNull
-                                ? attrDoc["Waveform"].AsByteArray : null
-                        };
-                        attributes.Add(audioAttr);
-                    }
-                    // Handle filename attributes
-                    else if (typeName.EndsWith("TDocumentAttributeFilename"))
-                    {
-                        attributes.Add(new TDocumentAttributeFilename
-                        {
-                            FileName = attrDoc.Contains("FileName") ? attrDoc["FileName"].AsString : ""
-                        });
-                    }
-                }
-            }
-        }
-
-        var documentId = doc["DocumentId"].AsInt64;
-
-        return new TDocument
-        {
-            Id = documentId,
-            AccessHash = doc["AccessHash"].AsInt64,
-            // See https://corefork.telegram.org/api/file-references
-            FileReference = fileReferenceHelper.Create(AccessHashType.Document, documentId),
-            Date = doc["Date"].AsInt32,
-            MimeType = doc.Contains("MimeType") ? doc["MimeType"].AsString : "audio/mpeg",
-            Size = doc.Contains("Size") ? doc["Size"].AsInt64 : 0,
-            Thumbs = new TVector<IPhotoSize>(),
-            VideoThumbs = new TVector<IVideoSize>(),
-            DcId = doc.Contains("DcId") ? doc["DcId"].AsInt32 : 2,
-            Attributes = attributes
-        };
     }
 
     private async Task SetChatThemeAsync(long selfUserId, long targetUserId, IUserFull userFull)

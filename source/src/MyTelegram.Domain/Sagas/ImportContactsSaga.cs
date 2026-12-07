@@ -52,7 +52,10 @@ public class ImportContactsSaga : AggregateSaga<ImportContactsSaga, ImportContac
                     phoneContact.Phone,
                     phoneContact.FirstName,
                     phoneContact.LastName,
-                    false);
+                    false,
+                    phoneContact.UpdateNote,
+                    phoneContact.NoteText,
+                    phoneContact.NoteEntities);
                 Publish(addContactCommand);
             }
         }

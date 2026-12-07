@@ -18,16 +18,12 @@ internal sealed class CheckUsernameHandler(IQueryProcessor queryProcessor, IUser
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestCheckUsername obj)
     {
-        if (!string.IsNullOrEmpty(obj.Username))
+        if (string.IsNullOrEmpty(obj.Username) || !usernameHelper.IsValidUsername(obj.Username))
         {
-            if (!usernameHelper.IsValidUsername(obj.Username))
-            {
-                //return new TBoolFalse();
-                RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
-            }
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
 
-        var userNameReadModel = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(obj.Username.ToLower()));
+        var userNameReadModel = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(obj.Username.ToLowerInvariant()));
         if (userNameReadModel == null)
         {
             if (await collectibleCatalog.IsUsernameForSaleAsync(obj.Username))

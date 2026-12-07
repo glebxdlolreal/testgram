@@ -131,6 +131,28 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         Emit(new ChannelLocationEditedEvent(requestInfo, _state.ChannelId, geoPoint, address));
     }
 
+    /// <summary>
+    /// Sets the main profile tab for this channel or supergroup.
+    /// See https://corefork.telegram.org/method/channels.setMainProfileTab
+    /// </summary>
+    public void SetMainProfileTab(RequestInfo requestInfo, string? mainProfileTab)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
+        CheckAdminRights(requestInfo, r => r.ChangeInfo);
+
+        if (string.Equals(_state.MainProfileTab, mainProfileTab, StringComparison.Ordinal))
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        Emit(new ChannelMainProfileTabUpdatedEvent(requestInfo, _state.ChannelId, mainProfileTab));
+    }
+
 
     /// <summary>
     /// Sets the reactions that are allowed in this channel/supergroup.
@@ -602,7 +624,8 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             _state.AntiSpam,
             _state.Level,
             _state.BoostsToUnblockRestrictions,
-            _state.RestrictedSponsored
+            _state.RestrictedSponsored,
+            _state.MainProfileTab
         ));
     }
     protected override Task LoadSnapshotAsync(ChannelSnapshot snapshot,

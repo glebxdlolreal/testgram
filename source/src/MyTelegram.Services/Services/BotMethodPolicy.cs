@@ -19,7 +19,7 @@ public static class BotMethodPolicy
             return false;
         }
 
-        while (request is IHasSubQuery wrapper)
+        while (request is IHasSubQuery wrapper && request is not RequestInvokeWithBusinessConnection)
         {
             request = wrapper.Query;
         }
@@ -53,6 +53,29 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Messages.RequestViewSponsoredMessage
             or MyTelegram.Schema.Messages.RequestClickSponsoredMessage
             or MyTelegram.Schema.Messages.RequestReportSponsoredMessage
-            or MyTelegram.Schema.Account.RequestToggleSponsoredMessages;
+            or MyTelegram.Schema.Account.RequestToggleSponsoredMessages
+            or MyTelegram.Schema.Contacts.RequestUpdateContactNote
+            or MyTelegram.Schema.Contacts.RequestGetBirthdays
+            or MyTelegram.Schema.Users.RequestSuggestBirthday
+            or MyTelegram.Schema.Account.RequestUpdateProfile
+            or MyTelegram.Schema.Account.RequestUpdateBirthday
+            or MyTelegram.Schema.Account.RequestUpdatePersonalChannel
+            or MyTelegram.Schema.Account.RequestSetMainProfileTab
+            or MyTelegram.Schema.Channels.RequestSetMainProfileTab
+            or MyTelegram.Schema.Account.RequestSaveMusic
+            or MyTelegram.Schema.Account.RequestGetSavedMusicIds
+            or MyTelegram.Schema.Users.RequestGetSavedMusicByID
+            or MyTelegram.Schema.Photos.RequestUploadContactProfilePhoto
+            or MyTelegram.Schema.Photos.RequestDeletePhotos
+            or MyTelegram.Schema.Account.RequestUpdateStatus
+            or MyTelegram.Schema.Contacts.RequestGetStatuses
+            or MyTelegram.Schema.Account.RequestUpdateColor
+            or MyTelegram.Schema.Account.RequestUpdateEmojiStatus
+            or MyTelegram.Schema.Account.RequestUpdateUsername
+            or MyTelegram.Schema.Account.RequestToggleUsername
+            or MyTelegram.Schema.Account.RequestReorderUsernames
+            or MyTelegram.Schema.Account.RequestCheckUsername
+            or MyTelegram.Schema.Channels.RequestGetAdminedPublicChannels
+            or MyTelegram.Schema.Help.RequestDismissSuggestion;
     }
 }

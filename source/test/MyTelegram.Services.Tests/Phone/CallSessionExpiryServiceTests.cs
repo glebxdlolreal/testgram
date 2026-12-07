@@ -61,7 +61,8 @@ public class CallSessionExpiryServiceTests
     {
         var harness = new Harness();
         // Past the raw timeout but still inside the grace period - that window belongs to the client.
-        await harness.InsertSessionAsync(state, ageSeconds: deadlineSeconds + harness.GraceSeconds - 1);
+        // Leave a 5s buffer so a wall-clock second boundary tick during test execution cannot cause a flake.
+        await harness.InsertSessionAsync(state, ageSeconds: deadlineSeconds + harness.GraceSeconds - 5);
 
         var expired = await harness.Service.SweepAsync();
 

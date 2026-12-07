@@ -65,8 +65,20 @@ public class UserConverterService(
             privacyReadModels = await privacyAppService.GetPrivacyListAsync(userId);
         }
 
-        return ToUserCore(request, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel,
+        var user = ToUserCore(request, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel,
             privacyReadModels, layer);
+
+        if (!skipCheckPrivacy && request.UserId > 0 && request.UserId != userId && !userReadModel.Bot &&
+            userReadModel.IsDeleted != true &&
+            user.Status is TUserStatusOnline or TUserStatusOffline)
+        {
+            await ApplyStatusReciprocityAsync(request.UserId, [user],
+                myContactReadModel == null && targetUserContactReadModel == null
+                    ? []
+                    : new IContactReadModel?[] { myContactReadModel, targetUserContactReadModel }.Where(p => p != null).Cast<IContactReadModel>().ToList());
+        }
+
+        return user;
     }
 
     public async Task<List<ILayeredUser>> GetUserListAsync(IRequestWithAccessHashKeyId request, List<long> userIds,
@@ -74,7 +86,6 @@ public class UserConverterService(
         bool skipCheckPrivacy = false, int layer = 0)
     {
         var userReadModels = await userAppService.GetListAsync(userIds);
-        var photoReadModels = await photoAppService.GetPhotosAsync(userReadModels);
         IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null;
         IReadOnlyCollection<IContactReadModel>? contactReadModels = null;
         if (!skipSetContactProperties || !skipCheckPrivacy)
@@ -82,12 +93,70 @@ public class UserConverterService(
             contactReadModels = await queryProcessor.ProcessAsync(new GetContactListQuery(request.UserId, userIds));
         }
 
+        var photoReadModels = await photoAppService.GetPhotosAsync(userReadModels, contactReadModels);
+
         if (!skipCheckPrivacy)
         {
             privacyReadModels = await privacyAppService.GetPrivacyListAsync(userIds);
         }
 
-        return await ToUserListAsync(request, userReadModels, photoReadModels, contactReadModels, privacyReadModels, layer);
+        var users = await ToUserListAsync(request, userReadModels, photoReadModels, contactReadModels, privacyReadModels, layer);
+        if (!skipCheckPrivacy && request.UserId > 0)
+        {
+            await ApplyStatusReciprocityAsync(request.UserId, users, contactReadModels);
+        }
+
+        return users;
+    }
+
+    public async Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<ILayeredUser> users,
+        IReadOnlyCollection<IContactReadModel>? contactReadModels)
+    {
+        var candidates = users
+            .Where(u => u.Id != selfUserId &&
+                        u is not TUser { Bot: true } &&
+                        u is not TUser { Deleted: true } &&
+                        u.Status is TUserStatusOnline or TUserStatusOffline)
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        var selfUser = await userAppService.GetAsync((long?)selfUserId);
+        if (selfUser == null || selfUser.Premium)
+        {
+            return;
+        }
+
+        var selfPrivacyList = await privacyAppService.GetPrivacyListAsync(selfUserId);
+        var selfStatusPrivacy = selfPrivacyList.FirstOrDefault(p => p.PrivacyType == PrivacyType.StatusTimestamp);
+        if (selfStatusPrivacy == null)
+        {
+            return;
+        }
+
+        var myContacts = contactReadModels?
+            .Where(p => p.SelfUserId == selfUserId)
+            .DistinctBy(p => p.TargetUserId)
+            .ToDictionary(k => k.TargetUserId) ?? [];
+        var targetUserContacts = contactReadModels?
+            .Where(p => p.TargetUserId == selfUserId)
+            .DistinctBy(p => p.SelfUserId)
+            .ToDictionary(k => k.SelfUserId) ?? [];
+
+        foreach (var candidate in candidates)
+        {
+            myContacts.TryGetValue(candidate.Id, out var selfHasTarget);
+            targetUserContacts.TryGetValue(candidate.Id, out var targetHasSelf);
+            // From self's perspective evaluating whether candidate can see self's status:
+            // candidate is a contact of self iff selfHasTarget != null.
+            var reverseContactType = contactHelper.GetContactType(targetHasSelf, selfHasTarget);
+            privacyHelper.ApplyPrivacy(selfStatusPrivacy,
+                _ => PrivacyMaskingHelper.HideStatusTimestamp(candidate, byMe: true),
+                candidate.Id,
+                reverseContactType);
+        }
     }
 
     public IUserFull ToUserFull(IRequestWithAccessHashKeyId request,
@@ -131,9 +200,6 @@ public class UserConverterService(
             if (photos.TryGetValue(userReadModel.FallbackPhotoId.Value, out var fallbackPhotoReadModel))
             {
                 userFull.FallbackPhoto = photoLayeredService.GetConverter(layer).ToPhoto(fallbackPhotoReadModel);
-                var profilePhotoId = userReadModel.ProfilePhotoId;
-
-                userFull.ProfilePhoto = profilePhotoId is null or 0 ? null : new TPhotoEmpty { Id = profilePhotoId.Value };
             }
         }
 
@@ -145,14 +211,18 @@ public class UserConverterService(
                 contactReadModels?.FirstOrDefault(p => p.SelfUserId == userId && p.TargetUserId == request.UserId);
             var contactType = contactHelper.GetContactType(myContactReadModel, targetUserContactReadModel);
 
-            ApplyPrivacyToUserFull(request.UserId, userFull, privacyReadModels, contactType);
+            ApplyPrivacyToUserFull(request.UserId, userFull, privacyReadModels, contactType, out var profilePhotoHidden);
+            // Non-self viewers only see fallback_photo when profile_photo is hidden by privacy.
+            if (!profilePhotoHidden)
+            {
+                userFull.FallbackPhoto = null;
+            }
 
             if (myContactReadModel is { PhotoId: not null })
             {
                 if (photos.TryGetValue(myContactReadModel.PhotoId.Value, out var photoReadModel))
                 {
                     userFull.PersonalPhoto = photoLayeredService.GetConverter(layer).ToPhoto(photoReadModel);
-                    userFull.ProfilePhoto ??= userFull.PersonalPhoto;
                 }
             }
         }
@@ -360,13 +430,23 @@ public class UserConverterService(
             tUser.BotBusiness = userReadModel.BotBusiness;
 
             // Set BotCanEdit flag if current user owns this bot
-            if (botUserDoc != null && botUserDoc.Contains("CreatorUserId"))
+            if (botUserDoc != null && botUserDoc.Contains("CreatorUserId") && !botUserDoc["CreatorUserId"].IsBsonNull)
             {
-                var creatorUserId = botUserDoc["CreatorUserId"].AsInt64;
+                var creatorUserId = botUserDoc["CreatorUserId"].ToInt64();
                 if (creatorUserId == request.UserId)
                 {
                     tUser.BotCanEdit = true;
                 }
+            }
+
+            if (!tUser.BotCanEdit && request.UserId > 0 && IsBotOwner(userReadModel.UserId, request.UserId))
+            {
+                tUser.BotCanEdit = true;
+            }
+
+            if (botUserDoc != null && botUserDoc.TryGetValue("BotCanManageBots", out var canManageBots) && canManageBots.IsBoolean)
+            {
+                tUser.BotCanManageBots = canManageBots.AsBoolean;
             }
         }
 
@@ -403,9 +483,10 @@ public class UserConverterService(
         var contactType = contactHelper.GetContactType(myContactReadModel, targetUserContactReadModel);
         var photos = photoReadModels ?? [];
         SetUserProfilePhoto(userReadModel, user, photos, layer);
-        SetContactPersonalProfilePhoto(user, photos, myContactReadModel, layer);
         SetMutualContact(user, contactType);
         ApplyPrivacyToUser(request.UserId, userReadModel, user, photos, contactType, privacyReadModels, layer);
+        // Personal contact photo overrides any target profile/fallback photo (and sets contact name).
+        SetContactPersonalProfilePhoto(user, photos, myContactReadModel, layer);
 
         return user;
     }
@@ -480,13 +561,16 @@ public class UserConverterService(
     private void ApplyPrivacyToUserFull(long selfUserId,
         IUserFull userFull,
         IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels,
-        ContactType contactType)
+        ContactType contactType,
+        out bool profilePhotoHidden)
     {
+        profilePhotoHidden = false;
         if (selfUserId == userFull.Id)
         {
             return;
         }
 
+        var birthdayRuleEvaluated = false;
         foreach (var privacy in privacyReadModels ?? [])
         {
             switch (privacy.PrivacyType)
@@ -500,12 +584,15 @@ public class UserConverterService(
                     break;
 
                 case PrivacyType.ProfilePhoto:
+                    var photoHidden = false;
                     privacyHelper.ApplyPrivacy(privacy,
                         _ =>
                         {
                             userFull.ProfilePhoto = null;
+                            photoHidden = true;
                         },
                         selfUserId, contactType);
+                    profilePhotoHidden = photoHidden;
                     break;
 
                 case PrivacyType.VoiceMessages:
@@ -517,12 +604,20 @@ public class UserConverterService(
                     break;
 
                 case PrivacyType.Birthday:
+                    birthdayRuleEvaluated = true;
                     privacyHelper.ApplyPrivacy(privacy, _ =>
                     {
                         userFull.Birthday = null;
                     }, selfUserId, contactType);
                     break;
             }
+        }
+
+        // Documented Telegram default for inputPrivacyKeyBirthday is "only contacts".
+        // See https://corefork.telegram.org/api/profile#birthday
+        if (!birthdayRuleEvaluated && contactType is not (ContactType.Mutual or ContactType.ContactOfTargetUser))
+        {
+            userFull.Birthday = null;
         }
     }
 

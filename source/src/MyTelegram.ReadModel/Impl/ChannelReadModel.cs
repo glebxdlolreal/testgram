@@ -48,7 +48,8 @@ public class ChannelReadModel : IChannelReadModel,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>,
-    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelLocationEditedEvent>
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelLocationEditedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent>
 {
     public string? About { get; private set; }
     public long AccessHash { get; private set; }
@@ -573,6 +574,12 @@ public class ChannelReadModel : IChannelReadModel,
     {
         GeoPoint = domainEvent.AggregateEvent.GeoPoint;
         Address = domainEvent.AggregateEvent.Address;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        MainProfileTab = domainEvent.AggregateEvent.MainProfileTab;
         return Task.CompletedTask;
     }
 }

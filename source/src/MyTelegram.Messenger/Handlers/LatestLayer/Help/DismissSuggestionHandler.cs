@@ -1,5 +1,4 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Profile;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <summary>
@@ -16,7 +15,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// </remarks>
 internal sealed class DismissSuggestionHandler(
     IDismissedSuggestionAppService dismissedSuggestionAppService,
-    IPeerHelper peerHelper)
+    IPeerHelper peerHelper,
+    IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<RequestDismissSuggestion, IBool>
 {
     /// <summary>Suggestion names are short config identifiers; anything longer is not one.</summary>
@@ -29,7 +29,8 @@ internal sealed class DismissSuggestionHandler(
             RpcErrors.RpcErrors400.InputTextEmpty.ThrowRpcError();
         }
 
-        if (obj.Suggestion.Length > MaxSuggestionLength)
+        var suggestion = obj.Suggestion.Trim();
+        if (suggestion.Length > MaxSuggestionLength)
         {
             RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
         }
@@ -38,7 +39,38 @@ internal sealed class DismissSuggestionHandler(
         // channel, and the access hash is validated by resolving the peer.
         var peer = obj.Peer is TInputPeerEmpty ? null : peerHelper.GetPeer(obj.Peer, input.UserId);
 
-        await dismissedSuggestionAppService.DismissAsync(input.UserId, peer, obj.Suggestion.Trim());
+        await dismissedSuggestionAppService.DismissAsync(input.UserId, peer, suggestion);
+
+        // Per https://corefork.telegram.org/api/profile#birthday:
+        // Dismissing BIRTHDAY_CONTACTS_TODAY (inverted suggestion) notifies all logged-in sessions
+        // via updateConfig; dismissing BIRTHDAY_SETUP syncs the other sessions.
+        if (peer == null && string.Equals(suggestion, BirthdayHelper.BirthdayContactsTodaySuggestion, StringComparison.Ordinal))
+        {
+            await objectMessageSender.PushMessageToPeerAsync(
+                input.UserId.ToUserPeer(),
+                new TUpdates
+                {
+                    Updates = new TVector<IUpdate>(new TUpdateConfig()),
+                    Users = [],
+                    Chats = [],
+                    Date = CurrentDate,
+                    Seq = 0
+                });
+        }
+        else if (peer == null && string.Equals(suggestion, BirthdayHelper.BirthdaySetupSuggestion, StringComparison.Ordinal))
+        {
+            await objectMessageSender.PushMessageToPeerAsync(
+                input.UserId.ToUserPeer(),
+                new TUpdates
+                {
+                    Updates = new TVector<IUpdate>(new TUpdateConfig()),
+                    Users = [],
+                    Chats = [],
+                    Date = CurrentDate,
+                    Seq = 0
+                },
+                excludeAuthKeyId: input.PermAuthKeyId);
+        }
 
         return new TBoolTrue();
     }

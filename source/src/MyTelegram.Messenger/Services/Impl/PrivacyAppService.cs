@@ -185,7 +185,22 @@ public class PrivacyAppService(
     private async Task<IPrivacyReadModel?> GetPrivacyReadModelAsync(long userId, PrivacyType privacyType)
     {
         var doc = await PrivacyCollection.Find(p => p.UserId == userId && p.PrivacyType == privacyType).FirstOrDefaultAsync();
-        return doc == null ? null : ToReadModel(doc);
+        if (doc != null)
+        {
+            return ToReadModel(doc);
+        }
+
+        var defaultRule = PrivacyService.GetDefaultRuleEntry(privacyType);
+        if (defaultRule.ValueType == PrivacyValueType.AllowAll)
+        {
+            return null;
+        }
+
+        return new PrivacyReadModelAdapter(
+            $"{userId}:{(int)privacyType}",
+            userId,
+            privacyType,
+            [ToPrivacyValueData(defaultRule)]);
     }
 
     private async Task<ContactType> GetContactTypeAsync(long selfUserId, long targetUserId)

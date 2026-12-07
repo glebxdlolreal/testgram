@@ -6,7 +6,8 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         IApply<ContactAddedEvent>,
         IApply<ContactCreatedEvent>,
         IApply<ContactDeletedEvent>,
-        IApply<ContactProfilePhotoChangedEvent>
+        IApply<ContactProfilePhotoChangedEvent>,
+        IApply<ContactNoteUpdatedEvent>
 
 {
     public string FirstName { get; private set; }
@@ -18,12 +19,28 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
     public long TargetUserId { get; private set; }
     //public bool AddPhonePrivacyException { get; private set;}
     public long? PhotoId { get; private set; }
+    public string? NoteText { get; private set; }
+    public byte[]? NoteEntities { get; private set; }
+
     public void Apply(ContactAddedEvent aggregateEvent)
     {
+        SelfUserId = aggregateEvent.SelfUserId;
+        TargetUserId = aggregateEvent.TargetUserId;
+        Phone = aggregateEvent.Phone;
+        FirstName = aggregateEvent.FirstName;
+        LastName = aggregateEvent.LastName;
+        if (aggregateEvent.UpdateNote)
+        {
+            NoteText = aggregateEvent.NoteText;
+            NoteEntities = aggregateEvent.NoteEntities;
+        }
     }
 
     public void Apply(ContactDeletedEvent aggregateEvent)
     {
+        NoteText = null;
+        NoteEntities = null;
+        PhotoId = null;
     }
 
     public void LoadSnapshot(ContactSnapshot snapshot)
@@ -34,16 +51,36 @@ public class ContactState : AggregateState<ContactAggregate, ContactId, ContactS
         FirstName = snapshot.FirstName;
         LastName = snapshot.LastName;
         PhotoId = snapshot.PhotoId;
+        NoteText = snapshot.NoteText;
+        NoteEntities = snapshot.NoteEntities;
         //AddPhonePrivacyException = snapshot.AddPhonePrivacyException;
     }
 
     public void Apply(ContactProfilePhotoChangedEvent aggregateEvent)
     {
-        PhotoId = aggregateEvent.PhotoId;
+        if (aggregateEvent.Save)
+        {
+            PhotoId = aggregateEvent.PhotoId == 0 ? null : aggregateEvent.PhotoId;
+        }
+    }
+
+    public void Apply(ContactNoteUpdatedEvent aggregateEvent)
+    {
+        NoteText = aggregateEvent.NoteText;
+        NoteEntities = aggregateEvent.NoteEntities;
     }
 
     public void Apply(ContactCreatedEvent aggregateEvent)
     {
-
+        SelfUserId = aggregateEvent.SelfUserId;
+        TargetUserId = aggregateEvent.TargetUserId;
+        Phone = aggregateEvent.Phone;
+        FirstName = aggregateEvent.FirstName;
+        LastName = aggregateEvent.LastName;
+        if (aggregateEvent.UpdateNote)
+        {
+            NoteText = aggregateEvent.NoteText;
+            NoteEntities = aggregateEvent.NoteEntities;
+        }
     }
 }

@@ -31,7 +31,8 @@ public class UserReadModel : IUserReadModel,
     IAmReadModelFor<UserAggregate, UserId, BusinessLocationUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessGreetingMessageUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessAwayMessageUpdatedEvent>,
-    IAmReadModelFor<UserAggregate, UserId, BusinessIntroUpdatedEvent>
+    IAmReadModelFor<UserAggregate, UserId, BusinessIntroUpdatedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>
 {
     public virtual string? About { get; private set; }
     public virtual long AccessHash { get; private set; }
@@ -210,7 +211,7 @@ public class UserReadModel : IUserReadModel,
                           !string.Equals(LastName ?? string.Empty, domainEvent.AggregateEvent.LastName ?? string.Empty, StringComparison.Ordinal);
 
         FirstName = domainEvent.AggregateEvent.FirstName;
-        LastName = domainEvent.AggregateEvent.LastName;
+        LastName = string.IsNullOrEmpty(domainEvent.AggregateEvent.LastName) ? null : domainEvent.AggregateEvent.LastName;
         if (nameChanged)
         {
             NameChangeDate = (int)domainEvent.Timestamp.ToUnixTimeSeconds();
@@ -218,7 +219,7 @@ public class UserReadModel : IUserReadModel,
 
         if (domainEvent.AggregateEvent.About != null)
         {
-            About = domainEvent.AggregateEvent.About;
+            About = domainEvent.AggregateEvent.About.Length == 0 ? null : domainEvent.AggregateEvent.About;
         }
 
         return Task.CompletedTask;
@@ -380,7 +381,14 @@ public class UserReadModel : IUserReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserAboutUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        About = domainEvent.AggregateEvent.About;
+        About = string.IsNullOrEmpty(domainEvent.AggregateEvent.About) ? null : domainEvent.AggregateEvent.About;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserMainProfileTabUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        MainProfileTab = domainEvent.AggregateEvent.MainProfileTab;
 
         return Task.CompletedTask;
     }
@@ -435,6 +443,7 @@ public class UserReadModel : IUserReadModel,
         BusinessGreetingSettings = null;
         BusinessAwaySettings = null;
         BusinessIntroSettings = null;
+        MainProfileTab = null;
         LastUpdateDate = DateTime.UtcNow;
 
         return Task.CompletedTask;

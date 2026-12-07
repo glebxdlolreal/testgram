@@ -136,8 +136,8 @@ public class UserStatusUpdateTests
 
         var sender = new RecordingStatusSender();
 
-        return (new UserStatusUpdateNotifier(statusCache.Object, privacyAppService.Object, queryProcessor.Object,
-            sender), sender);
+        return (new UserStatusUpdateNotifier(statusCache.Object, privacyAppService.Object,
+            Mock.Of<IUserAppService>(), queryProcessor.Object, sender), sender);
     }
 
     private sealed class RecordingStatusSender : IObjectMessageSender

@@ -11,10 +11,20 @@ public class UserStatus(
 
     public void UpdateStatus(bool online)
     {
+        var wasOnline = Online;
         Online = online;
-        if (online)
+        if (online || wasOnline)
         {
             LastUpdateDate = DateTime.UtcNow;
+        }
+    }
+
+    public void ApplyRemote(DateTime lastOnlineUtc, bool online)
+    {
+        if (lastOnlineUtc >= LastUpdateDate)
+        {
+            LastUpdateDate = lastOnlineUtc;
+            Online = online;
         }
     }
 

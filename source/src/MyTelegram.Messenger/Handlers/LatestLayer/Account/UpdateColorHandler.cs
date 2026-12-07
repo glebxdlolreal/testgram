@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
@@ -18,25 +19,36 @@ internal sealed class UpdateColorHandler(
     ICommandBus commandBus,
     IUserAppService userAppService,
     IPeerColorPaletteProvider peerColorPaletteProvider,
+    IDocumentReader documentReader,
     IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUpdateColor, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestUpdateColor obj)
     {
-        // Picking a palette is a premium feature, check before touching the database.
-        await userAppService.CheckAccountPremiumStatusAsync(input.UserId);
-
         PeerColor? color = null;
         switch (obj.Color)
         {
-            // Clearing the color.
+            // Clearing the color is allowed even after Premium expires.
             case null:
                 break;
 
             case TPeerColor peerColor:
+                await userAppService.CheckAccountPremiumStatusAsync(input.UserId);
+
                 if (peerColor.Color.HasValue &&
                     peerColorPaletteProvider.GetOption(peerColor.Color.Value, obj.ForProfile) == null)
                 {
                     RpcErrors.RpcErrors400.ColorInvalid.ThrowRpcError();
+                }
+
+                if (peerColor.BackgroundEmojiId is { } bgEmojiId and not 0)
+                {
+                    var emojiDoc = await documentReader.GetAsync(bgEmojiId);
+                    var mapped = emojiDoc == null ? null : documentReader.Map(emojiDoc);
+                    var isCustomEmoji = mapped?.Attributes?.Any(a => a is TDocumentAttributeCustomEmoji) == true;
+                    if (!isCustomEmoji)
+                    {
+                        RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
+                    }
                 }
 
                 color = new PeerColor(peerColor.Color, peerColor.BackgroundEmojiId);
@@ -44,6 +56,8 @@ internal sealed class UpdateColorHandler(
 
             case TInputPeerColorCollectible collectible:
             {
+                await userAppService.CheckAccountPremiumStatusAsync(input.UserId);
+
                 var doc = await mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
                     .Find(d => d.OwnerUserId == input.UserId && d.UniqueId == collectible.CollectibleId && !d.Burned)
                     .FirstOrDefaultAsync();
@@ -74,7 +88,7 @@ internal sealed class UpdateColorHandler(
             {
                 await commandBus.PublishAsync(new UpdateEmojiStatusCommand(
                     UserId.Create(input.UserId),
-                    input.ToRequestInfo() with { ReqMsgId = 0 },
+                    input.ToRequestInfo() with { ReqMsgId = 0, RequestId = Guid.NewGuid() },
                     null));
                 userAppService.InvalidateCache(input.UserId);
             }

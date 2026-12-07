@@ -40,7 +40,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     IApply<ChannelBoostsToUnblockRestrictionsUpdatedEvent>,
     IApply<ChannelEmojiStickersUpdatedEvent>,
     IApply<ChannelSponsoredMessagesRestrictedEvent>,
-    IApply<ChannelLocationEditedEvent>
+    IApply<ChannelLocationEditedEvent>,
+    IApply<ChannelMainProfileTabUpdatedEvent>
 {
     public Dictionary<long, ChatAdmin> ChatAdmins { get; private set; } = [];
     public static ChatBannedRights InitRights => ChatBannedRights.CreateDefaultBannedRights();
@@ -104,6 +105,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public int Level { get; private set; }
     public int BoostsToUnblockRestrictions { get; private set; }
     public bool RestrictedSponsored { get; private set; }
+    public string? MainProfileTab { get; private set; }
 
     public void Apply(ChannelAboutEditedEvent aggregateEvent)
     {
@@ -376,6 +378,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         Level = snapshot.Level;
         BoostsToUnblockRestrictions = snapshot.BoostsToUnblockRestrictions;
         RestrictedSponsored = snapshot.RestrictedSponsored;
+        MainProfileTab = snapshot.MainProfileTab;
     }
     public void Apply(ChannelTopMessageIdUpdatedEvent aggregateEvent)
     {
@@ -440,5 +443,10 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public void Apply(ChannelLocationEditedEvent aggregateEvent)
     {
         IsGeoGroup = aggregateEvent.GeoPoint != null;
+    }
+
+    public void Apply(ChannelMainProfileTabUpdatedEvent aggregateEvent)
+    {
+        MainProfileTab = aggregateEvent.MainProfileTab;
     }
 }

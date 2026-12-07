@@ -85,6 +85,12 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency
         SetConfig("starref_min_commission_permille", new TJsonNumber { Value = 10 });
         SetConfig("starref_max_commission_permille", new TJsonNumber { Value = 500 });
         SetConfig("no_forwards_request_expire_period", new TJsonNumber { Value = MyTelegramConsts.NoForwardsRequestExpirePeriod });
+        // Private contact notes max length (matches official appConfig / Android AppGlobalConfig).
+        // See https://corefork.telegram.org/api/contacts#private-notes-for-contacts
+        SetConfig("contact_note_length_limit", new TJsonNumber { Value = 128 });
+        // Live Telegram FAQ anchor for profile star rating.
+        // See https://corefork.telegram.org/api/stars#star-rating
+        SetConfig("stars_rating_learnmore_url", new TJsonString { Value = "https://telegram.org/faq#q-what-does-profile-rating-mean" });
     }
 
     private void RemoveConfig(string key)

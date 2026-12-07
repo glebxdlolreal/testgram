@@ -22,7 +22,8 @@ internal sealed class GetAdminedPublicChannelsHandler(IQueryProcessor queryProce
             await premiumLimitGuard.EnsureCanOwnPublicChannelAsync(input.UserId);
         }
 
-        var channelReadModels = await queryProcessor.ProcessAsync(new GetAdminedPublicChannelsQuery(input.UserId));
+        var channelReadModels = await queryProcessor.ProcessAsync(
+            new GetAdminedPublicChannelsQuery(input.UserId, obj.ByLocation, obj.ForPersonal));
         var photoReadModels = await photoAppService.GetPhotosAsync(channelReadModels);
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelReadModels.Select(p => p.ChannelId).ToList()));
         var channels = chatConverterService.ToChannelList(input, channelReadModels, photoReadModels, channelMemberReadModels, layer: input.Layer);

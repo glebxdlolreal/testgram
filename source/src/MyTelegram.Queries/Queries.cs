@@ -562,7 +562,7 @@ public record GetChatInviteImporterListForApprovalQuery(long PeerId, long Invite
 
 public record GetAdminedPublicChannelIdsQuery(long UserId) : IQuery<IReadOnlyCollection<long>>;
 
-public record GetAdminedPublicChannelsQuery(long UserId) : IQuery<IReadOnlyCollection<IChannelReadModel>>;
+public record GetAdminedPublicChannelsQuery(long UserId, bool ByLocation = false, bool ForPersonal = false) : IQuery<IReadOnlyCollection<IChannelReadModel>>;
 
 public record GetFirstInboxMessageIdByMessageIdListQuery(long UserId, long ChannelId, List<int> MessageIds) : IQuery<int?>;
 

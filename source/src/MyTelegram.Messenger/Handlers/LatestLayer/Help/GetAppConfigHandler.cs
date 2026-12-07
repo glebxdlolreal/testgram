@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Emoji;
+using MyTelegram.Messenger.Services.Profile;
 using MyTelegram.Messenger.Services.Transcription;
 using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
@@ -17,7 +18,9 @@ internal sealed class GetAppConfigHandler(
     ITranscriptionAppConfigBuilder transcriptionAppConfigBuilder,
     IPremiumPurchaseGate premiumPurchaseGate,
     MyTelegram.Messenger.Services.Payments.IStarsPurchaseGate starsPurchaseGate,
-    IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService)
+    IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService,
+    IUserAppService userAppService,
+    IDismissedSuggestionAppService dismissedSuggestionAppService)
     : RpcResultObjectHandler<Schema.Help.RequestGetAppConfig, Schema.Help.IAppConfig>
 {
     private const string PremiumPurchaseBlockedKey = "premium_purchase_blocked";
@@ -26,7 +29,11 @@ internal sealed class GetAppConfigHandler(
     private const string StarsPurchaseBlockedKey = "stars_purchase_blocked";
     private const int StarsPurchaseBlockedHashSalt = 0x53545242;
     private const string PendingSuggestionsKey = "pending_suggestions";
+    private const string DismissedSuggestionsKey = "dismissed_suggestions";
     private const int StarsSubscriptionLowBalanceHashSalt = 0x5353424c;
+    private const int BirthdaySetupHashSalt = 0x42445354;
+    private const int BirthdayContactsTodayHashSalt = 0x42444354;
+    private const int DismissedSuggestionsHashSalt = 0x44534d53;
 
     protected override async Task<Schema.Help.IAppConfig> HandleCoreAsync(IRequestInput input,
         Schema.Help.RequestGetAppConfig obj)
@@ -96,24 +103,90 @@ internal sealed class GetAppConfigHandler(
             hash = unchecked(hash * 31 + StarsPurchaseBlockedHashSalt);
         }
 
-        // pending_suggestions gains STARS_SUBSCRIPTION_LOW_BALANCE for an account whose balance cannot
-        // renew a subscription that is about to end. See https://corefork.telegram.org/api/subscriptions#managing-subscriptions
-        if (await starsSubscriptionSuggestionService.IsLowBalancePendingAsync(input.UserId) && config is TJsonObject suggestionsObject)
+        // Per-account pending_suggestions:
+        // - STARS_SUBSCRIPTION_LOW_BALANCE when star balance cannot renew an expiring subscription
+        // - BIRTHDAY_SETUP when the user has not set a birthday and has not dismissed the suggestion
+        // - BIRTHDAY_CONTACTS_TODAY (inverted suggestion) when dismissed by the user or auto-dismissed
+        //   after gifting Premium to a birthday contact. See https://corefork.telegram.org/api/profile#birthday
+        if (input.UserId != 0 && config is TJsonObject suggestionsObject)
         {
-            var shared = suggestionsObject.Value
-                .OfType<TJsonObjectValue>()
-                .FirstOrDefault(p => p.Key == PendingSuggestionsKey)?.Value as TJsonArray;
-            var items = new TVector<IJSONValue>(shared?.Value ?? []);
-            items.Add(new TJsonString { Value = StarsSubscriptionSuggestionService.LowBalanceSuggestion });
-
-            config = new TJsonObject
+            var extraSuggestions = new List<string>();
+            if (await starsSubscriptionSuggestionService.IsLowBalancePendingAsync(input.UserId))
             {
-                Value = new TVector<IJSONObjectValue>(suggestionsObject.Value
-                    .Where(p => p is not TJsonObjectValue { Key: PendingSuggestionsKey })
-                    .Append(new TJsonObjectValue { Key = PendingSuggestionsKey, Value = new TJsonArray { Value = items } }))
-            };
+                extraSuggestions.Add(StarsSubscriptionSuggestionService.LowBalanceSuggestion);
+                hash = unchecked(hash * 31 + StarsSubscriptionLowBalanceHashSalt);
+            }
 
-            hash = unchecked(hash * 31 + StarsSubscriptionLowBalanceHashSalt);
+            var dismissed = await dismissedSuggestionAppService.GetDismissedAsync(input.UserId) ?? [];
+            var selfUser = await userAppService.GetAsync((long?)input.UserId);
+            if (selfUser != null && !selfUser.Bot && selfUser.Birthday == null &&
+                !dismissed.Contains(BirthdayHelper.BirthdaySetupSuggestion))
+            {
+                extraSuggestions.Add(BirthdayHelper.BirthdaySetupSuggestion);
+                hash = unchecked(hash * 31 + BirthdaySetupHashSalt);
+            }
+
+            if (dismissed.Contains(BirthdayHelper.BirthdayContactsTodaySuggestion))
+            {
+                extraSuggestions.Add(BirthdayHelper.BirthdayContactsTodaySuggestion);
+                hash = unchecked(hash * 31 + BirthdayContactsTodayHashSalt);
+            }
+
+            if (extraSuggestions.Count > 0 || dismissed.Count > 0)
+            {
+                var updatedValues = suggestionsObject.Value.AsEnumerable();
+
+                if (extraSuggestions.Count > 0)
+                {
+                    var shared = suggestionsObject.Value
+                        .OfType<TJsonObjectValue>()
+                        .FirstOrDefault(p => p.Key == PendingSuggestionsKey)?.Value as TJsonArray;
+                    var items = new TVector<IJSONValue>(shared?.Value ?? []);
+                    foreach (var s in extraSuggestions)
+                    {
+                        items.Add(new TJsonString { Value = s });
+                    }
+
+                    updatedValues = updatedValues
+                        .Where(p => p is not TJsonObjectValue { Key: PendingSuggestionsKey })
+                        .Append(new TJsonObjectValue { Key = PendingSuggestionsKey, Value = new TJsonArray { Value = items } });
+                }
+
+                if (dismissed.Count > 0)
+                {
+                    var sharedDismissed = suggestionsObject.Value
+                        .OfType<TJsonObjectValue>()
+                        .FirstOrDefault(p => p.Key == DismissedSuggestionsKey)?.Value as TJsonArray;
+                    var dismissedSet = new HashSet<string>(
+                        (sharedDismissed?.Value ?? []).OfType<TJsonString>().Select(p => p.Value),
+                        StringComparer.Ordinal);
+                    foreach (var s in dismissed)
+                    {
+                        dismissedSet.Add(s);
+                    }
+
+                    var sortedDismissed = dismissedSet.OrderBy(p => p, StringComparer.Ordinal).ToList();
+                    var dismissedItems = new TVector<IJSONValue>(
+                        sortedDismissed.Select(s => (IJSONValue)new TJsonString { Value = s }));
+                    updatedValues = updatedValues
+                        .Where(p => p is not TJsonObjectValue { Key: DismissedSuggestionsKey })
+                        .Append(new TJsonObjectValue { Key = DismissedSuggestionsKey, Value = new TJsonArray { Value = dismissedItems } });
+
+                    hash = unchecked(hash * 31 + DismissedSuggestionsHashSalt);
+                    foreach (var s in sortedDismissed)
+                    {
+                        foreach (var ch in s)
+                        {
+                            hash = unchecked(hash * 31 + ch);
+                        }
+                    }
+                }
+
+                config = new TJsonObject
+                {
+                    Value = new TVector<IJSONObjectValue>(updatedValues)
+                };
+            }
         }
 
         if (obj.Hash == hash)

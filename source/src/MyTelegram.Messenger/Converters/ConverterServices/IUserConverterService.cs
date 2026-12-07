@@ -29,4 +29,7 @@ public interface IUserConverterService
         IReadOnlyCollection<IPhotoReadModel> photoReadModels,
         IReadOnlyCollection<IContactReadModel> contactReadModels,
         IReadOnlyCollection<IPrivacyReadModel> privacyReadModels, int layer = 0);
+
+    Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<ILayeredUser> users,
+        IReadOnlyCollection<IContactReadModel>? contactReadModels) => Task.CompletedTask;
 }

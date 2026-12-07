@@ -27,6 +27,8 @@ public static class MyTelegramMessengerQueryServerExtensions
         services.AddSubscription<UserIsOnlineEvent, UserIsOnlineEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Bots.BotUserChangedEvent, MyTelegram.Messenger.Services.Bots.BotUserChangedEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Caching.ChannelCacheInvalidatedEvent, MyTelegram.Messenger.Services.Caching.ChannelCacheInvalidatedEventHandler>();
+        services.AddSubscription<MyTelegram.Messenger.Services.Caching.UserCacheInvalidatedEvent, MyTelegram.Messenger.Services.Caching.UserCacheInvalidatedEventHandler>();
+        services.AddSubscription<MyTelegram.Messenger.Services.Caching.UserStatusSyncEvent, MyTelegram.Messenger.Services.Caching.UserStatusSyncEventHandler>();
 
         services.AddSubscription<DomainEventMessage, DistributedDomainEventHandler>();
         services.AddSubscription<DuplicateCommandEvent, DuplicateOperationExceptionHandler>();

@@ -148,7 +148,8 @@ public class MediaHelper(
         string? name,
         string? md5,
         IVideoSize? videoEmojiMarkup = null,
-        bool isProfilePhoto = false
+        bool isProfilePhoto = false,
+        long? photoOwnerUserId = null
         )
     {
         var client = GrpcClientFactory.CreateMediaServiceClient(options.CurrentValue.FileServerGrpcServiceUrl);
@@ -169,7 +170,7 @@ public class MediaHelper(
         }).ResponseAsync;
 
         var photo = r.Photo.Memory.ToTObject<IPhoto>();
-        await CreatePhotoAsync(userId, photo, hasVideo, (int)r.Size, isProfilePhoto);
+        await CreatePhotoAsync(photoOwnerUserId ?? userId, photo, hasVideo, (int)r.Size, isProfilePhoto);
 
         return new SavePhotoResult(r.PhotoId, r.Photo.Memory.ToTObject<IPhoto>());
     }

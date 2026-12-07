@@ -20,6 +20,7 @@ public interface IMediaHelper
         string? name,
         string? md5,
         IVideoSize? videoEmojiMarkup = null,
-        bool isProfilePhoto = false
+        bool isProfilePhoto = false,
+        long? photoOwnerUserId = null
     );
 }

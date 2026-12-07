@@ -20,11 +20,19 @@ internal sealed class GetStickersHandler(
 {
     /// <summary>
     /// "To fetch this special list, invoke messages.getStickers with emoticon=⭐️⭐️" — the Premium sticker
-    /// examples shown where the UI advertises a subscription. Both spellings are accepted because clients
-    /// differ on whether the variation selector survives their emoji normalisation.
+    /// examples shown where the UI advertises a subscription (Android also queries <c>📂⭐️</c> for
+    /// <c>TYPE_PREMIUM_STICKERS</c>). Both variation-selector spellings are accepted.
     /// See https://corefork.telegram.org/api/stickers#premium-sticker-examples
     /// </summary>
-    private static readonly string[] PremiumExampleEmoticons = ["⭐️⭐️", "⭐⭐"];
+    private static readonly string[] PremiumExampleEmoticons = ["⭐️⭐️", "⭐⭐", "📂⭐️", "📂⭐"];
+
+    /// <summary>
+    /// "To fetch this special list of greeting stickers, invoke messages.getStickers with emoticon=👋⭐️."
+    /// Mapped onto the waving-hand (<c>👋</c>) packs because Telegram's greeting query uses a synthetic
+    /// two-emoji tag rather than a pack's literal emoticon.
+    /// See https://corefork.telegram.org/api/profile#introduction
+    /// </summary>
+    private static readonly string[] GreetingEmoticons = ["👋⭐️", "👋⭐"];
 
     protected override async Task<MyTelegram.Schema.Messages.IStickers> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Messages.RequestGetStickers obj)
@@ -37,7 +45,9 @@ internal sealed class GetStickersHandler(
 
         var documentIds = PremiumExampleEmoticons.Contains(emoticon, StringComparer.Ordinal)
             ? await stickerSearchService.FindPremiumAsync(false)
-            : await stickerSearchService.FindByEmoticonAsync(emoticon, false);
+            : GreetingEmoticons.Contains(emoticon, StringComparer.Ordinal)
+                ? await stickerSearchService.FindByEmoticonAsync("👋", false)
+                : await stickerSearchService.FindByEmoticonAsync(emoticon, false);
 
         var documents = await stickerSetMapper.BuildDocumentsAsync(input, documentIds);
 

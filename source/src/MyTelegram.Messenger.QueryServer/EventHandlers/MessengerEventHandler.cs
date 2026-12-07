@@ -21,9 +21,21 @@ public class MessengerEventHandler(
         ITransientDependency
 {
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
-    // messages.deleteSavedHistory mutates MessageAggregate/DialogAggregate and allocates Pts, so it
-    // must run on CommandServer (which owns the user/channel Pts allocator) instead of QueryServer.
+    // RPCs that mutate EventFlow aggregates or allocate Pts via SendMessageAsync, whose constructor
+    // IDs are not in the closed session-server command routing table, must be forwarded to CommandServer
+    // so aggregate events flow through CommandServer -> RabbitMQ -> QueryServer consistently.
     private const uint DeleteSavedHistoryConstructorId = 0x4dc5085f;
+    private const uint SuggestBirthdayConstructorId = 0xfc533372;
+    private const uint UpdateContactNoteConstructorId = 0x139f63fb;
+    private const uint AccountSetMainProfileTabConstructorId = 0x5dee78b0;
+    private const uint ChannelsSetMainProfileTabConstructorId = 0x3583fcb1;
+
+    private static bool ShouldForwardToCommandServer(uint objectId) => objectId is
+        DeleteSavedHistoryConstructorId
+        or SuggestBirthdayConstructorId
+        or UpdateContactNoteConstructorId
+        or AccountSetMainProfileTabConstructorId
+        or ChannelsSetMainProfileTabConstructorId;
 
     public async Task HandleEventAsync(MessengerQueryDataReceivedEvent eventData)
     {
@@ -33,7 +45,7 @@ public class MessengerEventHandler(
             try { await pushOnlineFilter.MarkOnlineAsync(eventData.PermAuthKeyId); } catch { }
         }
 
-        if (eventData.ObjectId == DeleteSavedHistoryConstructorId)
+        if (ShouldForwardToCommandServer(eventData.ObjectId))
         {
             await eventBus.PublishAsync(new MessengerCommandDataReceivedEvent(
                 eventData.ConnectionId,

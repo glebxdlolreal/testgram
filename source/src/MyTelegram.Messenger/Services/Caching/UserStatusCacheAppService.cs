@@ -22,7 +22,8 @@ public class UserStatusMongoModel
 
 public class UserStatusCacheAppService(
     IInMemoryRepository<UserStatus, long> inMemoryRepository,
-    IMongoDatabase mongoDatabase)
+    IMongoDatabase mongoDatabase,
+    IEventBus? eventBus = null)
     : IUserStatusCacheAppService, ISingletonDependency
 {
     private IMongoCollection<UserStatusMongoModel> Collection =>
@@ -57,14 +58,35 @@ public class UserStatusCacheAppService(
                       previous.GetType() != GetUserStatus(item.LastUpdateDate, item.Online).GetType();
 
         // Persist to MongoDB
-        Collection.UpdateOneAsync(
+        _ = Collection.UpdateOneAsync(
             Builders<UserStatusMongoModel>.Filter.Eq(x => x.UserId, userId),
             Builders<UserStatusMongoModel>.Update
                 .Set(x => x.LastOnline, item.LastUpdateDate)
                 .Set(x => x.Online, online),
             new UpdateOptions { IsUpsert = true });
 
+        // Replicate to peer messenger processes so CommandServer and QueryServer stay aligned.
+        if (eventBus != null)
+        {
+            _ = eventBus.PublishAsync(new UserStatusSyncEvent(userId, item.LastUpdateDate.Ticks, online));
+        }
+
         return changed;
+    }
+
+    public void ApplyRemoteStatus(long userId, DateTime lastOnlineUtc, bool online)
+    {
+        var item = inMemoryRepository.Find(userId);
+        if (item == null)
+        {
+            item = new UserStatus(userId, online);
+            item.SetLastOnline(lastOnlineUtc);
+            inMemoryRepository.Insert(userId, item);
+        }
+        else
+        {
+            item.ApplyRemote(lastOnlineUtc, online);
+        }
     }
 
     public async Task LoadFromDatabaseAsync()
@@ -82,30 +104,32 @@ public class UserStatusCacheAppService(
     // the active account re-sends account.updateStatus(offline=false) roughly every
     // 55s while foreground, and background accounts stop pinging. OnlineWindowSeconds (90s)
     // covers the ~55s client refresh plus network margin.
-    private const int OnlineWindowSeconds = 90;
+    internal const int OnlineWindowSeconds = 90;
 
-    private static IUserStatus GetUserStatus(DateTime lastUpdateUtcTime, bool isOnline)
+    internal static IUserStatus GetUserStatus(DateTime lastUpdateUtcTime, bool isOnline, DateTime? utcNow = null)
     {
-        var now = DateTime.UtcNow;
+        var now = utcNow ?? DateTime.UtcNow;
         var timespan = (now - lastUpdateUtcTime).TotalSeconds;
         const int day = 60 * 60 * 24;
         var expire = lastUpdateUtcTime.AddSeconds(OnlineWindowSeconds).ToTimestamp();
-        var wasOnline = Math.Min(lastUpdateUtcTime.ToTimestamp(), now.ToTimestamp() - 1);
 
-        IUserStatus status;
-        if (isOnline)
-            status = timespan switch
-            {
-                < OnlineWindowSeconds => new TUserStatusOnline { Expires = expire },
-                < 60 * 7 => new TUserStatusOffline { WasOnline = wasOnline },
-                < day * 1 => new TUserStatusRecently(),
-                < day * 14 => new TUserStatusLastWeek(),
-                < day * 30 => new TUserStatusLastMonth(),
-                _ => new TUserStatusEmpty()
-            };
-        else
-            status = new TUserStatusOffline { WasOnline = wasOnline };
+        if (isOnline && timespan < OnlineWindowSeconds)
+        {
+            return new TUserStatusOnline { Expires = expire };
+        }
 
-        return status;
+        // Inactive for more than 30 days degrades to userStatusEmpty ("last seen a long time ago").
+        if (timespan >= 30 * day)
+        {
+            return new TUserStatusEmpty();
+        }
+
+        // Once the online ping window elapses without an explicit offline call, report exact
+        // userStatusOffline; privacy-based coarsening happens in PrivacyMaskingHelper.
+        var effectiveLastOnline = isOnline
+            ? Math.Min(expire, now.ToTimestamp() - 1)
+            : Math.Min(lastUpdateUtcTime.ToTimestamp(), now.ToTimestamp() - 1);
+
+        return new TUserStatusOffline { WasOnline = effectiveLastOnline };
     }
 }

@@ -17,6 +17,9 @@ public interface IBlockCacheAppService
     Task<bool> IsBlockedAsync(long userId,
         long targetPeerId);
 
+    Task<bool> IsBlockedMyStoriesFromAsync(long userId,
+        long targetPeerId) => Task.FromResult(false);
+
     Task UnblockAsync(long userId,
         long targetPeerId,
         PeerType targetPeerType = PeerType.User,

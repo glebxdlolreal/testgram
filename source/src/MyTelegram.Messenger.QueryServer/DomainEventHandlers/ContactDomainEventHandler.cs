@@ -22,7 +22,8 @@ public class ContactDomainEventHandler(
         ISubscribeSynchronousTo<ContactAggregate, ContactId, ContactAddedEvent>,
         ISubscribeSynchronousTo<ContactAggregate, ContactId, ContactDeletedEvent>,
         ISubscribeSynchronousTo<ImportContactsSaga, ImportContactsSagaId, ImportContactsCompletedSagaEvent>,
-        ISubscribeSynchronousTo<ContactAggregate, ContactId, ContactProfilePhotoChangedEvent>
+        ISubscribeSynchronousTo<ContactAggregate, ContactId, ContactProfilePhotoChangedEvent>,
+        ISubscribeSynchronousTo<ContactAggregate, ContactId, ContactNoteUpdatedEvent>
 {
     public async Task HandleAsync(IDomainEvent<ContactAggregate, ContactId, ContactAddedEvent> domainEvent,
         CancellationToken cancellationToken)
@@ -148,6 +149,34 @@ public class ContactDomainEventHandler(
         };
 
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
+
+        if (domainEvent.AggregateEvent.Save)
+        {
+            await PushMessageToPeerAsync(domainEvent.AggregateEvent.SelfUserId.ToUserPeer(), new TUpdates
+            {
+                Updates = new TVector<IUpdate>(new TUpdateUser { UserId = domainEvent.AggregateEvent.TargetUserId }),
+                Users = new TVector<IUser>(user),
+                Chats = new TVector<IChat>(),
+                Date = DateTime.UtcNow.ToTimestamp(),
+                Seq = 0
+            }, excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
+        }
+    }
+
+    public async Task HandleAsync(
+        IDomainEvent<ContactAggregate, ContactId, ContactNoteUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var req = domainEvent.AggregateEvent.RequestInfo;
+        await SendRpcMessageToClientAsync(req, new TBoolTrue());
+        await PushMessageToPeerAsync(domainEvent.AggregateEvent.SelfUserId.ToUserPeer(), new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateUser { UserId = domainEvent.AggregateEvent.TargetUserId }),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = DateTime.UtcNow.ToTimestamp(),
+            Seq = 0
+        }, excludeAuthKeyId: req.PermAuthKeyId);
     }
 
     public async Task HandleAsync(

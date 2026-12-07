@@ -12,5 +12,11 @@ public interface IUserStatusCacheAppService
     bool UpdateStatus(long userId,
         bool online);
 
+    /// <summary>
+    /// Applies a presence update replicated from another messenger server process without re-persisting
+    /// or re-broadcasting it.
+    /// </summary>
+    void ApplyRemoteStatus(long userId, DateTime lastOnlineUtc, bool online);
+
     Task LoadFromDatabaseAsync();
 }

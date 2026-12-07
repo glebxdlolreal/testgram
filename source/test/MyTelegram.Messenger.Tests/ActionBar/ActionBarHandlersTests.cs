@@ -414,7 +414,7 @@ public class ActionBarHandlersTests
             new UserCreatedEvent(RequestInfo.Empty, SelfId, 1, "79991112233", "Alice", "Smith", null, false, 180, DateTime.UtcNow),
             meta, DateTimeOffset.UtcNow, userId, 1), CancellationToken.None);
         rm.ApplyAsync(ctx, new DomainEvent<UserAggregate, UserId, UserProfileUpdatedEvent>(
-            new UserProfileUpdatedEvent(RequestInfo.Empty, SelfId, "Alice", "Smith", "My bio"),
+            new UserProfileUpdatedEvent(RequestInfo.Empty, SelfId, "Alice", "Smith", "My bio", false, true),
             meta, DateTimeOffset.UtcNow, userId, 2), CancellationToken.None);
 
         // Name didn't change -> NameChangeDate stays null
@@ -423,14 +423,14 @@ public class ActionBarHandlersTests
 
         // Name changes with null About -> NameChangeDate set, About preserved!
         rm.ApplyAsync(ctx, new DomainEvent<UserAggregate, UserId, UserProfileUpdatedEvent>(
-            new UserProfileUpdatedEvent(RequestInfo.Empty, SelfId, "Alicia", "Smith", null),
+            new UserProfileUpdatedEvent(RequestInfo.Empty, SelfId, "Alicia", "Smith", null, true, false),
             meta, DateTimeOffset.UtcNow, userId, 3), CancellationToken.None);
         rm.NameChangeDate.ShouldNotBeNull();
         rm.About.ShouldBe("My bio");
 
         // Upload primary photo -> sets ProfilePhotoId and ProfilePhotoUpdateDate
         rm.ApplyAsync(ctx, new DomainEvent<UserAggregate, UserId, UserProfilePhotoUploadedEvent>(
-            new UserProfilePhotoUploadedEvent(RequestInfo.Empty, 1001L, fallback: false, null, 1_720_000_000),
+            new UserProfilePhotoUploadedEvent(RequestInfo.Empty, 1001L, fallback: false, null, 1_720_000_000, SelfId),
             meta, DateTimeOffset.UtcNow, userId, 4), CancellationToken.None);
         rm.ProfilePhotoId.ShouldBe(1001L);
         rm.ProfilePhotoUpdateDate.ShouldBe(1_720_000_000);

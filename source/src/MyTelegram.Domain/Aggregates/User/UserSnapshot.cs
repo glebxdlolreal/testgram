@@ -26,10 +26,14 @@ public class UserSnapshot(
     int? profilePhotoUpdateDate,
     int? userNameUpdateDate,
     bool verified = false,
-    long? emojiStatusCollectibleId = null
+    long? emojiStatusCollectibleId = null,
+    string? about = null,
+    string? mainProfileTab = null
     )
     : ISnapshot
 {
+    public string? About { get; } = about;
+    public string? MainProfileTab { get; } = mainProfileTab;
     public long AccessHash { get; } = accessHash;
     public string FirstName { get; } = firstName;
     public bool HasPassword { get; } = hasPassword;

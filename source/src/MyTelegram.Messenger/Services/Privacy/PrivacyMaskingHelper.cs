@@ -2,35 +2,59 @@ namespace MyTelegram.Messenger.Services.Privacy;
 
 /// <summary>
 /// Shared masking applied when a viewer is not allowed to see a privacy-protected field.
-/// See https://corefork.telegram.org/api/privacy
+/// See https://corefork.telegram.org/api/privacy and https://corefork.telegram.org/api/profile#online-status
 /// </summary>
-/// <remarks>
-/// Kept in one place because the same masking has to happen on every path that exposes the
-/// field — <c>users.getUsers</c>, <c>contacts.getStatuses</c>, updates — and previously each
-/// path either reimplemented it or forgot it entirely.
-/// </remarks>
 public static class PrivacyMaskingHelper
 {
+    private const int ThreeDaysSeconds = 3 * 24 * 60 * 60;
+    private const int SevenDaysSeconds = 7 * 24 * 60 * 60;
+    private const int ThirtyDaysSeconds = 30 * 24 * 60 * 60;
+
     /// <summary>
-    /// Coarsens an exact last seen timestamp to <c>userStatusRecently</c>, which is what the
-    /// official server reports to viewers disallowed by <c>privacyKeyStatusTimestamp</c>.
+    /// Coarsens an exact last seen timestamp into <c>userStatusRecently</c>, <c>userStatusLastWeek</c>,
+    /// <c>userStatusLastMonth</c> or <c>userStatusEmpty</c>. When <paramref name="byMe"/> is true,
+    /// indicates that the viewer can't see the exact timestamp because the viewer hid their own
+    /// status from this user (reciprocity rule).
     /// </summary>
-    public static IUserStatus MaskStatusTimestamp(IUserStatus? status)
+    public static IUserStatus MaskStatusTimestamp(IUserStatus? status, bool byMe = false, int? nowUnix = null)
     {
+        var now = nowUnix ?? DateTime.UtcNow.ToTimestamp();
         return status switch
         {
-            // Already coarse enough to leak nothing precise.
-            TUserStatusRecently recently => recently,
-            TUserStatusLastWeek lastWeek => lastWeek,
-            TUserStatusLastMonth lastMonth => lastMonth,
+            TUserStatusOnline => new TUserStatusRecently { ByMe = byMe },
+            TUserStatusOffline offline => CoarsenOffline(offline.WasOnline, now, byMe),
+            TUserStatusRecently recently => new TUserStatusRecently { ByMe = recently.ByMe || byMe },
+            TUserStatusLastWeek lastWeek => new TUserStatusLastWeek { ByMe = lastWeek.ByMe || byMe },
+            TUserStatusLastMonth lastMonth => new TUserStatusLastMonth { ByMe = lastMonth.ByMe || byMe },
             TUserStatusEmpty empty => empty,
-            _ => new TUserStatusRecently()
+            _ => new TUserStatusRecently { ByMe = byMe }
         };
     }
 
-    /// <inheritdoc cref="MaskStatusTimestamp"/>
-    public static void HideStatusTimestamp(ILayeredUser user)
+    private static IUserStatus CoarsenOffline(int wasOnline, int nowUnix, bool byMe)
     {
-        user.Status = MaskStatusTimestamp(user.Status);
+        var age = Math.Max(0, nowUnix - wasOnline);
+        if (age < ThreeDaysSeconds)
+        {
+            return new TUserStatusRecently { ByMe = byMe };
+        }
+
+        if (age < SevenDaysSeconds)
+        {
+            return new TUserStatusLastWeek { ByMe = byMe };
+        }
+
+        if (age < ThirtyDaysSeconds)
+        {
+            return new TUserStatusLastMonth { ByMe = byMe };
+        }
+
+        return new TUserStatusEmpty();
+    }
+
+    /// <inheritdoc cref="MaskStatusTimestamp"/>
+    public static void HideStatusTimestamp(ILayeredUser user, bool byMe = false)
+    {
+        user.Status = MaskStatusTimestamp(user.Status, byMe);
     }
 }

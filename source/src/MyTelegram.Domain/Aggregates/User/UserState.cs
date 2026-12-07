@@ -26,8 +26,11 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     IApply<BusinessIntroUpdatedEvent>,
     IApply<UserAboutUpdatedEvent>,
     IApply<UserFirstNameUpdatedEvent>,
+    IApply<UserMainProfileTabUpdatedEvent>,
     IApply<UserDeletedEvent>
 {
+    public string? About { get; private set; }
+    public string? MainProfileTab { get; private set; }
     public long AccessHash { get; private set; }
     public string FirstName { get; private set; } = null!;
     public bool HasPassword { get; private set; }
@@ -132,7 +135,11 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
             FirstName = aggregateEvent.FirstName;
         }
 
-        LastName = aggregateEvent.LastName;
+        LastName = string.IsNullOrEmpty(aggregateEvent.LastName) ? null : aggregateEvent.LastName;
+        if (aggregateEvent.About != null)
+        {
+            About = aggregateEvent.About.Length == 0 ? null : aggregateEvent.About;
+        }
     }
 
     public void Apply(UserSupportHasSetEvent aggregateEvent)
@@ -175,6 +182,8 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         ProfilePhotoUpdateDate = snapshot.ProfilePhotoUpdateDate;
         UserNameUpdateDate = snapshot.UserNameUpdateDate;
         Verified = snapshot.Verified;
+        About = snapshot.About;
+        MainProfileTab = snapshot.MainProfileTab;
     }
 
     public void Apply(UserProfilePhotoUploadedEvent aggregateEvent)
@@ -277,12 +286,17 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
 
     public void Apply(UserAboutUpdatedEvent aggregateEvent)
     {
-        
+        About = string.IsNullOrEmpty(aggregateEvent.About) ? null : aggregateEvent.About;
     }
 
     public void Apply(UserFirstNameUpdatedEvent aggregateEvent)
     {
         FirstName= aggregateEvent.FirstName;
+    }
+
+    public void Apply(UserMainProfileTabUpdatedEvent aggregateEvent)
+    {
+        MainProfileTab = aggregateEvent.MainProfileTab;
     }
 
     /// <summary>
@@ -309,6 +323,8 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         Color = null;
         ProfileColor = null;
         PersonalChannelId = null;
+        About = null;
+        MainProfileTab = null;
         HasPassword = false;
         Premium = false;
         IsOnline = false;

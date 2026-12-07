@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Localization;
+using MyTelegram.Messenger.Services.Profile;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
@@ -19,13 +20,15 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
     private readonly IAppConfigHelper _appConfigHelper;
     private readonly IUserLanguageResolver _userLanguageResolver;
     private readonly IStarsSubscriptionSuggestionService _starsSubscriptionSuggestionService;
+    private readonly IUserAppService _userAppService;
 
     public GetPromoDataHandler(IMongoDatabase database,
         IChatConverterService chatConverterService,
         IDismissedSuggestionAppService dismissedSuggestionAppService,
         IAppConfigHelper appConfigHelper,
         IUserLanguageResolver userLanguageResolver,
-        IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService)
+        IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService,
+        IUserAppService userAppService)
     {
         _starsSubscriptionSuggestionService = starsSubscriptionSuggestionService;
         _database = database;
@@ -33,6 +36,7 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
         _dismissedSuggestionAppService = dismissedSuggestionAppService;
         _appConfigHelper = appConfigHelper;
         _userLanguageResolver = userLanguageResolver;
+        _userAppService = userAppService;
     }
 
     protected override async Task<IPromoData> HandleCoreAsync(IRequestInput input, RequestGetPromoData obj)
@@ -47,6 +51,20 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
             pendingSuggestions.Add(StarsSubscriptionSuggestionService.LowBalanceSuggestion);
         }
 
+        var selfUser = await _userAppService.GetAsync((long?)input.UserId);
+        if (selfUser != null && !selfUser.Bot && selfUser.Birthday == null &&
+            !dismissedSuggestions.Contains(BirthdayHelper.BirthdaySetupSuggestion) &&
+            !pendingSuggestions.Contains(BirthdayHelper.BirthdaySetupSuggestion))
+        {
+            pendingSuggestions.Add(BirthdayHelper.BirthdaySetupSuggestion);
+        }
+
+        if (dismissedSuggestions.Contains(BirthdayHelper.BirthdayContactsTodaySuggestion) &&
+            !pendingSuggestions.Contains(BirthdayHelper.BirthdayContactsTodaySuggestion))
+        {
+            pendingSuggestions.Add(BirthdayHelper.BirthdayContactsTodaySuggestion);
+        }
+
         // Get xiegram channel by username from MongoDB
         var collection = _database.GetCollection<BsonDocument>("eventflow-channelreadmodel");
         var filter = Builders<BsonDocument>.Filter.Eq("UserName", "xiegram");
@@ -55,7 +73,7 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
         if (channelDoc == null)
         {
             // No PSA channel: promoDataEmpty would drop the suggestions, so they travel on their own.
-            if (pendingSuggestions.Count > 0)
+            if (pendingSuggestions.Count > 0 || dismissedSuggestions.Count > 0)
             {
                 return new TPromoData
                 {

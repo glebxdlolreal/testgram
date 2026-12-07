@@ -112,6 +112,15 @@ public class BlockCacheAppService(IMongoDatabase mongoDatabase) : IBlockCacheApp
             .AnyAsync();
     }
 
+    public async Task<bool> IsBlockedMyStoriesFromAsync(long userId, long targetPeerId)
+    {
+        var col = mongoDatabase.GetCollection<BsonDocument>(CollectionName);
+        return await col.Find(Builders<BsonDocument>.Filter.Eq("_id", DocId(userId, targetPeerId, PeerType.User, true)))
+            .Project(Builders<BsonDocument>.Projection.Include("_id"))
+            .Limit(1)
+            .AnyAsync();
+    }
+
     public async Task UnblockAsync(long userId, long targetPeerId, PeerType targetPeerType = PeerType.User, bool myStoriesFrom = false)
     {
         var col = mongoDatabase.GetCollection<BsonDocument>(CollectionName);

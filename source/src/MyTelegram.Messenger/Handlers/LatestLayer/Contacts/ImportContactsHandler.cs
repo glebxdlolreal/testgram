@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Profile;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <summary>
 /// Imports contacts: saves a full list on the server, adds already registered contacts to the contact list, returns added contacts and their info.Use <a href="https://corefork.telegram.org/method/contacts.addContact">contacts.addContact</a> to add Telegram contacts without actually using their phone number.
@@ -53,7 +55,11 @@ internal sealed class ImportContactsHandler(ICommandBus commandBus, ICacheManage
 
             if (userId != input.UserId)
             {
-                phoneContactList.Add(new PhoneContact(userId, phone, item.FirstName, item.LastName, item.ClientId));
+                var inputNote = item is TInputPhoneContact phoneContact ? phoneContact.Note : null;
+                var updateNote = inputNote != null;
+                var (noteText, noteEntities) = updateNote ? ContactNoteHelper.Normalize(inputNote) : (null, null);
+                phoneContactList.Add(new PhoneContact(userId, phone, item.FirstName, item.LastName, item.ClientId,
+                    updateNote, noteText, noteEntities));
             }
         }
 

@@ -15,7 +15,8 @@ public class ChannelFullReadModel : IChannelFullReadModel,
     //IAmReadModelFor<ChannelAggregate, ChannelId, ChatJoinRequestHiddenEvent>,
     //IAmReadModelFor<ChannelAggregate,ChannelId,ChatInviteRequestPendingUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate,ChannelId, LinkedChannelChangedEvent>,
-    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelAvailableReactionsChangedEvent>
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelAvailableReactionsChangedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent>
 {
     public virtual string? About { get; private set; }
     public virtual int AdminsCount { get; private set; }
@@ -228,6 +229,12 @@ public class ChannelFullReadModel : IChannelFullReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, LinkedChannelChangedEvent> domainEvent, CancellationToken cancellationToken)
     {
         LinkedChatId = domainEvent.AggregateEvent.LinkedChannelId;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        MainProfileTab = domainEvent.AggregateEvent.MainProfileTab;
         return Task.CompletedTask;
     }
 }

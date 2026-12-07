@@ -31,6 +31,9 @@ public class PrivacyService(IMongoDatabase mongoDatabase) : IPrivacyService, ISi
     public static IPrivacyRule GetDefaultRule(PrivacyType type) => type switch
     {
         PrivacyType.PhoneNumber => new TPrivacyValueAllowContacts(),
+        // Documented default for inputPrivacyKeyBirthday is "only contacts".
+        // See https://corefork.telegram.org/api/profile#birthday
+        PrivacyType.Birthday => new TPrivacyValueAllowContacts(),
         // Paid-messages allowlist starts empty (nobody exempted until explicitly added).
         // See https://corefork.telegram.org/api/paid-messages
         PrivacyType.NoPaidMessages => new TPrivacyValueDisallowAll(),
@@ -40,6 +43,7 @@ public class PrivacyService(IMongoDatabase mongoDatabase) : IPrivacyService, ISi
     public static PrivacyRuleEntry GetDefaultRuleEntry(PrivacyType type) => type switch
     {
         PrivacyType.PhoneNumber => new PrivacyRuleEntry { ValueType = PrivacyValueType.AllowContacts },
+        PrivacyType.Birthday => new PrivacyRuleEntry { ValueType = PrivacyValueType.AllowContacts },
         PrivacyType.NoPaidMessages => new PrivacyRuleEntry { ValueType = PrivacyValueType.DisallowAll },
         _ => new PrivacyRuleEntry { ValueType = PrivacyValueType.AllowAll }
     };

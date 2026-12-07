@@ -22,72 +22,82 @@ internal sealed class ResolveUsernameHandler(
     IUserAppService userAppService,
     IChannelAppService channelAppService,
     IPhotoAppService photoAppService,
+    IUsernameHelper usernameHelper,
     IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestResolveUsername, MyTelegram.Schema.Contacts.IResolvedPeer>
 {
     protected override async Task<IResolvedPeer> HandleCoreAsync(IRequestInput input, RequestResolveUsername obj)
     {
+        var username = obj.Username?.Trim().TrimStart('@') ?? string.Empty;
+        if (string.IsNullOrEmpty(username))
+        {
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
+        }
+
         // Handle affiliate link referer parameter
         if (!string.IsNullOrEmpty(obj.Referer))
         {
-            await ProcessAffiliateReferralAsync(input.UserId, obj.Username, obj.Referer);
+            await ProcessAffiliateReferralAsync(input.UserId, username, obj.Referer);
         }
 
-        if (!string.IsNullOrEmpty(obj.Username))
+        var normalized = username.ToLowerInvariant();
+        var userNameReadModel = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(normalized), default);
+        if (userNameReadModel != null)
         {
-            var userNameReadModel = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(obj.Username), default);
-            if (userNameReadModel != null)
+            switch (userNameReadModel.PeerType)
             {
-                switch (userNameReadModel.PeerType)
-                {
-                    case PeerType.User:
-                        // A collectible that has not been activated is visible to its owner only.
-                        // See https://corefork.telegram.org/api/fragment
-                        if (userNameReadModel.PeerId != input.UserId &&
-                            (await userAppService.GetAsync((long?)userNameReadModel.PeerId))?.Usernames.IsDisabledCollectible(obj.Username) == true)
-                        {
-                            break;
-                        }
-
-                        var user = await userConverterService.GetUserAsync(input, userNameReadModel.PeerId, false, false, input.Layer);
-                        return new TResolvedPeer
-                        {
-                            Chats = new TVector<IChat>(),
-                            Peer = new TPeerUser
-                            {
-                                UserId = userNameReadModel.PeerId
-                            },
-                            Users = new TVector<IUser>(user)
-                        };
-                    case PeerType.Channel:
-                        {
-                            var channelReadModel = await channelAppService.GetAsync(userNameReadModel.PeerId);
-                            if (channelReadModel != null &&
-                                (channelReadModel.CreatorId == input.UserId ||
-                                 !channelReadModel.Usernames.IsDisabledCollectible(obj.Username)))
-                            {
-                                var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-                                var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
-                                return new TResolvedPeer
-                                {
-                                    Chats = new TVector<IChat>(chatConverterService.ToChannel(input, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberReadModel?.Left ?? true, input.Layer)),
-                                    Peer = new TPeerChannel
-                                    {
-                                        ChannelId = userNameReadModel.PeerId
-                                    },
-                                    Users = new TVector<IUser>()
-                                };
-                            }
-                        }
-
+                case PeerType.User:
+                    // A collectible that has not been activated is visible to its owner only.
+                    // See https://corefork.telegram.org/api/fragment
+                    if (userNameReadModel.PeerId != input.UserId &&
+                        (await userAppService.GetAsync((long?)userNameReadModel.PeerId))?.Usernames.IsDisabledCollectible(username) == true)
+                    {
                         break;
-                    default:
-                        throw new ArgumentOutOfRangeException($"Unknown PeerType: {userNameReadModel.PeerType}");
-                }
+                    }
+
+                    var user = await userConverterService.GetUserAsync(input, userNameReadModel.PeerId, false, false, input.Layer);
+                    return new TResolvedPeer
+                    {
+                        Chats = new TVector<IChat>(),
+                        Peer = new TPeerUser
+                        {
+                            UserId = userNameReadModel.PeerId
+                        },
+                        Users = new TVector<IUser>(user)
+                    };
+                case PeerType.Channel:
+                    {
+                        var channelReadModel = await channelAppService.GetAsync(userNameReadModel.PeerId);
+                        if (channelReadModel != null &&
+                            (channelReadModel.CreatorId == input.UserId ||
+                             !channelReadModel.Usernames.IsDisabledCollectible(username)))
+                        {
+                            var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
+                            var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
+                            return new TResolvedPeer
+                            {
+                                Chats = new TVector<IChat>(chatConverterService.ToChannel(input, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberReadModel?.Left ?? true, input.Layer)),
+                                Peer = new TPeerChannel
+                                {
+                                    ChannelId = userNameReadModel.PeerId
+                                },
+                                Users = new TVector<IUser>()
+                            };
+                        }
+                    }
+
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException($"Unknown PeerType: {userNameReadModel.PeerType}");
             }
         }
 
+        if (!usernameHelper.IsValidUsername(normalized))
+        {
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
+        }
+
         RpcErrors.RpcErrors400.UsernameNotOccupied.ThrowRpcError();
-        return null !;
+        return null!;
     }
 
     private async Task ProcessAffiliateReferralAsync(long userId, string? botUsername, string referer)

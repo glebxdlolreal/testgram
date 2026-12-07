@@ -50,7 +50,8 @@ public class ChannelSnapshot(
     bool antiSpam = false,
     int level = 0,
     int boostsToUnblockRestrictions = 0,
-    bool restrictedSponsored = false
+    bool restrictedSponsored = false,
+    string? mainProfileTab = null
 )
     : ISnapshot
 {
@@ -122,4 +123,5 @@ public class ChannelSnapshot(
     public int Level { get; } = level;
     public int BoostsToUnblockRestrictions { get; } = boostsToUnblockRestrictions;
     public bool RestrictedSponsored { get; } = restrictedSponsored;
+    public string? MainProfileTab { get; } = mainProfileTab;
 }

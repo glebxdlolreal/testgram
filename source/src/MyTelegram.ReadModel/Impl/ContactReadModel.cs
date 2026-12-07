@@ -4,6 +4,7 @@ public class ContactReadModel : IContactReadModel,
     IAmReadModelFor<ContactAggregate, ContactId, ContactAddedEvent>,
     IAmReadModelFor<ContactAggregate, ContactId, ContactDeletedEvent>,
     IAmReadModelFor<ContactAggregate, ContactId, ContactProfilePhotoChangedEvent>,
+    IAmReadModelFor<ContactAggregate, ContactId, ContactNoteUpdatedEvent>,
     IAmReadModelFor<ContactAggregate, ContactId, ContactCreatedEvent>
 {
     public virtual string FirstName { get; private set; } = default!;
@@ -13,6 +14,8 @@ public class ContactReadModel : IContactReadModel,
     public virtual long SelfUserId { get; private set; }
     public virtual long TargetUserId { get; private set; }
     public long? PhotoId { get; private set; }
+    public string? NoteText { get; private set; }
+    public byte[]? NoteEntities { get; private set; }
     public virtual long? Version { get; set; }
 
     public Task ApplyAsync(IReadModelContext context,
@@ -25,6 +28,11 @@ public class ContactReadModel : IContactReadModel,
         Phone = domainEvent.AggregateEvent.Phone;
         FirstName = domainEvent.AggregateEvent.FirstName;
         LastName = domainEvent.AggregateEvent.LastName;
+        if (domainEvent.AggregateEvent.UpdateNote)
+        {
+            NoteText = domainEvent.AggregateEvent.NoteText;
+            NoteEntities = domainEvent.AggregateEvent.NoteEntities;
+        }
 
         return Task.CompletedTask;
     }
@@ -40,7 +48,18 @@ public class ContactReadModel : IContactReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<ContactAggregate, ContactId, ContactProfilePhotoChangedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        PhotoId = domainEvent.AggregateEvent.PhotoId;
+        if (domainEvent.AggregateEvent.Save)
+        {
+            PhotoId = domainEvent.AggregateEvent.PhotoId == 0 ? null : domainEvent.AggregateEvent.PhotoId;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ContactAggregate, ContactId, ContactNoteUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        NoteText = domainEvent.AggregateEvent.NoteText;
+        NoteEntities = domainEvent.AggregateEvent.NoteEntities;
 
         return Task.CompletedTask;
     }
@@ -53,6 +72,11 @@ public class ContactReadModel : IContactReadModel,
         Phone = domainEvent.AggregateEvent.Phone;
         FirstName = domainEvent.AggregateEvent.FirstName;
         LastName = domainEvent.AggregateEvent.LastName;
+        if (domainEvent.AggregateEvent.UpdateNote)
+        {
+            NoteText = domainEvent.AggregateEvent.NoteText;
+            NoteEntities = domainEvent.AggregateEvent.NoteEntities;
+        }
 
         return Task.CompletedTask;
     }

@@ -24,10 +24,10 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
         Emit(new UserFirstNameUpdatedEvent(_state.UserId, firstName));
     }
 
-    public void UpdateBirthday(Birthday? birthday)
+    public void UpdateBirthday(Birthday? birthday, long excludePermAuthKeyId = 0)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        Emit(new BirthdayUpdatedEvent(birthday));
+        Emit(new BirthdayUpdatedEvent(birthday, _state.UserId, excludePermAuthKeyId));
     }
     /// <summary>
     /// The <a href="https://corefork.telegram.org/api/business">Telegram Business</a> profile settings.
@@ -67,7 +67,14 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
     public void UpdatePersonalChannel(RequestInfo requestInfo, long? personalChannelId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        Emit(new PersonalChannelUpdatedEvent(_state.UserId, personalChannelId));
+        var excludePermAuthKeyId = requestInfo.PermAuthKeyId;
+        Emit(new PersonalChannelUpdatedEvent(_state.UserId, personalChannelId, excludePermAuthKeyId));
+    }
+
+    public void SetMainProfileTab(RequestInfo requestInfo, string? mainProfileTab)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new UserMainProfileTabUpdatedEvent(requestInfo, _state.UserId, mainProfileTab));
     }
     public void CheckUserStatus(RequestInfo requestInfo)
     {
@@ -196,13 +203,30 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
 
         // Optional TL fields in account.updateProfile mean "leave unchanged" when omitted (null);
         // an explicit empty string clears last_name/about.
-        firstName ??= _state.FirstName;
-        lastName ??= _state.LastName;
+        var previousFirstName = _state.FirstName;
+        var previousLastName = _state.LastName;
+        var previousAbout = _state.About;
+
+        firstName ??= previousFirstName;
+        lastName = lastName == null
+            ? previousLastName
+            : (lastName.Length == 0 ? null : lastName);
+        var resolvedAbout = about == null
+            ? previousAbout
+            : (about.Length == 0 ? null : about);
+
+        var nameChanged = !string.Equals(previousFirstName, firstName, StringComparison.Ordinal) ||
+                          !string.Equals(previousLastName ?? string.Empty, lastName ?? string.Empty, StringComparison.Ordinal);
+        var aboutChanged = about != null &&
+                           !string.Equals(previousAbout ?? string.Empty, resolvedAbout ?? string.Empty, StringComparison.Ordinal);
+
         Emit(new UserProfileUpdatedEvent(requestInfo,
             _state.UserId,
             firstName,
             lastName,
-            about));
+            about,
+            nameChanged,
+            aboutChanged));
     }
 
     public void UpdateProfilePhoto(RequestInfo requestInfo,
@@ -279,11 +303,13 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         var date = DateTime.UtcNow.ToTimestamp();
+        var userId = _state.UserId;
         Emit(new UserProfilePhotoUploadedEvent(requestInfo,
             photoId,
             fallback,
             videoEmojiMarkup,
-            date
+            date,
+            userId
             /*, hasVideo, videoStartTs*/));
     }
 
@@ -314,7 +340,9 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
             _state.ProfilePhotoUpdateDate,
             _state.UserNameUpdateDate,
             _state.Verified,
-            _state.EmojiStatusCollectibleId
+            _state.EmojiStatusCollectibleId,
+            _state.About,
+            _state.MainProfileTab
         ));
     }
 

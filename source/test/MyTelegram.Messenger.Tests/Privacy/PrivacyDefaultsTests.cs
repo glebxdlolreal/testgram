@@ -19,6 +19,15 @@ public class PrivacyDefaultsTests
     }
 
     [Fact]
+    public void BirthdayShouldDefaultToContacts()
+    {
+        // Per https://corefork.telegram.org/api/profile#birthday:
+        // "By default, only contacts can see your birthday".
+        PrivacyService.GetDefaultRule(PrivacyType.Birthday)
+            .ShouldBeOfType<TPrivacyValueAllowContacts>();
+    }
+
+    [Fact]
     public void NoPaidMessagesShouldDefaultToNobody()
     {
         PrivacyService.GetDefaultRule(PrivacyType.NoPaidMessages)
@@ -29,7 +38,6 @@ public class PrivacyDefaultsTests
     [InlineData(PrivacyType.StatusTimestamp)]
     [InlineData(PrivacyType.ProfilePhoto)]
     [InlineData(PrivacyType.About)]
-    [InlineData(PrivacyType.Birthday)]
     [InlineData(PrivacyType.Forwards)]
     [InlineData(PrivacyType.VoiceMessages)]
     [InlineData(PrivacyType.SavedMusic)]

@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Profile;
 using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Services.Premium;
@@ -24,7 +25,10 @@ public sealed class PremiumGiftService(
     IPremiumSubscriptionService subscriptionService,
     IMessageAppService messageAppService,
     IAppConfigHelper appConfigHelper,
-    IRandomHelper randomHelper) : IPremiumGiftService, ITransientDependency
+    IRandomHelper randomHelper,
+    IUserAppService? userAppService = null,
+    IDismissedSuggestionAppService? dismissedSuggestionAppService = null,
+    IObjectMessageSender? objectMessageSender = null) : IPremiumGiftService, ITransientDependency
 {
     public const int BoostsPerSentGiftFallback = 3;
 
@@ -61,6 +65,33 @@ public sealed class PremiumGiftService(
             sendMessageType: SendMessageType.MessageService,
             messageType: MessageType.Text,
             messageAction: action)]);
+
+        // Per https://corefork.telegram.org/api/profile#birthday:
+        // Automatically enable (dismiss) BIRTHDAY_CONTACTS_TODAY when gifting Premium to a friend
+        // whose birthday falls within ±1 day, syncing all logged-in sessions via updateConfig.
+        if (userAppService != null && dismissedSuggestionAppService != null)
+        {
+            var recipient = await userAppService.GetAsync((long?)recipientUserId);
+            if (recipient?.Birthday != null &&
+                BirthdayHelper.IsWithinOneDay(recipient.Birthday.Day, recipient.Birthday.Month))
+            {
+                await dismissedSuggestionAppService.DismissAsync(
+                    input.UserId, null, BirthdayHelper.BirthdayContactsTodaySuggestion);
+                if (objectMessageSender != null)
+                {
+                    await objectMessageSender.PushMessageToPeerAsync(
+                        input.UserId.ToUserPeer(),
+                        new TUpdates
+                        {
+                            Updates = new TVector<IUpdate>(new TUpdateConfig()),
+                            Users = [],
+                            Chats = [],
+                            Date = DateTime.UtcNow.ToTimestamp(),
+                            Seq = 0
+                        });
+                }
+            }
+        }
 
         return result;
     }

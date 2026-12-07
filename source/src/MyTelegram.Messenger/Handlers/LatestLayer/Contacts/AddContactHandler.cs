@@ -1,5 +1,6 @@
 using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Privacy;
+using MyTelegram.Messenger.Services.Profile;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <summary>
@@ -110,6 +111,9 @@ internal sealed class AddContactHandler(
             await peerSettingsStateStore.SetShareContactPendingAsync(peer.PeerId, input.UserId, true, CurrentDate);
         }
 
+        var updateNote = obj.Note != null;
+        var (noteText, noteEntities) = updateNote ? ContactNoteHelper.Normalize(obj.Note) : (null, null);
+
         var command = new AddContactCommand(
             ContactId.Create(input.UserId, peer.PeerId),
             input.ToRequestInfo(),
@@ -118,7 +122,10 @@ internal sealed class AddContactHandler(
             obj.Phone ?? string.Empty,
             obj.FirstName,
             obj.LastName,
-            obj.AddPhonePrivacyException);
+            obj.AddPhonePrivacyException,
+            updateNote,
+            noteText,
+            noteEntities);
         await commandBus.PublishAsync(command, default);
 
         return null!;

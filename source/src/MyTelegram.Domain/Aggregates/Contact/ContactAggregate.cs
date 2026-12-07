@@ -11,11 +11,18 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
     }
 
     public void UpdateContactProfilePhoto(RequestInfo requestInfo, long selfUserId, long targetUserId, long photoId,
-        bool suggest, IPhoto? suggestPhoto)
+        bool suggest, IPhoto? suggestPhoto, bool save = true)
     {
         Specs.AggregateIsCreated.ThrowFirstDomainErrorIfNotSatisfied(this);
         Emit(new ContactProfilePhotoChangedEvent(requestInfo, selfUserId, targetUserId, photoId, suggest,
-            suggestPhoto));
+            suggestPhoto, save));
+    }
+
+    public void UpdateContactNote(RequestInfo requestInfo, long selfUserId, long targetUserId, string? noteText,
+        byte[]? noteEntities)
+    {
+        Specs.AggregateIsCreated.ThrowFirstDomainErrorIfNotSatisfied(this);
+        Emit(new ContactNoteUpdatedEvent(requestInfo, selfUserId, targetUserId, noteText, noteEntities));
     }
 
     public void AddContact(RequestInfo requestInfo,
@@ -24,7 +31,10 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
         string phone,
         string firstName,
         string? lastName,
-        bool addPhonePrivacyException)
+        bool addPhonePrivacyException,
+        bool updateNote = false,
+        string? noteText = null,
+        byte[]? noteEntities = null)
     {
         Emit(new ContactAddedEvent(requestInfo,
             selfUserId,
@@ -32,7 +42,10 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
             phone,
             firstName,
             lastName,
-            addPhonePrivacyException));
+            addPhonePrivacyException,
+            updateNote,
+            noteText,
+            noteEntities));
     }
 
     public void CreateContact(long selfUserId,
@@ -40,14 +53,20 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
         string phone,
         string firstName,
         string? lastName,
-        bool addPhonePrivacyException)
+        bool addPhonePrivacyException,
+        bool updateNote = false,
+        string? noteText = null,
+        byte[]? noteEntities = null)
     {
         Emit(new ContactCreatedEvent(selfUserId,
             targetUserId,
             phone,
             firstName,
             lastName,
-            addPhonePrivacyException));
+            addPhonePrivacyException,
+            updateNote,
+            noteText,
+            noteEntities));
     }
 
     public void DeleteContact(RequestInfo requestInfo,
@@ -64,7 +83,9 @@ public class ContactAggregate : SnapshotAggregateRoot<ContactAggregate, ContactI
             _state.Phone,
             _state.FirstName,
             _state.LastName,
-            _state.PhotoId
+            _state.PhotoId,
+            _state.NoteText,
+            _state.NoteEntities
         ));
     }
 

@@ -1,4 +1,5 @@
 ﻿using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
@@ -30,7 +31,10 @@ public class UserDomainEventHandler(
         ISubscribeSynchronousTo<UserAggregate, UserId, UserEmojiStatusUpdatedEvent>,
         ISubscribeSynchronousTo<UserAggregate, UserId, UserRecentEmojiStatusesClearedEvent>,
         ISubscribeSynchronousTo<UserAggregate, UserId, UserColorUpdatedEvent>,
-        ISubscribeSynchronousTo<UserAggregate, UserId, UserPremiumStatusChangedEvent>
+        ISubscribeSynchronousTo<UserAggregate, UserId, UserPremiumStatusChangedEvent>,
+        ISubscribeSynchronousTo<UserAggregate, UserId, BirthdayUpdatedEvent>,
+        ISubscribeSynchronousTo<UserAggregate, UserId, PersonalChannelUpdatedEvent>,
+        ISubscribeSynchronousTo<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>
 {
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserCreatedEvent> domainEvent,
         CancellationToken cancellationToken)
@@ -66,6 +70,8 @@ public class UserDomainEventHandler(
         {
             return;
         }
+
+        await InvalidateUserCacheAsync(userId);
         var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
 
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, user);
@@ -82,47 +88,81 @@ public class UserDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserProfilePhotoChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var userId = domainEvent.AggregateEvent.RequestInfo.UserId;
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
+        var req = domainEvent.AggregateEvent.RequestInfo;
+        var targetUserId = domainEvent.AggregateEvent.UserId != 0 ? domainEvent.AggregateEvent.UserId : req.UserId;
+        await InvalidateUserCacheAsync(targetUserId);
+
+        var user = await userConverterService.GetUserAsync(req, targetUserId, layer: req.Layer);
         var photoReadModel = await photoAppService.GetAsync(domainEvent.AggregateEvent.PhotoId);
 
-        var photo = new MyTelegram.Schema.Photos.TPhoto
+        if (req.ReqMsgId != 0 && !string.IsNullOrEmpty(req.ConnectionId))
         {
-            Photo = photoLayeredConverter.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer).ToPhoto(photoReadModel),
-            Users = [user]
-        };
+            var photo = new MyTelegram.Schema.Photos.TPhoto
+            {
+                Photo = photoLayeredConverter.GetConverter(req.Layer).ToPhoto(photoReadModel),
+                Users = [user]
+            };
+            await SendRpcMessageToClientAsync(req, photo);
+        }
 
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, photo);
+        await PushUpdateUserAsync(targetUserId, req.PermAuthKeyId, includeUser: true, cancellationToken: cancellationToken);
     }
 
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserProfilePhotoUploadedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var userId = domainEvent.AggregateEvent.RequestInfo.UserId;
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
+        var req = domainEvent.AggregateEvent.RequestInfo;
+        var targetUserId = domainEvent.AggregateEvent.UserId != 0 ? domainEvent.AggregateEvent.UserId : req.UserId;
+        await InvalidateUserCacheAsync(targetUserId);
+
+        var user = await userConverterService.GetUserAsync(req, targetUserId, layer: req.Layer);
         var photoReadModel = await photoAppService.GetAsync(domainEvent.AggregateEvent.PhotoId);
 
-        var photo = new MyTelegram.Schema.Photos.TPhoto
+        if (req.ReqMsgId != 0 && !string.IsNullOrEmpty(req.ConnectionId))
         {
-            Photo = photoLayeredConverter.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer).ToPhoto(photoReadModel),
-            Users = [user]
-        };
+            var photo = new MyTelegram.Schema.Photos.TPhoto
+            {
+                Photo = photoLayeredConverter.GetConverter(req.Layer).ToPhoto(photoReadModel),
+                Users = [user]
+            };
+            await SendRpcMessageToClientAsync(req, photo);
+        }
 
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, photo);
+        await PushUpdateUserAsync(targetUserId, req.PermAuthKeyId, includeUser: true, cancellationToken: cancellationToken);
     }
 
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserProfileUpdatedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var userId = domainEvent.AggregateEvent.RequestInfo.UserId;
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, user, domainEvent.AggregateEvent.UserId);
+        var e = domainEvent.AggregateEvent;
+        var req = e.RequestInfo;
+        var userId = e.UserId != 0 ? e.UserId : req.UserId;
+        await InvalidateUserCacheAsync(userId);
+
+        var user = await userConverterService.GetUserAsync(req, userId, layer: req.Layer);
+        await SendRpcMessageToClientAsync(req, user, userId);
+
+        // Per https://corefork.telegram.org/api/profile#name-and-bio:
+        // Changing first/last name emits updateUserName; changing bio emits updateUser.
+        if (e.NameChanged)
+        {
+            var userReadModel = await userAppService.GetAsync((long?)userId);
+            await usernameUpdateNotifier.NotifyUserNameChangedAsync(
+                userId,
+                req.PermAuthKeyId,
+                new UserNameSnapshot(e.FirstName, e.LastName, userReadModel?.UserName));
+        }
+
+        if (e.AboutChanged)
+        {
+            await PushUpdateUserAsync(userId, req.PermAuthKeyId, includeUser: false, cancellationToken: cancellationToken);
+        }
     }
 
     /// <summary>
     /// Delivers <c>updateUserEmojiStatus</c> to the user's own sessions and to everyone who has them
     /// in their contact list, so a new
-    /// <a href="https://core.telegram.org/api/emoji-status">emoji status</a> shows up without a
+    /// <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a> shows up without a
     /// forced refetch. The RPC result of the triggering method is sent as well.
     /// </summary>
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserEmojiStatusUpdatedEvent> domainEvent,
@@ -130,6 +170,8 @@ public class UserDomainEventHandler(
     {
         var requestInfo = domainEvent.AggregateEvent.RequestInfo;
         var userId = domainEvent.AggregateEvent.UserId;
+        await InvalidateUserCacheAsync(userId);
+
         var emojiStatus = await emojiStatusResolver.ResolveAsync(domainEvent.AggregateEvent.EmojiStatus,
             requestInfo.Layer);
 
@@ -173,13 +215,14 @@ public class UserDomainEventHandler(
 
     /// <summary>
     /// Tells the user's other sessions that the recently used
-    /// <a href="https://core.telegram.org/api/emoji-status">emoji statuses</a> were cleared.
+    /// <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses</a> were cleared.
     /// </summary>
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserRecentEmojiStatusesClearedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
         var requestInfo = domainEvent.AggregateEvent.RequestInfo;
         var userId = domainEvent.AggregateEvent.UserId;
+        await InvalidateUserCacheAsync(userId);
 
         await SendRpcMessageToClientAsync(requestInfo, new TBoolTrue(), userId);
         await PushUpdatesToPeerAsync(new Peer(PeerType.User, userId), new TUpdates
@@ -190,16 +233,17 @@ public class UserDomainEventHandler(
             Date = DateTime.UtcNow.ToTimestamp()
         });
     }
+
     /// <summary>
-    /// Notifies the user's other sessions about a changed
-    /// <a href="https://core.telegram.org/api/colors">peer color</a>. There is no per-field color
-    /// update constructor in the schema, so the generic updateUser plus the re-converted user is
-    /// the update clients expect here.
+    /// Notifies the user's sessions and contacts about a changed
+    /// <a href="https://corefork.telegram.org/api/colors">peer color</a>.
     /// </summary>
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserColorUpdatedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
         var userId = domainEvent.AggregateEvent.UserId;
+        await InvalidateUserCacheAsync(userId);
+
         var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
 
         var updates = new TUpdates
@@ -211,22 +255,30 @@ public class UserDomainEventHandler(
         };
 
         await PushUpdatesToPeerAsync(new Peer(PeerType.User, userId), updates);
+
+        var contactUserIds = await queryProcessor.ProcessAsync(
+            new GetContactSelfUserIdListByTargetUserIdQuery(userId), cancellationToken);
+        foreach (var contactUserId in contactUserIds.Where(p => p != userId).Distinct())
+        {
+            await PushUpdatesToPeerAsync(new Peer(PeerType.User, contactUserId), new TUpdates
+            {
+                Updates = new TVector<IUpdate>(new TUpdateUser { UserId = userId }),
+                Users = new TVector<IUser>(),
+                Chats = new TVector<IChat>(),
+                Date = DateTime.UtcNow.ToTimestamp()
+            });
+        }
     }
 
     /// <summary>
-    /// Tells every session of the account that its Premium status changed - after a purchase, a gift,
-    /// a gift code or expiry. Without it the client keeps the old <c>user.premium</c> flag (and the
-    /// limits and UI that hang off it) until something else makes it refetch itself.
-    /// See https://corefork.telegram.org/api/premium
+    /// Tells every session of the account that its Premium status changed.
     /// </summary>
     public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserPremiumStatusChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
         var userId = domainEvent.AggregateEvent.UserId;
+        await InvalidateUserCacheAsync(userId);
 
-        // Read the user afresh: the in-process cache may not have applied this event yet, and the
-        // update exists precisely to carry the new flag.
-        userAppService.InvalidateCache(userId);
         var request = RequestInfo.Empty with { UserId = userId, Layer = Layers.LayerLatest };
         var user = await userConverterService.GetUserAsync(request, userId, skipPrivacy: true, layer: Layers.LayerLatest);
         user.Self = true;
@@ -240,5 +292,90 @@ public class UserDomainEventHandler(
         };
 
         await PushUpdatesToPeerAsync(new Peer(PeerType.User, userId), updates);
+    }
+
+    public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, BirthdayUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var userId = domainEvent.AggregateEvent.UserId;
+        if (userId == 0)
+        {
+            return;
+        }
+
+        await InvalidateUserCacheAsync(userId);
+        await PushUpdateUserAsync(userId, domainEvent.AggregateEvent.ExcludePermAuthKeyId, includeUser: false, cancellationToken: cancellationToken);
+    }
+
+    public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, PersonalChannelUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var userId = domainEvent.AggregateEvent.UserId;
+        if (userId == 0)
+        {
+            return;
+        }
+
+        await InvalidateUserCacheAsync(userId);
+        await PushUpdateUserAsync(userId, domainEvent.AggregateEvent.ExcludePermAuthKeyId, includeUser: false, cancellationToken: cancellationToken);
+    }
+
+    public async Task HandleAsync(IDomainEvent<UserAggregate, UserId, UserMainProfileTabUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var req = domainEvent.AggregateEvent.RequestInfo;
+        var userId = domainEvent.AggregateEvent.UserId != 0 ? domainEvent.AggregateEvent.UserId : req.UserId;
+        await InvalidateUserCacheAsync(userId);
+
+        if (req.ReqMsgId != 0 && !string.IsNullOrEmpty(req.ConnectionId))
+        {
+            await SendRpcMessageToClientAsync(req, new TBoolTrue(), userId);
+        }
+
+        await PushUpdateUserAsync(userId, req.PermAuthKeyId, includeUser: false, cancellationToken: cancellationToken);
+    }
+
+    private async Task InvalidateUserCacheAsync(long userId)
+    {
+        userAppService.InvalidateCache(userId);
+        await eventBus.PublishAsync(new UserCacheInvalidatedEvent(userId));
+    }
+
+    private async Task PushUpdateUserAsync(long userId, long excludePermAuthKeyId, bool includeUser,
+        CancellationToken cancellationToken)
+    {
+        var selfUsers = new TVector<IUser>();
+        if (includeUser)
+        {
+            var selfReq = RequestInfo.Empty with { UserId = userId, Layer = Layers.LayerLatest };
+            var selfUser = await userConverterService.GetUserAsync(selfReq, userId, skipPrivacy: true, layer: Layers.LayerLatest);
+            selfUser.Self = true;
+            selfUsers.Add(selfUser);
+        }
+
+        var selfUpdates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateUser { UserId = userId }),
+            Users = selfUsers,
+            Chats = new TVector<IChat>(),
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+
+        await PushUpdatesToPeerAsync(new Peer(PeerType.User, userId), selfUpdates,
+            excludeAuthKeyId: excludePermAuthKeyId != 0 ? excludePermAuthKeyId : null);
+
+        var contactUserIds = await queryProcessor.ProcessAsync(
+            new GetContactSelfUserIdListByTargetUserIdQuery(userId), cancellationToken);
+        var othersUpdates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateUser { UserId = userId }),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+        foreach (var contactUserId in contactUserIds.Where(p => p != userId).Distinct())
+        {
+            await PushUpdatesToPeerAsync(new Peer(PeerType.User, contactUserId), othersUpdates);
+        }
     }
 }

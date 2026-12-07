@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Documents;
 using TBusinessAwayMessage = MyTelegram.Schema.TBusinessAwayMessage;
 using TBusinessGreetingMessage = MyTelegram.Schema.TBusinessGreetingMessage;
@@ -34,12 +35,18 @@ public sealed class BusinessProfileService(
     ITimezoneHelper timezoneHelper,
     IDocumentReader documentReader,
     IUserAppService userAppService,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IEventBus? eventBus = null)
     : IBusinessProfileService, ITransientDependency
 {
-    public Task NotifyUserUpdatedAsync(IRequestInput input)
+    public async Task NotifyUserUpdatedAsync(IRequestInput input)
     {
         userAppService.InvalidateCache(input.UserId);
+        if (eventBus != null)
+        {
+            await eventBus.PublishAsync(new UserCacheInvalidatedEvent(input.UserId));
+        }
+
         var updates = new TUpdates
         {
             Updates = new TVector<IUpdate>(new TUpdateUser { UserId = input.UserId }),
@@ -49,7 +56,7 @@ public sealed class BusinessProfileService(
             Seq = 0
         };
 
-        return objectMessageSender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates,
+        await objectMessageSender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates,
             excludeAuthKeyId: input.PermAuthKeyId);
     }
 
