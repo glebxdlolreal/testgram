@@ -35,7 +35,10 @@ public class CustomObjectMapper : ILayeredMapper,
             // dropping them here returned an unrelated page.
             MinId: source.MinId,
             MaxId: source.MaxId,
-            GeoLiveOnly: source.GeoLiveOnly);
+            GeoLiveOnly: source.GeoLiveOnly,
+            OffsetDate: source.OffsetDate,
+            RangeMinId: source.RangeMinId,
+            RangeMaxId: source.RangeMaxId);
     }
 
     public GetMessagesQuery Map(GetMessagesInput source)
@@ -166,7 +169,10 @@ public class CustomObjectMapper : ILayeredMapper,
             MinDate: source.MinDate,
             MaxDate: source.MaxDate,
             MinId: source.MinId,
-            MaxId: source.MaxId
+            MaxId: source.MaxId,
+            RangeMinId: source.RangeMinId,
+            RangeMaxId: source.RangeMaxId,
+            FilterSenderChannelId: source.FilterSenderChannelId
             );
     }
 }

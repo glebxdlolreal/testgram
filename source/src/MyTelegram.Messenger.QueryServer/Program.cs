@@ -71,6 +71,8 @@ builder.ConfigureServices((ctx,
     // Verification codes reach the Telegram delivery bot through a queue, not an HTTP call.
     services.Configure<MyTelegram.Messenger.Options.PremiumOptions>(
         ctx.Configuration.GetSection(MyTelegram.Messenger.Options.PremiumOptions.SectionName));
+    services.Configure<MyTelegram.Messenger.Options.TakeoutOptions>(
+        ctx.Configuration.GetSection(MyTelegram.Messenger.Options.TakeoutOptions.SectionName));
     services.Configure<MyTelegram.Services.Services.BotCodeQueueOptions>(
         ctx.Configuration.GetSection("TelegramBotSms"));
 
@@ -117,6 +119,7 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<DataProcessorBackgroundService>();
     services.AddSingleton<FileDownloadLaneRouter>();
     services.AddSingleton<IFileDownloadLaneRouter>(sp => sp.GetRequiredService<FileDownloadLaneRouter>());
+    services.AddSingleton<MyTelegram.Messenger.Services.Takeout.ITakeoutFileForwarder, MyTelegram.Messenger.QueryServer.Services.TakeoutFileForwarder>();
     services.AddHostedService(sp => sp.GetRequiredService<FileDownloadLaneRouter>());
     services.AddHostedService<ObjectMessageSenderBackgroundService>();
     services.AddHostedService<MyTelegramInvokeAfterMsgProcessorBackgroundService>();

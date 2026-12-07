@@ -1,38 +1,31 @@
 ﻿namespace MyTelegram.QueryHandlers.InMemory.Dialog;
 
-public class GetDialogsQueryHandler(IQueryOnlyReadModelStore<DialogReadModel> store) : IQueryHandler<GetDialogsQuery, IReadOnlyCollection<IDialogReadModel>>
+public class GetDialogsQueryHandler(IQueryOnlyReadModelStore<DialogReadModel> store)
+    : IQueryHandler<GetDialogsQuery, IReadOnlyCollection<IDialogReadModel>>
 {
     public async Task<IReadOnlyCollection<IDialogReadModel>> ExecuteQueryAsync(GetDialogsQuery query,
         CancellationToken cancellationToken)
     {
-        // Fix native aot mission metadata issues
         var needPinnedParameter = false;
-        var needOffsetDate = false;
         var pinned = false;
-        var offsetDate = DateTime.UtcNow;
         if (query.Pinned.HasValue)
         {
             needPinnedParameter = true;
             pinned = query.Pinned.Value;
         }
 
-        if (query.OffsetDate.HasValue)
+        Expression<Func<DialogReadModel, bool>> predicate = x => x.OwnerId == query.OwnerId && !x.IsDeleted;
+        if (!query.IncludeAllFolders || query.FolderId.HasValue)
         {
-            needOffsetDate = true;
-            offsetDate = query.OffsetDate.Value;
+            var mainList = !query.FolderId.HasValue || query.FolderId == 0;
+            predicate = predicate
+                .WhereIf(mainList, p => p.FolderId == null || p.FolderId == 0)
+                .WhereIf(!mainList, p => p.FolderId == query.FolderId);
         }
 
-        Expression<Func<DialogReadModel, bool>> predicate = x => x.OwnerId == query.OwnerId && !x.IsDeleted;
-        // An absent folder_id means the main list, exactly as folder_id = 0 does; a dialog that was never
-        // archived carries no FolderId, so the main list has to accept null too.
-        var mainList = !query.FolderId.HasValue || query.FolderId == 0;
         predicate = predicate
-                .WhereIf(needOffsetDate, p => p.CreationTime > offsetDate)
-                .WhereIf(needPinnedParameter, p => p.Pinned == pinned)
-                .WhereIf(query.PeerIdList?.Count > 0, p => query.PeerIdList!.Contains(p.ToPeerId))
-                .WhereIf(mainList, p => p.FolderId == null || p.FolderId == 0)
-                .WhereIf(!mainList, p => p.FolderId == query.FolderId)
-            ;
+            .WhereIf(needPinnedParameter, p => p.Pinned == pinned)
+            .WhereIf(query.PeerIdList?.Count > 0, p => query.PeerIdList!.Contains(p.ToPeerId));
 
         var sort = new SortOptions<DialogReadModel>(p => p.TopMessage, SortType.Descending);
         return await store.FindAsync(predicate, limit: query.Limit, sort: sort, cancellationToken: cancellationToken);

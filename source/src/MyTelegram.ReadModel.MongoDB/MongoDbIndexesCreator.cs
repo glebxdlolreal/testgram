@@ -173,6 +173,18 @@ public class MongoDbIndexesCreator(
         await CreateBusinessBotIndexesAsync();
         await CreateBotFatherIndexesAsync();
         await CreatePrivateChatNoForwardsIndexesAsync();
+        await CreateTakeoutIndexesAsync();
+    }
+
+    /// <summary>
+    /// Indexes for Takeout session state (<c>takeout_sessions</c>) and optional security delay
+    /// tracking (<c>takeout_init_delays</c>). See https://corefork.telegram.org/api/takeout
+    /// </summary>
+    private async Task CreateTakeoutIndexesAsync()
+    {
+        await CreateRawIndexAsync("takeout_sessions", "idx_userid_active", ["UserId", "Active"]);
+        await CreateRawIndexAsync("takeout_sessions", "idx_expires_at", ["ExpiresAt"]);
+        await CreateRawIndexAsync("takeout_init_delays", "idx_userid_authkey", ["UserId", "PermAuthKeyId"], unique: true);
     }
 
     /// <summary>

@@ -159,9 +159,24 @@ public record GetDialogsQuery(
     OffsetInfo Offset,
     int Limit,
     List<long>? PeerIdList,
-    int? FolderId
+    int? FolderId,
+    bool IncludeAllFolders = false
 )
     : IQuery<IReadOnlyCollection<IDialogReadModel>>;
+
+public record DialogRangeResult(
+    IReadOnlyDictionary<(PeerType PeerType, long PeerId), int> TopMessageByPeer,
+    int MaxMailboxMessageId);
+
+/// <summary>
+/// Resolves which non-channel dialogs have messages inside an <c>invokeWithMessagesRange</c>
+/// window (<c>MinId..MaxId</c> inclusive) along with the user's highest mailbox message ID.
+/// </summary>
+public record GetDialogTopMessagesInRangeQuery(
+    long OwnerPeerId,
+    int MinId,
+    int MaxId)
+    : IQuery<DialogRangeResult>;
 
 public record GetDialogsByFolderIdQuery(long OwnerUserId, int FolderId) : IQuery<IReadOnlyCollection<Peer>>;
 
@@ -280,13 +295,28 @@ public record GetMessagesQuery(
     // Restricts the page to live locations. MessageType.Geo also covers static locations and venues,
     // so messages.getRecentLocations would otherwise have its window filled by those.
     // See https://corefork.telegram.org/api/live-location
-    bool GeoLiveOnly = false
+    bool GeoLiveOnly = false,
+    // messages.getHistory offset_date: messages at or before offset_date (backward) or strictly after (forward).
+    int OffsetDate = 0,
+    // Inclusive invokeWithMessagesRange bounds (applied only to the user's personal mailbox).
+    int RangeMinId = 0,
+    int RangeMaxId = 0,
+    // messages.search with from_id pointing to a channel (e.g. monoforum broadcast channel or SendAs).
+    long FilterSenderChannelId = 0
 )
     : IQuery<IReadOnlyCollection<IMessageReadModel>>
 {
     public bool IsSearchGlobal { get; set; }
     public OffsetInfo? Offset { get; set; } = Offset;
 }
+
+public record MessageCountResult(int TotalCount, int OffsetIdOffset);
+
+/// <summary>
+/// Computes the unpaged total count and <c>offset_id_offset</c> (count of messages strictly newer
+/// than the pagination anchor) for a <see cref="GetMessagesQuery"/>.
+/// </summary>
+public record GetMessagesCountQuery(GetMessagesQuery Query) : IQuery<MessageCountResult>;
 
 public record GetMessagesReactionsQuery(long OwnerPeerId, List<int> MessageIds)
     : IQuery<IReadOnlyCollection<IReactionItem>>;

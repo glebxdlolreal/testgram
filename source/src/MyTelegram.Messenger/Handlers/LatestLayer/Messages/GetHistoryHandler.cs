@@ -73,7 +73,26 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
         // value meant "no limit at all" and returned the whole history in one response.
         var limit = obj.Limit is <= 0 or > MaxHistoryLimit ? MaxHistoryLimit : obj.Limit;
 
-        var r = await messageAppService.GetHistoryAsync(new GetHistoryInput { OwnerPeerId = ownerPeerId, SelfUserId = userId, AddOffset = obj.AddOffset, Limit = limit, MaxId = obj.MaxId, MinId = obj.MinId, OffsetId = obj.OffsetId, Peer = peerHelper.GetPeer(obj.Peer, userId), ChannelHistoryMinId = channelHistoryMinId, SavedPeerId = monoforumSavedPeerId });
+        // invokeWithMessagesRange bounds the user's personal mailbox; channels maintain their own
+        // independent message ID space starting from 1 and must not be clipped by mailbox splits.
+        var range = peer.PeerType != PeerType.Channel ? MessageRangeContext.CurrentRange : null;
+
+        var r = await messageAppService.GetHistoryAsync(new GetHistoryInput
+        {
+            OwnerPeerId = ownerPeerId,
+            SelfUserId = userId,
+            AddOffset = obj.AddOffset,
+            Limit = limit,
+            MaxId = obj.MaxId,
+            MinId = obj.MinId,
+            OffsetId = obj.OffsetId,
+            OffsetDate = obj.OffsetDate,
+            RangeMinId = range is { IsFullRange: false } ? range.MinId : 0,
+            RangeMaxId = range is { IsFullRange: false } ? range.MaxId : 0,
+            Peer = peer,
+            ChannelHistoryMinId = channelHistoryMinId,
+            SavedPeerId = monoforumSavedPeerId
+        });
         return getHistoryConverterService.ToMessages(input, r, input.Layer);
     }
 }

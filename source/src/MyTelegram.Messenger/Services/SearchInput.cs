@@ -9,6 +9,9 @@ public class SearchInput : GetPagedListInput
     public long SelfUserId { get; set; }
     public List<long>? Tokens { get; set; }
     public long FilterSenderUserId { get; set; }
+    public long FilterSenderChannelId { get; set; }
+    public int RangeMinId { get; set; }
+    public int RangeMaxId { get; set; }
     public Peer? SavedPeerId { get; set; }
     public int TopMsgId { get; set; }
 

@@ -2,7 +2,23 @@ using System.Threading;
 
 namespace MyTelegram.Messenger.Services;
 
-internal sealed record TakeoutSessionScope(long TakeoutId, bool Contacts);
+internal sealed record TakeoutSessionScope(
+    long TakeoutId,
+    bool Contacts = false,
+    bool MessageUsers = false,
+    bool MessageChats = false,
+    bool MessageMegagroups = false,
+    bool MessageChannels = false,
+    bool Files = false,
+    long FileMaxSize = 0)
+{
+    /// <summary>
+    /// True when the caller explicitly requested at least one chat/message category flag on
+    /// <c>account.initTakeoutSession</c>.
+    /// </summary>
+    public bool HasAnyMessageTypeFilter =>
+        MessageUsers || MessageChats || MessageMegagroups || MessageChannels;
+}
 
 internal static class TakeoutContext
 {

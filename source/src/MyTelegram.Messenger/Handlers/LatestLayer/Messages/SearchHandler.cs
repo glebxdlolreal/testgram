@@ -64,7 +64,15 @@ internal sealed class SearchHandler(
         var messageTypes = MessageFilterHelper.GetMessageTypes(obj.Filter);
         var isPinned = MessageFilterHelper.IsPinnedFilter(obj.Filter);
         var myMentionsOnly = MessageFilterHelper.IsMyMentionsFilter(obj.Filter);
-        var hasFilter = messageTypes.Count > 0 || isPinned || myMentionsOnly || hasSavedReaction || hasSavedPeer;
+        var hasFilter = messageTypes.Count > 0 ||
+                        isPinned ||
+                        myMentionsOnly ||
+                        hasSavedReaction ||
+                        hasSavedPeer ||
+                        fromPeer != null ||
+                        obj.TopMsgId is > 0 ||
+                        obj.MinDate > 0 ||
+                        obj.MaxDate > 0;
 
         if (q.Length == 0 && !hasFilter)
         {
@@ -113,12 +121,24 @@ internal sealed class SearchHandler(
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
 
-            if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel!))
+            // Per https://corefork.telegram.org/api/takeout: when exporting a left private channel
+            // or supergroup, getHistory returns CHANNEL_PRIVATE and clients fall back to
+            // messages.search(peer, q="", from_id=inputPeerSelf) inside the takeout session to
+            // export only the user's own messages.
+            var allowTakeoutLeftSelfSearch =
+                TakeoutContext.CurrentSession != null &&
+                fromPeer is { PeerType: PeerType.Self or PeerType.User } &&
+                fromPeer.PeerId == userId &&
+                await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(peer.PeerId, userId)) is { Left: true };
+
+            if (!allowTakeoutLeftSelfSearch &&
+                await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel!))
             {
                 return null!;
             }
         }
 
+        var range = peer.PeerType != PeerType.Channel ? MessageRangeContext.CurrentRange : null;
         var tokens = tokenizer.BuildSearchTokens(q);
         var getMessageOutput = await messageAppService.SearchAsync(new SearchInput
         {
@@ -133,11 +153,14 @@ internal sealed class SearchHandler(
             MaxId = obj.MaxId,
             MinDate = obj.MinDate,
             MinId = obj.MinId,
+            RangeMinId = range is { IsFullRange: false } ? range.MinId : 0,
+            RangeMaxId = range is { IsFullRange: false } ? range.MaxId : 0,
             MessageType = isPinned ? MessageType.Pinned : MessageType.Unknown,
             MessageTypes = messageTypes,
             MyMentionsOnly = myMentionsOnly,
             Tokens = tokens,
-            FilterSenderUserId = fromPeer?.PeerType == PeerType.User ? fromPeer.PeerId : 0,
+            FilterSenderUserId = fromPeer?.PeerType is PeerType.User or PeerType.Self ? fromPeer.PeerId : 0,
+            FilterSenderChannelId = fromPeer?.PeerType == PeerType.Channel ? fromPeer.PeerId : 0,
             SavedPeerId = savedPeer,
             SavedReaction = null,
             TopMsgId = obj.TopMsgId ?? 0

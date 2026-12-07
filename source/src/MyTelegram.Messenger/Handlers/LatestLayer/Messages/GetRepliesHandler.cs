@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Hashing;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Get messages in a reply thread
@@ -76,15 +78,14 @@ internal sealed class GetRepliesHandler(
             SelfUserId = input.UserId
         });
 
-        // The hash covers the returned message ids, so a client re-reading an unchanged page gets
-        // nothing back. See https://corefork.telegram.org/api/offsets#hash-generation
+        // The hash covers the returned message ids using the unsigned Telegram vector hash algorithm.
+        // See https://corefork.telegram.org/api/offsets#hash-generation
         if (obj.Hash != 0)
         {
-            var hash = getMessageOutput.MessageList.Aggregate(0L,
-                (current, message) => MessageSearchMongoHelper.CalcHash(current, message.MessageId));
+            var hash = VectorHashHelper.ComputeHash(getMessageOutput.MessageList.Select(m => (long)m.MessageId));
             if (hash == obj.Hash)
             {
-                return new TMessagesNotModified { Count = getMessageOutput.MessageList.Count };
+                return new TMessagesNotModified { Count = getMessageOutput.TotalCount ?? getMessageOutput.MessageList.Count };
             }
         }
 

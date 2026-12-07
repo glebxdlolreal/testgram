@@ -47,6 +47,10 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Contacts.RequestResolvePhone
             or MyTelegram.Schema.Contacts.RequestGetContacts
             or MyTelegram.Schema.Contacts.RequestGetContactIDs
+            or MyTelegram.Schema.Account.RequestInitTakeoutSession
+            or MyTelegram.Schema.Account.RequestFinishTakeoutSession
+            or MyTelegram.Schema.Messages.RequestGetSplitRanges
+            or MyTelegram.Schema.Channels.RequestGetLeftChannels
             or MyTelegram.Schema.Contacts.RequestGetSaved
             or MyTelegram.Schema.Contacts.RequestSearch
             or MyTelegram.Schema.Contacts.LayerN.RequestSearch

@@ -63,4 +63,6 @@ public class GetMessageOutput(
     public long SelfUserId { get; set; } = selfUserId;
     public int Limit { get; set; } = limit;
     public OffsetInfo? OffsetInfo { get; } = offsetInfo;
+    public int? TotalCount { get; set; }
+    public int? OffsetIdOffset { get; set; }
 }

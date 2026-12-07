@@ -1,6 +1,8 @@
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 /// <summary>
 /// Get <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a> messages
 /// Possible errors
@@ -17,29 +19,44 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetMessagesHandler(IMessageAppService messageAppService, IChannelAppService channelAppService, IGetHistoryConverterService getHistoryConverterService) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetMessages, MyTelegram.Schema.Messages.IMessages>
+internal sealed class GetMessagesHandler(
+    IMessageAppService messageAppService,
+    IChannelAppService channelAppService,
+    IGetHistoryConverterService getHistoryConverterService,
+    IFromMessagePeerResolver? fromMessagePeerResolver = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetMessages, MyTelegram.Schema.Messages.IMessages>
 {
+    private const int MaxMessagesPerRequest = 200;
+
     protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetMessages obj)
     {
         long channelId = 0;
-        IChannelReadModel? channelReadModel = null;
-        if (obj.Channel is TInputChannel inputChannel)
+        switch (obj.Channel)
         {
-            channelId = inputChannel.ChannelId;
-            channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
-            if (channelReadModel == null)
-            {
+            case TInputChannel inputChannel:
+                channelId = inputChannel.ChannelId;
+                break;
+            case TInputChannelFromMessage inputChannelFromMessage when fromMessagePeerResolver != null:
+                channelId = await fromMessagePeerResolver.ResolveChannelIdAsync(
+                    input,
+                    inputChannelFromMessage.Peer,
+                    inputChannelFromMessage.MsgId,
+                    inputChannelFromMessage.ChannelId);
+                break;
+            default:
                 RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
-            }
-
-            if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel!))
-            {
-                return null!;
-            }
+                break;
         }
-        else
+
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        if (channelReadModel == null)
         {
             RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
+        }
+
+        if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel!))
+        {
+            return null!;
         }
 
         var idList = new List<int>();
@@ -51,7 +68,9 @@ internal sealed class GetMessagesHandler(IMessageAppService messageAppService, I
             }
         }
 
-        var getMessageOutput = await messageAppService.GetMessagesAsync(new GetMessagesInput(input.UserId, channelId, idList, new Peer(PeerType.Channel, channelId)) { Limit = 50 });
+        var limit = Math.Max(50, Math.Min(MaxMessagesPerRequest, idList.Count));
+        var getMessageOutput = await messageAppService.GetMessagesAsync(
+            new GetMessagesInput(input.UserId, channelId, idList, new Peer(PeerType.Channel, channelId)) { Limit = limit });
         if (channelReadModel?.IsMonoforum == true &&
             !await MonoforumAccessHelper.CanManageAllTopicsAsync(channelReadModel, input.UserId, channelAppService))
         {

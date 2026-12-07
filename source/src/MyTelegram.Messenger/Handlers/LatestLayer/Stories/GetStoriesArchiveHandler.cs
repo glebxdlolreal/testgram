@@ -43,14 +43,22 @@ internal sealed class GetStoriesArchiveHandler(
         // archive" on expiry — so membership follows from ExpireDate, not from a flag stamped at
         // creation time. Keying off the stored Archived flag put every story in the archive the
         // moment it was posted, while it was still active.
+        // During Takeout export, clients (e.g. tdesktop) only call stories.getStoriesArchive to
+        // export all of the user's stories, so include active stories as well inside TakeoutContext.
         var currentTime = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var baseFilter = filterBuilder.And(
-            filterBuilder.Eq(s => s.OwnerPeerId, peerId),
-            filterBuilder.Eq(s => s.OwnerPeerType, peerType),
-            filterBuilder.Lt(s => s.ExpireDate, currentTime),
-            filterBuilder.Eq(s => s.Deleted, false)
-        );
+        var baseFilter = TakeoutContext.CurrentSession != null
+            ? filterBuilder.And(
+                filterBuilder.Eq(s => s.OwnerPeerId, peerId),
+                filterBuilder.Eq(s => s.OwnerPeerType, peerType),
+                filterBuilder.Eq(s => s.Deleted, false)
+            )
+            : filterBuilder.And(
+                filterBuilder.Eq(s => s.OwnerPeerId, peerId),
+                filterBuilder.Eq(s => s.OwnerPeerType, peerType),
+                filterBuilder.Lt(s => s.ExpireDate, currentTime),
+                filterBuilder.Eq(s => s.Deleted, false)
+            );
 
         var totalCount = await _storyCollection.CountDocumentsAsync(baseFilter);
 

@@ -1,8 +1,10 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.SecretChat;
+using MyTelegram.Messenger.Services.Takeout;
 
 namespace MyTelegram.Messenger.Messenger.Handlers.LatestLayer.Upload;
 
@@ -19,6 +21,8 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
     private readonly IPassportFileStore _passportFileStore;
     private readonly IAccessHashHelper2 _accessHashHelper;
     private readonly IFileReferenceHelper _fileReferenceHelper;
+    private readonly ITakeoutOtherDataService? _takeoutOtherDataService;
+    private readonly ITakeoutFileForwarder? _takeoutFileForwarder;
 
     public GetFileHandler(
         IMongoDatabase database,
@@ -27,7 +31,9 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         IEncryptedFileStore encryptedFileStore,
         IPassportFileStore passportFileStore,
         IAccessHashHelper2 accessHashHelper,
-        IFileReferenceHelper fileReferenceHelper)
+        IFileReferenceHelper fileReferenceHelper,
+        ITakeoutOtherDataService? takeoutOtherDataService = null,
+        ITakeoutFileForwarder? takeoutFileForwarder = null)
     {
         _database = database;
         _logger = logger;
@@ -36,6 +42,8 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         _passportFileStore = passportFileStore;
         _accessHashHelper = accessHashHelper;
         _fileReferenceHelper = fileReferenceHelper;
+        _takeoutOtherDataService = takeoutOtherDataService;
+        _takeoutFileForwarder = takeoutFileForwarder;
     }
 
     protected override async Task<MyTelegram.Schema.Upload.IFile> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Upload.RequestGetFile obj)
@@ -49,6 +57,34 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         if (obj.Offset < 0)
         {
             RpcErrors.RpcErrors400.OffsetInvalid.ThrowRpcError();
+        }
+
+        if (obj.Location is TInputTakeoutFileLocation)
+        {
+            var takeoutSession = TakeoutContext.CurrentSession;
+            if (takeoutSession == null)
+            {
+                RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
+            }
+
+            var chunk = _takeoutOtherDataService == null
+                ? null
+                : await _takeoutOtherDataService.ReadChunkAsync(
+                    input.UserId,
+                    takeoutSession!.TakeoutId,
+                    obj.Offset,
+                    obj.Limit);
+            if (chunk == null)
+            {
+                TakeoutExtraRpcErrors.TakeoutFileEmpty.ThrowRpcError();
+            }
+
+            return new MyTelegram.Schema.Upload.TFile
+            {
+                Type = new MyTelegram.Schema.Storage.TFilePartial(),
+                Mtime = chunk!.Value.Mtime,
+                Bytes = chunk.Value.Bytes
+            };
         }
 
         if (obj.Location is TInputGroupCallStream groupCallStream)
@@ -108,6 +144,7 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
             TInputPhotoFileLocation photo => photo.Id,
             TInputFileLocation file => file.VolumeId, // Legacy
             TInputPeerPhotoFileLocation peerPhoto => peerPhoto.PhotoId,
+            TInputStickerSetThumb => -1, // Handled by file-server when forwarded from takeout
             _ => 0
         };
 
@@ -143,10 +180,12 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         // the assembled blob meant a 1-byte ranged request on a 2 GB upload still materialised the
         // whole file (twice, via the intermediate List<byte>), so concurrent getFile calls could
         // exhaust server memory.
-        var partIndex = await partsCollection.Find(partsFilter)
-            .Sort(Builders<BsonDocument>.Sort.Ascending("FilePart"))
-            .Project(Builders<BsonDocument>.Projection.Include("FilePart").Include("Size"))
-            .ToListAsync();
+        var partIndex = fileId > 0
+            ? await partsCollection.Find(partsFilter)
+                .Sort(Builders<BsonDocument>.Sort.Ascending("FilePart"))
+                .Project(Builders<BsonDocument>.Projection.Include("FilePart").Include("Size"))
+                .ToListAsync()
+            : [];
 
         if (partIndex.Count > 0)
         {
@@ -216,6 +255,16 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
                 Mtime = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 Bytes = resultBytes
             };
+        }
+
+        // When upload.getFile arrived wrapped in invokeWithTakeout, session-server routed the outer
+        // wrapper to messenger-query-server rather than the file download lane. Forward the unwrapped
+        // request to file-server so stored documents, photos, thumbnails, profile pictures, stories,
+        // profile music and custom emojis download seamlessly from MinIO.
+        if (TakeoutContext.CurrentSession != null && _takeoutFileForwarder != null)
+        {
+            await _takeoutFileForwarder.ForwardAsync(input, obj);
+            return null!;
         }
 
         // File not found in parts, check if it's a stored document/photo

@@ -78,9 +78,11 @@ builder.ConfigureServices((ctx,
     services.Configure<MyTelegram.Services.Services.BotCodeQueueOptions>(
         ctx.Configuration.GetSection("TelegramBotSms"));
 
-    // Register Premium options
+    // Register Premium & Takeout options
     services.Configure<MyTelegram.Messenger.Options.PremiumOptions>(
         ctx.Configuration.GetSection(MyTelegram.Messenger.Options.PremiumOptions.SectionName));
+    services.Configure<MyTelegram.Messenger.Options.TakeoutOptions>(
+        ctx.Configuration.GetSection(MyTelegram.Messenger.Options.TakeoutOptions.SectionName));
 
     //services.AddMyTelegramRabbitMqEventBus();
 

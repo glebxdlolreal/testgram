@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services;
+
 namespace MyTelegram.Messenger.Handlers;
+
 /// <summary>
 /// Invoke with the given message range
 /// <para><c>See <a href="https://corefork.telegram.org/method/invokeWithMessagesRange"/> </c></para>
@@ -6,20 +9,27 @@ namespace MyTelegram.Messenger.Handlers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class InvokeWithMessagesRangeHandler : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithMessagesRange, IObject>
+internal sealed class InvokeWithMessagesRangeHandler(IHandlerHelper handlerHelper)
+    : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithMessagesRange, IObject>
 {
-    private readonly IHandlerHelper _handlerHelper;
-    public InvokeWithMessagesRangeHandler(IHandlerHelper handlerHelper)
+    protected override async Task<IObject> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.RequestInvokeWithMessagesRange obj)
     {
-        _handlerHelper = handlerHelper;
-    }
+        if (obj.Query == null || obj.Range is not TMessageRange range)
+        {
+            RpcErrors.RpcErrors400.InputConstructorInvalid.ThrowRpcError();
+            return null!;
+        }
 
-    protected override async Task<IObject> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.RequestInvokeWithMessagesRange obj)
-    {
-        // Transparent pass-through: execute the wrapped inner query and return its result.
-        // The `Range` field is accepted but intentionally ignored — this server does not gate
-        // execution on message ranges (range-based statistics/flood gating is out of scope), and
-        // ignoring it must not cause an error.
-        return await SubQueryExecutor.ExecuteInnerAsync(_handlerHelper, input, obj.Query);
+        if (range.MinId < 0 || (range.MaxId > 0 && range.MaxId < range.MinId))
+        {
+            RpcErrors.RpcErrors400.InputConstructorInvalid.ThrowRpcError();
+        }
+
+        using (MessageRangeContext.Enter(new MessageRangeScope(range.MinId, range.MaxId)))
+        {
+            return await SubQueryExecutor.ExecuteInnerAsync(handlerHelper, input, obj.Query);
+        }
     }
 }

@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Returns the current user dialog list.
 /// Possible errors
@@ -26,28 +29,46 @@ internal sealed class GetDialogsHandler(
     IDialogConverterService dialogConverterService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetDialogs, MyTelegram.Schema.Messages.IDialogs>
 {
+    private const int MaxDialogsLimit = 100;
+
     protected override async Task<IDialogs> HandleCoreAsync(IRequestInput input, RequestGetDialogs obj)
     {
         var userId = input.UserId;
-        var offsetPeer = peerHelper.GetPeer(obj.OffsetPeer);
+        var offsetPeer = peerHelper.GetPeer(obj.OffsetPeer, userId);
         bool? pinned = null;
         if (obj.ExcludePinned)
         {
             pinned = false;
         }
 
+        var takeout = TakeoutContext.CurrentSession;
+        var range = MessageRangeContext.CurrentRange;
+        var limit = obj.Limit is <= 0 or > MaxDialogsLimit ? MaxDialogsLimit : obj.Limit;
+
         var getDialogOutput = await dialogAppService.GetDialogsAsync(new GetDialogInput
         {
             FolderId = obj.FolderId,
-            Limit = obj.Limit,
-            Pinned = pinned, //Pinned = !obj.ExcludePinned,
-                             //ExcludePinned = obj.ExcludePinned,
+            Limit = limit,
+            Pinned = pinned,
             OwnerId = userId,
-            OffsetPeer = offsetPeer
+            OffsetPeer = offsetPeer,
+            OffsetDate = obj.OffsetDate,
+            OffsetId = obj.OffsetId,
+            IncludeAllFolders = takeout != null && !obj.FolderId.HasValue,
+            RangeMinId = range?.MinId ?? 0,
+            RangeMaxId = range?.MaxId ?? 0,
+            FilterByTakeoutFlags = takeout is { HasAnyMessageTypeFilter: true },
+            AllowUsers = takeout?.MessageUsers ?? false,
+            AllowChats = takeout?.MessageChats ?? false,
+            AllowMegagroups = takeout?.MessageMegagroups ?? false,
+            AllowChannels = takeout?.MessageChannels ?? false
         });
         var dialogs = dialogConverterService.ToDialogs(input, getDialogOutput, input.Layer);
 
-        if ((obj.FolderId ?? 0) == 0 && !obj.ExcludePinned)
+        var isFirstPage = obj.OffsetDate == 0 &&
+                          obj.OffsetId == 0 &&
+                          (offsetPeer == null || offsetPeer.PeerType == PeerType.Empty);
+        if (takeout == null && isFirstPage && (obj.FolderId ?? 0) == 0 && !obj.ExcludePinned)
         {
             var archive = await archiveFolderService.GetPinnedArchiveDialogAsync(userId);
             if (archive != null)

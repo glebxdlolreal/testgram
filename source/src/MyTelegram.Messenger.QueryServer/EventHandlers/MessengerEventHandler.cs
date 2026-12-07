@@ -21,6 +21,7 @@ public class MessengerEventHandler(
         ITransientDependency
 {
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
+    private const uint InputTakeoutFileLocationConstructorId = 0x29be5899;
     // RPCs that mutate EventFlow aggregates or allocate Pts via SendMessageAsync, whose constructor
     // IDs are not in the closed session-server command routing table, must be forwarded to CommandServer
     // so aggregate events flow through CommandServer -> RabbitMQ -> QueryServer consistently.
@@ -222,7 +223,7 @@ public class MessengerEventHandler(
     {
         try
         {
-            if (eventData.Data.ToTObject<IObject>() is RequestGetFile { Location: TInputGroupCallStream })
+            if (eventData.Data.ToTObject<IObject>() is RequestGetFile { Location: TInputGroupCallStream or TInputTakeoutFileLocation })
             {
                 return true;
             }
@@ -231,11 +232,12 @@ public class MessengerEventHandler(
         {
             logger.LogDebug(
                 ex,
-                "Failed to parse upload.getFile while checking group-call stream reroute, reqMsgId: {ReqMsgId}",
+                "Failed to parse upload.getFile while checking messenger reroute, reqMsgId: {ReqMsgId}",
                 eventData.ReqMsgId);
         }
 
-        return ContainsConstructorId(eventData.Data.Span, InputGroupCallStreamConstructorId);
+        return ContainsConstructorId(eventData.Data.Span, InputGroupCallStreamConstructorId) ||
+               ContainsConstructorId(eventData.Data.Span, InputTakeoutFileLocationConstructorId);
     }
 
     private static bool IsGetFileObjectId(uint objectId)

@@ -35,11 +35,14 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
 
         var hasMessages = messages.Count > 0;
 
-        var offsetId = hasMessages ? output.MessageList.Max(p => p.MessageId) : 0;
+        var fallbackOffsetId = hasMessages ? output.MessageList.Max(p => p.MessageId) : 0;
         if (output.OffsetInfo?.LoadType == LoadType.Backward)
         {
-            offsetId = hasMessages ? output.MessageList.Min(p => p.MessageId) : 0;
+            fallbackOffsetId = hasMessages ? output.MessageList.Min(p => p.MessageId) : 0;
         }
+
+        var totalCount = Math.Max(output.TotalCount ?? messages.Count, messages.Count);
+        var offsetIdOffset = output.OffsetIdOffset ?? fallbackOffsetId;
 
         if (hasMessages && output.MessageList.All(p => p.ToPeerType == PeerType.Channel) && !output.IsSearchGlobal)
         {
@@ -53,14 +56,17 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
                 Messages = [.. messages],
                 Users = [.. users],
                 Pts = channelPts,
-                Count = messages.Count,
-                OffsetIdOffset = offsetId,
+                Count = totalCount,
+                OffsetIdOffset = offsetIdOffset,
                 Topics = [],
                 Inexact = false
             };
         }
 
-        if (messages.Count == output.Limit)
+        var isSlice = hasMessages &&
+                      (totalCount > messages.Count ||
+                       (output.TotalCount == null && messages.Count == output.Limit));
+        if (isSlice)
         {
             // next_rate is the paging cursor for messages.searchGlobal: the date of the oldest
             // message in this page, which the client sends back as offset_rate.
@@ -70,12 +76,12 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
             return new TMessagesSlice
             {
                 Chats = [.. channels],
-                Count = messages.Count,
-                Inexact = true,
+                Count = totalCount,
+                Inexact = output.TotalCount == null,
                 NextRate = nextRate,
                 Messages = [.. messages],
                 Users = [.. users],
-                OffsetIdOffset = offsetId,
+                OffsetIdOffset = offsetIdOffset,
                 Topics = []
             };
         }

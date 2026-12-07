@@ -23,6 +23,7 @@ public class GetDialogOutput(
     //PeerNotifySettingList = peerNotifySettingList;
 
     public int CachedPts { get; set; }
+    public int? TotalCount { get; set; }
     public IReadOnlyDictionary<long, int>? ChannelPtsByChannelId { get; set; }
     public IReadOnlyCollection<IChannelReadModel> ChannelList { get; set; } = channelList;
     public IReadOnlyCollection<IChannelMemberReadModel> ChannelMemberList { get; set; } = channelMemberList;

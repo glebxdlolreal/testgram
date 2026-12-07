@@ -1,8 +1,10 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Takeout;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Terminate a <a href="https://corefork.telegram.org/api/takeout">takeout session, see here » for more info</a>.
 /// Possible errors
@@ -13,7 +15,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class FinishTakeoutSessionHandler(IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestFinishTakeoutSession, IBool>
+internal sealed class FinishTakeoutSessionHandler(
+    IMongoDatabase mongoDatabase,
+    ITakeoutOtherDataService? takeoutOtherDataService = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestFinishTakeoutSession, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestFinishTakeoutSession obj)
     {
@@ -23,14 +28,23 @@ internal sealed class FinishTakeoutSessionHandler(IMongoDatabase mongoDatabase) 
             RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
         }
 
-        await mongoDatabase.GetCollection<BsonDocument>("takeout_sessions").UpdateOneAsync(
+        var result = await mongoDatabase.GetCollection<BsonDocument>("takeout_sessions").UpdateOneAsync(
             Builders<BsonDocument>.Filter.And(
-                Builders<BsonDocument>.Filter.Eq("_id", session.TakeoutId),
-                Builders<BsonDocument>.Filter.Eq("UserId", input.UserId)),
+                Builders<BsonDocument>.Filter.Eq("_id", session!.TakeoutId),
+                Builders<BsonDocument>.Filter.Eq("UserId", input.UserId),
+                Builders<BsonDocument>.Filter.Eq("Active", true)),
             Builders<BsonDocument>.Update
                 .Set("Active", false)
                 .Set("Success", obj.Success)
                 .Set("FinishedAt", DateTime.UtcNow));
+
+        if (result.MatchedCount == 0)
+        {
+            RpcErrors.RpcErrors400.TakeoutInvalid.ThrowRpcError();
+        }
+
+        takeoutOtherDataService?.Invalidate(input.UserId, session.TakeoutId);
+
         return new TBoolTrue();
     }
 }

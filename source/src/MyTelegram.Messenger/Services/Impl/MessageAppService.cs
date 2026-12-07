@@ -1387,7 +1387,13 @@ public class MessageAppService(
         IReadOnlyCollection<long>? chats = null)
     {
         var messageList = await queryProcessor.ProcessAsync(query);
-        return await BuildMessageOutputInternalAsync(
+        MessageCountResult? countResult = null;
+        if ((query.MessageIdList == null || query.MessageIdList.Count == 0) && query.Pts <= 0)
+        {
+            countResult = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query));
+        }
+
+        var output = await BuildMessageOutputInternalAsync(
             query.SelfUserId,
             messageList,
             query.Limit,
@@ -1396,7 +1402,15 @@ public class MessageAppService(
             query.Offset,
             users,
             chats,
-            hasMoreData: null);
+            hasMoreData: countResult != null ? countResult.TotalCount > messageList.Count : null);
+
+        if (countResult != null)
+        {
+            output.TotalCount = countResult.TotalCount;
+            output.OffsetIdOffset = countResult.OffsetIdOffset;
+        }
+
+        return output;
     }
 
     private async Task<GetMessageOutput> BuildMessageOutputInternalAsync(

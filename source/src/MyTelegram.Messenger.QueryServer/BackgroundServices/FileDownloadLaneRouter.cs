@@ -35,6 +35,7 @@ public sealed class FileDownloadLaneRouter(
     private const string DirectFileServerQueue = "MyTelegramFileServer";
     private const string FileServerQueue = "MyTelegramFileServerRaw";
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
+    private const uint InputTakeoutFileLocationConstructorId = 0x29be5899;
     private const uint UploadMediaLayerNConstructorId = 0x519bc2b1;
     private const int FloodErrorCode = 420;
 
@@ -435,14 +436,24 @@ public sealed class FileDownloadLaneRouter(
 
         if (request == null)
         {
-            return ContainsConstructorId(eventData.Data.Span, InputGroupCallStreamConstructorId)
-                ? "inputGroupCallStream"
+            if (ContainsConstructorId(eventData.Data.Span, InputGroupCallStreamConstructorId))
+            {
+                return "inputGroupCallStream";
+            }
+
+            return ContainsConstructorId(eventData.Data.Span, InputTakeoutFileLocationConstructorId)
+                ? "inputTakeoutFileLocation"
                 : null;
         }
 
         if (request.Location is TInputGroupCallStream)
         {
             return "inputGroupCallStream";
+        }
+
+        if (request.Location is TInputTakeoutFileLocation)
+        {
+            return "inputTakeoutFileLocation";
         }
 
         var state = request.Location switch

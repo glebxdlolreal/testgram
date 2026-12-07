@@ -59,12 +59,17 @@ internal sealed class GetStoriesByIDHandler(
 
         var sentReactions = await storyResponseBuilder.GetSentReactionsAsync(
             peerId, peerType, visible.Select(s => s.StoryId), input.UserId);
+        var documents = await storyResponseBuilder.GetStoryDocumentsAsync(visible);
+        var photos = await storyResponseBuilder.GetStoryPhotosAsync(visible);
 
         var storyItems = new TVector<IStoryItem>();
         foreach (var story in visible.OrderByDescending(s => s.StoryId))
         {
             sentReactions.TryGetValue(story.StoryId, out var sentReaction);
-            storyItems.Add(StoryHelper.ConvertToStoryItem(fileReferenceHelper, story, input.UserId, sentReaction, isOwner));
+            photos.TryGetValue(story.MediaFileId, out var photo);
+            documents.TryGetValue(story.MediaFileId, out var document);
+            storyItems.Add(StoryHelper.ConvertToStoryItem(fileReferenceHelper, story, input.UserId, sentReaction,
+                isOwner, photo: photo, document: document));
         }
 
         var peers = await storyResponseBuilder.BuildPeersAsync(input, visible, [peerId]);

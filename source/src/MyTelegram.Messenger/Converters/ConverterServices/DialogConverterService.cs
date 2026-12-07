@@ -58,7 +58,11 @@ public class DialogConverterService(
         var messages = messageConverterService
             .ToMessageList(output.SelfUserId, allMessages, output.PollList, output.ChosenPollOptions, output.UserReactionList, layer);
 
-        if (dialogs.Count == output.Limit)
+        var totalCount = Math.Max(output.TotalCount ?? dialogs.Count, dialogs.Count);
+        var isSlice = dialogs.Count > 0 &&
+                      (totalCount > dialogs.Count ||
+                       (output.TotalCount == null && dialogs.Count == output.Limit));
+        if (isSlice)
         {
             return new TDialogsSlice
             {
@@ -66,7 +70,7 @@ public class DialogConverterService(
                 Dialogs = [.. dialogs],
                 Messages = [.. messages],
                 Users = [.. users],
-                Count = dialogs.Count
+                Count = totalCount
             };
         }
         return new TDialogs
