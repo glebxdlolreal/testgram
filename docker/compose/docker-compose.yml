@@ -192,6 +192,7 @@ services:
       - tg-net
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
@@ -227,8 +228,11 @@ services:
       - ./data/mytelegram/gateway/logs:/app/Logs
     environment:
       Serilog__MinimumLevel__Default: Debug
-      # App__ThisDcId: ${App__ThisDcId}
-      # App__MediaOnly: ${App__MediaOnly}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
+      App__ThisDcId: ${App__ThisDcId:-1}
+      App__MediaOnly: ${App__MediaOnly:-False}
+      App__UseForwardedHeaders: ${App__UseForwardedHeaders:-False}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://your.domain.com}
       App__Servers__0__Enabled: ${App__Servers__0__Enabled:-True}
       # App__Servers__0__ServerType: ${App__Servers__0__ServerType}
       # App__Servers__0__Ip: ${App__Servers__0__Ip}
@@ -328,6 +332,7 @@ services:
       - tg-net
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
       App__AccessHashSecretKey: ${App__AccessHashSecretKey}
@@ -343,7 +348,12 @@ services:
       RabbitMQ__Connections__Default__UserName: ${RabbitMQ__Connections__Default__UserName:-test}
       RabbitMQ__Connections__Default__Password: ${RabbitMQ__Connections__Default__Password}
       RabbitMQ__EventBus__ExchangeName: ${RabbitMQ__EventBus__ExchangeName}
-      App__PrivateKeyFilePath: private.pkcs8.key
+      App__PrivateKeyFilePath: ${App__PrivateKeyFilePath:-private.pkcs8.key}
+      App__RejectDefaultPrivateKey: ${App__RejectDefaultPrivateKey:-False}
+      App__UseRandomPq: ${App__UseRandomPq:-True}
+      App__HandshakeRateLimit__Enabled: ${App__HandshakeRateLimit__Enabled:-True}
+      App__HandshakeRateLimit__Capacity: ${App__HandshakeRateLimit__Capacity:-120}
+      App__HandshakeRateLimit__TokensPerMinute: ${App__HandshakeRateLimit__TokensPerMinute:-120}
       Redis__Configuration: ${Redis__Configuration}
     volumes:
       - ./data/mytelegram/auth/logs:/app/Logs
@@ -363,9 +373,10 @@ services:
       - tg-net
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
-      # App__ThisDcId: ${App__ThisDcId}
-      # App__MediaOnly: ${App__MediaOnly}
+      App__ThisDcId: ${App__ThisDcId:-1}
+      App__MediaOnly: ${App__MediaOnly:-False}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
       App__AccessHashSecretKey: ${App__AccessHashSecretKey}
@@ -431,13 +442,14 @@ services:
       - ./data/mytelegram/file:/app/Logs
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
       App__AccessHashSecretKey: ${App__AccessHashSecretKey}
-      # App__ThisDcId: ${App__ThisDcId}
-      # App__MediaDcId: ${App__MediaDcId}
-      # App__UploadRootPath: ${App__UploadRootPath}
+      App__ThisDcId: ${App__ThisDcId:-1}
+      App__MediaDcId: ${App__MediaDcId:-2}
+      App__UploadRootPath: ${App__UploadRootPath:-uploads}
       # Route file-server through the 416-neutralising proxy (see minio-proxy service)
       # to work around the NullReferenceException bug in its bundled MinIO SDK.
       Minio__Endpoint: ${Minio__FileServerEndpoint:-minio-proxy:9000}
@@ -475,6 +487,7 @@ services:
         condition: service_healthy
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
@@ -523,7 +536,7 @@ services:
       # worker runs in this container. Deepgram takes a Telegram voice note (OGG OPUS) and a round video
       # note (MP4) as they are, so nothing is transcoded; Provider=OpenAiCompatible switches to the
       # multipart /audio/transcriptions shape, which refuses OGG and needs ffmpeg.
-      App__Transcription__Enabled: ${App__Transcription__Enabled:-True}
+      App__Transcription__Enabled: ${App__Transcription__Enabled:-False}
       App__Transcription__Provider: ${App__Transcription__Provider:-Deepgram}
       App__Transcription__BaseUrl: ${App__Transcription__BaseUrl:-https://api.deepgram.com/v1}
       App__Transcription__ApiKey: ${App__Transcription__ApiKey:-}
@@ -534,7 +547,7 @@ services:
       App__Transcription__MaxDurationSeconds: ${App__Transcription__MaxDurationSeconds:-0}
       App__Transcription__MaxAttempts: ${App__Transcription__MaxAttempts:-3}
       App__Transcription__TrialWindowDays: ${App__Transcription__TrialWindowDays:-7}
-      App__Translation__Enabled: ${App__Translation__Enabled:-True}
+      App__Translation__Enabled: ${App__Translation__Enabled:-False}
       App__Translation__Provider: ${App__Translation__Provider:-DeepL}
       App__Translation__BaseUrl: ${App__Translation__BaseUrl:-https://api-free.deepl.com/v2}
       App__Translation__ApiKey: ${App__Translation__ApiKey:-}
@@ -553,15 +566,23 @@ services:
       App__EncryptionConfig__MessageKeys__0__Key: ${App__EncryptionConfig__MessageKeys__0__Key}
       App__EncryptionConfig__IndexKeys__0__Id: ${App__EncryptionConfig__IndexKeys__0__Id}
       App__EncryptionConfig__IndexKeys__0__Key: ${App__EncryptionConfig__IndexKeys__0__Key}
-      # App__JoinChatDomain: ${App__JoinChatDomain}
-      # App__ChannelGetDifferenceIntervalSeconds: ${App__ChannelGetDifferenceIntervalSeconds}
-      # App__UseInMemoryFilters: ${App__UseInMemoryFilters}
-      # App__IsMediaDc: ${App__IsMediaDc}
-      # App__AutoCreateSuperGroup: ${App__AutoCreateSuperGroup}
-      # App__EnableFutureAuthToken: ${App__EnableFutureAuthToken}
-      # App__SetPremiumToTrueAfterUserCreated: ${App__SetPremiumToTrueAfterUserCreated}
-      # App__SendWelcomeMessageAfterUserSignIn: ${App__SendWelcomeMessageAfterUserSignIn}
+      App__JoinChatDomain: ${App__JoinChatDomain:-https://t.me}
+      App__EditTimeLimit: ${App__EditTimeLimit:-172800}
+      App__AdminLogRetentionSeconds: ${App__AdminLogRetentionSeconds:-172800}
+      App__EnableFutureAuthToken: ${App__EnableFutureAuthToken:-True}
+      App__SetPremiumToTrueAfterUserCreated: ${App__SetPremiumToTrueAfterUserCreated:-True}
+      App__SupportUserId: ${App__SupportUserId:-}
+      App__Stars__AdsAccountUrl: ${App__Stars__AdsAccountUrl:-}
+      App__Stars__WithdrawalUrl: ${App__Stars__WithdrawalUrl:-}
+      App__Takeout__SessionTtlDays: ${App__Takeout__SessionTtlDays:-7}
+      App__Takeout__InitDelaySeconds: ${App__Takeout__InitDelaySeconds:-0}
+      App__AntiSpam__Enabled: ${App__AntiSpam__Enabled:-True}
+      App__AccountDeletion__Enabled: ${App__AccountDeletion__Enabled:-True}
+      App__AccountDeletion__TwoFaDelayDays: ${App__AccountDeletion__TwoFaDelayDays:-7}
+      App__AccountDeletion__SelfDestructEnabled: ${App__AccountDeletion__SelfDestructEnabled:-True}
+      App__HistoryImport__Enabled: ${App__HistoryImport__Enabled:-True}
       App__WebRtcConnections__0__Ip: ${App__WebRtcConnections__0__Ip}
+      App__WebRtcConnections__0__Ipv6: ${App__WebRtcConnections__0__Ipv6:-}
       App__WebRtcConnections__0__Port: ${App__WebRtcConnections__0__Port}
       App__WebRtcConnections__0__Turn: ${App__WebRtcConnections__0__Turn}
       App__WebRtcConnections__0__Stun: ${App__WebRtcConnections__0__Stun}
@@ -589,7 +610,7 @@ services:
       EmailSenderOptions__SmtpEmailOptions__UserName: ${EmailSenderOptions__SmtpEmailOptions__UserName}
       EmailSenderOptions__SmtpEmailOptions__Password: ${EmailSenderOptions__SmtpEmailOptions__Password}
       EmailSenderOptions__SmtpEmailOptions__EnableSsl: ${EmailSenderOptions__SmtpEmailOptions__EnableSsl}
-      # App__ThisDcId: ${App__ThisDcId}
+      App__ThisDcId: ${App__ThisDcId:-1}
       # Full datacenter list (see messenger-query-server for the rationale): DC1-5 must all
       # resolve to THIS server so clients never fall back to a built-in foreign DC address.
       # Ports must be live TCP MTProto listeners (20543/20643/20644).
@@ -640,6 +661,7 @@ services:
       - tg-net
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
@@ -680,7 +702,7 @@ services:
       # messages.transcribeAudio may be served by either messenger queue, so this one also needs the
       # recognition settings - it queues the work and the command server's worker performs it.
       # See https://corefork.telegram.org/api/transcribe
-      App__Transcription__Enabled: ${App__Transcription__Enabled:-True}
+      App__Transcription__Enabled: ${App__Transcription__Enabled:-False}
       App__Transcription__Provider: ${App__Transcription__Provider:-Deepgram}
       App__Transcription__BaseUrl: ${App__Transcription__BaseUrl:-https://api.deepgram.com/v1}
       App__Transcription__ApiKey: ${App__Transcription__ApiKey:-}
@@ -691,7 +713,7 @@ services:
       App__Transcription__MaxDurationSeconds: ${App__Transcription__MaxDurationSeconds:-0}
       App__Transcription__MaxAttempts: ${App__Transcription__MaxAttempts:-3}
       App__Transcription__TrialWindowDays: ${App__Transcription__TrialWindowDays:-7}
-      App__Translation__Enabled: ${App__Translation__Enabled:-True}
+      App__Translation__Enabled: ${App__Translation__Enabled:-False}
       App__Translation__Provider: ${App__Translation__Provider:-DeepL}
       App__Translation__BaseUrl: ${App__Translation__BaseUrl:-https://api-free.deepl.com/v2}
       App__Translation__ApiKey: ${App__Translation__ApiKey:-}
@@ -709,15 +731,33 @@ services:
       App__EncryptionConfig__MessageKeys__0__Key: ${App__EncryptionConfig__MessageKeys__0__Key}
       App__EncryptionConfig__IndexKeys__0__Id: ${App__EncryptionConfig__IndexKeys__0__Id}
       App__EncryptionConfig__IndexKeys__0__Key: ${App__EncryptionConfig__IndexKeys__0__Key}
-      # App__JoinChatDomain: ${App__JoinChatDomain}
-      # App__ChannelGetDifferenceIntervalSeconds: ${App__ChannelGetDifferenceIntervalSeconds}
-      # App__UseInMemoryFilters: ${App__UseInMemoryFilters}
-      # App__IsMediaDc: ${App__IsMediaDc}
-      # App__AutoCreateSuperGroup: ${App__AutoCreateSuperGroup}
-      # App__EnableFutureAuthToken: ${App__EnableFutureAuthToken}
-      # App__SetPremiumToTrueAfterUserCreated: ${App__SetPremiumToTrueAfterUserCreated}
-      # App__SendWelcomeMessageAfterUserSignIn: ${App__SendWelcomeMessageAfterUserSignIn}
+      App__JoinChatDomain: ${App__JoinChatDomain:-https://t.me}
+      App__EditTimeLimit: ${App__EditTimeLimit:-172800}
+      App__AdminLogRetentionSeconds: ${App__AdminLogRetentionSeconds:-172800}
+      App__EnableFutureAuthToken: ${App__EnableFutureAuthToken:-True}
+      App__SetPremiumToTrueAfterUserCreated: ${App__SetPremiumToTrueAfterUserCreated:-True}
+      App__SupportUserId: ${App__SupportUserId:-}
+      App__Stars__AdsAccountUrl: ${App__Stars__AdsAccountUrl:-}
+      App__Stars__WithdrawalUrl: ${App__Stars__WithdrawalUrl:-}
+      App__Takeout__SessionTtlDays: ${App__Takeout__SessionTtlDays:-7}
+      App__Takeout__InitDelaySeconds: ${App__Takeout__InitDelaySeconds:-0}
+      App__AntiSpam__Enabled: ${App__AntiSpam__Enabled:-True}
+      App__AccountDeletion__Enabled: ${App__AccountDeletion__Enabled:-True}
+      App__AccountDeletion__TwoFaDelayDays: ${App__AccountDeletion__TwoFaDelayDays:-7}
+      App__AccountDeletion__SelfDestructEnabled: ${App__AccountDeletion__SelfDestructEnabled:-True}
+      App__HistoryImport__Enabled: ${App__HistoryImport__Enabled:-True}
+      # Push notifications (FCM / APNS / WebPush), see https://corefork.telegram.org/api/push-updates
+      App__Push__Enabled: ${App__Push__Enabled:-False}
+      App__Push__Fcm__ServiceAccountJson: ${App__Push__Fcm__ServiceAccountJson:-}
+      App__Push__Apns__AuthKeyP8: ${App__Push__Apns__AuthKeyP8:-}
+      App__Push__Apns__KeyId: ${App__Push__Apns__KeyId:-}
+      App__Push__Apns__TeamId: ${App__Push__Apns__TeamId:-}
+      App__Push__Apns__BundleId: ${App__Push__Apns__BundleId:-}
+      App__Push__WebPush__VapidPrivateKey: ${App__Push__WebPush__VapidPrivateKey:-}
+      App__Push__WebPush__VapidPublicKey: ${App__Push__WebPush__VapidPublicKey:-}
+      App__Push__WebPush__VapidSubject: ${App__Push__WebPush__VapidSubject:-}
       App__WebRtcConnections__0__Ip: ${App__WebRtcConnections__0__Ip}
+      App__WebRtcConnections__0__Ipv6: ${App__WebRtcConnections__0__Ipv6:-}
       App__WebRtcConnections__0__Port: ${App__WebRtcConnections__0__Port}
       App__WebRtcConnections__0__Turn: ${App__WebRtcConnections__0__Turn}
       App__WebRtcConnections__0__Stun: ${App__WebRtcConnections__0__Stun}
@@ -751,7 +791,7 @@ services:
       EmailSenderOptions__SmtpEmailOptions__UserName: ${EmailSenderOptions__SmtpEmailOptions__UserName}
       EmailSenderOptions__SmtpEmailOptions__Password: ${EmailSenderOptions__SmtpEmailOptions__Password}
       EmailSenderOptions__SmtpEmailOptions__EnableSsl: ${EmailSenderOptions__SmtpEmailOptions__EnableSsl}
-      # App__ThisDcId: ${App__ThisDcId}
+      App__ThisDcId: ${App__ThisDcId:-1}
       # Full datacenter list advertised to clients via help.getConfig. Every DC the official
       # client knows about (1-5) MUST be listed here and point at THIS server, otherwise the
       # client falls back to its built-in (foreign) address for any missing DC - e.g. DC4 ->
@@ -815,6 +855,7 @@ services:
       - tg-net
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       TwilioSms__Enabled: ${TwilioSms__Enabled:-False}
       TwilioSms__AccountSId: ${TwilioSms__AccountSId:-}
       TwilioSms__AuthToken: ${TwilioSms__AuthToken:-}
@@ -854,6 +895,7 @@ services:
       - "127.0.0.1:${Portal__HostPort:-20880}:8080"
     environment:
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}

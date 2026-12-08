@@ -20,7 +20,7 @@ public class MyTelegramMessengerServerOptions
     public int ChannelGetDifferenceIntervalSeconds { get; set; }
 
     public bool UseInMemoryFilters { get; set; }
-    public int EditTimeLimit { get; set; }
+    public int EditTimeLimit { get; set; } = 172800;
     public List<WebRtcConnection> WebRtcConnections { get; set; }
     public int ThisDcId { get; set; }
     public List<DcOption> DcOptions { get; set; }
@@ -106,10 +106,10 @@ public enum TranscriptionProvider
 public class TranscriptionConfig
 {
     /// <summary>
-    /// Master switch. Off means <c>messages.transcribeAudio</c> answers <c>TRANSCRIPTION_FAILED</c>
-    /// rather than queueing work nothing will ever pick up.
+    /// Master switch. Off by default; off means <c>messages.transcribeAudio</c> answers
+    /// <c>TRANSCRIPTION_FAILED</c> rather than queueing work nothing will ever pick up.
     /// </summary>
-    public bool Enabled { get; set; } = true;
+    public bool Enabled { get; set; } = false;
 
     /// <summary>Which API shape <see cref="BaseUrl"/> speaks.</summary>
     public TranscriptionProvider Provider { get; set; } = TranscriptionProvider.Deepgram;
@@ -764,12 +764,13 @@ public enum TextTranslationProvider
 public class TranslationConfig
 {
     /// <summary>
-    /// Master switch. Off — or an empty <see cref="ApiKey"/> — means <c>messages.translateText</c>
-    /// answers <c>406 TRANSLATIONS_DISABLED</c> plus an <c>updateServiceNotification</c>, which is what
-    /// the method documents for a deployment with no translation backend. Answering fabricated text
-    /// instead, as this used to, is indistinguishable from a working translation to every client.
+    /// Master switch. Off by default; off — or an empty <see cref="ApiKey"/> — means
+    /// <c>messages.translateText</c> answers <c>406 TRANSLATIONS_DISABLED</c> plus an
+    /// <c>updateServiceNotification</c>, which is what the method documents for a deployment with no
+    /// translation backend. Answering fabricated text instead, as this used to, is indistinguishable
+    /// from a working translation to every client.
     /// </summary>
-    public bool Enabled { get; set; } = true;
+    public bool Enabled { get; set; } = false;
 
     /// <summary>Which API shape <see cref="BaseUrl"/> speaks.</summary>
     public TextTranslationProvider Provider { get; set; } = TextTranslationProvider.DeepL;
