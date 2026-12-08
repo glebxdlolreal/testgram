@@ -483,6 +483,7 @@ services:
       # file_reference lifetime and enforcement, see https://corefork.telegram.org/api/file-references
       App__FileReferences__Mode: ${App__FileReferences__Mode:-LogOnly}
       App__FileReferences__TtlHours: ${App__FileReferences__TtlHours:-48}
+      App__FileReferences__SecretKey: ${App__FileReferences__SecretKey:-}
       # API app registry (api_id / api_hash) enforcement, see https://corefork.telegram.org/api/obtaining_api_id
       App__ApiApps__StrictValidation: ${App__ApiApps__StrictValidation:-true}
       App__ApiApps__AllowUnofficialSignUp: ${App__ApiApps__AllowUnofficialSignUp:-false}
@@ -495,6 +496,29 @@ services:
       Minio__BucketName: ${Minio__BucketName:-tg-files}
       App__VideoProcessing__Enabled: ${App__VideoProcessing__Enabled:-True}
       App__VideoProcessing__MinChannelParticipants: ${App__VideoProcessing__MinChannelParticipants:-1}
+      App__VideoProcessing__Heights__0: ${App__VideoProcessing__Heights__0:-360}
+      App__VideoProcessing__Heights__1: ${App__VideoProcessing__Heights__1:-480}
+      App__VideoProcessing__Heights__2: ${App__VideoProcessing__Heights__2:-720}
+      App__VideoProcessing__Crf: ${App__VideoProcessing__Crf:-28}
+      App__VideoProcessing__Preset: ${App__VideoProcessing__Preset:-veryfast}
+      App__VideoProcessing__MaxSourceSizeBytes: ${App__VideoProcessing__MaxSourceSizeBytes:-209715200}
+      App__VideoProcessing__MaxDurationSeconds: ${App__VideoProcessing__MaxDurationSeconds:-1800}
+      # GIF search (@gif inline bot + Tenor) and proxied web files (upload.getWebFile)
+      App__Gifs__ResultLimit: ${App__Gifs__ResultLimit:-30}
+      App__Gifs__LocalResultLimit: ${App__Gifs__LocalResultLimit:-6}
+      App__Gifs__CacheTimeSeconds: ${App__Gifs__CacheTimeSeconds:-300}
+      App__Gifs__Tenor__Enabled: ${App__Gifs__Tenor__Enabled:-True}
+      App__Gifs__Tenor__ApiKey: ${App__Gifs__Tenor__ApiKey:-AIzaSyAyimkuYQYF_FXVALexPuGQctUWRURdCYQ}
+      App__Gifs__Tenor__ClientKey: ${App__Gifs__Tenor__ClientKey:-gboard}
+      App__Gifs__Tenor__ContentFilter: ${App__Gifs__Tenor__ContentFilter:-medium}
+      App__Gifs__Tenor__TimeoutSeconds: ${App__Gifs__Tenor__TimeoutSeconds:-10}
+      App__WebFiles__AllowedHosts__0: ${App__WebFiles__AllowedHosts__0:-tenor.com}
+      App__WebFiles__AllowedHosts__1: ${App__WebFiles__AllowedHosts__1:-tenorapi.com}
+      App__WebFiles__AllowedHosts__2: ${App__WebFiles__AllowedHosts__2:-googleusercontent.com}
+      App__WebFiles__AllowedHosts__3: ${App__WebFiles__AllowedHosts__3:-telegram.org}
+      App__WebFiles__MaxBytes: ${App__WebFiles__MaxBytes:-8388608}
+      App__WebFiles__CacheSeconds: ${App__WebFiles__CacheSeconds:-3600}
+      App__WebFiles__TimeoutSeconds: ${App__WebFiles__TimeoutSeconds:-15}
       # Voice message transcription, see https://corefork.telegram.org/api/transcribe. The recognition
       # worker runs in this container. Deepgram takes a Telegram voice note (OGG OPUS) and a round video
       # note (MP4) as they are, so nothing is transcoded; Provider=OpenAiCompatible switches to the
@@ -508,6 +532,8 @@ services:
       App__Transcription__SmartFormat: ${App__Transcription__SmartFormat:-True}
       App__Transcription__TimeoutSeconds: ${App__Transcription__TimeoutSeconds:-120}
       App__Transcription__MaxDurationSeconds: ${App__Transcription__MaxDurationSeconds:-0}
+      App__Transcription__MaxAttempts: ${App__Transcription__MaxAttempts:-3}
+      App__Transcription__TrialWindowDays: ${App__Transcription__TrialWindowDays:-7}
       App__Translation__Enabled: ${App__Translation__Enabled:-True}
       App__Translation__Provider: ${App__Translation__Provider:-DeepL}
       App__Translation__BaseUrl: ${App__Translation__BaseUrl:-https://api-free.deepl.com/v2}
@@ -622,6 +648,7 @@ services:
       # file_reference lifetime and enforcement, see https://corefork.telegram.org/api/file-references
       App__FileReferences__Mode: ${App__FileReferences__Mode:-LogOnly}
       App__FileReferences__TtlHours: ${App__FileReferences__TtlHours:-48}
+      App__FileReferences__SecretKey: ${App__FileReferences__SecretKey:-}
       # API app registry (api_id / api_hash) enforcement, see https://corefork.telegram.org/api/obtaining_api_id
       App__ApiApps__StrictValidation: ${App__ApiApps__StrictValidation:-true}
       App__ApiApps__AllowUnofficialSignUp: ${App__ApiApps__AllowUnofficialSignUp:-false}
@@ -634,6 +661,22 @@ services:
       Minio__AccessKey: ${Minio__AccessKey}
       Minio__SecretKey: ${Minio__SecretKey}
       Minio__BucketName: ${Minio__BucketName:-tg-files}
+      # GIF search (@gif inline bot + Tenor) and proxied web files (upload.getWebFile)
+      App__Gifs__ResultLimit: ${App__Gifs__ResultLimit:-30}
+      App__Gifs__LocalResultLimit: ${App__Gifs__LocalResultLimit:-6}
+      App__Gifs__CacheTimeSeconds: ${App__Gifs__CacheTimeSeconds:-300}
+      App__Gifs__Tenor__Enabled: ${App__Gifs__Tenor__Enabled:-True}
+      App__Gifs__Tenor__ApiKey: ${App__Gifs__Tenor__ApiKey:-AIzaSyAyimkuYQYF_FXVALexPuGQctUWRURdCYQ}
+      App__Gifs__Tenor__ClientKey: ${App__Gifs__Tenor__ClientKey:-gboard}
+      App__Gifs__Tenor__ContentFilter: ${App__Gifs__Tenor__ContentFilter:-medium}
+      App__Gifs__Tenor__TimeoutSeconds: ${App__Gifs__Tenor__TimeoutSeconds:-10}
+      App__WebFiles__AllowedHosts__0: ${App__WebFiles__AllowedHosts__0:-tenor.com}
+      App__WebFiles__AllowedHosts__1: ${App__WebFiles__AllowedHosts__1:-tenorapi.com}
+      App__WebFiles__AllowedHosts__2: ${App__WebFiles__AllowedHosts__2:-googleusercontent.com}
+      App__WebFiles__AllowedHosts__3: ${App__WebFiles__AllowedHosts__3:-telegram.org}
+      App__WebFiles__MaxBytes: ${App__WebFiles__MaxBytes:-8388608}
+      App__WebFiles__CacheSeconds: ${App__WebFiles__CacheSeconds:-3600}
+      App__WebFiles__TimeoutSeconds: ${App__WebFiles__TimeoutSeconds:-15}
       # messages.transcribeAudio may be served by either messenger queue, so this one also needs the
       # recognition settings - it queues the work and the command server's worker performs it.
       # See https://corefork.telegram.org/api/transcribe
@@ -646,6 +689,8 @@ services:
       App__Transcription__SmartFormat: ${App__Transcription__SmartFormat:-True}
       App__Transcription__TimeoutSeconds: ${App__Transcription__TimeoutSeconds:-120}
       App__Transcription__MaxDurationSeconds: ${App__Transcription__MaxDurationSeconds:-0}
+      App__Transcription__MaxAttempts: ${App__Transcription__MaxAttempts:-3}
+      App__Transcription__TrialWindowDays: ${App__Transcription__TrialWindowDays:-7}
       App__Translation__Enabled: ${App__Translation__Enabled:-True}
       App__Translation__Provider: ${App__Translation__Provider:-DeepL}
       App__Translation__BaseUrl: ${App__Translation__BaseUrl:-https://api-free.deepl.com/v2}

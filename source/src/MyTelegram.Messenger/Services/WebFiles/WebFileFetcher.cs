@@ -56,7 +56,7 @@ public class WebFileFetcher(
 
         var host = uri.Host;
 
-        return Config.AllowedHosts.Any(allowed =>
+        return Config.GetAllowedHosts().Any(allowed =>
             host.Equals(allowed, StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith($".{allowed}", StringComparison.OrdinalIgnoreCase));
     }

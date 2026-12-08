@@ -46,9 +46,10 @@ public class VideoProcessingService(
 
     public async Task<bool> ShouldProcessAsync(IMessageMedia? media, Peer toPeer)
     {
+        var heights = Config.GetHeights();
         // No ffmpeg on this host (e.g. a Windows or macOS dev box without it installed) means the video
         // could never be converted, so it must go out immediately instead of parking in the queue.
-        if (!Config.Enabled || Config.Heights.Count == 0 || toPeer.PeerType != PeerType.Channel ||
+        if (!Config.Enabled || heights.Count == 0 || toPeer.PeerType != PeerType.Channel ||
             !ffmpegLocator.IsAvailable)
         {
             return false;
@@ -66,7 +67,7 @@ public class VideoProcessingService(
         }
 
         // Nothing to gain when even the smallest rung is not smaller than the upload itself.
-        if (attribute.H <= Config.Heights.Min())
+        if (attribute.H <= heights.Min())
         {
             return false;
         }
@@ -79,7 +80,7 @@ public class VideoProcessingService(
     public int EstimateConversionSeconds(IMessageMedia? media)
     {
         var duration = GetVideo(media)?.Attribute.Duration ?? 0;
-        var rungs = Math.Max(1, Config.Heights.Count);
+        var rungs = Math.Max(1, Config.GetHeights().Count);
         var estimate = (int)Math.Ceiling(duration * Config.EstimateSecondsPerSecond * rungs);
 
         return Math.Max(Config.MinEstimateSeconds, estimate);
@@ -107,7 +108,7 @@ public class VideoProcessingService(
                 return altDocuments;
             }
 
-            foreach (var height in Config.Heights.Where(p => p < info.Height).OrderBy(p => p))
+            foreach (var height in Config.GetHeights().Where(p => p < info.Height))
             {
                 var renditionPath = Path.Combine(workingDirectory, $"{height}p.mp4");
                 if (!await videoTranscoder.TranscodeAsync(sourcePath, renditionPath, height, cancellationToken))

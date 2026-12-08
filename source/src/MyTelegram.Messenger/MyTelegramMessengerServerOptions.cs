@@ -208,13 +208,23 @@ public class BoostConfig
 /// </summary>
 public class WebFilesConfig
 {
+    public static readonly IReadOnlyList<string> DefaultAllowedHosts =
+        ["tenor.com", "tenorapi.com", "googleusercontent.com", "telegram.org"];
+
     /// <summary>
     /// Hosts that may be fetched, matched on the host itself or any subdomain of it. A URL still has to
     /// carry the signature this server issued, so this is a second fence rather than the only one.
     /// Tenor serves its renditions from <c>media.tenor.com</c> and its numbered siblings; @PremiumBot's
     /// invoice picture is real Telegram's own, on <c>telegram.org</c>.
+    /// Null means <see cref="DefaultAllowedHosts"/> applies; configured entries replace the defaults
+    /// rather than being appended to them by .NET's list binder.
     /// </summary>
-    public List<string> AllowedHosts { get; set; } = ["tenor.com", "tenorapi.com", "googleusercontent.com", "telegram.org"];
+    public List<string>? AllowedHosts { get; set; }
+
+    public IReadOnlyList<string> GetAllowedHosts() =>
+        AllowedHosts == null
+            ? DefaultAllowedHosts
+            : AllowedHosts.Where(h => !string.IsNullOrWhiteSpace(h)).ToList();
 
     /// <summary>
     /// Largest body that will be proxied. A GIF preview is tens of kilobytes. The cache keeps a body in
@@ -401,11 +411,18 @@ public class VideoProcessingConfig
     /// </summary>
     public int MinChannelParticipants { get; set; } = 1;
 
+    public static readonly IReadOnlyList<int> DefaultHeights = [360, 480, 720];
+
     /// <summary>
     /// Heights of the alternative qualities to generate. A rung is skipped when the source video is
     /// not taller than it, so a 480p upload never gets a 720p "alternative".
+    /// Null means <see cref="DefaultHeights"/> applies; configured entries replace the defaults rather
+    /// than being appended to them by .NET's list binder.
     /// </summary>
-    public List<int> Heights { get; set; } = [360, 480, 720];
+    public List<int>? Heights { get; set; }
+
+    public IReadOnlyList<int> GetHeights() =>
+        (Heights ?? DefaultHeights).Where(h => h > 0).Distinct().OrderBy(h => h).ToList();
 
     public string FfmpegPath { get; set; } = "ffmpeg";
 
