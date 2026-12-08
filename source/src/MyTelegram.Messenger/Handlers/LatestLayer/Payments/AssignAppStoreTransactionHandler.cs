@@ -26,8 +26,7 @@ internal sealed class AssignAppStoreTransactionHandler(
     IObjectMessageSender objectMessageSender,
     IPremiumStorePurchaseService premiumStorePurchaseService,
     IStarsPurchaseGate starsPurchaseGate,
-    IGiveawayValidator giveawayValidator,
-    IGiveawayService giveawayService)
+    IGiveawayValidator giveawayValidator)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestAssignAppStoreTransaction, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(
@@ -52,15 +51,13 @@ internal sealed class AssignAppStoreTransactionHandler(
 
             case TInputStorePaymentStarsGiveaway starsGiveaway:
                 await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
-                var validatedStarsGiveaway = await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
-                await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                    mongoDatabase, options.Value.Payments, "appstore", obj.Receipt, input.UserId, validatedStarsGiveaway.Stars);
-                await giveawayService.LaunchStarsGiveawayAsync(input, validatedStarsGiveaway);
+                await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
+                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
                 return StoreTransactionHelper.EmptyUpdates();
 
-            case TInputStorePaymentStarsTopup topup:
+            case TInputStorePaymentStarsTopup:
                 await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
-                await SettleStarsTopupAsync(input.UserId, obj.Receipt, topup.Stars);
+                await SettleStarsTopupAsync(input.UserId, obj.Receipt);
                 return StoreTransactionHelper.EmptyUpdates();
 
             default:
@@ -73,7 +70,7 @@ internal sealed class AssignAppStoreTransactionHandler(
     /// Credits a Stars top-up, matching the receipt against the pending Stripe intent when there is
     /// one so the amount comes from the server side record rather than from the client.
     /// </summary>
-    private async Task SettleStarsTopupAsync(long userId, ReadOnlyMemory<byte> receipt, long requestedStars)
+    private async Task SettleStarsTopupAsync(long userId, ReadOnlyMemory<byte> receipt)
     {
         var (paymentIntentId, formId) = ParseReceipt(receipt);
 
@@ -91,23 +88,21 @@ internal sealed class AssignAppStoreTransactionHandler(
 
         if (intent == null)
         {
-            // Nothing on file to settle against, and this server cannot ask Apple whether the receipt
-            // is real, so the amount would be whatever the caller put in `purpose`. That is only ever
-            // acceptable on a test stand, and only once per receipt and under a per account ceiling.
-            await StoreTransactionHelper.CreditUnverifiedTopupAsync(
-                mongoDatabase, objectMessageSender, options.Value.Payments, "appstore", receipt, userId,
-                requestedStars, $"App Store top-up: {requestedStars} stars");
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
             return;
         }
 
         var stripe = options.Value.Stripe;
-        if (!string.IsNullOrEmpty(stripe.SecretKey))
+        if (string.IsNullOrEmpty(stripe.SecretKey))
         {
-            var (status, _, _) = await StripeHelper.GetPaymentIntentAsync(stripe.SecretKey, intent.PaymentIntentId);
-            if (status != "succeeded")
-            {
-                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
-            }
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            return;
+        }
+
+        var (status, _, _) = await StripeHelper.GetPaymentIntentAsync(stripe.SecretKey, intent.PaymentIntentId);
+        if (status != "succeeded")
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         }
 
         await StoreTransactionHelper.CreditStarsAsync(

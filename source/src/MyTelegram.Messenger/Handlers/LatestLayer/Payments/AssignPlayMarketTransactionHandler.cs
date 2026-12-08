@@ -25,8 +25,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// Play receipts are not checked against Google here. What the receipt carries instead is a pointer
 /// at a Stripe PaymentIntent this server created earlier — <c>{"paymentIntentId":"pi_xxx"}</c> or
 /// <c>{"formId":123}</c> — and it is that intent, held server side, that says how many Stars are owed
-/// and confirms the charge went through. A receipt naming no intent buys nothing unless the stand is
-/// explicitly configured to accept unverified top-ups.
+/// and confirms the charge went through. A receipt naming no verified intent buys nothing.
 /// </para>
 /// </remarks>
 internal sealed class AssignPlayMarketTransactionHandler(
@@ -35,8 +34,7 @@ internal sealed class AssignPlayMarketTransactionHandler(
     IObjectMessageSender objectMessageSender,
     IPremiumStorePurchaseService premiumStorePurchaseService,
     IStarsPurchaseGate starsPurchaseGate,
-    IGiveawayValidator giveawayValidator,
-    IGiveawayService giveawayService)
+    IGiveawayValidator giveawayValidator)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestAssignPlayMarketTransaction, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(
@@ -63,10 +61,8 @@ internal sealed class AssignPlayMarketTransactionHandler(
         if (obj.Purpose is TInputStorePaymentStarsGiveaway starsGiveaway)
         {
             await starsPurchaseGate.EnsureAllowedAsync(input.UserId);
-            var validatedStarsGiveaway = await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
-            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                mongoDatabase, options.Value.Payments, "playmarket", receiptJson!, input.UserId, validatedStarsGiveaway.Stars);
-            await giveawayService.LaunchStarsGiveawayAsync(input, validatedStarsGiveaway);
+            await giveawayValidator.ValidateStarsGiveawayAsync(input, starsGiveaway, requireCatalogOption: true);
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
             return StoreTransactionHelper.EmptyUpdates();
         }
 
@@ -92,23 +88,21 @@ internal sealed class AssignPlayMarketTransactionHandler(
 
         if (intent == null)
         {
-            var requestedStars = obj.Purpose is TInputStorePaymentStarsTopup topup ? topup.Stars : 0;
-
-            await StoreTransactionHelper.CreditUnverifiedTopupAsync(
-                mongoDatabase, objectMessageSender, options.Value.Payments, "playmarket", receiptJson!, userId,
-                requestedStars, $"Play Market top-up: {requestedStars} stars");
-
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
             return StoreTransactionHelper.EmptyUpdates();
         }
 
         var stripe = options.Value.Stripe;
-        if (!string.IsNullOrEmpty(stripe.SecretKey))
+        if (string.IsNullOrEmpty(stripe.SecretKey))
         {
-            var (status, _, _) = await StripeHelper.GetPaymentIntentAsync(stripe.SecretKey, intent.PaymentIntentId);
-            if (status != "succeeded")
-            {
-                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
-            }
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            return StoreTransactionHelper.EmptyUpdates();
+        }
+
+        var (status, _, _) = await StripeHelper.GetPaymentIntentAsync(stripe.SecretKey, intent.PaymentIntentId);
+        if (status != "succeeded")
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         }
 
         await StoreTransactionHelper.CreditStarsAsync(
@@ -153,7 +147,7 @@ internal sealed class AssignPlayMarketTransactionHandler(
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
         {
             // A real Play receipt is Google's own JSON, which names no intent: there is nothing to
-            // settle against, and the caller falls through to the unverified path.
+            // settle against.
             return (null, 0, null);
         }
     }

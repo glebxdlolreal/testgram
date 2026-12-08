@@ -159,10 +159,7 @@ internal sealed class SendPaymentFormHandler(
 
         if (!chargeVerified)
         {
-            // The intent id would repeat across stands that never talked to Stripe, so the record's
-            // own id is what identifies this one purchase.
-            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                mongoDatabase, options.Value.Payments, "stripe", intent!.Id.ToString(), payerUserId, intent.Stars);
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         }
 
         // Check if this is a giveaway payment

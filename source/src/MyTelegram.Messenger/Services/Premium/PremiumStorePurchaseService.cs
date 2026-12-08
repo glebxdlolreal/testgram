@@ -1,5 +1,3 @@
-using MongoDB.Driver;
-using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.Payments;
@@ -12,8 +10,8 @@ namespace MyTelegram.Messenger.Services.Premium;
 /// </summary>
 /// <remarks>
 /// The store flow is "not available to third-party apps" and this server cannot check a receipt with
-/// Apple or Google, so the purchase rests on the client's word alone. It is therefore refused unless
-/// <c>App__Payments__AllowUnverifiedTopup</c> is set, and even then each receipt redeems once.
+/// Apple or Google, so unverified store receipts are always refused with <c>PAYMENT_PROVIDER_INVALID</c>
+/// after validating the request purpose.
 /// See https://corefork.telegram.org/api/premium
 /// </remarks>
 public interface IPremiumStorePurchaseService
@@ -24,18 +22,12 @@ public interface IPremiumStorePurchaseService
 
 /// <inheritdoc />
 public sealed class PremiumStorePurchaseService(
-    IMongoDatabase mongoDatabase,
-    IOptions<MyTelegramMessengerServerOptions> options,
     IOptions<PremiumOptions> premiumOptions,
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
     IPremiumPurchaseGate premiumPurchaseGate,
-    IPremiumSubscriptionService premiumSubscriptionService,
-    IPremiumGiftService premiumGiftService,
-    IPremiumWelcomeNotifier premiumWelcomeNotifier,
     IPurchasePricing purchasePricing,
-    IGiveawayValidator? giveawayValidator = null,
-    IGiveawayService? giveawayService = null) : IPremiumStorePurchaseService, ITransientDependency
+    IGiveawayValidator? giveawayValidator = null) : IPremiumStorePurchaseService, ITransientDependency
 {
     public async Task SettleAsync(IRequestInput input, string platform, ReadOnlyMemory<byte> receipt,
         IInputStorePaymentPurpose? purpose, string? storeProduct)
@@ -65,15 +57,13 @@ public sealed class PremiumStorePurchaseService(
                 RpcErrors.RpcErrors400.MonthInvalid.ThrowRpcError();
             }
 
-            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                mongoDatabase, options.Value.Payments, platform, receipt, input.UserId, 0);
-            await premiumGiftService.DeliverAsync(input, recipientUserId, months, gift.Currency, gift.Amount, null, platform);
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
             return;
         }
 
         if (purpose is TInputStorePaymentPremiumGiftCode giftCode)
         {
-            if (giveawayValidator == null || giveawayService == null)
+            if (giveawayValidator == null)
             {
                 RpcErrors.RpcErrors400.InputPurposeInvalid.ThrowRpcError();
             }
@@ -92,36 +82,13 @@ public sealed class PremiumStorePurchaseService(
                 RpcErrors.RpcErrors400.MonthInvalid.ThrowRpcError();
             }
 
-            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                mongoDatabase, options.Value.Payments, platform, receipt, input.UserId, 0);
-
-            if (validated.BoostChannel != null)
-            {
-                await giveawayService!.DeliverChannelGiftCodesAsync(
-                    input,
-                    validated.BoostChannel.ChannelId,
-                    validated.RecipientUserIds,
-                    months,
-                    giftCode.Currency,
-                    giftCode.Amount,
-                    validated.Message);
-            }
-            else
-            {
-                var amountPerUser = quantity > 0 ? giftCode.Amount / quantity : giftCode.Amount;
-                foreach (var recipientId in validated.RecipientUserIds)
-                {
-                    await premiumGiftService.DeliverAsync(input, recipientId, months, giftCode.Currency, amountPerUser,
-                        validated.Message, platform);
-                }
-            }
-
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
             return;
         }
 
         if (purpose is TInputStorePaymentPremiumGiveaway premiumGiveaway)
         {
-            if (giveawayValidator == null || giveawayService == null)
+            if (giveawayValidator == null)
             {
                 RpcErrors.RpcErrors400.InputPurposeInvalid.ThrowRpcError();
             }
@@ -135,22 +102,13 @@ public sealed class PremiumStorePurchaseService(
                 RpcErrors.RpcErrors400.OptionInvalid.ThrowRpcError();
             }
 
-            var validated = await giveawayValidator!.ValidatePremiumGiveawayAsync(input, premiumGiveaway, winners, months);
-            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                mongoDatabase, options.Value.Payments, platform, receipt, input.UserId, 0);
-            await giveawayService!.LaunchPremiumGiveawayAsync(input, validated);
+            await giveawayValidator!.ValidatePremiumGiveawayAsync(input, premiumGiveaway, winners, months);
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
             return;
         }
 
         await premiumPurchaseGate.EnsureAllowedAsync(input.UserId);
-        await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-            mongoDatabase, options.Value.Payments, platform, receipt, input.UserId, 0);
-        var granted = await premiumSubscriptionService.GrantAsync(input.UserId,
-            PremiumDuration.DaysFromMonths(MonthsFromStoreProduct(storeProduct)), platform, input.UserId);
-        if (granted.BecamePremium)
-        {
-            await premiumWelcomeNotifier.NotifyAsync(input.UserId);
-        }
+        RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
     }
 
     /// <summary>

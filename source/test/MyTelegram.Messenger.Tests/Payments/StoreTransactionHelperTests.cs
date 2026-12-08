@@ -1,194 +1,100 @@
+using EventFlow.Queries;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using Moq;
+using MyTelegram.Abstractions;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Options;
+using MyTelegram.Messenger.Services.Payments;
+using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Tests.Stats;
+using MyTelegram.Schema;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Tests.Payments;
 
 /// <summary>
-/// Feature: crediting Stars for an app store purchase.
-///
-/// <para>
-/// This server can check neither an App Store nor a Play receipt, so the amount in an unmatched
-/// receipt is whatever the caller claims. Accepting it unconditionally hands every account an
-/// unlimited Stars tap, so the path is refused unless the stand opts in, and even then a receipt pays
-/// out once and an account has a lifetime ceiling.
-/// See https://corefork.telegram.org/method/payments.assignPlayMarketTransaction
-/// </para>
+/// Verifies that unverifiable store and card purchases are always refused with
+/// <c>PAYMENT_PROVIDER_INVALID</c>, while verified Stars credits update balances properly.
 /// </summary>
 public class StoreTransactionHelperTests
 {
     private const long UserId = 2010001;
-    private const long OtherUserId = 2010002;
 
     [RequiresMongoDbFact]
-    public async Task An_unverifiable_receipt_buys_nothing_by_default()
+    public async Task Verified_stars_credit_updates_balance_and_peer_kind()
     {
         using var mongo = EmbeddedMongoServer.Start();
-
-        var exception = await Should.ThrowAsync<RpcException>(() => CreditAsync(mongo.Database, Disabled(), UserId, 1000));
-
-        exception.RpcError.Message.ShouldBe("PAYMENT_PROVIDER_INVALID");
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(0);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task Opting_in_credits_the_amount_the_purpose_asked_for()
-    {
-        using var mongo = EmbeddedMongoServer.Start();
-
-        await CreditAsync(mongo.Database, Enabled(), UserId, 1000);
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(1000);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task The_same_receipt_never_pays_out_twice()
-    {
-        // Without this the method is a loop: call it N times, hold N times the Stars.
-        using var mongo = EmbeddedMongoServer.Start();
-
-        await CreditAsync(mongo.Database, Enabled(), UserId, 1000, receipt: "receipt-1");
-
-        await Should.ThrowAsync<RpcException>(() =>
-            CreditAsync(mongo.Database, Enabled(), UserId, 1000, receipt: "receipt-1"));
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(1000);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task A_receipt_someone_else_already_spent_is_refused()
-    {
-        // One receipt is one purchase; it does not become a second one in another account's hands.
-        using var mongo = EmbeddedMongoServer.Start();
-
-        await CreditAsync(mongo.Database, Enabled(), UserId, 1000, receipt: "receipt-1");
-
-        await Should.ThrowAsync<RpcException>(() =>
-            CreditAsync(mongo.Database, Enabled(), OtherUserId, 1000, receipt: "receipt-1"));
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, OtherUserId)).ShouldBe(0);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task Receipts_are_told_apart_by_platform()
-    {
-        using var mongo = EmbeddedMongoServer.Start();
-
-        await CreditAsync(mongo.Database, Enabled(), UserId, 1000, receipt: "receipt-1", platform: "appstore");
-        await CreditAsync(mongo.Database, Enabled(), UserId, 1000, receipt: "receipt-1", platform: "playmarket");
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(2000);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task The_ceiling_holds_across_separate_receipts()
-    {
-        using var mongo = EmbeddedMongoServer.Start();
-        var config = Enabled(limit: 2500);
-
-        await CreditAsync(mongo.Database, config, UserId, 1000, receipt: "receipt-1");
-        await CreditAsync(mongo.Database, config, UserId, 1000, receipt: "receipt-2");
-
-        await Should.ThrowAsync<RpcException>(() =>
-            CreditAsync(mongo.Database, config, UserId, 1000, receipt: "receipt-3"));
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(2000);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task A_rejected_top_up_gives_its_reservation_back()
-    {
-        // The refused amount must not sit in the running total and eat the account's remaining room.
-        using var mongo = EmbeddedMongoServer.Start();
-        var config = Enabled(limit: 2000);
-
-        await Should.ThrowAsync<RpcException>(() =>
-            CreditAsync(mongo.Database, config, UserId, 5000, receipt: "receipt-1"));
-
-        await CreditAsync(mongo.Database, config, UserId, 2000, receipt: "receipt-2");
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(2000);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task A_replayed_receipt_gives_its_reservation_back()
-    {
-        using var mongo = EmbeddedMongoServer.Start();
-        var config = Enabled(limit: 2000);
-
-        await CreditAsync(mongo.Database, config, UserId, 1000, receipt: "receipt-1");
-        await Should.ThrowAsync<RpcException>(() =>
-            CreditAsync(mongo.Database, config, UserId, 1000, receipt: "receipt-1"));
-
-        // The replay reserved 1000 against the ceiling and has to hand it back, or this fails.
-        await CreditAsync(mongo.Database, config, UserId, 1000, receipt: "receipt-2");
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(2000);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task A_purpose_that_asks_for_no_stars_is_invalid()
-    {
-        using var mongo = EmbeddedMongoServer.Start();
-
-        foreach (var stars in new long[] { 0, -1000 })
-        {
-            var exception = await Should.ThrowAsync<RpcException>(() =>
-                CreditAsync(mongo.Database, Enabled(), UserId, stars, receipt: $"receipt-{stars}"));
-
-            exception.RpcError.Message.ShouldBe("INPUT_PURPOSE_INVALID");
-        }
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(0);
-    }
-
-    [RequiresMongoDbFact]
-    public async Task Concurrent_top_ups_cannot_push_the_account_over_the_ceiling()
-    {
-        using var mongo = EmbeddedMongoServer.Start();
-        var config = Enabled(limit: 1000);
-
-        var attempts = Enumerable.Range(0, 8)
-            .Select(i => Record(() => CreditAsync(mongo.Database, config, UserId, 1000, receipt: $"receipt-{i}")));
-
-        await Task.WhenAll(attempts);
-
-        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBeLessThanOrEqualTo(1000);
-    }
-
-    private static async Task Record(Func<Task> action)
-    {
-        try
-        {
-            await action();
-        }
-        catch (RpcException)
-        {
-            // Losing the race is the expected outcome for all but one caller.
-        }
-    }
-
-    private static Task CreditAsync(
-        IMongoDatabase database,
-        PaymentsConfig config,
-        long userId,
-        long stars,
-        string receipt = "receipt",
-        string platform = "playmarket")
-    {
         var sender = new Mock<IObjectMessageSender>(MockBehavior.Loose);
 
-        return StoreTransactionHelper.CreditUnverifiedTopupAsync(
-            database, sender.Object, config, platform, receipt, userId, stars, $"Top-up: {stars} stars");
+        await StoreTransactionHelper.CreditStarsAsync(
+            mongo.Database, sender.Object, UserId, 500, "Stripe top-up: 500 stars",
+            StoreTransactionHelper.PeerKindFor("playmarket"));
+
+        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(500);
+        StoreTransactionHelper.PeerKindFor("appstore").ShouldBe(StarsTransactionPeerKind.AppStore);
+        StoreTransactionHelper.PeerKindFor("playmarket").ShouldBe(StarsTransactionPeerKind.PlayMarket);
+        StoreTransactionHelper.PeerKindFor("stripe").ShouldBe(StarsTransactionPeerKind.PremiumBot);
     }
 
-    private static PaymentsConfig Disabled() => new();
-
-    private static PaymentsConfig Enabled(long limit = 10_000) => new()
+    [RequiresMongoDbFact]
+    public async Task Unverifiable_card_charge_without_stripe_key_is_always_refused()
     {
-        AllowUnverifiedTopup = true,
-        UnverifiedTopupLimit = limit
-    };
+        using var mongo = EmbeddedMongoServer.Start();
+        var checkout = new PremiumCardCheckout(
+            mongo.Database,
+            Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions()),
+            NullLogger<PremiumCardCheckout>.Instance);
+
+        var form = await checkout.CreateAsync(UserId, 29900, "RUB", "Telegram Premium (1 month)", doc =>
+        {
+            doc.PremiumKind = PremiumCardCheckout.KindSubscription;
+            doc.PremiumMonths = 1;
+        });
+
+        var intent = await checkout.FindAsync(form.FormId, UserId);
+
+        var exception = await Should.ThrowAsync<RpcException>(() => checkout.ChargeAsync(intent, credentials: null));
+
+        exception.RpcError.Message.ShouldBe("PAYMENT_PROVIDER_INVALID");
+        (await mongo.Database.GetCollection<StripePaymentIntentDocument>(PremiumCardCheckout.CollectionName)
+            .CountDocumentsAsync(x => x.FormId == form.FormId)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Unverifiable_store_premium_purchase_is_always_refused()
+    {
+        var gate = new Mock<IPremiumPurchaseGate>();
+        var pricing = new Mock<IPurchasePricing>();
+        var service = new PremiumStorePurchaseService(
+            Microsoft.Extensions.Options.Options.Create(new PremiumOptions()),
+            Mock.Of<IPeerHelper>(),
+            Mock.Of<IQueryProcessor>(),
+            gate.Object,
+            pricing.Object);
+
+        var input = new RequestInput(
+            "conn",
+            ConnectionType.Generic,
+            Guid.NewGuid(),
+            0u,
+            1,
+            1,
+            UserId: UserId,
+            AuthKeyId: 1,
+            PermAuthKeyId: 1,
+            Layer: 222,
+            Date: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            DeviceType.Android,
+            "127.0.0.1",
+            SessionId: 0,
+            AccessHashKeyId: 0);
+
+        var exception = await Should.ThrowAsync<RpcException>(() =>
+            service.SettleAsync(input, "appstore", new byte[] { 1, 2, 3 }, new TInputStorePaymentPremiumSubscription(), null));
+
+        exception.RpcError.Message.ShouldBe("PAYMENT_PROVIDER_INVALID");
+    }
 }

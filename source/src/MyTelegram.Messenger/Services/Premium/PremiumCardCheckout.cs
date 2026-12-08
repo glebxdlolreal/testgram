@@ -13,8 +13,7 @@ namespace MyTelegram.Messenger.Services.Premium;
 /// <para>The quote (who, how many months, how much) is stored with the intent when the form is
 /// issued and is what settlement grants; the client's restated invoice is not trusted.</para>
 /// <para>Without a Stripe secret key, or when the client sends no card token, the charge cannot be
-/// confirmed. That path is refused unless <c>App__Payments__AllowUnverifiedTopup</c> is set, the
-/// same switch the other unverifiable purchases sit behind.</para>
+/// confirmed and is refused with <c>PAYMENT_PROVIDER_INVALID</c>.</para>
 /// </remarks>
 public interface IPremiumCardCheckout
 {
@@ -163,9 +162,7 @@ public sealed class PremiumCardCheckout(
 
         if (!chargeVerified)
         {
-            // Burns the form as a receipt and refuses unless unverified purchases are switched on.
-            await StoreTransactionHelper.AuthorizeUnverifiedTopupAsync(
-                mongoDatabase, options.Value.Payments, "stripe", intent.Id.ToString(), intent.UserId, 0);
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         }
 
         // Claimed once: a second submission of the same form finds nothing to delete.
