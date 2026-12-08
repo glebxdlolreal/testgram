@@ -33,6 +33,9 @@ public static class MyTelegramMessengerCommandServerExtensions
         services.AddSubscription<MyTelegram.Messenger.Services.Caching.UserCacheInvalidatedEvent, MyTelegram.Messenger.Services.Caching.UserCacheInvalidatedEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Caching.UserStatusSyncEvent, MyTelegram.Messenger.Services.Caching.UserStatusSyncEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Business.BusinessIncomingMessageEvent, BusinessAutoReplyEventHandler>();
+        services.AddSubscription<WebPortalLoginCodeRequestedEvent, WebPortalEventHandler>();
+        services.AddSubscription<WebPortalDeleteAccountRequestedEvent, WebPortalEventHandler>();
+        services.AddSubscription<ApiAppCacheInvalidatedEvent, WebPortalEventHandler>();
 
     }
 

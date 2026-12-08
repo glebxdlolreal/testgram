@@ -157,6 +157,7 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<MyTelegram.Messenger.Services.HistoryImport.HistoryImportBackgroundService>();
     services.AddHostedService<MyTelegram.Messenger.Services.Transcription.TranscriptionBackgroundService>();
     services.AddHostedService<MyTelegram.Messenger.Services.AdminLog.AdminLogIndexInitializer>();
+    services.AddHostedService<MyTelegram.Messenger.Services.ApiApps.ApiAppBootstrapHostedService>();
     services.AddAntiSpamServices(ctx.Configuration);
     services.AddHostedService(sp => sp.GetRequiredService<MyTelegram.Messenger.Services.Mentions.MentionReadIntentService>());
     services.AddHostedService(sp => sp.GetRequiredService<MyTelegram.Messenger.Services.AntiSpam.AntiSpamMentionRecountService>());

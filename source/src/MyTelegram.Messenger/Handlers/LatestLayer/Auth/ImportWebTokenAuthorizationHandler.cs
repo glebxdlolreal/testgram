@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.ApiApps;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <summary>
 /// Login by importing an authorization token
@@ -15,22 +17,18 @@ internal sealed class ImportWebTokenAuthorizationHandler(
     IUserAppService userAppService,
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
-    IPhotoAppService photoAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization, MyTelegram.Schema.Auth.IAuthorization>
+    IPhotoAppService photoAppService,
+    IApiAppService apiAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization, MyTelegram.Schema.Auth.IAuthorization>
 {
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization obj)
     {
-        // 1. Validate the api id. There is no server-side registry of api ids in this codebase,
-        //    so a positive api id is treated as valid; a non-positive one is rejected
-        //    (Requirement 6.2).
-        if (obj.ApiId <= 0)
-        {
-            RpcErrors.RpcErrors400.ApiIdInvalid.ThrowRpcError();
-            return null!;
-        }
+        // 1. Validate the (api_id, api_hash) pair against the api_apps registry.
+        await apiAppService.ValidateAuthAppAsync(obj.ApiId, obj.ApiHash, checkPublishedFlood: false);
 
-        // 2. Resolve the web auth token to the authorized account (Requirement 6.3).
+        // 2. Resolve the web auth token to the authorized account.
         if (!webTokenAuthCacheHelper.TryGetValue(obj.WebAuthToken, out var webTokenItem) ||
-            webTokenItem == null)
+            webTokenItem == null ||
+            (webTokenItem.ApiId > 0 && webTokenItem.ApiId != obj.ApiId))
         {
             RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
             return null!;

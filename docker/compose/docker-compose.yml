@@ -483,6 +483,10 @@ services:
       # file_reference lifetime and enforcement, see https://corefork.telegram.org/api/file-references
       App__FileReferences__Mode: ${App__FileReferences__Mode:-LogOnly}
       App__FileReferences__TtlHours: ${App__FileReferences__TtlHours:-48}
+      # API app registry (api_id / api_hash) enforcement, see https://corefork.telegram.org/api/obtaining_api_id
+      App__ApiApps__StrictValidation: ${App__ApiApps__StrictValidation:-true}
+      App__ApiApps__AllowUnofficialSignUp: ${App__ApiApps__AllowUnofficialSignUp:-false}
+      App__ApiApps__CacheTtlSeconds: ${App__ApiApps__CacheTtlSeconds:-300}
       # Server side video processing (alternative qualities of videos posted to big channels):
       # ffmpeg runs inside this container, the renditions are stored in the same MinIO bucket the
       # file server uses. See https://corefork.telegram.org/api/scheduled-messages
@@ -619,6 +623,10 @@ services:
       # file_reference lifetime and enforcement, see https://corefork.telegram.org/api/file-references
       App__FileReferences__Mode: ${App__FileReferences__Mode:-LogOnly}
       App__FileReferences__TtlHours: ${App__FileReferences__TtlHours:-48}
+      # API app registry (api_id / api_hash) enforcement, see https://corefork.telegram.org/api/obtaining_api_id
+      App__ApiApps__StrictValidation: ${App__ApiApps__StrictValidation:-true}
+      App__ApiApps__AllowUnofficialSignUp: ${App__ApiApps__AllowUnofficialSignUp:-false}
+      App__ApiApps__CacheTtlSeconds: ${App__ApiApps__CacheTtlSeconds:-300}
       # account.saveRingtone converts a sound that is not MP3 with ffmpeg and stores the twin in the
       # same MinIO bucket the file server reads from; without these it fails with 403
       # InvalidAccessKeyId and the sound is saved unconverted. Which of the two messenger queues serves
@@ -791,6 +799,57 @@ services:
       - ./data/mytelegram/sms-sender/logs:/app/Logs
     depends_on:
       rabbitmq:
+        condition: service_healthy
+
+  ### 8.MyPortal web developer portal (my.telegram.org equivalent)
+  my-portal:
+    image: ${MyTelegramRegistry}/mytelegram-my-portal:${MyTelegramVersion}
+    restart: always
+    networks:
+      - tg-net
+    ports:
+      - "127.0.0.1:${Portal__HostPort:-20880}:8080"
+    environment:
+      Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
+      ConnectionStrings__Default: ${ConnectionStrings__Default}
+      App__DatabaseName: ${App__DatabaseName}
+      App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
+      Redis__Configuration: ${Redis__Configuration}
+      RabbitMQ__Connections__Default__HostName: ${RabbitMQ__Connections__Default__HostName:-rabbitmq}
+      RabbitMQ__Connections__Default__Port: ${RabbitMQ__Connections__Default__Port:-5672}
+      RabbitMQ__Connections__Default__UserName: ${RabbitMQ__Connections__Default__UserName:-test}
+      RabbitMQ__Connections__Default__Password: ${RabbitMQ__Connections__Default__Password}
+      RabbitMQ__EventBus__ClientName: MyTelegramMyPortal
+      RabbitMQ__EventBus__ExchangeName: ${RabbitMQ__EventBus__ExchangeName}
+      Portal__PublicDomain: ${Portal__PublicDomain:-mytestgram.xie.su}
+      Portal__BrandName: ${Portal__BrandName:-Testgram}
+      Portal__CoreTitle: ${Portal__CoreTitle:-Testgram Core}
+      Portal__MainSiteUrl: ${Portal__MainSiteUrl:-https://testgram.xie.su}
+      Portal__FaqLoginUrl: ${Portal__FaqLoginUrl:-https://testgram.xie.su/faq#login-and-sms}
+      Portal__FaqChangePhoneUrl: ${Portal__FaqChangePhoneUrl:-https://testgram.xie.su/faq#q-how-do-i-change-my-phone-number}
+      Portal__FaqSpamUrl: ${Portal__FaqSpamUrl:-https://testgram.xie.su/faq_spam}
+      Portal__EncryptionKeyBase64: ${Portal__EncryptionKeyBase64}
+      Portal__ServerPublicKeyPemPath: /app/public.rsa.pem
+      Portal__SecureCookies: ${Portal__SecureCookies:-true}
+      Portal__MtprotoServers__0__Name: ${Portal__MtprotoServers__0__Name:-Test configuration}
+      Portal__MtprotoServers__0__Address: ${Portal__MtprotoServers__0__Address:-5.231.230.95:20443}
+      Portal__MtprotoServers__0__DcLabel: ${Portal__MtprotoServers__0__DcLabel:-DC 2}
+      Portal__MtprotoServers__0__Protocol: ${Portal__MtprotoServers__0__Protocol:-MTProto 2.0}
+      Portal__MtprotoServers__0__OpenByDefault: ${Portal__MtprotoServers__0__OpenByDefault:-true}
+      Portal__MtprotoServers__1__Name: ${Portal__MtprotoServers__1__Name:-Production configuration}
+      Portal__MtprotoServers__1__Address: ${Portal__MtprotoServers__1__Address:-5.231.230.95:20543}
+      Portal__MtprotoServers__1__DcLabel: ${Portal__MtprotoServers__1__DcLabel:-DC 1}
+      Portal__MtprotoServers__1__Protocol: ${Portal__MtprotoServers__1__Protocol:-MTProto 2.0}
+      Portal__MtprotoServers__1__OpenByDefault: ${Portal__MtprotoServers__1__OpenByDefault:-false}
+    volumes:
+      - ./public.rsa.pem:/app/public.rsa.pem:ro
+      - ./data/mytelegram/my-portal/logs:/app/Logs
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
 configs:

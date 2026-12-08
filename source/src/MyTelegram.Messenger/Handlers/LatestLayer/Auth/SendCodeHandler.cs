@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using MyTelegram.Messenger.Services.ApiApps;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <summary>
@@ -22,7 +23,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
-internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHelper, IOptionsMonitor<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, ICacheManager<FutureAuthTokenCacheItem> cacheManager, IHashHelper hashHelper, ICountryHelper countryHelper, ICacheHelper<long, long> cacheHelper, IScheduleAppService scheduleAppService, ILayeredService<IAuthorizationConverter> authorizationLayeredService, IUserConverterService userConverterService, IVerificationCodeGenerator verificationCodeGenerator, IEventBus eventBus) : RpcResultObjectHandler<Schema.Auth.RequestSendCode, Schema.Auth.ISentCode>
+internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHelper, IOptionsMonitor<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, ICacheManager<FutureAuthTokenCacheItem> cacheManager, IHashHelper hashHelper, ICountryHelper countryHelper, ICacheHelper<long, long> cacheHelper, IScheduleAppService scheduleAppService, ILayeredService<IAuthorizationConverter> authorizationLayeredService, IUserConverterService userConverterService, IVerificationCodeGenerator verificationCodeGenerator, IEventBus eventBus, IApiAppService apiAppService) : RpcResultObjectHandler<Schema.Auth.RequestSendCode, Schema.Auth.ISentCode>
 {
     private readonly int _maxFutureAuthTokens = 20;
     protected override async Task<ISentCode> HandleCoreAsync(IRequestInput input, RequestSendCode obj)
@@ -31,6 +32,17 @@ internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHe
         var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
         CheckPhoneNumber(phoneNumber);
         var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
+        if (userReadModel is { IsDeleted: true })
+        {
+            userReadModel = null;
+        }
+
+        await apiAppService.ValidateAuthAppAsync(
+            obj.ApiId,
+            obj.ApiHash,
+            requireSignUpPermission: userReadModel == null,
+            checkPublishedFlood: true);
+
         if (userReadModel != null)
         {
             if (peerHelper.IsBotUser(userReadModel.UserId) || userReadModel.UserId == MyTelegramConsts.NotificationServiceUserId)
@@ -45,7 +57,6 @@ internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHe
             }
         }
 
-        var code = verificationCodeGenerator.Generate();
         var phoneCodeHash = Guid.NewGuid().ToString("N");
         var timeout = options.CurrentValue.VerificationCodeExpirationSeconds;
         return await SendSmsCodeAsync(userReadModel, input, obj.PhoneNumber, phoneCodeHash, timeout);
@@ -110,23 +121,20 @@ internal sealed class SendCodeHandler(ICommandBus commandBus, IPeerHelper peerHe
     {
         if (obj.Settings.LogoutTokens?.Count > 0)
         {
-            if (obj.Settings.LogoutTokens?.Count > 0)
+            var cacheKeys = obj.Settings.LogoutTokens.Take(_maxFutureAuthTokens).Select(p => FutureAuthTokenCacheItem.GetCacheKey(BitConverter.ToString(SHA1.HashData(p.Span)).Replace("-", string.Empty))).ToList();
+            var cachedFutureTokens = await cacheManager.GetManyAsync(cacheKeys);
+            if (cachedFutureTokens.Any(p => p.Value.UserId == userReadModel.UserId))
             {
-                var cacheKeys = obj.Settings.LogoutTokens.Take(_maxFutureAuthTokens).Select(p => FutureAuthTokenCacheItem.GetCacheKey(BitConverter.ToString(SHA1.HashData(p.Span)).Replace("-", string.Empty))).ToList();
-                var cachedFutureTokens = await cacheManager.GetManyAsync(cacheKeys);
-                if (cachedFutureTokens.Any(p => p.Value.UserId == userReadModel.UserId))
+                if (userReadModel.HasPassword)
                 {
-                    if (userReadModel.HasPassword)
-                    {
-                        await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.WaitingForVerify, true));
-                        return (null, true);
-                    }
-                    else
-                    {
-                        var user = userConverterService.ToUser(input, userReadModel, null, layer: input.Layer);
-                        await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, user.Id, PasswordState.None));
-                        return (new TSentCodeSuccess { Authorization = authorizationLayeredService.GetConverter(input.Layer).CreateAuthorization(user) }, true);
-                    }
+                    await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.WaitingForVerify, true));
+                    return (null, true);
+                }
+                else
+                {
+                    var user = userConverterService.ToUser(input, userReadModel, null, layer: input.Layer);
+                    await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, user.Id, PasswordState.None));
+                    return (new TSentCodeSuccess { Authorization = authorizationLayeredService.GetConverter(input.Layer).CreateAuthorization(user) }, true);
                 }
             }
         }

@@ -21,3 +21,9 @@ services:
 
   messenger-command-server:
     image: ${MyTelegramRegistry}/mytelegram-messenger-command-server:latest
+
+  my-portal:
+    image: ${MyTelegramRegistry}/mytelegram-my-portal:latest
+
+  data-seeder:
+    image: ${MyTelegramRegistry}/mytelegram-data-seeder:latest

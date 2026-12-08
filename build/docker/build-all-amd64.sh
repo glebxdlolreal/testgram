@@ -7,3 +7,4 @@
 ./7.build-data-seeder.sh
 ./8.build-sfu.sh
 ./9.build-reflector.sh
+./11.build-my-portal.sh

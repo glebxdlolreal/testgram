@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.ApiApps;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <summary>
 /// Generate a login token, for <a href="https://corefork.telegram.org/api/qr-login">login via QR code</a>.<br/>
@@ -11,10 +13,12 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
-internal sealed class ExportLoginTokenHandler(ICacheHelper<long, CacheLoginToken> authKeyCacheHelper, ICacheHelper<string, CacheLoginToken> tokenCacheHelper, ICommandBus commandBus, IRandomHelper randomHelper, IEventBus eventBus, IUserAppService userAppService, ILayeredService<IAuthorizationConverter> layeredService, IUserConverterService userConverterService, IPhotoAppService photoAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestExportLoginToken, MyTelegram.Schema.Auth.ILoginToken>
+internal sealed class ExportLoginTokenHandler(ICacheHelper<long, CacheLoginToken> authKeyCacheHelper, ICacheHelper<string, CacheLoginToken> tokenCacheHelper, ICommandBus commandBus, IRandomHelper randomHelper, IEventBus eventBus, IUserAppService userAppService, ILayeredService<IAuthorizationConverter> layeredService, IUserConverterService userConverterService, IPhotoAppService photoAppService, IApiAppService apiAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestExportLoginToken, MyTelegram.Schema.Auth.ILoginToken>
 {
     protected override async Task<ILoginToken> HandleCoreAsync(IRequestInput input, RequestExportLoginToken obj)
     {
+        await apiAppService.ValidateAuthAppAsync(obj.ApiId, obj.ApiHash, checkPublishedFlood: true);
+
         if (authKeyCacheHelper.TryRemove(input.AuthKeyId, out var loginToken) && loginToken != null)
         {
             tokenCacheHelper.TryRemove(CacheLoginToken.GetTokenKey(loginToken.Token), out _);

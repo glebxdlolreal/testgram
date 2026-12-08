@@ -75,6 +75,7 @@ public class MyTelegramMessengerServerOptions
     public WebFilesConfig WebFiles { get; set; } = new();
     public TranscriptionConfig Transcription { get; set; } = new();
     public TranslationConfig Translation { get; set; } = new();
+    public ApiAppsConfig ApiApps { get; set; } = new();
 }
 
 /// <summary>
@@ -819,6 +820,39 @@ public class TranslationConfig
     /// </summary>
     [Range(1000, 200000)]
     public int MaxCharactersPerRequest { get; set; } = 25000;
+}
+
+/// <summary>
+/// Controls server-side <c>api_id</c>/<c>api_hash</c> validation and pre-seeded official apps,
+/// see <see href="https://corefork.telegram.org/api/obtaining_api_id"/>.
+/// </summary>
+public class ApiAppsConfig
+{
+    /// <summary>
+    /// When true, every auth method carrying <c>api_id</c>/<c>api_hash</c> validates against the
+    /// <c>api_apps</c> MongoDB registry and rejects unknown or mismatched pairs with <c>API_ID_INVALID</c>.
+    /// </summary>
+    public bool StrictValidation { get; set; } = true;
+
+    /// <summary>
+    /// When false (matching real Telegram), third-party <c>api_id</c>s created via the developer portal
+    /// cannot register brand-new phone numbers (<c>400 PHONE_NUMBER_APP_SIGNUP_FORBIDDEN</c>).
+    /// </summary>
+    public bool AllowUnofficialSignUp { get; set; } = false;
+
+    /// <summary>Optional extra official apps injected from configuration without rebuilding.</summary>
+    public List<ExtraOfficialAppConfig> ExtraOfficialApps { get; set; } = [];
+}
+
+public class ExtraOfficialAppConfig
+{
+    public int ApiId { get; set; }
+    public string ApiHash { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string ShortName { get; set; } = string.Empty;
+    public string Platform { get; set; } = "other";
+    public bool CanSignUp { get; set; } = true;
+    public bool IsPublishedFlood { get; set; }
 }
 
 

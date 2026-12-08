@@ -1,12 +1,16 @@
 ﻿using MyTelegram.Converters.Services.Interfaces;
 using MyTelegram.Schema.Auth;
 using MyTelegram.Schema.Help;
+using MyTelegram.Services.ApiApps;
 using IAuthorization = MyTelegram.Schema.Auth.IAuthorization;
 using TAuthorization = MyTelegram.Schema.Auth.TAuthorization;
 
 namespace MyTelegram.Converters.TLObjects.LatestLayer;
 
-internal sealed class AuthorizationConverter(IObjectMapper objectMapper, ISessionLocationResolver sessionLocationResolver) : IAuthorizationConverter, ITransientDependency
+internal sealed class AuthorizationConverter(
+    IObjectMapper objectMapper,
+    ISessionLocationResolver sessionLocationResolver,
+    IApiAppLookup? apiAppLookup = null) : IAuthorizationConverter, ITransientDependency
 {
     
     public int Layer => Layers.LayerLatest;
@@ -60,6 +64,20 @@ internal sealed class AuthorizationConverter(IObjectMapper objectMapper, ISessio
     public Schema.IAuthorization ToAuthorization(IDeviceReadModel deviceReadModel, long selfPermAuthKeyId = -1)
     {
         var authorization = objectMapper.Map<IDeviceReadModel, Schema.TAuthorization>(deviceReadModel);
+        if (apiAppLookup != null && apiAppLookup.TryGetCached(deviceReadModel.ApiId, out var app) && app != null)
+        {
+            if (!string.IsNullOrWhiteSpace(app.Title))
+            {
+                authorization.AppName = app.Title;
+            }
+
+            authorization.OfficialApp = app.IsOfficial;
+            if (string.IsNullOrWhiteSpace(authorization.Platform) && !string.IsNullOrWhiteSpace(app.Platform))
+            {
+                authorization.Platform = app.Platform;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(authorization.Platform))
         {
             authorization.Platform = !string.IsNullOrWhiteSpace(deviceReadModel.LangPack)
@@ -73,6 +91,11 @@ internal sealed class AuthorizationConverter(IObjectMapper objectMapper, ISessio
         authorization.Region = location.Region;
 
         authorization.Current = selfPermAuthKeyId == deviceReadModel.PermAuthKeyId;
+        if (authorization.Current)
+        {
+            // Per Telegram MTProto spec: for the current session, hash is always 0.
+            authorization.Hash = 0;
+        }
 
         return authorization;
     }

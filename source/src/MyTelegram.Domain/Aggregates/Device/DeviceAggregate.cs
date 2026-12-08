@@ -51,16 +51,14 @@ public class DeviceAggregate : SnapshotAggregateRoot<DeviceAggregate, DeviceId, 
             date = DateTime.UtcNow.ToTimestamp();
         }
 
-        var newParameters = _state.Parameters;
-        if (newParameters != null)
+        var newParameters = _state.Parameters != null
+            ? new Dictionary<string, string>(_state.Parameters)
+            : new Dictionary<string, string>();
+        if (parameters != null)
         {
-            if (parameters != null)
+            foreach (var kv in parameters)
             {
-                foreach (var kv in parameters)
-                {
-                    newParameters.Remove(kv.Key);
-                    newParameters.Add(kv.Key, kv.Value);
-                }
+                newParameters[kv.Key] = kv.Value;
             }
         }
         parameters = newParameters;

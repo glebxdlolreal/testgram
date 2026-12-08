@@ -16,16 +16,15 @@ internal sealed class ResetWebAuthorizationHandler(IQueryProcessor queryProcesso
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestResetWebAuthorization obj)
     {
         var deviceReadModel = await queryProcessor.ProcessAsync(new GetDeviceByHashQuery(input.UserId, obj.Hash));
-        if (deviceReadModel != null)
-        {
-            await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(deviceReadModel.PermAuthKeyId, deviceReadModel.UserId));
-            var command = new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(deviceReadModel.PermAuthKeyId), deviceReadModel.PermAuthKeyId, deviceReadModel.TempAuthKeyId);
-            await commandBus.PublishAsync(command);
-        }
-        else
+        if (deviceReadModel == null)
         {
             logger.LogWarning("Cannot find device, userId: {UserId}, hash: {Hash}", input.UserId, obj.Hash);
+            RpcErrors.RpcErrors400.HashInvalid.ThrowRpcError();
         }
+
+        await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(deviceReadModel!.PermAuthKeyId, deviceReadModel.UserId));
+        var command = new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(deviceReadModel.PermAuthKeyId), deviceReadModel.PermAuthKeyId, deviceReadModel.TempAuthKeyId);
+        await commandBus.PublishAsync(command);
 
         return new TBoolTrue();
     }

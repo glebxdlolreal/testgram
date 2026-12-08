@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.ApiApps;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
@@ -9,12 +10,15 @@ internal sealed class ImportBotAuthorizationHandler(
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportBotAuthorization, MyTelegram.Schema.Auth.IAuthorization>
+    IMongoDatabase mongoDatabase,
+    IApiAppService apiAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportBotAuthorization, MyTelegram.Schema.Auth.IAuthorization>
 {
     private const string BotCollection = "botfather-bot-state";
 
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestImportBotAuthorization obj)
     {
+        await apiAppService.ValidateAuthAppAsync(obj.ApiId, obj.ApiHash, checkPublishedFlood: true);
+
         var bot = await mongoDatabase.GetCollection<BsonDocument>(BotCollection)
             .Find(new BsonDocument("Token", obj.BotAuthToken))
             .FirstOrDefaultAsync();

@@ -40,6 +40,7 @@ using MyTelegram.Core;
 using MyTelegram.EventBus;
 using MyTelegram.Messenger;
 using MyTelegram.Messenger.Converters.ConverterServices;
+using MyTelegram.Messenger.Services.ApiApps;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.ReadModel.Interfaces;
@@ -85,9 +86,22 @@ public class Property12_WebTokenImportAuthorizationTests
         var layeredService = new Mock<ILayeredService<IAuthorizationConverter>>();
         layeredService.Setup(x => x.GetConverter(It.IsAny<int>())).Returns(authorizationConverter.Object);
 
-        // Constructor arg order (post-simplification, no IOptionsMonitor):
+        var apiAppService = new Mock<IApiAppService>();
+        apiAppService
+            .Setup(x => x.ValidateAuthAppAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns((int apiId, string? _, bool _, bool _, CancellationToken _) =>
+            {
+                if (apiId <= 0)
+                {
+                    RpcErrors.RpcErrors400.ApiIdInvalid.ThrowRpcError();
+                }
+
+                return Task.FromResult<MyTelegram.ApiApps.ApiAppSummary?>(null);
+            });
+
+        // Constructor arg order:
         // (IWebTokenAuthCacheHelper, IEventBus, IUserAppService,
-        //  ILayeredService<IAuthorizationConverter>, IUserConverterService, IPhotoAppService)
+        //  ILayeredService<IAuthorizationConverter>, IUserConverterService, IPhotoAppService, IApiAppService)
         var handler = CreateMessengerHandler(
             "MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportWebTokenAuthorizationHandler",
             cacheHelper,
@@ -95,7 +109,8 @@ public class Property12_WebTokenImportAuthorizationTests
             userAppService.Object,
             layeredService.Object,
             userConverterService.Object,
-            photoAppService.Object);
+            photoAppService.Object,
+            apiAppService.Object);
 
         var request = new RequestImportWebTokenAuthorization
         {

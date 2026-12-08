@@ -1,3 +1,6 @@
+using MyTelegram.ApiApps;
+using MyTelegram.Messenger.Services.ApiApps;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <summary>
 /// Set time-to-live of current session
@@ -10,10 +13,16 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SetAuthorizationTTLHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSetAuthorizationTTL, IBool>
+internal sealed class SetAuthorizationTTLHandler(IAuthorizationTtlStore authorizationTtlStore) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSetAuthorizationTTL, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestSetAuthorizationTTL obj)
+    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestSetAuthorizationTTL obj)
     {
-        return Task.FromResult<IBool>(new TBoolTrue());
+        if (obj.AuthorizationTtlDays is < ApiAppConsts.MinAuthorizationTtlDays or > ApiAppConsts.MaxAuthorizationTtlDays)
+        {
+            RpcErrors.RpcErrors400.TtlDaysInvalid.ThrowRpcError();
+        }
+
+        await authorizationTtlStore.SetTtlDaysAsync(input.UserId, obj.AuthorizationTtlDays);
+        return new TBoolTrue();
     }
 }

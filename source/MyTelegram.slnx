@@ -9,6 +9,7 @@
     <Project Path="src/MyTelegram.Messenger.CommandServer/MyTelegram.Messenger.CommandServer.csproj" />
     <Project Path="src/MyTelegram.Messenger.QueryServer/MyTelegram.Messenger.QueryServer.csproj" />
     <Project Path="src/MyTelegram.Messenger/MyTelegram.Messenger.csproj" />
+    <Project Path="src/MyTelegram.MyPortal/MyTelegram.MyPortal.csproj" />
     <Project Path="src/MyTelegram.Services/MyTelegram.Services.csproj" />
     <Project Path="src/MyTelegram.SmsSender/MyTelegram.SmsSender.csproj" />
     <Project Path="src/MyTelegram.TestApp/MyTelegram.TestApp.csproj" />

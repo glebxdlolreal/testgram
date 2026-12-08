@@ -17,16 +17,15 @@ internal sealed class ResetAuthorizationHandler(ICommandBus commandBus, IQueryPr
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestResetAuthorization obj)
     {
         var deviceReadModel = await queryProcessor.ProcessAsync(new GetDeviceByHashQuery(input.UserId, obj.Hash));
-        if (deviceReadModel != null)
-        {
-            await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(deviceReadModel.PermAuthKeyId, input.UserId));
-            var command = new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(deviceReadModel.PermAuthKeyId), deviceReadModel.PermAuthKeyId, deviceReadModel.TempAuthKeyId);
-            await commandBus.PublishAsync(command);
-        }
-        else
+        if (deviceReadModel == null)
         {
             logger.LogWarning("Cannot find device data, userId: {UserId}, hash: {Hash}", input.UserId, obj.Hash);
+            RpcErrors.RpcErrors400.HashInvalid.ThrowRpcError();
         }
+
+        await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(deviceReadModel!.PermAuthKeyId, input.UserId));
+        var command = new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(deviceReadModel.PermAuthKeyId), deviceReadModel.PermAuthKeyId, deviceReadModel.TempAuthKeyId);
+        await commandBus.PublishAsync(command);
 
         return new TBoolTrue();
     }

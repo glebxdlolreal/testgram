@@ -3,9 +3,11 @@ using EventFlow.MongoDB.Extensions;
 using MyTelegram.Caching.Redis;
 using MyTelegram.Converters.Extensions;
 using MyTelegram.Messenger.NativeAot;
+using MyTelegram.Messenger.Services.ApiApps;
 using MyTelegram.QueryHandlers.MongoDB;
 using MyTelegram.ReadModel.MongoDB;
 using MyTelegram.ReadModel.ReadModelLocators;
+using MyTelegram.Services.ApiApps;
 using MyTelegram.Services.NativeAot;
 using ChannelFullReadModel = MyTelegram.ReadModel.MongoDB.ChannelFullReadModel;
 using ChannelReadModel = MyTelegram.ReadModel.MongoDB.ChannelReadModel;
@@ -31,6 +33,9 @@ public static class MyTelegramMessengerServerExtensions
         services.AddTransient<IChatInviteLinkHelper, ChatInviteLinkHelper>();
         services.AddSingleton(typeof(IDomainEventCacheHelper<>), typeof(DomainEventCacheHelper<>));
         services.AddSingleton<IWebTokenAuthCacheHelper, WebTokenAuthCacheHelper>();
+        services.AddSingleton<ApiAppService>();
+        services.AddSingleton<IApiAppService>(sp => sp.GetRequiredService<ApiAppService>());
+        services.AddSingleton<IApiAppLookup>(sp => sp.GetRequiredService<ApiAppService>());
         //services.AddSingleton(typeof(IReadModelCacheHelper<>), typeof(ReadModelCacheHelper<>));
         services.AddSingleton(typeof(IInMemoryRepository<,>), typeof(InMemoryRepository<,>));
 
