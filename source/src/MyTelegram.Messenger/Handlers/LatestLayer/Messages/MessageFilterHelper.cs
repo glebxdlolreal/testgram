@@ -6,13 +6,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// See https://corefork.telegram.org/api/search#filtering-by-message-type
 /// </summary>
 /// <remarks>
-/// A filter maps to a <em>set</em> of message types rather than a single one, because
-/// <c>MediaHelper.GeMessageType</c> classifies every <c>TMessageMediaDocument</c> as
-/// <see cref="MessageType.Document"/>: videos, gifs, voice notes and music are all stored
-/// as <c>Document</c>. Narrowing those filters to a single type would return nothing, so
-/// each media filter also matches <c>Document</c> and therefore yields a wider result set
-/// than the official server. Precise classification requires reworking the media pipeline
-/// and reindexing existing messages.
+/// <c>MediaHelper.GeMessageType</c> classifies document media granularly into
+/// <see cref="MessageType.Video"/>, <see cref="MessageType.Gif"/>, <see cref="MessageType.Voice"/>,
+/// <see cref="MessageType.Music"/>, and <see cref="MessageType.Document"/>, so each media filter
+/// maps directly to its matching message type(s) without pulling unrelated generic documents.
 /// </remarks>
 internal static class MessageFilterHelper
 {
@@ -32,14 +29,14 @@ internal static class MessageFilterHelper
 
             TInputMessagesFilterPhotos => [MessageType.Photo],
             TInputMessagesFilterChatPhotos => [MessageType.Photo],
-            TInputMessagesFilterVideo => [MessageType.Video, MessageType.Document],
-            TInputMessagesFilterRoundVideo => [MessageType.Video, MessageType.Document],
-            TInputMessagesFilterPhotoVideo => [MessageType.Photo, MessageType.Video, MessageType.Document],
+            TInputMessagesFilterVideo => [MessageType.Video],
+            TInputMessagesFilterRoundVideo => [MessageType.Video],
+            TInputMessagesFilterPhotoVideo => [MessageType.Photo, MessageType.Video],
             TInputMessagesFilterDocument => [MessageType.Document],
-            TInputMessagesFilterGif => [MessageType.Gif, MessageType.Document],
-            TInputMessagesFilterVoice => [MessageType.Voice, MessageType.Document],
-            TInputMessagesFilterRoundVoice => [MessageType.Voice, MessageType.Document],
-            TInputMessagesFilterMusic => [MessageType.Music, MessageType.Document],
+            TInputMessagesFilterGif => [MessageType.Gif],
+            TInputMessagesFilterVoice => [MessageType.Voice],
+            TInputMessagesFilterRoundVoice => [MessageType.Voice, MessageType.Video],
+            TInputMessagesFilterMusic => [MessageType.Music],
             TInputMessagesFilterUrl => [MessageType.Url],
             TInputMessagesFilterPhoneCalls => [MessageType.PhoneCall],
             TInputMessagesFilterGeo => [MessageType.Geo],
@@ -65,6 +62,14 @@ internal static class MessageFilterHelper
     public static bool IsMyMentionsFilter(IMessagesFilter? filter)
     {
         return filter is TInputMessagesFilterMyMentions;
+    }
+
+    /// <summary>
+    /// <c>inputMessagesFilterChatPhotos</c> selects chat photo updates and photo messages.
+    /// </summary>
+    public static bool IsChatPhotosFilter(IMessagesFilter? filter)
+    {
+        return filter is TInputMessagesFilterChatPhotos;
     }
 
     /// <summary>

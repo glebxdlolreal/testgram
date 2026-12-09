@@ -1,4 +1,8 @@
+using MyTelegram.Messenger.Services.Entities;
+using MyTelegram.Messenger.Services.WebPages;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Get preview of webpage
 /// Possible errors
@@ -10,10 +14,41 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetWebPagePreviewHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetWebPagePreview, MyTelegram.Schema.Messages.IWebPagePreview>
+internal sealed class GetWebPagePreviewHandler(IWebPageScraperService webPageScraperService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetWebPagePreview, MyTelegram.Schema.Messages.IWebPagePreview>
 {
-    protected override Task<MyTelegram.Schema.Messages.IWebPagePreview> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetWebPagePreview obj)
+    protected override async Task<MyTelegram.Schema.Messages.IWebPagePreview> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetWebPagePreview obj)
     {
-        return Task.FromResult<MyTelegram.Schema.Messages.IWebPagePreview>(new TWebPagePreview { Media = new TMessageMediaEmpty(), Users = new TVector<IUser>(), Chats = new TVector<IChat>() });
+        if (string.IsNullOrWhiteSpace(obj.Message))
+        {
+            RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
+        }
+
+        MessageEntityValidator.Validate(obj.Message, obj.Entities);
+
+        var url = webPageScraperService.ExtractFirstUrl(obj.Message, obj.Entities);
+        if (string.IsNullOrEmpty(url))
+        {
+            return new TWebPagePreview
+            {
+                Media = new TMessageMediaEmpty(),
+                Users = [],
+                Chats = []
+            };
+        }
+
+        var webPage = await webPageScraperService.GetWebPageAsync(url, hash: 0, userId: input.UserId);
+        IMessageMedia media = webPage is Schema.TWebPage
+            ? new TMessageMediaWebPage { Webpage = webPage }
+            : new TMessageMediaEmpty();
+
+        return new TWebPagePreview
+        {
+            Media = media,
+            Users = [],
+            Chats = []
+        };
     }
 }
