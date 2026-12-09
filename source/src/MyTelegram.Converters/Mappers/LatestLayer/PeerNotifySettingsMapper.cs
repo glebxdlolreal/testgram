@@ -31,8 +31,8 @@ internal sealed class PeerNotifySettingsMapper
         destination.StoriesIosSound = NotificationSoundConverter.ToTl(source.StoriesIosSound);
         destination.StoriesAndroidSound = NotificationSoundConverter.ToTl(source.StoriesAndroidSound);
         destination.StoriesOtherSound = NotificationSoundConverter.ToTl(source.StoriesOtherSound);
-        //destination.StoriesMuted = source.StoriesMuted;
-        //destination.StoriesHideSender = source.StoriesHideSender;
+        destination.StoriesMuted = source.StoriesMuted;
+        destination.StoriesHideSender = source.StoriesHideSender;
 
         return destination;
     }

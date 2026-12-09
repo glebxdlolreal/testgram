@@ -24,7 +24,8 @@ public class UserSignUpSaga(UserSignUpSagaId id, IEventStore eventStore, IIdGene
                 domainEvent.AggregateEvent.AccessHash,
                 domainEvent.AggregateEvent.PhoneNumber,
                 domainEvent.AggregateEvent.FirstName,
-                domainEvent.AggregateEvent.LastName
+                domainEvent.AggregateEvent.LastName,
+                noJoinedNotifications: domainEvent.AggregateEvent.NoJoinedNotifications
             );
             Publish(createUserCommand);
             Emit(new UserSignUpSuccessSagaEvent(domainEvent.AggregateEvent.RequestInfo,

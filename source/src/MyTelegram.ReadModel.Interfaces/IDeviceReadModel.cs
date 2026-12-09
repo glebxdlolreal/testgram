@@ -24,6 +24,10 @@ public interface IDeviceReadModel : IReadModel
     string SystemVersion { get; }
     long TempAuthKeyId { get; }
     long UserId { get; }
-    //string? JsonParameters { get; }
-    Dictionary<string ,string>? Parameters { get; }
+    Dictionary<string, string>? Parameters { get; }
+
+    int TempAuthKeyExpiresAt => 0;
+    bool Confirmed => false;
+    bool EncryptedRequestsDisabled => false;
+    bool CallRequestsDisabled => false;
 }

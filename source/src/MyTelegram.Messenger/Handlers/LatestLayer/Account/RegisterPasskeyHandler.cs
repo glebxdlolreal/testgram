@@ -27,6 +27,15 @@ internal sealed class RegisterPasskeyHandler(IPasskeyService passkeyService) : R
                 LastUsageDate = doc.LastUsageDate
             };
         }
+        catch (PasskeyLimitExceededException)
+        {
+            new RpcError(400, "PASSKEYS_TOO_MUCH").ThrowRpcError();
+            return null!;
+        }
+        catch (RpcException)
+        {
+            throw;
+        }
         catch
         {
             RpcErrors.RpcErrors400.CredentialInvalid.ThrowRpcError();

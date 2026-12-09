@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Device;
+using MyTelegram.Messenger.Services.Passkey;
 using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.TwoFactor;
 
@@ -22,7 +23,8 @@ public class AccountDeletionService(
     IPassportVerificationStore passportVerificationStore,
     IUserAppService userAppService,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
-    ILogger<AccountDeletionService> logger)
+    ILogger<AccountDeletionService> logger,
+    IPasskeyService? passkeyService = null)
     : IAccountDeletionService, ISingletonDependency
 {
     private const string CollectionName = "account_deletions";
@@ -64,6 +66,10 @@ public class AccountDeletionService(
 
         await twoFactorService.RemovePasswordAsync(userId);
         await twoFactorService.ClearPasswordResetStateAsync(userId);
+        if (passkeyService != null)
+        {
+            await passkeyService.DeleteAllForUserAsync(userId, cancellationToken);
+        }
 
         // The passport secret went with the password, so the documents are unreadable from here on -
         // and they are identity papers, which is the last thing to leave behind on a deleted account.

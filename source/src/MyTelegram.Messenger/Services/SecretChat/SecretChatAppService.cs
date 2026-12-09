@@ -1,5 +1,6 @@
 using MyTelegram.Domain.Aggregates.EncryptedChat;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Services.Phone;
 
 namespace MyTelegram.Messenger.Services.SecretChat;
@@ -18,7 +19,8 @@ public class SecretChatAppService(
     ILayeredService<IEncryptedMessageConverter> encryptedMessageLayeredService,
     ILayeredService<IEncryptedFileConverter> encryptedFileLayeredService,
     IPeerSettingsStateStore? peerSettingsStateStore = null,
-    IPeerSettingsService? peerSettingsService = null) : ISecretChatAppService, ITransientDependency
+    IPeerSettingsService? peerSettingsService = null,
+    IDeviceAuthorizationPolicy? deviceAuthorizationPolicy = null) : ISecretChatAppService, ITransientDependency
 {
     /// <summary>
     /// Upper bound on an encrypted payload. Keeps a single message comfortably inside MongoDB's 16 MB
@@ -61,6 +63,12 @@ public class SecretChatAppService(
         if (await blockCacheAppService.IsBlockedAsync(targetUserId, input.UserId))
         {
             RpcErrors.RpcErrors403.UserIsBlocked.ThrowRpcError();
+        }
+
+        if (deviceAuthorizationPolicy != null &&
+            !await deviceAuthorizationPolicy.HasAnyDeviceAcceptingEncryptedRequestsAsync(targetUserId))
+        {
+            RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError();
         }
 
         // The server MUST validate the DH range of g_a (public value; not a confidentiality breach).

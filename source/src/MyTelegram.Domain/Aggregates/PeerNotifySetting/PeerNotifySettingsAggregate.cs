@@ -31,7 +31,9 @@ public class PeerNotifySettingsAggregate : SnapshotAggregateRoot<PeerNotifySetti
         NotificationSoundValue? otherSound = null,
         NotificationSoundValue? storiesIosSound = null,
         NotificationSoundValue? storiesAndroidSound = null,
-        NotificationSoundValue? storiesOtherSound = null)
+        NotificationSoundValue? storiesOtherSound = null,
+        bool? storiesMuted = null,
+        bool? storiesHideSender = null)
     {
         var current = _state.PeerNotifySettings ?? PeerNotifySettings.DefaultSettings;
 
@@ -45,13 +47,27 @@ public class PeerNotifySettingsAggregate : SnapshotAggregateRoot<PeerNotifySetti
             otherSound ?? current.OtherSound,
             storiesIosSound ?? current.StoriesIosSound,
             storiesAndroidSound ?? current.StoriesAndroidSound,
-            storiesOtherSound ?? current.StoriesOtherSound);
+            storiesOtherSound ?? current.StoriesOtherSound,
+            storiesMuted ?? current.StoriesMuted,
+            storiesHideSender ?? current.StoriesHideSender);
 
         Emit(new PeerNotifySettingsUpdatedEvent(requestInfo,
             ownerPeerId,
             peerType,
             peerId,
             peerNotifySettings));
+    }
+
+    public void ResetPeerNotifySettings(
+        long ownerPeerId,
+        PeerType peerType,
+        long peerId)
+    {
+        Emit(new PeerNotifySettingsResetEvent(
+            ownerPeerId,
+            peerType,
+            peerId,
+            PeerNotifySettings.DefaultSettings));
     }
 
     protected override Task<PeerNotifySettingsSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)

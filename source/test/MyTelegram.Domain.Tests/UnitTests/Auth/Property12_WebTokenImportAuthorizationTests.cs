@@ -41,8 +41,10 @@ using MyTelegram.EventBus;
 using MyTelegram.Messenger;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.ApiApps;
+using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Auth;
@@ -60,9 +62,11 @@ public class Property12_WebTokenImportAuthorizationTests
     {
         // Arrange: the token store resolves only for the Success branch.
         var resolvedItem = testCase.Branch == ImportBranch.Success
-            ? new WebTokenCacheItem(testCase.ResolvedUserId, testCase.ApiId)
+            ? new WebTokenAuthRecord(testCase.ResolvedUserId, testCase.ApiId, DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds())
             : null;
-        var cacheHelper = new FakeWebTokenAuthCacheHelper(testCase.WebAuthToken, resolvedItem);
+        var tokenStore = new FakeWebTokenAuthStore(testCase.WebAuthToken, resolvedItem);
+        var twoFactorService = new Mock<ITwoFactorService>();
+        twoFactorService.Setup(x => x.HasPasswordAsync(It.IsAny<long>())).ReturnsAsync(false);
         var eventBus = new CapturingEventBus();
 
         // The resolved user read model is null here (mirroring the shared null-user path in
@@ -100,11 +104,12 @@ public class Property12_WebTokenImportAuthorizationTests
             });
 
         // Constructor arg order:
-        // (IWebTokenAuthCacheHelper, IEventBus, IUserAppService,
+        // (IWebTokenAuthStore, ITwoFactorService, IEventBus, IUserAppService,
         //  ILayeredService<IAuthorizationConverter>, IUserConverterService, IPhotoAppService, IApiAppService)
         var handler = CreateMessengerHandler(
             "MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportWebTokenAuthorizationHandler",
-            cacheHelper,
+            tokenStore,
+            twoFactorService.Object,
             eventBus,
             userAppService.Object,
             layeredService.Object,
@@ -199,26 +204,26 @@ public class Property12_WebTokenImportAuthorizationTests
         return Activator.CreateInstance(type, args)!;
     }
 
-    /// <summary>Resolves the configured WebAuthToken to a WebTokenCacheItem (Success branch) or
-    /// returns false for any token (unresolvable branch), mirroring the ICacheHelper contract.</summary>
-    private sealed class FakeWebTokenAuthCacheHelper(string token, WebTokenCacheItem? item)
-        : IWebTokenAuthCacheHelper
+    /// <summary>Resolves the configured WebAuthToken to a WebTokenAuthRecord once (Success branch) or
+    /// returns null for any token (unresolvable branch), mirroring the IWebTokenAuthStore contract.</summary>
+    private sealed class FakeWebTokenAuthStore(string token, WebTokenAuthRecord? item)
+        : IWebTokenAuthStore
     {
-        public bool TryAdd(string key, WebTokenCacheItem value) => throw new NotImplementedException();
+        private bool _consumed;
 
-        public bool TryGetValue(string key, out WebTokenCacheItem? value)
+        public Task StoreAsync(string key, WebTokenAuthRecord record, TimeSpan ttl, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<WebTokenAuthRecord?> ConsumeAsync(string key, CancellationToken cancellationToken = default)
         {
-            if (item != null && key == token)
+            if (!_consumed && item != null && key == token)
             {
-                value = item;
-                return true;
+                _consumed = true;
+                return Task.FromResult<WebTokenAuthRecord?>(item);
             }
 
-            value = null;
-            return false;
+            return Task.FromResult<WebTokenAuthRecord?>(null);
         }
-
-        public bool TryRemove(string key, out WebTokenCacheItem? value) => throw new NotImplementedException();
     }
 
     /// <summary>Captures published BindUserIdToSessionEvents so the test can assert the resolved user

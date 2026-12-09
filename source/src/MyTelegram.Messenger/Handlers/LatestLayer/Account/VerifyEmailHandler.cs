@@ -1,9 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Auth;
+using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Schema.Account;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Verify an email address.
 /// Possible errors
@@ -17,157 +22,237 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </remarks>
 internal sealed class VerifyEmailHandler(
     IMongoDatabase database,
-    IPassportVerificationStore passportVerificationStore) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestVerifyEmail, MyTelegram.Schema.Account.IEmailVerified>
+    IPassportVerificationStore passportVerificationStore,
+    IOAuthIdTokenVerifier oauthVerifier,
+    ICommandBus commandBus,
+    IQueryProcessor queryProcessor,
+    IUserAppService userAppService,
+    IEventBus eventBus,
+    IVerificationCodeGenerator verificationCodeGenerator,
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestVerifyEmail, MyTelegram.Schema.Account.IEmailVerified>
 {
-    protected override async Task<MyTelegram.Schema.Account.IEmailVerified> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestVerifyEmail obj)
+    private const int MaxFailedAttempts = 5;
+
+    protected override async Task<MyTelegram.Schema.Account.IEmailVerified> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestVerifyEmail obj)
     {
-        string? code = null;
-        string? email = null;
-
-        // Extract code from verification
-        if (obj.Verification is MyTelegram.Schema.TEmailVerificationCode codeVerification)
-        {
-            code = codeVerification.Code;
-        }
-        else if (obj.Verification is MyTelegram.Schema.TEmailVerificationGoogle googleVerification)
-        {
-            // Google token verification not implemented yet
-            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
-        }
-        else if (obj.Verification is MyTelegram.Schema.TEmailVerificationApple appleVerification)
-        {
-            // Apple token verification not implemented yet
-            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
-        }
-
-        if (string.IsNullOrWhiteSpace(code))
-        {
-            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
-        }
-
-        // Query MongoDB for verification code
-        var collection = database.GetCollection<BsonDocument>("email_verification_codes");
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-        // Find code for this user
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("UserId", input.UserId),
-            Builders<BsonDocument>.Filter.Eq("Code", code)
-        );
-
-        var doc = await collection.Find(filter).FirstOrDefaultAsync();
-
-        if (doc == null)
-        {
-            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
-        }
-
-        // Check expiration
-        var expireDate = doc["ExpireDate"].AsInt64;
-        if (now > expireDate)
-        {
-            // Clean up expired code
-            await collection.DeleteOneAsync(filter);
-            RpcErrors.RpcErrors400.EmailVerifyExpired.ThrowRpcError();
-        }
-
-        email = doc["Email"].AsString;
-
-        // Verify purpose matches
-        var storedPurpose = doc["Purpose"].AsString;
         var requestedPurpose = obj.Purpose.GetType().Name;
+        var email = await ResolveVerifiedEmailAsync(input.UserId, requestedPurpose, obj.Purpose, obj.Verification);
 
-        if (storedPurpose != requestedPurpose)
+        if (obj.Purpose is TEmailVerifyPurposeLoginSetup loginSetup)
         {
-            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
-        }
-
-        // Delete used code
-        await collection.DeleteOneAsync(filter);
-
-        // Handle different purposes
-        if (obj.Purpose is MyTelegram.Schema.TEmailVerifyPurposeLoginSetup loginSetup)
-        {
-            // During login setup - verify email and send login code to phone
-            var userCollection = database.GetCollection<BsonDocument>("eventflow-userreadmodel");
-            var userFilter = Builders<BsonDocument>.Filter.Eq("UserId", input.UserId);
-            var userUpdate = Builders<BsonDocument>.Update
-                .Set("Email", email)
-                .Set("EmailVerified", true)
-                .Set("EmailVerifiedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-
-            await userCollection.UpdateOneAsync(userFilter, userUpdate);
-
-            // Generate and send phone code
-            var phoneCode = Random.Shared.Next(10000, 99999).ToString();
-            var phoneCodeHash = Guid.NewGuid().ToString("N");
-            var phoneCodeNow = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var phoneCodeExpire = phoneCodeNow + 300;
-
-            var phoneCodeCollection = database.GetCollection<BsonDocument>("phone_verification_codes");
-            var phoneCodeDoc = new BsonDocument
+            var phoneNumber = loginSetup.PhoneNumber.ToPhoneNumber();
+            if (string.IsNullOrEmpty(phoneNumber) || !long.TryParse(phoneNumber, out _))
             {
-                ["PhoneNumber"] = loginSetup.PhoneNumber,
-                ["Code"] = phoneCode,
-                ["PhoneCodeHash"] = phoneCodeHash,
-                ["CreatedAt"] = phoneCodeNow,
-                ["ExpireDate"] = phoneCodeExpire,
-                ["UserId"] = input.UserId
-            };
+                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+            }
 
-            await phoneCodeCollection.DeleteManyAsync(
-                Builders<BsonDocument>.Filter.Eq("PhoneNumber", loginSetup.PhoneNumber)
-            );
-            await phoneCodeCollection.InsertOneAsync(phoneCodeDoc);
+            if (string.IsNullOrWhiteSpace(loginSetup.PhoneCodeHash))
+            {
+                RpcErrors.RpcErrors400.PhoneHashExpired.ThrowRpcError();
+            }
 
-            Console.WriteLine($"[EMAIL LOGIN] Email verified: {email}, Phone code sent to {loginSetup.PhoneNumber}: {phoneCode}");
+            var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
+            if (userReadModel is { IsDeleted: true })
+            {
+                userReadModel = null;
+            }
 
-            // Return emailVerifiedLogin with sentCode
-            return new MyTelegram.Schema.Account.TEmailVerifiedLogin
+            var targetUserId = input.UserId != 0 ? input.UserId : (userReadModel?.UserId ?? 0);
+            if (targetUserId != 0)
+            {
+                await PersistLoginEmailAsync(targetUserId, email);
+            }
+
+            // Issue a real AppCodeAggregate so SendAppCodeEventHandler handles delivery and auth.signIn validates it.
+            var phoneCode = verificationCodeGenerator.Generate();
+            var phoneCodeHash = Guid.NewGuid().ToString("N");
+            var now = DateTime.UtcNow.ToTimestamp();
+            var timeout = options.CurrentValue.VerificationCodeExpirationSeconds;
+            var codeType = targetUserId != 0 ? AppCodeType.SignInAppCode : AppCodeType.SignInSmsCode;
+
+            var createCommand = new CreateAppCodeCommand(
+                AppCodeId.Create(phoneNumber, phoneCodeHash),
+                input.ToRequestInfo() with { UserId = targetUserId },
+                targetUserId,
+                phoneNumber,
+                phoneCode,
+                phoneCodeHash,
+                now,
+                email,
+                codeType);
+            await commandBus.PublishAsync(createCommand);
+
+            return new TEmailVerifiedLogin
             {
                 Email = email,
-                SentCode = new MyTelegram.Schema.Auth.TSentCode
+                SentCode = new TSentCode
                 {
-                    Type = new MyTelegram.Schema.Auth.TSentCodeTypeApp { Length = 5 },
+                    Type = codeType == AppCodeType.SignInAppCode
+                        ? new TSentCodeTypeApp { Length = phoneCode.Length }
+                        : new TSentCodeTypeSms { Length = phoneCode.Length },
                     PhoneCodeHash = phoneCodeHash,
-                    NextType = new MyTelegram.Schema.Auth.TCodeTypeCall(),
-                    Timeout = 300
+                    NextType = codeType == AppCodeType.SignInAppCode ? new TCodeTypeSms() : null,
+                    Timeout = timeout
                 }
             };
         }
-        else if (obj.Purpose is MyTelegram.Schema.TEmailVerifyPurposeLoginChange)
+
+        if (obj.Purpose is TEmailVerifyPurposeLoginChange)
         {
-            // Change login email after authorization
-            var userCollection = database.GetCollection<BsonDocument>("eventflow-userreadmodel");
-            var userFilter = Builders<BsonDocument>.Filter.Eq("UserId", input.UserId);
-            var userUpdate = Builders<BsonDocument>.Update
-                .Set("Email", email)
-                .Set("EmailVerified", true)
-                .Set("EmailVerifiedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            if (input.UserId == 0)
+            {
+                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            }
 
-            await userCollection.UpdateOneAsync(userFilter, userUpdate);
+            await PersistLoginEmailAsync(input.UserId, email);
 
-            return new MyTelegram.Schema.Account.TEmailVerified
+            return new TEmailVerified
             {
                 Email = email
             };
         }
-        else if (obj.Purpose is MyTelegram.Schema.TEmailVerifyPurposePassport)
+
+        if (obj.Purpose is TEmailVerifyPurposePassport)
         {
+            if (input.UserId == 0)
+            {
+                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            }
+
             // The address may now be saved as a securePlainEmail.
             // https://corefork.telegram.org/passport/encryption#secureplaindata
             await passportVerificationStore.SetEmailVerifiedAsync(input.UserId, email);
 
-            return new MyTelegram.Schema.Account.TEmailVerified
+            return new TEmailVerified
             {
                 Email = email
             };
         }
 
-        // Default response
-        return new MyTelegram.Schema.Account.TEmailVerified
+        RpcErrors.RpcErrors400.EmailNotAllowed.ThrowRpcError();
+        return null!;
+    }
+
+    private async Task<string> ResolveVerifiedEmailAsync(
+        long userId,
+        string requestedPurpose,
+        IEmailVerifyPurpose purpose,
+        IEmailVerification verification)
+    {
+        switch (verification)
         {
-            Email = email
-        };
+            case TEmailVerificationGoogle googleVerification:
+            {
+                var identity = await oauthVerifier.VerifyGoogleIdTokenAsync(googleVerification.Token);
+                if (identity == null || !identity.EmailVerified)
+                {
+                    RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                }
+
+                return identity!.Email;
+            }
+
+            case TEmailVerificationApple appleVerification:
+            {
+                var identity = await oauthVerifier.VerifyAppleIdTokenAsync(appleVerification.Token);
+                if (identity == null || !identity.EmailVerified)
+                {
+                    RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                }
+
+                return identity!.Email;
+            }
+
+            case TEmailVerificationCode codeVerification:
+            {
+                if (string.IsNullOrWhiteSpace(codeVerification.Code))
+                {
+                    RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                }
+
+                var collection = database.GetCollection<BsonDocument>("email_verification_codes");
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+                var filters = new List<FilterDefinition<BsonDocument>>
+                {
+                    Builders<BsonDocument>.Filter.Eq("UserId", userId),
+                    Builders<BsonDocument>.Filter.Eq("Purpose", requestedPurpose)
+                };
+
+                if (purpose is TEmailVerifyPurposeLoginSetup loginSetup && !string.IsNullOrWhiteSpace(loginSetup.PhoneCodeHash))
+                {
+                    filters.Add(Builders<BsonDocument>.Filter.Eq("PhoneCodeHash", loginSetup.PhoneCodeHash));
+                }
+
+                var candidates = await collection
+                    .Find(Builders<BsonDocument>.Filter.And(filters))
+                    .Sort(Builders<BsonDocument>.Sort.Descending("CreatedAt"))
+                    .ToListAsync();
+
+                if (candidates.Count == 0)
+                {
+                    RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                }
+
+                var submittedBytes = Encoding.UTF8.GetBytes(codeVerification.Code.Trim());
+                BsonDocument? matched = null;
+                foreach (var candidate in candidates)
+                {
+                    var storedCode = candidate.GetValue("Code", string.Empty).AsString;
+                    var storedBytes = Encoding.UTF8.GetBytes(storedCode);
+                    if (CryptographicOperations.FixedTimeEquals(storedBytes, submittedBytes))
+                    {
+                        matched = candidate;
+                        break;
+                    }
+                }
+
+                if (matched == null)
+                {
+                    // Increment failure counter on the latest pending code and burn it once exhausted.
+                    var latest = candidates[0];
+                    var latestId = latest["_id"];
+                    var failedCount = latest.TryGetValue("FailedCount", out var fc) && fc.IsNumeric ? fc.ToInt32() + 1 : 1;
+                    if (failedCount >= MaxFailedAttempts)
+                    {
+                        await collection.DeleteOneAsync(Builders<BsonDocument>.Filter.Eq("_id", latestId));
+                        RpcErrors.RpcErrors400.EmailVerifyExpired.ThrowRpcError();
+                    }
+                    else
+                    {
+                        await collection.UpdateOneAsync(
+                            Builders<BsonDocument>.Filter.Eq("_id", latestId),
+                            Builders<BsonDocument>.Update.Set("FailedCount", failedCount));
+                    }
+
+                    RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                }
+
+                var matchedId = matched!["_id"];
+                var expireDate = matched["ExpireDate"].ToInt64();
+                await collection.DeleteOneAsync(Builders<BsonDocument>.Filter.Eq("_id", matchedId));
+
+                if (now > expireDate)
+                {
+                    RpcErrors.RpcErrors400.EmailVerifyExpired.ThrowRpcError();
+                }
+
+                return matched["Email"].AsString;
+            }
+
+            default:
+                RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                return string.Empty;
+        }
+    }
+
+    private async Task PersistLoginEmailAsync(long userId, string email)
+    {
+        await commandBus.PublishAsync(new UpdateUserLoginEmailCommand(UserId.Create(userId), email));
+        userAppService.InvalidateCache(userId);
+        await eventBus.PublishAsync(new UserCacheInvalidatedEvent(userId));
     }
 }

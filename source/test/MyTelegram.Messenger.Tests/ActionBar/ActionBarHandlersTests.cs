@@ -421,7 +421,7 @@ public class ActionBarHandlersTests
         var meta = new Metadata();
 
         rm.ApplyAsync(ctx, new DomainEvent<UserAggregate, UserId, UserCreatedEvent>(
-            new UserCreatedEvent(RequestInfo.Empty, SelfId, 1, "79991112233", "Alice", "Smith", null, false, 180, DateTime.UtcNow),
+            new UserCreatedEvent(RequestInfo.Empty, SelfId, 1, "79991112233", "Alice", "Smith", null, false, 180, DateTime.UtcNow, false),
             meta, DateTimeOffset.UtcNow, userId, 1), CancellationToken.None);
         rm.ApplyAsync(ctx, new DomainEvent<UserAggregate, UserId, UserProfileUpdatedEvent>(
             new UserProfileUpdatedEvent(RequestInfo.Empty, SelfId, "Alice", "Smith", "My bio", false, true),

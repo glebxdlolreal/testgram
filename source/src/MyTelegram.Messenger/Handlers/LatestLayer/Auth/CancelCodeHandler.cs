@@ -31,7 +31,7 @@ internal sealed class CancelCodeHandler(
         // already-expired code is a no-op that reports PHONE_CODE_EXPIRED (no state change).
         var appCode = await queryProcessor.ProcessAsync(new GetLatestAppCodeQuery(phoneNumber, obj.PhoneCodeHash));
         var now = DateTime.UtcNow.ToTimestamp();
-        if (appCode == null || appCode.Expire < now)
+        if (appCode == null || appCode.Expire < now || appCode.Canceled)
         {
             RpcErrors.RpcErrors400.PhoneCodeExpired.ThrowRpcError();
         }

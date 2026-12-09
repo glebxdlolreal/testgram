@@ -100,6 +100,28 @@ public class DeviceAggregate : SnapshotAggregateRoot<DeviceAggregate, DeviceId, 
         Emit(new DeviceTempAuthKeyBoundEvent(permAuthKeyId, tempAuthKeyId, expiresAt));
     }
 
+    public void UpdateAuthorizationSettings(
+        bool? confirmed,
+        bool? encryptedRequestsDisabled,
+        bool? callRequestsDisabled)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        var nextConfirmed = confirmed ?? _state.Confirmed;
+        var nextEncryptedDisabled = encryptedRequestsDisabled ?? _state.EncryptedRequestsDisabled;
+        var nextCallDisabled = callRequestsDisabled ?? _state.CallRequestsDisabled;
+        Emit(new DeviceAuthorizationSettingsUpdatedEvent(
+            _state.PermAuthKeyId,
+            nextConfirmed,
+            nextEncryptedDisabled,
+            nextCallDisabled));
+    }
+
+    public void UpdateDeviceDateActive(int dateActive)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new DeviceDateActiveUpdatedEvent(_state.PermAuthKeyId, dateActive));
+    }
+
     protected override Task<DeviceSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)
     {
         return Task.FromResult(new DeviceSnapshot(_state.PermAuthKeyId,
@@ -122,7 +144,11 @@ public class DeviceAggregate : SnapshotAggregateRoot<DeviceAggregate, DeviceId, 
             _state.IsActive,
             _state.Parameters,
             _state.Hash,
-            _state.TempAuthKeyExpiresAt));
+            _state.TempAuthKeyExpiresAt,
+            _state.Confirmed,
+            _state.EncryptedRequestsDisabled,
+            _state.CallRequestsDisabled,
+            _state.DateActive));
     }
 
     protected override Task LoadSnapshotAsync(DeviceSnapshot snapshot, ISnapshotMetadata metadata, CancellationToken cancellationToken)

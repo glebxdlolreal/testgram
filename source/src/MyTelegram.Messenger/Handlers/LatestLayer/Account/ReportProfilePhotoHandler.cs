@@ -1,4 +1,8 @@
+using MongoDB.Bson;
+using MongoDB.Driver;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Report a profile photo of a dialog
 /// Possible errors
@@ -9,19 +13,54 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ReportProfilePhotoHandler(ILogger<ReportProfilePhotoHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestReportProfilePhoto, IBool>
+internal sealed class ReportProfilePhotoHandler(
+    IMongoDatabase database,
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
+    ILogger<ReportProfilePhotoHandler> logger)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestReportProfilePhoto, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestReportProfilePhoto obj)
+    private const string CollectionName = "profile_photo_reports";
+
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestReportProfilePhoto obj)
     {
-        long? photoId = null;
-        switch (obj.PhotoId)
+        if (obj.Peer is null or TInputPeerEmpty)
         {
-            case TInputPhoto inputPhoto:
-                photoId = inputPhoto.Id;
-                break;
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        logger.LogInformation("ReportProfilePhotoHandler peer: {Peer}, photoId: {PhotoId}, reason: {@Reason}, message: {Message}", obj.Peer, photoId, obj.Reason, obj.Message);
-        return Task.FromResult<IBool>(new TBoolTrue());
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer!);
+        var peer = peerHelper.GetPeer(obj.Peer!, input.UserId);
+        if (peer.PeerId == 0)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (obj.PhotoId is not TInputPhoto inputPhoto || inputPhoto.Id == 0)
+        {
+            RpcErrors.RpcErrors400.PhotoIdInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        var reasonName = obj.Reason?.GetType().Name ?? "Unknown";
+        var doc = new BsonDocument
+        {
+            ["ReporterUserId"] = input.UserId,
+            ["PeerType"] = (int)peer.PeerType,
+            ["PeerId"] = peer.PeerId,
+            ["PhotoId"] = inputPhoto.Id,
+            ["Reason"] = reasonName,
+            ["Message"] = obj.Message ?? string.Empty,
+            ["Date"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        };
+
+        await database.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(doc);
+        logger.LogInformation(
+            "Recorded profile photo report by {ReporterUserId} for {PeerType} {PeerId}, photoId: {PhotoId}, reason: {Reason}",
+            input.UserId, peer.PeerType, peer.PeerId, inputPhoto.Id, reasonName);
+
+        return new TBoolTrue();
     }
 }

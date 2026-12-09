@@ -1,0 +1,62 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using StackExchange.Redis;
+
+namespace MyTelegram.Messenger.Services.Auth;
+
+public sealed record WebTokenAuthRecord(long UserId, int ApiId, long ExpiresAtUnix);
+
+/// <summary>
+/// Shared Redis-backed single-use store for <c>auth.importWebTokenAuthorization</c> tokens.
+/// </summary>
+public interface IWebTokenAuthStore
+{
+    Task StoreAsync(string token, WebTokenAuthRecord record, TimeSpan ttl, CancellationToken cancellationToken = default);
+    Task<WebTokenAuthRecord?> ConsumeAsync(string token, CancellationToken cancellationToken = default);
+}
+
+public sealed class RedisWebTokenAuthStore(IConnectionMultiplexer redis) : IWebTokenAuthStore, ISingletonDependency
+{
+    public async Task StoreAsync(string token, WebTokenAuthRecord record, TimeSpan ttl, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            throw new ArgumentException("Token must not be empty.", nameof(token));
+        }
+
+        var db = redis.GetDatabase();
+        var json = System.Text.Json.JsonSerializer.Serialize(record);
+        await db.StringSetAsync(GetKey(token), json, ttl > TimeSpan.Zero ? ttl : TimeSpan.FromMinutes(5));
+    }
+
+    public async Task<WebTokenAuthRecord?> ConsumeAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        var db = redis.GetDatabase();
+        var value = await db.StringGetDeleteAsync(GetKey(token));
+        if (!value.HasValue)
+        {
+            return null;
+        }
+
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<WebTokenAuthRecord>(value.ToString());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static string GetKey(string token)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        return $"auth:webtoken:{hash}";
+    }
+}

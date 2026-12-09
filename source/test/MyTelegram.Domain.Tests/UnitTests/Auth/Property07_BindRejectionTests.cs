@@ -65,12 +65,14 @@ public class Property07_BindRejectionTests
         var queryProcessor = new StubQueryProcessor(device);
         var commandBus = new CapturingCommandBus();
 
-        // NOTE: BindTempAuthKeyHandler(ICommandBus commandBus, IQueryProcessor queryProcessor)
+        // NOTE: BindTempAuthKeyHandler(ICommandBus, IQueryProcessor, IMongoDatabase?, IAesHelper?)
         // -- commandBus is the FIRST constructor argument.
         var handler = CreateMessengerHandler(
             "MyTelegram.Messenger.Handlers.LatestLayer.Auth.BindTempAuthKeyHandler",
             commandBus,
-            queryProcessor);
+            queryProcessor,
+            null,
+            null);
 
         var request = new RequestBindTempAuthKey
         {
@@ -132,7 +134,9 @@ public class Property07_BindRejectionTests
                     PermAuthKeyId = testCase.Kind == RejectionKind.MismatchedPermKey
                         ? testCase.PermAuthKeyId + 1
                         : testCase.PermAuthKeyId,
-                    TempSessionId = 42L,
+                    TempSessionId = testCase.Kind == RejectionKind.MismatchedTempSessionId
+                        ? 42L
+                        : 1L,
                     ExpiresAt = testCase.ExpiresAt
                 };
                 return inner.ToBytes();
@@ -176,7 +180,7 @@ public class Property07_BindRejectionTests
     }
 
     /// <summary>Reflectively constructs an internal sealed handler from the Messenger assembly.</summary>
-    private static object CreateMessengerHandler(string typeName, params object[] args)
+    private static object CreateMessengerHandler(string typeName, params object?[] args)
     {
         var assembly = typeof(MyTelegramMessengerServerOptions).Assembly;
         var type = assembly.GetType(typeName, throwOnError: true)!;
@@ -245,6 +249,7 @@ public enum RejectionKind
     MismatchedTempKey,
     MismatchedPermKey,
     MismatchedNonce,
+    MismatchedTempSessionId,
     MissingPermKey
 }
 
@@ -272,6 +277,7 @@ public static class BindRejectionArbitraries
             RejectionKind.MismatchedTempKey,
             RejectionKind.MismatchedPermKey,
             RejectionKind.MismatchedNonce,
+            RejectionKind.MismatchedTempSessionId,
             RejectionKind.MissingPermKey);
 
         var authKeyGen = Gen.Choose(1, int.MaxValue).Select(i => (long)i);

@@ -39,21 +39,10 @@ internal sealed class ResetLoginEmailHandler(
         }
 
         // (3) Requirement 5.4 — a reset must not already have been requested for this App_Code.
-        //
-        // Field-availability constraint: the LoginEmailResetRequested flag (the design's mapping of
-        // reset_pending_date) lives on AppCodeState/AppCodeSnapshot but is not projected onto
-        // IAppCodeReadModel (which exposes only Code/Expire/PhoneCodeHash/PhoneNumber/Email). It is
-        // therefore not observable from the read side here, so the TASK_ALREADY_EXISTS guard cannot
-        // be evaluated at the handler level with the currently-available read-model fields. This
-        // mirrors the field-availability documentation approach used by ResendCodeHandler.
-        //
-        // In practice this branch is unreachable under the current SMS-only flow: SendCodeHandler
-        // never emits an auth.sentCodeTypeEmailCode, so no login email is ever configured and step
-        // (2) short-circuits to EMAIL_INSTALL_MISSING before a reset can be requested (see the
-        // design "Reality note / SMS-only"). Should the login-email verification flow later be
-        // added, the idempotence guard should be enforced either by projecting
-        // LoginEmailResetRequested onto the read model, or in AppCodeAggregate.ResetLoginEmail
-        // (raising TASK_ALREADY_EXISTS when the flag is already set).
+        if (appCode!.LoginEmailResetRequested)
+        {
+            RpcErrors.RpcErrors400.TaskAlreadyExists.ThrowRpcError();
+        }
 
         // (4) Requirement 5.1 — publish the reset (keeping the same phone_code_hash) which switches
         // delivery back to the SMS medium, and return a SentCode describing that new medium.

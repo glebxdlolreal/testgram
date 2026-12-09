@@ -9,7 +9,8 @@ public record AuthCacheItem(
     byte[]? NewNonce = null,
     byte[]? A = null,
     byte[]? Ga = null,
-    int? DcId = null
+    int? DcId = null,
+    int? ExpiresIn = null
 )
 {
     public static string GetCacheKey(byte[] serverNonce)

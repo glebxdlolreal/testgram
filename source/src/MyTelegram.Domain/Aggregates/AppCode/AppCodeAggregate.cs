@@ -28,7 +28,17 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
         long creationTime)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        Emit(new AppCodeResendEvent(requestInfo, code, sentCodeType, creationTime));
+        var now = DateTime.UtcNow.ToTimestamp();
+        if (_state.Canceled || now > _state.Expire)
+        {
+            RpcErrors.RpcErrors400.PhoneCodeExpired.ThrowRpcError();
+        }
+
+        var userId = _state.UserId;
+        var phoneNumber = _state.PhoneNumber ?? string.Empty;
+        var email = _state.Email;
+        var expire = _state.Expire;
+        Emit(new AppCodeResendEvent(requestInfo, code, sentCodeType, creationTime, userId, phoneNumber, email, expire));
     }
 
     public void ResetLoginEmail(RequestInfo requestInfo,
@@ -36,7 +46,15 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
         long creationTime)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        Emit(new AppCodeLoginEmailResetEvent(requestInfo, code, creationTime));
+        if (_state.LoginEmailResetRequested)
+        {
+            RpcErrors.RpcErrors400.TaskAlreadyExists.ThrowRpcError();
+        }
+
+        var userId = _state.UserId;
+        var phoneNumber = _state.PhoneNumber ?? string.Empty;
+        var expire = _state.Expire;
+        Emit(new AppCodeLoginEmailResetEvent(requestInfo, code, creationTime, userId, phoneNumber, expire));
     }
 
     public void RequirePaidAuth(RequestInfo requestInfo,
@@ -75,7 +93,8 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
         long accessHash,
         string phoneNumber,
         string firstName,
-        string? lastName)
+        string? lastName,
+        bool noJoinedNotifications = false)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
@@ -98,7 +117,8 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
             accessHash,
             phoneNumber,
             firstName,
-            lastName
+            lastName,
+            noJoinedNotifications
         ));
     }
 
@@ -107,7 +127,9 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
         string phoneNumber,
         string code,
         string phoneCodeHash,
-        long creationTime)
+        long creationTime,
+        string? email = null,
+        AppCodeType appCodeType = AppCodeType.SignInSmsCode)
     {
         Specs.AggregateIsNew.ThrowDomainErrorIfNotSatisfied(this);
         var expire = GetExpirationMinutes();
@@ -118,7 +140,9 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
             code,
             expire,
             phoneCodeHash,
-            creationTime));
+            creationTime,
+            email,
+            appCodeType));
     }
 
     protected override Task<AppCodeSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)

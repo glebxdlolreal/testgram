@@ -90,6 +90,15 @@ internal sealed class AuthorizationConverter(
         authorization.Country = location.Country;
         authorization.Region = location.Region;
 
+        authorization.EncryptedRequestsDisabled = deviceReadModel.EncryptedRequestsDisabled;
+        authorization.CallRequestsDisabled = deviceReadModel.CallRequestsDisabled;
+        authorization.DateActive = deviceReadModel.DateActive > 0 ? deviceReadModel.DateActive : deviceReadModel.DateCreated;
+        // Sessions are unconfirmed until confirmed via account.changeAuthorizationSettings or older than 7 days.
+        var sevenDaysAgo = (int)DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeSeconds();
+        authorization.Unconfirmed = !deviceReadModel.Confirmed &&
+                                    deviceReadModel.DateCreated > sevenDaysAgo &&
+                                    selfPermAuthKeyId != deviceReadModel.PermAuthKeyId;
+
         authorization.Current = selfPermAuthKeyId == deviceReadModel.PermAuthKeyId;
         if (authorization.Current)
         {

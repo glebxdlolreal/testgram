@@ -10,7 +10,9 @@ public class PeerNotifySettings(
     NotificationSoundValue? otherSound = null,
     NotificationSoundValue? storiesIosSound = null,
     NotificationSoundValue? storiesAndroidSound = null,
-    NotificationSoundValue? storiesOtherSound = null)
+    NotificationSoundValue? storiesOtherSound = null,
+    bool? storiesMuted = null,
+    bool? storiesHideSender = null)
 {
     public static PeerNotifySettings DefaultSettings { get; } = new(true, false, 0, "default");
     public int? MuteUntil { get; init; } = muteUntil; //= 0;// = int.MaxValue;
@@ -55,4 +57,8 @@ public class PeerNotifySettings(
 
     /// <inheritdoc cref="StoriesIosSound" />
     public NotificationSoundValue? StoriesOtherSound { get; init; } = storiesOtherSound;
+
+    public bool? StoriesMuted { get; init; } = storiesMuted;
+
+    public bool? StoriesHideSender { get; init; } = storiesHideSender;
 }

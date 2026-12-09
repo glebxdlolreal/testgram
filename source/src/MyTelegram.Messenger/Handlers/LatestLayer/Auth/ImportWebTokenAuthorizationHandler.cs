@@ -1,6 +1,9 @@
 using MyTelegram.Messenger.Services.ApiApps;
+using MyTelegram.Messenger.Services.Auth;
+using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
+
 /// <summary>
 /// Login by importing an authorization token
 /// Possible errors
@@ -12,35 +15,76 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
 internal sealed class ImportWebTokenAuthorizationHandler(
-    IWebTokenAuthCacheHelper webTokenAuthCacheHelper,
+    IWebTokenAuthStore webTokenAuthStore,
+    ITwoFactorService twoFactorService,
     IEventBus eventBus,
     IUserAppService userAppService,
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    IApiAppService apiAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization, MyTelegram.Schema.Auth.IAuthorization>
+    IApiAppService apiAppService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization, MyTelegram.Schema.Auth.IAuthorization>
 {
-    protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization obj)
+    protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization obj)
     {
         // 1. Validate the (api_id, api_hash) pair against the api_apps registry.
         await apiAppService.ValidateAuthAppAsync(obj.ApiId, obj.ApiHash, checkPublishedFlood: false);
 
-        // 2. Resolve the web auth token to the authorized account.
-        if (!webTokenAuthCacheHelper.TryGetValue(obj.WebAuthToken, out var webTokenItem) ||
-            webTokenItem == null ||
-            (webTokenItem.ApiId > 0 && webTokenItem.ApiId != obj.ApiId))
+        if (string.IsNullOrWhiteSpace(obj.WebAuthToken))
+        {
+            RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
+        }
+
+        // 2. Atomically consume the single-use Redis-backed web auth token.
+        var webTokenItem = await webTokenAuthStore.ConsumeAsync(obj.WebAuthToken);
+        if (webTokenItem == null || (webTokenItem.ApiId > 0 && webTokenItem.ApiId != obj.ApiId))
         {
             RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
             return null!;
         }
 
-        // 3. Bind the resolved user to the current session and build the authorization
-        //    (Requirement 6.1), mirroring ImportLoginTokenHandler.
+        if (webTokenItem.ExpiresAtUnix > 0 && webTokenItem.ExpiresAtUnix < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        {
+            RpcErrors.RpcErrors400.AuthTokenExpired.ThrowRpcError();
+            return null!;
+        }
+
         var userId = webTokenItem.UserId;
-        await eventBus.PublishAsync(new BindUserIdToSessionEvent(userId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         var userReadModel = await userAppService.GetAsync(userId);
+        if (userReadModel is { IsDeleted: true })
+        {
+            RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        // 3. Enforce 2FA before granting session authorization.
+        var hasPassword = (userReadModel?.HasPassword ?? false) || await twoFactorService.HasPasswordAsync(userId);
+        if (hasPassword)
+        {
+            await eventBus.PublishAsync(new UserSignInSuccessEvent(
+                input.ReqMsgId,
+                input.AuthKeyId,
+                input.PermAuthKeyId,
+                userId,
+                PasswordState.WaitingForVerify,
+                true));
+            RpcErrors.RpcErrors401.SessionPasswordNeeded.ThrowRpcError();
+            return null!;
+        }
+
+        // 4. Bind the resolved user to the current session and notify SignInSuccess.
+        await eventBus.PublishAsync(new BindUserIdToSessionEvent(userId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
+        await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userId, PasswordState.None));
+
         var photos = await photoAppService.GetPhotosAsync(userReadModel);
-        ILayeredUser? user = userReadModel == null ? null : userConverterService.ToUser(input, userReadModel, photos);
+        ILayeredUser? user = userReadModel == null ? null : userConverterService.ToUser(input, userReadModel, photos, layer: input.Layer);
+        if (user != null)
+        {
+            user.Self = true;
+        }
+
         return layeredService.GetConverter(input.Layer).CreateAuthorization(user);
     }
 }

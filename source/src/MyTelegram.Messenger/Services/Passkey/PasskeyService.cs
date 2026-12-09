@@ -18,8 +18,11 @@ public interface IPasskeyService
     Task<PasskeyLoginResult> VerifyLoginAsync(string credentialId, string rawCredentialId, string clientDataJson, byte[] clientDataRaw, byte[] authenticatorData, byte[] signature, string userHandle);
     Task<List<PasskeyDocument>> GetPasskeysAsync(long userId);
     Task DeletePasskeyAsync(long userId, string id);
+    Task DeleteAllForUserAsync(long userId, CancellationToken cancellationToken = default);
     Task UpdateSignCountAsync(string credentialId, uint signCount, int lastUsageDate);
 }
+
+public sealed class PasskeyLimitExceededException() : InvalidOperationException("Passkey limit reached");
 
 public sealed record PasskeyLoginResult(PasskeyDocument Passkey, uint SignCount, int UserDcId, long UserId);
 
@@ -45,7 +48,7 @@ public class PasskeyService(
     {
         var existingPasskeys = await GetPasskeysAsync(userId);
         if (existingPasskeys.Count >= MaxPasskeysPerAccount)
-            throw new InvalidOperationException("Passkey limit reached");
+            throw new PasskeyLimitExceededException();
 
         var challenge = GenerateChallenge();
         var challengeB64 = Base64UrlEncode(challenge);
@@ -61,7 +64,12 @@ public class PasskeyService(
                 name = userName,
                 displayName = userName
             },
-            pubKeyCredParams = new[] { new { type = "public-key", alg = -7 }, new { type = "public-key", alg = -257 } },
+            pubKeyCredParams = new[]
+            {
+                new { type = "public-key", alg = -7 },
+                new { type = "public-key", alg = -8 },
+                new { type = "public-key", alg = -257 }
+            },
             timeout = ttlSeconds * 1000,
             attestation = "none",
             excludeCredentials = existingPasskeys.Select(p => new { type = "public-key", id = p.Id }).ToArray(),
@@ -73,6 +81,10 @@ public class PasskeyService(
 
     public async Task<PasskeyDocument> VerifyRegistrationAsync(long userId, string credentialId, string rawCredentialId, string clientDataJson, byte[] attestationData)
     {
+        var existingPasskeys = await GetPasskeysAsync(userId);
+        if (existingPasskeys.Count >= MaxPasskeysPerAccount)
+            throw new PasskeyLimitExceededException();
+
         var expectedChallenge = await cacheManager.GetAsync(RegistrationChallengeKey(userId));
         if (expectedChallenge == null)
             throw new InvalidOperationException("Registration challenge expired or not found");
@@ -89,6 +101,14 @@ public class PasskeyService(
         if (!CredentialIdsMatch(credentialId, rawCredentialId, attestedCredentialId))
             throw new InvalidOperationException("Credential ID mismatch");
 
+        // Validate that the COSE public key uses a supported algorithm (-7 ES256, -8 EdDSA, -257 RS256).
+        var coseKey = ReadCoseKey(authData.CosePublicKey!);
+        if (coseKey.Alg is not (-7 or -8 or -257))
+            throw new InvalidOperationException($"Unsupported passkey algorithm: {coseKey.Alg}");
+
+        var provider = PasskeyAaguidRegistry.Resolve(authData.Aaguid);
+        var aaguidString = authData.Aaguid is { Length: 16 } ? new Guid(authData.Aaguid, bigEndian: true).ToString() : null;
+
         await cacheManager.RemoveAsync(RegistrationChallengeKey(userId));
 
         return new PasskeyDocument
@@ -96,7 +116,9 @@ public class PasskeyService(
             Id = credentialId,
             RawId = rawCredentialId,
             UserId = userId,
-            Name = "Passkey",
+            Name = provider.Name,
+            SoftwareEmojiId = provider.SoftwareEmojiId,
+            Aaguid = aaguidString,
             PublicKey = authData.CosePublicKey!,
             SignCount = authData.SignCount,
             CreatedAt = DateTime.UtcNow.ToTimestamp()
@@ -173,6 +195,9 @@ public class PasskeyService(
 
     public async Task DeletePasskeyAsync(long userId, string id) =>
         await Collection.DeleteOneAsync(p => p.UserId == userId && p.Id == id);
+
+    public async Task DeleteAllForUserAsync(long userId, CancellationToken cancellationToken = default) =>
+        await Collection.DeleteManyAsync(p => p.UserId == userId, cancellationToken);
 
     public async Task UpdateSignCountAsync(string credentialId, uint signCount, int lastUsageDate) =>
         await Collection.UpdateOneAsync(
@@ -353,7 +378,7 @@ public class PasskeyService(
         var signCount = ReadSignCount(authData);
 
         if (!requireAttestedCredentialData)
-            return new AuthenticatorData(rpIdHash, flags, signCount, null, null);
+            return new AuthenticatorData(rpIdHash, flags, signCount, null, null, null);
 
         if ((flags & AttestedCredentialDataFlag) == 0)
             throw new InvalidOperationException("No attested credential data");
@@ -362,6 +387,7 @@ public class PasskeyService(
         if (authData.Length < offset + 2)
             throw new InvalidOperationException("credential id length is missing");
 
+        var aaguid = authData[37..53];
         var credIdLen = (authData[offset] << 8) | authData[offset + 1];
         offset += 2;
         if (authData.Length < offset + credIdLen)
@@ -372,7 +398,7 @@ public class PasskeyService(
         if (authData.Length <= offset)
             throw new InvalidOperationException("COSE public key is missing");
 
-        return new AuthenticatorData(rpIdHash, flags, signCount, credentialId, authData[offset..]);
+        return new AuthenticatorData(rpIdHash, flags, signCount, aaguid, credentialId, authData[offset..]);
     }
 
     private static uint ReadSignCount(byte[] authData) =>
@@ -403,6 +429,13 @@ public class PasskeyService(
                 return;
 
             throw new InvalidOperationException("Signature verification failed");
+        }
+
+        if (key.Alg == -8 && key.X is { Length: 32 })
+        {
+            if (!Ed25519Verifier.Verify(key.X, data, signature))
+                throw new InvalidOperationException("Ed25519 signature verification failed");
+            return;
         }
 
         if (key.Alg == -257 && key.N != null && key.E != null)
@@ -473,6 +506,6 @@ public class PasskeyService(
         return new CoseKey((int)alg, x, y, n, e);
     }
 
-    private sealed record AuthenticatorData(byte[] RpIdHash, byte Flags, uint SignCount, byte[]? CredentialId, byte[]? CosePublicKey);
+    private sealed record AuthenticatorData(byte[] RpIdHash, byte Flags, uint SignCount, byte[]? Aaguid, byte[]? CredentialId, byte[]? CosePublicKey);
     private sealed record CoseKey(int Alg, byte[]? X, byte[]? Y, byte[]? N, byte[]? E);
 }

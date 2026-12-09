@@ -3,6 +3,7 @@ using MyTelegram.Domain.Aggregates.PeerNotifySetting;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Privacy;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
@@ -20,7 +21,9 @@ public class AutoArchiveNonContactDomainEventHandler(
     IContactAppService contactAppService,
     IUserAppService userAppService,
     IPeerSettingsStateStore peerSettingsStateStore,
-    IPeerSettingsService peerSettingsService)
+    IPeerSettingsService peerSettingsService,
+    IQueryProcessor? queryProcessor = null,
+    IGlobalPrivacyPolicy? globalPrivacyPolicy = null)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<DialogAggregate, DialogId, InboxMessageReceivedEvent>
 {
@@ -33,6 +36,7 @@ public class AutoArchiveNonContactDomainEventHandler(
         var aggregateEvent = domainEvent.AggregateEvent;
         if (!aggregateEvent.IsNewDialog)
         {
+            await TryUnarchiveIfEligibleAsync(aggregateEvent, cancellationToken);
             return;
         }
 
@@ -92,5 +96,46 @@ public class AutoArchiveNonContactDomainEventHandler(
 
         await peerSettingsStateStore.MarkAutoarchivedAsync(ownerUserId, toPeer, DateTime.UtcNow.ToTimestamp());
         await peerSettingsService.PushUpdateAsync(ownerUserId, toPeer);
+    }
+
+    private async Task TryUnarchiveIfEligibleAsync(InboxMessageReceivedEvent aggregateEvent, CancellationToken cancellationToken)
+    {
+        if (queryProcessor == null || globalPrivacyPolicy == null)
+        {
+            return;
+        }
+
+        var ownerUserId = aggregateEvent.OwnerPeerId;
+        var toPeer = aggregateEvent.ToPeer;
+        var dialogId = DialogId.Create(ownerUserId, toPeer);
+        var dialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(dialogId.Value), cancellationToken);
+        if (dialog == null || dialog.FolderId != ArchiveFolderId)
+        {
+            return;
+        }
+
+        var notifyId = PeerNotifySettingsId.Create(ownerUserId, toPeer.PeerType, toPeer.PeerId);
+        var notify = await queryProcessor.ProcessAsync(new GetPeerNotifySettingsByIdQuery(notifyId.Value), cancellationToken);
+        var now = DateTime.UtcNow.ToTimestamp();
+        var isMuted = notify?.NotifySettings != null &&
+                      (notify.NotifySettings.Silent == true ||
+                       (notify.NotifySettings.MuteUntil.HasValue && notify.NotifySettings.MuteUntil.Value > now));
+
+        var filters = await queryProcessor.ProcessAsync(new GetDialogFiltersQuery(ownerUserId), cancellationToken);
+        var isInCustomFolder = filters != null && filters.Any(f =>
+            f.Filter.IncludePeers.Any(p => p.Peer.PeerType == toPeer.PeerType && p.Peer.PeerId == toPeer.PeerId) ||
+            f.Filter.PinnedPeers.Any(p => p.Peer.PeerType == toPeer.PeerType && p.Peer.PeerId == toPeer.PeerId));
+
+        if (!await globalPrivacyPolicy.ShouldUnarchiveOnIncomingMessageAsync(ownerUserId, isMuted, isInCustomFolder, cancellationToken))
+        {
+            return;
+        }
+
+        var detachedInfo = aggregateEvent.RequestInfo with
+        {
+            ReqMsgId = DateTime.UtcNow.Ticks,
+            RequestId = Guid.NewGuid()
+        };
+        await commandBus.PublishAsync(new UpdateDialogFolderCommand(dialogId, detachedInfo, folderId: 0), cancellationToken);
     }
 }

@@ -1,10 +1,16 @@
-using System.Security.Cryptography;
 using MyTelegram.Messenger.Services.Email;
 using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.Schema.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
+/// <summary>
+/// Request recovery code of a <a href="https://corefork.telegram.org/api/srp">2FA password</a>, only for accounts with a <a href="https://corefork.telegram.org/api/srp#email-verification">recovery email configured</a>.
+/// <para><c>See <a href="https://corefork.telegram.org/method/auth.requestPasswordRecovery"/> </c></para>
+/// </summary>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✔]
+/// </remarks>
 internal sealed class RequestPasswordRecoveryHandler(ITwoFactorService twoFactorService, IEmailSender emailSender)
     : RpcResultObjectHandler<RequestRequestPasswordRecovery, IPasswordRecovery>
 {
@@ -17,12 +23,18 @@ internal sealed class RequestPasswordRecoveryHandler(ITwoFactorService twoFactor
         }
 
         // The recovery code is the single factor that resets a 2FA password, so it must come from a CSPRNG.
-        // Random.Shared is xoshiro256**: its state is recoverable from earlier observed outputs (e.g. codes
-        // sent to an address the attacker controls), which would let the next victim's code be predicted.
-        var recoveryCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-        await twoFactorService.SetRecoveryEmailAsync(input.UserId, passwordDoc.RecoveryEmail, recoveryCode);
-        await emailSender.SendVerificationCodeAsync(passwordDoc.RecoveryEmail, "Testgram Password Recovery", recoveryCode, "Your password recovery code is:");
+        // Store it separately from UnconfirmedRecoveryEmail so HasRecovery stays true.
+        var recoveryCode = twoFactorService.GenerateNumericCode();
+        await twoFactorService.SetPasswordRecoveryCodeAsync(input.UserId, recoveryCode);
+        await emailSender.SendVerificationCodeAsync(
+            passwordDoc!.RecoveryEmail!,
+            "Testgram Password Recovery",
+            recoveryCode,
+            "Your password recovery code is:");
 
-        return new TPasswordRecovery { EmailPattern = twoFactorService.GetRecoveryEmailPattern(passwordDoc.RecoveryEmail) ?? passwordDoc.RecoveryEmail };
+        return new TPasswordRecovery
+        {
+            EmailPattern = twoFactorService.GetRecoveryEmailPattern(passwordDoc.RecoveryEmail) ?? passwordDoc.RecoveryEmail!
+        };
     }
 }

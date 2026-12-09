@@ -3,9 +3,17 @@ using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
+/// <summary>
+/// Obtain configuration for two-factor authorization with password
+/// <para><c>See <a href="https://corefork.telegram.org/method/account.getPassword"/> </c></para>
+/// </summary>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✔]
+/// </remarks>
 internal sealed class GetPasswordHandler(
     ITwoFactorService twoFactorService,
-    MyTelegram.Messenger.Services.Passport.IPassportValueStore passportValueStore)
+    MyTelegram.Messenger.Services.Passport.IPassportValueStore passportValueStore,
+    IUserAppService userAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestGetPassword, MyTelegram.Schema.Account.IPassword>
 {
     /// <summary>
@@ -22,6 +30,7 @@ internal sealed class GetPasswordHandler(
         var secureRandom = RandomNumberGenerator.GetBytes(256);
 
         var doc = await twoFactorService.GetPasswordAsync(input.UserId);
+        var userReadModel = input.UserId != 0 ? await userAppService.GetAsync((long?)input.UserId) : null;
 
         var newAlgo = new TPasswordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow
         {
@@ -43,18 +52,18 @@ internal sealed class GetPasswordHandler(
                 Salt = RandomNumberGenerator.GetBytes(SecureSaltLength)
             },
             SecureRandom = secureRandom,
-            HasSecureValues = await passportValueStore.HasAnyAsync(input.UserId)
+            HasSecureValues = await passportValueStore.HasAnyAsync(input.UserId),
+            // LoginEmailPattern comes from the user's verified login email (account.verifyEmail), never the 2FA recovery email.
+            LoginEmailPattern = twoFactorService.GetRecoveryEmailPattern(userReadModel?.Email)
         };
 
         if (doc != null)
         {
-            password.EmailUnconfirmedPattern = await twoFactorService.HasPendingRecoveryEmailCodeAsync(input.UserId)
-                ? twoFactorService.GetRecoveryEmailPattern(doc.RecoveryEmail)
+            var unconfirmedEmail = await twoFactorService.GetUnconfirmedRecoveryEmailAsync(input.UserId);
+            password.EmailUnconfirmedPattern = unconfirmedEmail != null
+                ? twoFactorService.GetRecoveryEmailPattern(unconfirmedEmail)
                 : null;
-            password.LoginEmailPattern = password.EmailUnconfirmedPattern == null
-                ? twoFactorService.GetRecoveryEmailPattern(doc.RecoveryEmail)
-                : null;
-            password.HasRecovery = !string.IsNullOrEmpty(doc.RecoveryEmail) && password.EmailUnconfirmedPattern == null;
+            password.HasRecovery = !string.IsNullOrEmpty(doc.RecoveryEmail);
 
             var resetState = await twoFactorService.GetPasswordResetStateAsync(input.UserId);
             if (resetState.HasValue)

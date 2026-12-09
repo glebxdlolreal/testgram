@@ -1,4 +1,5 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
+
 /// <summary>
 /// Registers a validated phone number in the system.
 /// Possible errors
@@ -16,7 +17,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
-internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper randomHelper, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignUp, MyTelegram.Schema.Auth.IAuthorization>
+internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper randomHelper, IQueryProcessor queryProcessor)
+    : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignUp, MyTelegram.Schema.Auth.IAuthorization>
 {
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, RequestSignUp obj)
     {
@@ -25,11 +27,30 @@ internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper random
             RpcErrors.RpcErrors400.PhoneCodeEmpty.ThrowRpcError();
         }
 
+        if (string.IsNullOrWhiteSpace(obj.FirstName))
+        {
+            RpcErrors.RpcErrors400.FirstnameInvalid.ThrowRpcError();
+        }
+
         var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
         var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
+        if (userReadModel is { IsDeleted: true })
+        {
+            userReadModel = null;
+        }
+
         var userId = userReadModel?.UserId ?? 0;
-        var command = new CheckSignUpCodeCommand(AppCodeId.Create(phoneNumber, obj.PhoneCodeHash), input.ToRequestInfo(), userId, obj.PhoneCodeHash, randomHelper.NextInt64(), phoneNumber, obj.FirstName, obj.LastName);
+        var command = new CheckSignUpCodeCommand(
+            AppCodeId.Create(phoneNumber, obj.PhoneCodeHash),
+            input.ToRequestInfo(),
+            userId,
+            obj.PhoneCodeHash,
+            randomHelper.NextInt64(),
+            phoneNumber,
+            obj.FirstName,
+            obj.LastName,
+            obj.NoJoinedNotifications);
         await commandBus.PublishAsync(command);
-        return null !;
+        return null!;
     }
 }

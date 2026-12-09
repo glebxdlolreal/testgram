@@ -1,22 +1,23 @@
-﻿using MyTelegram.Messenger.Services.Caching;
+﻿using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.CommandServer.DomainEventHandlers;
 
 public class QrCodeLoginDomainEventHandler(
-    ICacheHelper<long, CacheLoginToken> authKeyCacheHelper,
-    ICacheHelper<string, CacheLoginToken> tokenCacheHelper) : ISubscribeSynchronousTo<QrCodeAggregate, QrCodeId, LoginTokenAcceptedEvent>
+    ILoginTokenStore loginTokenStore,
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    : ISubscribeSynchronousTo<QrCodeAggregate, QrCodeId, LoginTokenAcceptedEvent>
 {
-    public Task HandleAsync(IDomainEvent<QrCodeAggregate, QrCodeId, LoginTokenAcceptedEvent> domainEvent, CancellationToken cancellationToken)
+    public async Task HandleAsync(IDomainEvent<QrCodeAggregate, QrCodeId, LoginTokenAcceptedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        var loginToken = new CacheLoginToken(
+        var ttlSeconds = Math.Max(MyTelegramConsts.QrCodeExpireSeconds, 60);
+        var expireDate = DateTime.UtcNow.AddSeconds(ttlSeconds).ToTimestamp();
+        var item = new LoginTokenCacheItem(
             domainEvent.AggregateEvent.QrCodeLoginRequestTempAuthKeyId,
             domainEvent.AggregateEvent.UserId,
-            domainEvent.AggregateEvent.Token);
-        authKeyCacheHelper.TryAdd(
-            domainEvent.AggregateEvent.QrCodeLoginRequestTempAuthKeyId,
-            loginToken);
-        tokenCacheHelper.TryAdd(CacheLoginToken.GetTokenKey(domainEvent.AggregateEvent.Token), loginToken);
+            domainEvent.AggregateEvent.Token,
+            expireDate,
+            options.CurrentValue.ThisDcId);
 
-        return Task.CompletedTask;
+        await loginTokenStore.StoreAcceptedTokenAsync(item, TimeSpan.FromSeconds(ttlSeconds), cancellationToken);
     }
 }

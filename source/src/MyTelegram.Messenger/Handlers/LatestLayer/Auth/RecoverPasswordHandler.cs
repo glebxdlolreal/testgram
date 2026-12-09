@@ -1,4 +1,5 @@
-using System.Security.Cryptography;
+using MyTelegram.Messenger.Services.Email;
+using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Account;
@@ -7,13 +8,24 @@ using IAuthorization = MyTelegram.Schema.Auth.IAuthorization;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
+/// <summary>
+/// Reset the <a href="https://corefork.telegram.org/api/srp">2FA password</a> using the recovery code sent using <a href="https://corefork.telegram.org/method/auth.requestPasswordRecovery">auth.requestPasswordRecovery</a>.
+/// <para><c>See <a href="https://corefork.telegram.org/method/auth.recoverPassword"/> </c></para>
+/// </summary>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✔]
+/// </remarks>
 internal sealed class RecoverPasswordHandler(
     ITwoFactorService twoFactorService,
+    IEmailSender emailSender,
     IUserAppService userAppService,
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    IEventBus eventBus)
+    IEventBus eventBus,
+    IPassportValueStore? passportValueStore = null,
+    IPassportErrorStore? passportErrorStore = null,
+    IPassportVerificationStore? passportVerificationStore = null)
     : RpcResultObjectHandler<RequestRecoverPassword, IAuthorization>
 {
     protected override async Task<IAuthorization> HandleCoreAsync(IRequestInput input, RequestRecoverPassword obj)
@@ -25,8 +37,10 @@ internal sealed class RecoverPasswordHandler(
         if (passwordDoc == null)
             RpcErrors.RpcErrors400.PasswordEmpty.ThrowRpcError();
 
-        var isCodeValid = await twoFactorService.ConfirmRecoveryEmailAsync(input.UserId, obj.Code);
-        if (!isCodeValid)
+        var checkResult = await twoFactorService.ConsumeRecoveryCodeAsync(input.UserId, obj.Code);
+        if (checkResult == RecoveryCodeCheckResult.ExpiredOrMissing)
+            RpcErrors.RpcErrors400.PasswordRecoveryExpired.ThrowRpcError();
+        if (checkResult == RecoveryCodeCheckResult.CodeInvalid)
             RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
 
         var newSettings = obj.NewSettings as TPasswordInputSettings;
@@ -41,34 +55,47 @@ internal sealed class RecoverPasswordHandler(
                     algo.Salt2,
                     newSettings.NewPasswordHash,
                     newSettings.Hint);
+                await twoFactorService.ClearPasswordResetStateAsync(input.UserId);
 
                 if (!string.IsNullOrEmpty(newSettings.Email))
                 {
-                    var code = RandomNumberGenerator.GetBytes(4);
-                    var codeString = BitConverter.ToString(code).Replace("-", "").Substring(0, 6);
+                    var codeString = twoFactorService.GenerateNumericCode();
                     await twoFactorService.SetRecoveryEmailAsync(input.UserId, newSettings.Email, codeString);
+                    await emailSender.SendVerificationCodeAsync(
+                        newSettings.Email,
+                        "Testgram Recovery Email Confirmation",
+                        codeString);
                 }
             }
             else if (newSettings.NewAlgo is TPasswordKdfAlgoUnknown || newSettings.NewPasswordHash == null || newSettings.NewPasswordHash.Length == 0)
             {
-                await twoFactorService.RemovePasswordAsync(input.UserId);
+                await RemovePasswordAndPassportAsync(input.UserId);
             }
         }
         else
         {
-            await twoFactorService.RemovePasswordAsync(input.UserId);
+            await RemovePasswordAndPassportAsync(input.UserId);
         }
 
         var userReadModel = await userAppService.GetAsync(input.UserId);
         if (userReadModel == null)
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
 
-        await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
+        await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel!.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.None));
 
         var photos = await photoAppService.GetPhotosAsync(userReadModel);
         var user = userConverterService.ToUser(input, userReadModel, photos, layer: input.Layer);
         user.Self = true;
         return layeredService.GetConverter(input.Layer).CreateAuthorization(user);
+    }
+
+    private async Task RemovePasswordAndPassportAsync(long userId)
+    {
+        await twoFactorService.RemovePasswordAsync(userId);
+        await twoFactorService.ClearPasswordResetStateAsync(userId);
+        if (passportValueStore != null) await passportValueStore.DeleteAllAsync(userId);
+        if (passportErrorStore != null) await passportErrorStore.ClearAllAsync(userId);
+        if (passportVerificationStore != null) await passportVerificationStore.ClearAsync(userId);
     }
 }

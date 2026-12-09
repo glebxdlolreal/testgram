@@ -1,10 +1,16 @@
-using System.Security.Cryptography;
 using MyTelegram.Messenger.Services.Email;
 using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
+/// <summary>
+/// Set a new 2FA password
+/// <para><c>See <a href="https://corefork.telegram.org/method/account.updatePasswordSettings"/> </c></para>
+/// </summary>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+/// </remarks>
 internal sealed class UpdatePasswordSettingsHandler(
     ITwoFactorService twoFactorService,
     IEmailSender emailSender,
@@ -13,7 +19,9 @@ internal sealed class UpdatePasswordSettingsHandler(
     IPassportVerificationStore passportVerificationStore)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUpdatePasswordSettings, IBool>
 {
-    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestUpdatePasswordSettings obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestUpdatePasswordSettings obj)
     {
         var currentPassword = await twoFactorService.GetPasswordAsync(input.UserId);
 
@@ -94,15 +102,32 @@ internal sealed class UpdatePasswordSettingsHandler(
             }
         }
 
-        if (settings.Email != null && (settings.Flags & 2) != 0)
+        if ((settings.Flags & 2) != 0 && settings.Email != null)
         {
-            var code = RandomNumberGenerator.GetBytes(4);
-            var codeString = BitConverter.ToString(code).Replace("-", "").Substring(0, 6);
+            if (settings.Email.Length == 0)
+            {
+                // Passing an empty string with flag bit 1 explicitly clears the recovery email.
+                await twoFactorService.ClearRecoveryEmailAsync(input.UserId);
+                return new TBoolTrue();
+            }
+
+            if (!IsValidEmail(settings.Email))
+            {
+                RpcErrors.RpcErrors400.EmailInvalid.ThrowRpcError();
+            }
+
+            var codeString = twoFactorService.GenerateNumericCode();
             await twoFactorService.SetRecoveryEmailAsync(input.UserId, settings.Email, codeString);
             await emailSender.SendVerificationCodeAsync(settings.Email, "Testgram Recovery Email Confirmation", codeString);
             RpcErrors.RpcErrors400.EmailUnconfirmedX.ThrowRpcError(codeString.Length);
         }
 
         return new TBoolTrue();
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        var at = email.IndexOf('@');
+        return at > 0 && at < email.Length - 1 && email.IndexOf('@', at + 1) < 0 && !email.Any(char.IsWhiteSpace);
     }
 }

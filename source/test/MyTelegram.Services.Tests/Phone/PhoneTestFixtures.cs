@@ -97,7 +97,7 @@ public static class PhoneTestFixtures
             .OrderByDescending(c => c.GetParameters().Length)
             .First();
         var supplied = args.ToList();
-        var filled = new object[constructor.GetParameters().Length];
+        var filled = new object?[constructor.GetParameters().Length];
         var parameters = constructor.GetParameters();
 
         for (var i = 0; i < parameters.Length; i++)
@@ -152,7 +152,7 @@ public static class PhoneTestFixtures
 
             if (parameters[i].HasDefaultValue)
             {
-                filled[i] = parameters[i].DefaultValue!;
+                filled[i] = parameters[i].DefaultValue;
                 continue;
             }
 

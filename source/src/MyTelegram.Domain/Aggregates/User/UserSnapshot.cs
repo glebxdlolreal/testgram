@@ -28,12 +28,16 @@ public class UserSnapshot(
     bool verified = false,
     long? emojiStatusCollectibleId = null,
     string? about = null,
-    string? mainProfileTab = null
+    string? mainProfileTab = null,
+    bool sensitiveEnabled = false,
+    string? email = null
     )
     : ISnapshot
 {
     public string? About { get; } = about;
+    public string? Email { get; } = email;
     public string? MainProfileTab { get; } = mainProfileTab;
+    public bool SensitiveEnabled { get; } = sensitiveEnabled;
     public long AccessHash { get; } = accessHash;
     public string FirstName { get; } = firstName;
     public bool HasPassword { get; } = hasPassword;

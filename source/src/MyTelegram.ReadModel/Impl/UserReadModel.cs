@@ -33,7 +33,10 @@ public class UserReadModel : IUserReadModel,
     IAmReadModelFor<UserAggregate, UserId, BusinessAwayMessageUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessIntroUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, UserMainProfileTabUpdatedEvent>,
-    IAmReadModelFor<UserAggregate, UserId, UserPhoneNumberChangedEvent>
+    IAmReadModelFor<UserAggregate, UserId, UserPhoneNumberChangedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, UserHasPasswordUpdatedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, UserSensitiveEnabledUpdatedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, UserLoginEmailUpdatedEvent>
 {
     public virtual string? About { get; private set; }
     public virtual long AccessHash { get; private set; }
@@ -401,6 +404,27 @@ public class UserReadModel : IUserReadModel,
         return Task.CompletedTask;
     }
 
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserHasPasswordUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        HasPassword = domainEvent.AggregateEvent.HasPassword;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserSensitiveEnabledUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        SensitiveEnabled = domainEvent.AggregateEvent.SensitiveEnabled;
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserLoginEmailUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Email = string.IsNullOrWhiteSpace(domainEvent.AggregateEvent.Email) ? null : domainEvent.AggregateEvent.Email;
+
+        return Task.CompletedTask;
+    }
+
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<UserAggregate, UserId, UserFirstNameUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
         if (!string.Equals(FirstName, domainEvent.AggregateEvent.FirstName, StringComparison.Ordinal))
@@ -444,6 +468,7 @@ public class UserReadModel : IUserReadModel,
         ProfileColor = null;
         PersonalChannelId = null;
         HasPassword = false;
+        Email = null;
         Premium = false;
         IsOnline = false;
         BusinessWorkHoursSettings = null;
