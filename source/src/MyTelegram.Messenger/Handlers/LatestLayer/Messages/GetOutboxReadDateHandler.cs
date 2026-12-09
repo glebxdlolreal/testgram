@@ -1,8 +1,12 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
-/// Get the exact read date of one of our messages, sent to a private chat with another user.Can be only done for private outgoing messages not older than <a href="https://corefork.telegram.org/api/config#pm-read-date-expire-period">appConfig.pm_read_date_expire_period »</a>.If the <code>peer</code>'s <a href="https://corefork.telegram.org/constructor/userFull">userFull</a>.<code>read_dates_private</code> flag is set, we will not be able to fetch the exact read date of messages we send to them, and a <code>USER_PRIVACY_RESTRICTED</code> RPC error will be emitted.<br/>
-/// The exact read date of messages might still be unavailable for other reasons, see <a href="https://corefork.telegram.org/constructor/globalPrivacySettings">here »</a> for more info.<br/>
-/// To set <a href="https://corefork.telegram.org/constructor/userFull">userFull</a>.<code>read_dates_private</code> for ourselves invoke <a href="https://corefork.telegram.org/method/account.setGlobalPrivacySettings">account.setGlobalPrivacySettings</a>, setting the <code>settings.hide_read_marks</code> flag.
+/// Get the exact read date of one of our messages, sent to a private chat with another user.
+/// Can be only done for private outgoing messages not older than
+/// <a href="https://corefork.telegram.org/api/config#pm-read-date-expire-period">appConfig.pm_read_date_expire_period »</a>.
+/// If the <code>peer</code>'s <a href="https://corefork.telegram.org/constructor/userFull">userFull</a>.<code>read_dates_private</code>
+/// flag is set, we will not be able to fetch the exact read date of messages we send to them, and a
+/// <code>USER_PRIVACY_RESTRICTED</code> RPC error will be emitted.
 /// Possible errors
 /// Code Type Description
 /// 400 MESSAGE_ID_INVALID The provided message id is invalid.
@@ -16,35 +20,91 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetOutboxReadDateHandler(IQueryProcessor queryProcessor, IUserAppService userAppService, IPeerHelper peerHelper, IPrivacyAppService privacyAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetOutboxReadDate, MyTelegram.Schema.IOutboxReadDate>
+internal sealed class GetOutboxReadDateHandler(
+    IQueryProcessor queryProcessor,
+    IUserAppService userAppService,
+    IPeerHelper peerHelper,
+    IPrivacyAppService privacyAppService,
+    IAccessHashHelper2 accessHashHelper2)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetOutboxReadDate, MyTelegram.Schema.IOutboxReadDate>
 {
-    protected override async Task<MyTelegram.Schema.IOutboxReadDate> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetOutboxReadDate obj)
+    protected override async Task<MyTelegram.Schema.IOutboxReadDate> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetOutboxReadDate obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer.PeerType == PeerType.User)
+        if (obj.Peer is null or TInputPeerEmpty)
         {
-            var userReadModel = await userAppService.GetAsync(input.UserId);
-            if (!userReadModel?.Premium ?? false)
-            {
-                var selfPrivacy = await privacyAppService.GetGlobalPrivacySettingsAsync(input.UserId);
-                if (selfPrivacy?.HideReadMarks ?? false)
-                {
-                    RpcErrors.RpcErrors403.YourPrivacyRestricted.ThrowRpcError();
-                }
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
 
-                var toPeerPrivacy = await privacyAppService.GetGlobalPrivacySettingsAsync(peer.PeerId);
-                if (toPeerPrivacy?.HideReadMarks ?? false)
-                {
-                    RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError();
-                }
-            }
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer == null || peer.PeerType != PeerType.User || peer.PeerId <= 0 || peer.PeerId == input.UserId)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        var targetUser = await userAppService.GetAsync((long?)peer!.PeerId);
+        if (targetUser == null)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (obj.MsgId <= 0)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        var messageReadModel = await queryProcessor.ProcessAsync(
+            new GetMessageByIdQuery(MessageId.Create(input.UserId, obj.MsgId).Value));
+        if (messageReadModel == null ||
+            !messageReadModel.Out ||
+            messageReadModel.SenderUserId != input.UserId ||
+            messageReadModel.ToPeerType != PeerType.User ||
+            messageReadModel.ToPeerId != peer.PeerId)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        if (CurrentDate - messageReadModel!.Date > MyTelegramConsts.ChatReadMarkExpirePeriod)
+        {
+            RpcErrors.RpcErrors400.MessageTooOld.ThrowRpcError();
         }
 
         var date = await queryProcessor.ProcessAsync(new GetOutboxReadDateQuery(input.UserId, obj.MsgId, peer));
-        var diff = CurrentDate - date;
-        if (diff > MyTelegramConsts.ChatReadMarkExpirePeriod)
+        if (date <= 0)
         {
-            RpcErrors.RpcErrors400.MessageTooOld.ThrowRpcError();
+            RpcErrors.RpcErrors400.MessageNotReadYet.ThrowRpcError();
+        }
+
+        // Recipient's privacy restricts exact read dates unconditionally (even for Premium callers).
+        var toPeerPrivacy = await privacyAppService.GetGlobalPrivacySettingsAsync(peer.PeerId);
+        if (toPeerPrivacy?.HideReadMarks ?? false)
+        {
+            RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError();
+        }
+
+        await privacyAppService.ApplyPrivacyAsync(
+            input.UserId,
+            peer.PeerId,
+            _ => RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError(),
+            PrivacyType.StatusTimestamp);
+
+        // Non-Premium callers who hide their own read marks or last-seen status cannot view others' read dates.
+        var selfUser = await userAppService.GetAsync(input.UserId);
+        if (selfUser?.Premium != true)
+        {
+            var selfPrivacy = await privacyAppService.GetGlobalPrivacySettingsAsync(input.UserId);
+            if (selfPrivacy?.HideReadMarks ?? false)
+            {
+                RpcErrors.RpcErrors403.YourPrivacyRestricted.ThrowRpcError();
+            }
+
+            await privacyAppService.ApplyPrivacyAsync(
+                peer.PeerId,
+                input.UserId,
+                _ => RpcErrors.RpcErrors403.YourPrivacyRestricted.ThrowRpcError(),
+                PrivacyType.StatusTimestamp);
         }
 
         return new TOutboxReadDate

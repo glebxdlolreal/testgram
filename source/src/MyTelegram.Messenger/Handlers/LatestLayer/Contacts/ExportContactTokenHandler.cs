@@ -3,6 +3,7 @@ using MongoDB.Driver;
 using System.Security.Cryptography;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
+
 /// <summary>
 /// Generates a <a href="https://corefork.telegram.org/api/links#temporary-profile-links">temporary profile link</a> for the currently logged-in user.
 /// <para><c>See <a href="https://corefork.telegram.org/method/contacts.exportContactToken"/> </c></para>
@@ -10,9 +11,16 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ExportContactTokenHandler(IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestExportContactToken, MyTelegram.Schema.IExportedContactToken>
+internal sealed class ExportContactTokenHandler(
+    IMongoDatabase mongoDatabase,
+    IOptions<MyTelegramMessengerServerOptions> options)
+    : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestExportContactToken, MyTelegram.Schema.IExportedContactToken>
 {
-    protected override async Task<MyTelegram.Schema.IExportedContactToken> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestExportContactToken obj)
+    private const string DefaultDomain = "https://t.me";
+
+    protected override async Task<MyTelegram.Schema.IExportedContactToken> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Contacts.RequestExportContactToken obj)
     {
         var token = Base64Url(RandomNumberGenerator.GetBytes(24));
         var expires = CurrentDate + 24 * 60 * 60;
@@ -32,11 +40,29 @@ internal sealed class ExportContactTokenHandler(IMongoDatabase mongoDatabase) : 
             },
             new ReplaceOptions { IsUpsert = true });
 
+        var baseUrl = NormalizeDomain(options.Value.JoinChatDomain);
+
         return new TExportedContactToken
         {
-            Url = $"https://t.me/contact/{token}",
+            Url = $"{baseUrl}/contact/{token}",
             Expires = expires,
         };
+    }
+
+    private static string NormalizeDomain(string? domain)
+    {
+        var trimmed = domain?.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return DefaultDomain;
+        }
+
+        if (!trimmed.Contains("://", StringComparison.Ordinal))
+        {
+            trimmed = $"https://{trimmed}";
+        }
+
+        return trimmed.TrimEnd('/');
     }
 
     private static string Base64Url(byte[] bytes) =>
