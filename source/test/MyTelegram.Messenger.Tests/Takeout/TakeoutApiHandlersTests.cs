@@ -809,6 +809,7 @@ public class TakeoutApiHandlersTests
         var chModel = new Mock<IChannelReadModel>();
         chModel.SetupGet(c => c.ChannelId).Returns(ChannelId);
         var channelApp = new Mock<IChannelAppService>();
+        channelApp.Setup(c => c.GetAsync(It.Is<long?>(id => id == ChannelId))).ReturnsAsync(chModel.Object);
         channelApp.Setup(c => c.GetAsync(ChannelId)).ReturnsAsync(chModel.Object);
         channelApp.Setup(c => c.SendRpcErrorIfNoReadAccessAsync(It.IsAny<IRequestInput>(), chModel.Object)).ReturnsAsync(false);
 

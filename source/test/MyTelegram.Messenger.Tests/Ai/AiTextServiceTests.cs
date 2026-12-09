@@ -503,6 +503,55 @@ public sealed class AiTextServiceTests
         timeoutEx.RpcError.Message.ShouldBe("AI_TIMEOUT");
     }
 
+    [Fact]
+    public async Task SummarizeTextHandler_DecryptsEncryptedMessageWhenPlaintextIsEmpty()
+    {
+        var queryProcessor = new Mock<IQueryProcessor>();
+        var channelAppService = new Mock<IChannelAppService>();
+        var aiService = new Mock<IAiTextService>();
+        var converterService = new Mock<MyTelegram.Messenger.Converters.ConverterServices.IMessageConverterService>();
+
+        var encryptedPayload = new byte[] { 1, 2, 3, 4 };
+        var msg = new Mock<IMessageReadModel>();
+        msg.SetupGet(x => x.OwnerPeerId).Returns(CallerUserId);
+        msg.SetupGet(x => x.MessageId).Returns(77);
+        msg.SetupGet(x => x.ToPeerId).Returns(CallerUserId);
+        msg.SetupGet(x => x.SenderPeerId).Returns(CallerUserId);
+        msg.SetupGet(x => x.Message).Returns(string.Empty);
+        msg.SetupGet(x => x.EncryptedData).Returns(encryptedPayload);
+
+        queryProcessor.Setup(x => x.ProcessAsync(
+                It.Is<GetMessageByPeerIdAndMessageIdQuery>(q => q.OwnerPeerId == CallerUserId && q.MessageId == 77),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(msg.Object);
+
+        converterService.Setup(x => x.DecryptMessage(CallerUserId, 77, It.IsAny<ReadOnlyMemory<byte>?>()))
+            .Returns("Decrypted saved message text");
+
+        var expectedSummary = new TTextWithEntities { Text = "Краткое резюме", Entities = [] };
+        aiService.Setup(x => x.SummarizeAsync("Decrypted saved message text", "ru", null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expectedSummary);
+
+        var handler = new SummarizeTextHandler(
+            queryProcessor.Object,
+            new PeerHelper(),
+            channelAppService.Object,
+            aiService.Object,
+            accessHashHelper: null,
+            messageConverterService: converterService.Object);
+
+        var raw = await handler.HandleAsync(CreateRequestInput(), new RequestSummarizeText
+        {
+            Peer = new TInputPeerSelf(),
+            Id = 77,
+            ToLang = "ru"
+        });
+
+        var result = Unwrap<TTextWithEntities>(raw);
+        result.Text.ShouldBe("Краткое резюме");
+        converterService.Verify(x => x.DecryptMessage(CallerUserId, 77, It.IsAny<ReadOnlyMemory<byte>?>()), Times.Once);
+    }
+
     private sealed class DelegateHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler
     {

@@ -163,18 +163,12 @@ public sealed class ForumTopicService(
             RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
         }
 
-        var countersCol = mongoDatabase.GetCollection<BsonDocument>("counters");
-        var filter = Builders<BsonDocument>.Filter.Eq("_id", $"message_id_{channelId}");
-        var update = Builders<BsonDocument>.Update.Inc("seq", 1);
-        var counterDoc = await countersCol.FindOneAndUpdateAsync(
-            filter,
-            update,
-            new FindOneAndUpdateOptions<BsonDocument>
-            {
-                IsUpsert = true,
-                ReturnDocument = ReturnDocument.After
-            });
-        var topicId = ForumTopicHelper.GetInt32(counterDoc, "seq", 2);
+        var topicId = await idGenerator.NextIdAsync(IdType.MessageId, channelId);
+        if (topicId <= ForumTopicHelper.GeneralTopicId)
+        {
+            topicId = await idGenerator.NextIdAsync(IdType.MessageId, channelId);
+        }
+
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var effectiveIconColor = iconColor ?? ForumTopicHelper.DefaultIconColor;
 

@@ -37,7 +37,19 @@ public sealed class FileDownloadLaneRouter(
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
     private const uint InputTakeoutFileLocationConstructorId = 0x29be5899;
     private const uint UploadMediaLayerNConstructorId = 0x519bc2b1;
+    private const uint GetFileHashesConstructorId = 0x9156982a;
+    private const uint GetCdnFileHashesConstructorId = 0x91dc3f31;
+    private const uint ReuploadCdnFileConstructorId = 0x9b2754a8;
+    private const uint GetWebFileConstructorId = 0x24e6818d;
+    private const uint GetCdnFileConstructorId = 0x395f69da;
     private const int FloodErrorCode = 420;
+
+    private static bool IsMessengerHandledUploadRpc(uint objectId) => objectId is
+        GetFileHashesConstructorId
+        or GetCdnFileHashesConstructorId
+        or ReuploadCdnFileConstructorId
+        or GetWebFileConstructorId
+        or GetCdnFileConstructorId;
 
     // What a getFile is charged when its limit cannot be read: the largest part clients ask for.
     private const int MaxGetFileLimit = 1024 * 1024;
@@ -385,6 +397,20 @@ public sealed class FileDownloadLaneRouter(
 
     private async Task<bool> TryRerouteGroupCallStreamFileAsync(DataReceivedEvent eventData)
     {
+        if (IsMessengerHandledUploadRpc(eventData.ObjectId))
+        {
+            await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
+            logger.LogDebug(
+                "Rerouting upload RPC 0x{ObjectId:x8} from direct file-server queue to messenger query lane, reqMsgId: {ReqMsgId}",
+                eventData.ObjectId,
+                eventData.ReqMsgId);
+            await queryDataProcessor.ProcessAsync(
+                new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
+                    eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
+                    eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId));
+            return true;
+        }
+
         if (!IsGetFileObjectId(eventData.ObjectId))
         {
             return false;

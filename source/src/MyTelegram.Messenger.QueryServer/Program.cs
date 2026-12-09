@@ -4,6 +4,7 @@ using MyTelegram;
 using MyTelegram.Caching.Redis;
 using MyTelegram.EventBus.RabbitMQ.Extensions;
 using MyTelegram.Messenger;
+using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Services.Email;
 using MyTelegram.Messenger.QueryServer.BackgroundServices;
 using MyTelegram.Messenger.QueryServer.Extensions;
@@ -81,6 +82,9 @@ builder.ConfigureServices((ctx,
         ctx.Configuration.GetSection(MyTelegram.Messenger.Options.TakeoutOptions.SectionName));
     services.Configure<MyTelegram.Services.Services.BotCodeQueueOptions>(
         ctx.Configuration.GetSection("TelegramBotSms"));
+    services.AddTrack1AuthOptions(ctx.Configuration);
+    services.AddTrack2Services(ctx.Configuration);
+    services.AddTrack3Options(ctx.Configuration);
 
     var eventBusOptions = ctx.Configuration.GetRequiredSection("RabbitMQ:EventBus").Get<EventBusRabbitMqOptions>();
     var rabbitMqOptions = ctx.Configuration.GetRequiredSection("RabbitMQ:Connections:Default").Get<RabbitMqOptions>();

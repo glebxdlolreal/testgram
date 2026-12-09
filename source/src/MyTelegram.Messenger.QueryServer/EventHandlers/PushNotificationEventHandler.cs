@@ -4,6 +4,7 @@ using MyTelegram.Core;
 using MyTelegram.Domain.Aggregates.PushDevice;
 using MyTelegram.Messenger;
 using MyTelegram.Messenger.QueryServer.Services;
+using MyTelegram.Messenger.Services.Notifications;
 using MyTelegram.Messenger.Services.Push;
 using MyTelegram.Queries;
 using MyTelegram.ReadModel;
@@ -45,7 +46,8 @@ public class PushNotificationEventHandler(
     IMtpHelper mtpHelper,
     IAuthKeyIdHelper authKeyIdHelper,
     IOptions<MyTelegramMessengerServerOptions> options,
-    ILogger<PushNotificationEventHandler> logger)
+    ILogger<PushNotificationEventHandler> logger,
+    IReactionsNotifySettingsStore? reactionsNotifySettingsStore = null)
     : IEventHandler<LayeredPushMessageCreatedIntegrationEvent>, ITransientDependency
 {
     /// <summary>
@@ -66,6 +68,30 @@ public class PushNotificationEventHandler(
         if (recipientUserId == 0)
         {
             return;
+        }
+
+        // Respect per-user reaction notification settings (account.setReactionsNotifySettings).
+        if (reactionsNotifySettingsStore is not null && !string.IsNullOrEmpty(eventData.PushData.LocKey))
+        {
+            var isStoryReaction = eventData.PushData.LocKey.Contains("STORY_REACT", StringComparison.OrdinalIgnoreCase);
+            var isMessageReaction = !isStoryReaction &&
+                                    eventData.PushData.LocKey.Contains("REACT", StringComparison.OrdinalIgnoreCase);
+            if (isStoryReaction || isMessageReaction)
+            {
+                try
+                {
+                    var rxSettings = await reactionsNotifySettingsStore.GetAsync(recipientUserId);
+                    var allowedFrom = isStoryReaction ? rxSettings.StoriesNotifyFrom : rxSettings.MessagesNotifyFrom;
+                    if (string.IsNullOrEmpty(allowedFrom))
+                    {
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to read reactions notify settings for user {UserId}", recipientUserId);
+                }
+            }
         }
 
         IReadOnlyCollection<IPushDeviceReadModel> devices;

@@ -123,7 +123,7 @@ public class ChannelPtsMongoRestartTests
             {
                 if (_process.HasExited) throw new IOException("mongod exited during restart");
                 try { _client.GetDatabase("admin").RunCommand<BsonDocument>(new BsonDocument("ping", 1)); return; }
-                catch (MongoException) when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
+                catch (Exception ex) when ((ex is MongoException or TimeoutException) && DateTime.UtcNow < deadline) { Thread.Sleep(100); }
             }
         }
 

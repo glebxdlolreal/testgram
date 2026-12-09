@@ -25,6 +25,25 @@ public class EventBusSubscriptionInfo
         });
     }
 
+    public void Register<TEvent, THandler>()
+        where TEvent : class
+        where THandler : class, IEventHandler<TEvent>
+    {
+        var eventType = typeof(TEvent);
+        var handlerKey = typeof(THandler);
+        var handler = new Func<object, IServiceProvider, Task>((obj, sp) =>
+        {
+            var resolved = sp.GetRequiredKeyedService<IEventHandler<TEvent>>(handlerKey);
+
+            return resolved.HandleEventAsync((TEvent)obj);
+        });
+        _handlers.AddOrUpdate(eventType, _ => [handler], (_, list) =>
+        {
+            list.Add(handler);
+            return list;
+        });
+    }
+
     public bool TryGetHandlers(Type eventType, out List<Func<object, IServiceProvider, Task>>? handlers)
     {
         return _handlers.TryGetValue(eventType, out handlers);

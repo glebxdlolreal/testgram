@@ -12,6 +12,7 @@ public static class MyTelegramEventBusExtensions
         // the consumer can use IKeyedServiceProvider.GetKeyedService<IIntegrationEventHandler>(typeof(T)) to get all
         // handlers for the event type.
         services.AddKeyedTransient<IEventHandler<T>, TH>(typeof(T));
+        services.AddKeyedTransient<IEventHandler<T>, TH>(typeof(TH));
         services.Configure<EventBusSubscriptionInfo>(o =>
         {
             // Keep track of all registered event types and their name mapping. We send these event types over the message bus
@@ -23,7 +24,7 @@ public static class MyTelegramEventBusExtensions
             {
                 o.RawDataHandledEventTypes.Add(typeof(T).Name);
             }
-            o.Register<T>();
+            o.Register<T, TH>();
 
         });
 

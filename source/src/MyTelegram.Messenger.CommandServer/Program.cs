@@ -89,6 +89,9 @@ builder.ConfigureServices((ctx,
         ctx.Configuration.GetSection(MyTelegram.Messenger.Options.PremiumOptions.SectionName));
     services.Configure<MyTelegram.Messenger.Options.TakeoutOptions>(
         ctx.Configuration.GetSection(MyTelegram.Messenger.Options.TakeoutOptions.SectionName));
+    services.AddTrack1AuthOptions(ctx.Configuration);
+    services.AddTrack2Services(ctx.Configuration);
+    services.AddTrack3Options(ctx.Configuration);
 
     //services.AddMyTelegramRabbitMqEventBus();
 
@@ -154,6 +157,7 @@ builder.ConfigureServices((ctx,
     services.AddSingleton<MyTelegram.Messenger.Services.Phone.ScheduledGroupCallService>();
     services.AddHostedService<ScheduledGroupCallBackgroundService>();
     services.AddHostedService<AccountDeletionBackgroundService>();
+    services.AddTrack1CommandServerHostedServices();
     services.AddHostedService<MyTelegram.Messenger.Services.ScheduledMessageSender>();
     services.AddHostedService<MyTelegram.Messenger.Services.VideoProcessing.VideoProcessingBackgroundService>();
     services.AddHostedService<MyTelegram.Messenger.Services.HistoryImport.HistoryImportBackgroundService>();

@@ -168,7 +168,7 @@ services:
       - "${App__CallReflectors__0__Port:-599}:599/udp"
       - "${App__CallReflectors__0__TcpPort:-599}:599/tcp"
     environment:
-      REFLECTOR_TCP_ADDR: ${REFLECTOR_TCP_ADDR:-}
+      REFLECTOR_TCP_ADDR: ${REFLECTOR_TCP_ADDR:-:599}
 
   ### RTMP server for group calls and live stories
   rtmp-server:
@@ -559,21 +559,20 @@ services:
       App__WebPages__AllowPrivateIps: ${App__WebPages__AllowPrivateIps:-False}
       App__WebPages__MaxRedirects: ${App__WebPages__MaxRedirects:-5}
       App__EmojiUrl__BaseUrl: ${App__EmojiUrl__BaseUrl:-https://translations.telegram.org}
-      # AI assistant / message composition & summarization
+      # AI assistant / message composition & summarization (https://sosun.xie.su)
       App__Ai__Enabled: ${App__Ai__Enabled:-False}
-      App__Ai__BaseUrl: ${App__Ai__BaseUrl:-}
+      App__Ai__BaseUrl: ${App__Ai__BaseUrl:-https://sosun.xie.su}
       App__Ai__ApiKey: ${App__Ai__ApiKey:-}
-      App__Ai__Model: ${App__Ai__Model:-}
       App__Ai__TimeoutSeconds: ${App__Ai__TimeoutSeconds:-30}
       App__Ai__MaxInputLength: ${App__Ai__MaxInputLength:-4096}
-      # OAuth login providers (Google / Apple)
-      App__OAuth__Enabled: ${App__OAuth__Enabled:-False}
-      App__OAuth__GoogleClientId: ${App__OAuth__GoogleClientId:-}
-      App__OAuth__GoogleClientSecret: ${App__OAuth__GoogleClientSecret:-}
-      App__OAuth__AppleClientId: ${App__OAuth__AppleClientId:-}
-      App__OAuth__AppleTeamId: ${App__OAuth__AppleTeamId:-}
-      App__OAuth__AppleKeyId: ${App__OAuth__AppleKeyId:-}
-      App__OAuth__ApplePrivateKeyPem: ${App__OAuth__ApplePrivateKeyPem:-}
+      # OAuth login providers (Google / Apple JWKS JWT verification)
+      App__OAuth__GoogleClientIds__0: ${App__OAuth__GoogleClientIds__0:-}
+      App__OAuth__AppleClientIds__0: ${App__OAuth__AppleClientIds__0:-}
+      App__OAuth__JwksCacheMinutes: ${App__OAuth__JwksCacheMinutes:-60}
+      App__OAuth__ClockSkewSeconds: ${App__OAuth__ClockSkewSeconds:-60}
+      # Session freshness guards (FRESH_CHANGE_PHONE_FORBIDDEN / FRESH_RESET_AUTHORISATION_FORBIDDEN)
+      App__SessionFreshness__EnforceFreshness: ${App__SessionFreshness__EnforceFreshness:-True}
+      App__SessionFreshness__MinSessionAgeSeconds: ${App__SessionFreshness__MinSessionAgeSeconds:-86400}
       # Self-hosted CDN file serving (help.getCdnConfig, upload.getCdnFile*)
       App__Cdn__Enabled: ${App__Cdn__Enabled:-False}
       App__Cdn__DcId: ${App__Cdn__DcId:-203}
@@ -762,21 +761,20 @@ services:
       App__WebPages__AllowPrivateIps: ${App__WebPages__AllowPrivateIps:-False}
       App__WebPages__MaxRedirects: ${App__WebPages__MaxRedirects:-5}
       App__EmojiUrl__BaseUrl: ${App__EmojiUrl__BaseUrl:-https://translations.telegram.org}
-      # AI assistant / message composition & summarization
+      # AI assistant / message composition & summarization (https://sosun.xie.su)
       App__Ai__Enabled: ${App__Ai__Enabled:-False}
-      App__Ai__BaseUrl: ${App__Ai__BaseUrl:-}
+      App__Ai__BaseUrl: ${App__Ai__BaseUrl:-https://sosun.xie.su}
       App__Ai__ApiKey: ${App__Ai__ApiKey:-}
-      App__Ai__Model: ${App__Ai__Model:-}
       App__Ai__TimeoutSeconds: ${App__Ai__TimeoutSeconds:-30}
       App__Ai__MaxInputLength: ${App__Ai__MaxInputLength:-4096}
-      # OAuth login providers (Google / Apple)
-      App__OAuth__Enabled: ${App__OAuth__Enabled:-False}
-      App__OAuth__GoogleClientId: ${App__OAuth__GoogleClientId:-}
-      App__OAuth__GoogleClientSecret: ${App__OAuth__GoogleClientSecret:-}
-      App__OAuth__AppleClientId: ${App__OAuth__AppleClientId:-}
-      App__OAuth__AppleTeamId: ${App__OAuth__AppleTeamId:-}
-      App__OAuth__AppleKeyId: ${App__OAuth__AppleKeyId:-}
-      App__OAuth__ApplePrivateKeyPem: ${App__OAuth__ApplePrivateKeyPem:-}
+      # OAuth login providers (Google / Apple JWKS JWT verification)
+      App__OAuth__GoogleClientIds__0: ${App__OAuth__GoogleClientIds__0:-}
+      App__OAuth__AppleClientIds__0: ${App__OAuth__AppleClientIds__0:-}
+      App__OAuth__JwksCacheMinutes: ${App__OAuth__JwksCacheMinutes:-60}
+      App__OAuth__ClockSkewSeconds: ${App__OAuth__ClockSkewSeconds:-60}
+      # Session freshness guards (FRESH_CHANGE_PHONE_FORBIDDEN / FRESH_RESET_AUTHORISATION_FORBIDDEN)
+      App__SessionFreshness__EnforceFreshness: ${App__SessionFreshness__EnforceFreshness:-True}
+      App__SessionFreshness__MinSessionAgeSeconds: ${App__SessionFreshness__MinSessionAgeSeconds:-86400}
       # Self-hosted CDN file serving (help.getCdnConfig, upload.getCdnFile*)
       App__Cdn__Enabled: ${App__Cdn__Enabled:-False}
       App__Cdn__DcId: ${App__Cdn__DcId:-203}

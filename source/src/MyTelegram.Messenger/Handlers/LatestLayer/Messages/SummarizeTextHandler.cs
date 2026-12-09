@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -22,7 +23,8 @@ internal sealed class SummarizeTextHandler(
     IPeerHelper peerHelper,
     IChannelAppService channelAppService,
     IAiTextService aiTextService,
-    IAccessHashHelper2? accessHashHelper = null)
+    IAccessHashHelper2? accessHashHelper = null,
+    IMessageConverterService? messageConverterService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSummarizeText, MyTelegram.Schema.ITextWithEntities>
 {
     protected override async Task<MyTelegram.Schema.ITextWithEntities> HandleCoreAsync(
@@ -73,12 +75,23 @@ internal sealed class SummarizeTextHandler(
             RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
         }
 
-        if (string.IsNullOrWhiteSpace(messageReadModel!.Message))
+        var messageText = messageReadModel!.Message;
+        if (string.IsNullOrWhiteSpace(messageText) &&
+            messageReadModel.EncryptedData is { Length: > 0 } &&
+            messageConverterService != null)
+        {
+            messageText = messageConverterService.DecryptMessage(
+                messageReadModel.OwnerPeerId,
+                messageReadModel.MessageId,
+                messageReadModel.EncryptedData);
+        }
+
+        if (string.IsNullOrWhiteSpace(messageText))
         {
             RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
         }
 
-        return await aiTextService.SummarizeAsync(messageReadModel.Message, obj.ToLang, obj.Tone);
+        return await aiTextService.SummarizeAsync(messageText, obj.ToLang, obj.Tone);
     }
 
     private static bool BelongsToPeer(IMessageReadModel message, Peer peer, long selfUserId)
