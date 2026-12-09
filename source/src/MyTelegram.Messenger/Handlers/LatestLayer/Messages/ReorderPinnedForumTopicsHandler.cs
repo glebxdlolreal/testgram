@@ -1,59 +1,23 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-///<summary>
-/// Reorder pinned forum topics
+/// <summary>
+/// Reorder pinned forum topics.
 /// <para>Possible errors</para>
 /// Code Type Description
 /// 400 CHANNEL_INVALID The provided channel is invalid.
 /// See <a href="https://corefork.telegram.org/method/messages.reorderPinnedForumTopics" />
-///</summary>
+/// </summary>
 internal sealed class ReorderPinnedForumTopicsHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
-    IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReorderPinnedForumTopics, MyTelegram.Schema.IUpdates>
+    IForumTopicService forumTopicService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReorderPinnedForumTopics, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
         MyTelegram.Schema.Messages.RequestReorderPinnedForumTopics obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        var channelId = peer.PeerId;
-
-        // Check manage_topics permission
-        if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ManageTopics))
-            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
-
-        // Update PinOrder for each topic
-        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
-
-        for (int i = 0; i < obj.Order.Count; i++)
-        {
-            var topicId = obj.Order[i];
-            var filter = Builders<BsonDocument>.Filter.And(
-                Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
-                Builders<BsonDocument>.Filter.Eq("TopicId", topicId)
-            );
-            var update = Builders<BsonDocument>.Update.Set("PinOrder", obj.Order.Count - i);
-            await topicsCol.UpdateOneAsync(filter, update);
-        }
-
-        var updatePinnedTopics = new TUpdatePinnedForumTopics
-        {
-            Peer = new TPeerChannel { ChannelId = channelId },
-            Order = obj.Order
-        };
-
-        return new TUpdates
-        {
-            Updates = new TVector<IUpdate> { updatePinnedTopics },
-            Chats = new TVector<IChat>(),
-            Users = new TVector<IUser>(),
-            Date = CurrentDate
-        };
+        var channelId = await forumTopicService.ResolvePeerToChannelIdAsync(input, obj.Peer);
+        return await forumTopicService.ReorderPinnedForumTopicsAsync(input, channelId, obj.Order, obj.Force);
     }
 }

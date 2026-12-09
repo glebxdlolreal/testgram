@@ -1,0 +1,1004 @@
+using System.Text.RegularExpressions;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MyTelegram.Domain.Aggregates.Updates;
+using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Discussion;
+using MyTelegram.Messenger.Services.Mentions;
+
+namespace MyTelegram.Messenger.Services.Channels;
+
+/// <summary>
+/// Shared forum topic operations serving both modern <c>messages.*ForumTopic*</c> /
+/// <c>messages.deleteTopicHistory</c> and legacy <c>channels.*ForumTopic*</c> /
+/// <c>channels.deleteTopicHistory</c> RPCs.
+/// See https://corefork.telegram.org/api/forum
+/// </summary>
+public interface IForumTopicService
+{
+    Task<long> ResolvePeerToChannelIdAsync(IRequestInput input, IInputPeer? inputPeer);
+
+    Task<IUpdates> CreateForumTopicAsync(
+        IRequestInput input,
+        long channelId,
+        string title,
+        int? iconColor,
+        long? iconEmojiId,
+        long randomId,
+        IInputPeer? sendAs,
+        bool titleMissing);
+
+    Task<IUpdates> EditForumTopicAsync(
+        IRequestInput input,
+        long channelId,
+        int topicId,
+        string? title,
+        long? iconEmojiId,
+        bool? closed,
+        bool? hidden);
+
+    Task<IForumTopics> GetForumTopicsAsync(
+        IRequestInput input,
+        long channelId,
+        string? q,
+        int offsetDate,
+        int offsetId,
+        int offsetTopic,
+        int limit);
+
+    Task<IForumTopics> GetForumTopicsByIdAsync(
+        IRequestInput input,
+        long channelId,
+        IEnumerable<int> topicIds);
+
+    Task<IAffectedHistory> DeleteTopicHistoryAsync(
+        IRequestInput input,
+        long channelId,
+        int topMsgId);
+
+    Task<IUpdates> UpdatePinnedForumTopicAsync(
+        IRequestInput input,
+        long channelId,
+        int topicId,
+        bool pinned);
+
+    Task<IUpdates> ReorderPinnedForumTopicsAsync(
+        IRequestInput input,
+        long channelId,
+        IList<int> order,
+        bool force);
+}
+
+public sealed class ForumTopicService(
+    IMongoDatabase mongoDatabase,
+    IAccessHashHelper2 accessHashHelper2,
+    IFromMessagePeerResolver fromMessagePeerResolver,
+    IChannelAppService channelAppService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IMessageAppService messageAppService,
+    IQueryProcessor queryProcessor,
+    ICommandBus commandBus,
+    IIdGenerator idGenerator,
+    IPtsHelper ptsHelper,
+    IThreadReadStateService threadReadStateService,
+    IMentionReadStateService mentionReadStateService,
+    IMentionCleanupService mentionCleanupService,
+    IDraftConverterService draftConverterService,
+    IMessageConverterService messageConverterService,
+    IChatConverterService chatConverterService,
+    IUserConverterService userConverterService,
+    IObjectMessageSender objectMessageSender)
+    : IForumTopicService, ITransientDependency
+{
+    private const int MinSearchQueryLength = 2;
+    private const int MaxLimit = 100;
+    private const int MaxTitleLength = 128;
+
+    public async Task<long> ResolvePeerToChannelIdAsync(IRequestInput input, IInputPeer? inputPeer)
+    {
+        switch (inputPeer)
+        {
+            case TInputPeerChannel inputPeerChannel:
+                if (inputPeerChannel.ChannelId <= 0)
+                {
+                    RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                }
+
+                await accessHashHelper2.CheckAccessHashAsync(input, inputPeerChannel);
+                return inputPeerChannel.ChannelId;
+
+            case TInputPeerChannelFromMessage fromMessage:
+                return await fromMessagePeerResolver.ResolveChannelIdAsync(
+                    input,
+                    fromMessage.Peer,
+                    fromMessage.MsgId,
+                    fromMessage.ChannelId);
+
+            default:
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                return 0;
+        }
+    }
+
+    public async Task<IUpdates> CreateForumTopicAsync(
+        IRequestInput input,
+        long channelId,
+        string title,
+        int? iconColor,
+        long? iconEmojiId,
+        long randomId,
+        IInputPeer? sendAs,
+        bool titleMissing)
+    {
+        if (string.IsNullOrWhiteSpace(title) || title.Length > MaxTitleLength)
+        {
+            RpcErrors.RpcErrors400.TopicTitleEmpty.ThrowRpcError();
+        }
+
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        if (!channelReadModel.Forum)
+        {
+            RpcErrors.RpcErrors400.ChannelForumMissing.ThrowRpcError();
+        }
+
+        // Admins with manage_topics can always create; members can create if default banned rights allow ManageTopics.
+        var canCreate = await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ManageTopics);
+        if (!canCreate)
+        {
+            var defaultRights = channelReadModel.DefaultBannedRights ?? ChatBannedRights.CreateDefaultBannedRights();
+            if (!defaultRights.ManageTopics && await channelAppService.IsChannelMemberAsync(input.UserId, channelId))
+            {
+                canCreate = true;
+            }
+        }
+
+        if (!canCreate)
+        {
+            RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+        }
+
+        var countersCol = mongoDatabase.GetCollection<BsonDocument>("counters");
+        var filter = Builders<BsonDocument>.Filter.Eq("_id", $"message_id_{channelId}");
+        var update = Builders<BsonDocument>.Update.Inc("seq", 1);
+        var counterDoc = await countersCol.FindOneAndUpdateAsync(
+            filter,
+            update,
+            new FindOneAndUpdateOptions<BsonDocument>
+            {
+                IsUpsert = true,
+                ReturnDocument = ReturnDocument.After
+            });
+        var topicId = ForumTopicHelper.GetInt32(counterDoc, "seq", 2);
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var effectiveIconColor = iconColor ?? ForumTopicHelper.DefaultIconColor;
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var topicDoc = new BsonDocument
+        {
+            ["_id"] = $"topic-{channelId}-{topicId}",
+            ["ChannelId"] = channelId,
+            ["TopicId"] = topicId,
+            ["Title"] = title,
+            ["IconColor"] = effectiveIconColor,
+            ["IconEmojiId"] = iconEmojiId ?? 0L,
+            ["CreatorId"] = input.UserId,
+            ["Date"] = now,
+            ["Closed"] = false,
+            ["Hidden"] = false,
+            ["Pinned"] = false,
+            ["Short"] = sendAs != null,
+            ["TopMessageId"] = topicId,
+            ["TitleMissing"] = titleMissing
+        };
+
+        await topicsCol.InsertOneAsync(topicDoc);
+
+        var forumTopic = ForumTopicHelper.ToForumTopic(topicDoc, channelId, input.UserId);
+        await AdminLogHelper.LogCreateTopic(mongoDatabase, channelId, input.UserId, forumTopic);
+
+        var action = new TMessageActionTopicCreate
+        {
+            Title = title,
+            IconColor = effectiveIconColor,
+            IconEmojiId = iconEmojiId,
+            TitleMissing = titleMissing
+        };
+
+        var sendInput = new SendMessageInput(
+            input.ToRequestInfo() with { ReqMsgId = 0 },
+            input.UserId,
+            new Peer(PeerType.Channel, channelId),
+            string.Empty,
+            randomId,
+            sendMessageType: SendMessageType.MessageService,
+            messageType: MessageType.Text,
+            messageAction: action,
+            topMsgId: topicId,
+            messageId: topicId
+        );
+
+        await messageAppService.SendMessageAsync([sendInput]);
+
+        return new TUpdates
+        {
+            Users = new TVector<IUser>(),
+            Updates = new TVector<IUpdate>
+            {
+                new TUpdateMessageID
+                {
+                    Id = topicId,
+                    RandomId = randomId
+                }
+            },
+            Chats = new TVector<IChat>(),
+            Date = now,
+            Seq = 0
+        };
+    }
+
+    public async Task<IUpdates> EditForumTopicAsync(
+        IRequestInput input,
+        long channelId,
+        int topicId,
+        string? title,
+        long? iconEmojiId,
+        bool? closed,
+        bool? hidden)
+    {
+        if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ManageTopics))
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        if (hidden.HasValue && topicId != ForumTopicHelper.GeneralTopicId)
+        {
+            RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+        }
+
+        if (title != null && (string.IsNullOrWhiteSpace(title) || title.Length > MaxTitleLength))
+        {
+            RpcErrors.RpcErrors400.TopicTitleEmpty.ThrowRpcError();
+        }
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var filter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.Eq("TopicId", topicId)
+        );
+
+        var topic = await topicsCol.Find(filter).FirstOrDefaultAsync();
+        if (topic == null)
+        {
+            RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        var currentTitle = ForumTopicHelper.GetString(topic, "Title", string.Empty);
+        var currentIconEmojiId = ForumTopicHelper.GetInt64(topic, "IconEmojiId", 0L);
+        var currentClosed = ForumTopicHelper.GetBoolean(topic, "Closed", false);
+        var currentHidden = ForumTopicHelper.GetBoolean(topic, "Hidden", false);
+
+        var newTitle = title ?? currentTitle;
+        var newIconEmojiId = iconEmojiId ?? currentIconEmojiId;
+        var newClosed = closed ?? currentClosed;
+        var newHidden = hidden ?? currentHidden;
+
+        if (newTitle == currentTitle &&
+            newIconEmojiId == currentIconEmojiId &&
+            newClosed == currentClosed &&
+            newHidden == currentHidden)
+        {
+            RpcErrors.RpcErrors400.TopicNotModified.ThrowRpcError();
+        }
+
+        var update = Builders<BsonDocument>.Update
+            .Set("Title", newTitle)
+            .Set("IconEmojiId", newIconEmojiId)
+            .Set("Closed", newClosed)
+            .Set("Hidden", newHidden);
+
+        await topicsCol.UpdateOneAsync(filter, update);
+
+        var prevTopic = ForumTopicHelper.ToForumTopic(topic, channelId, input.UserId);
+        var updatedDoc = (BsonDocument)topic.Clone();
+        updatedDoc["Title"] = newTitle;
+        updatedDoc["IconEmojiId"] = newIconEmojiId;
+        updatedDoc["Closed"] = newClosed;
+        updatedDoc["Hidden"] = newHidden;
+        var newTopic = ForumTopicHelper.ToForumTopic(updatedDoc, channelId, input.UserId);
+
+        await AdminLogHelper.LogEditTopic(mongoDatabase, channelId, input.UserId, prevTopic, newTopic);
+
+        var action = new TMessageActionTopicEdit();
+        if (newTitle != currentTitle)
+        {
+            action.Title = newTitle;
+        }
+
+        if (newIconEmojiId != currentIconEmojiId)
+        {
+            action.IconEmojiId = newIconEmojiId;
+        }
+
+        if (newClosed != currentClosed)
+        {
+            action.Closed = newClosed;
+        }
+
+        if (newHidden != currentHidden)
+        {
+            action.Hidden = newHidden;
+        }
+
+        var sendInput = new SendMessageInput(
+            input.ToRequestInfo() with { ReqMsgId = 0 },
+            input.UserId,
+            new Peer(PeerType.Channel, channelId),
+            string.Empty,
+            Random.Shared.NextInt64(),
+            sendMessageType: SendMessageType.MessageService,
+            messageType: MessageType.Text,
+            messageAction: action,
+            topMsgId: topicId
+        );
+
+        await messageAppService.SendMessageAsync([sendInput]);
+
+        return new TUpdates
+        {
+            Updates = new TVector<IUpdate>(),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Seq = 0
+        };
+    }
+
+    public async Task<IForumTopics> GetForumTopicsAsync(
+        IRequestInput input,
+        long channelId,
+        string? q,
+        int offsetDate,
+        int offsetId,
+        int offsetTopic,
+        int limit)
+    {
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel))
+        {
+            return null!;
+        }
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var filterBuilder = Builders<BsonDocument>.Filter;
+        var filter = filterBuilder.Eq("ChannelId", channelId);
+        var trimmedQuery = q?.Trim() ?? string.Empty;
+
+        if (trimmedQuery.Length is > 0 and < MinSearchQueryLength)
+        {
+            RpcErrors.RpcErrors400.QueryTooShort.ThrowRpcError();
+        }
+
+        if (trimmedQuery.Length > 0)
+        {
+            filter &= filterBuilder.Regex("Title", new BsonRegularExpression(Regex.Escape(trimmedQuery), "i"));
+        }
+
+        if (offsetDate > 0)
+        {
+            filter &= filterBuilder.Lt("Date", offsetDate);
+        }
+
+        if (offsetTopic > 0)
+        {
+            filter &= filterBuilder.Lt("TopicId", offsetTopic);
+        }
+
+        if (offsetId > 0)
+        {
+            filter &= filterBuilder.Lt("TopMessageId", offsetId);
+        }
+
+        var count = (int)await topicsCol.CountDocumentsAsync(filter);
+        var effectiveLimit = limit > 0 ? Math.Min(limit, MaxLimit) : MaxLimit;
+        var sort = Builders<BsonDocument>.Sort
+            .Descending("Pinned")
+            .Descending("PinOrder")
+            .Descending("Date")
+            .Descending("TopicId");
+
+        var topicDocs = await topicsCol.Find(filter).Sort(sort).Limit(effectiveLimit).ToListAsync();
+        return await BuildForumTopicsResponseAsync(input, channelReadModel, topicDocs, count);
+    }
+
+    public async Task<IForumTopics> GetForumTopicsByIdAsync(
+        IRequestInput input,
+        long channelId,
+        IEnumerable<int> topicIds)
+    {
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel))
+        {
+            return null!;
+        }
+
+        var requestedIds = topicIds.Distinct().ToList();
+        if (requestedIds.Count == 0)
+        {
+            var pts = await GetChannelPtsAsync(channelReadModel);
+            return new TForumTopics
+            {
+                Count = 0,
+                OrderByCreateDate = true,
+                Topics = new TVector<IForumTopic>(),
+                Messages = new TVector<IMessage>(),
+                Chats = new TVector<IChat>(),
+                Users = new TVector<IUser>(),
+                Pts = pts
+            };
+        }
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var filter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.In("TopicId", requestedIds)
+        );
+
+        var topicDocs = await topicsCol.Find(filter).ToListAsync();
+        var byId = topicDocs.ToDictionary(ForumTopicHelper.GetTopicId);
+        var orderedDocs = new List<BsonDocument>();
+        foreach (var id in requestedIds)
+        {
+            if (byId.TryGetValue(id, out var doc))
+            {
+                orderedDocs.Add(doc);
+            }
+        }
+
+        return await BuildForumTopicsResponseAsync(input, channelReadModel, orderedDocs, orderedDocs.Count);
+    }
+
+    public async Task<IAffectedHistory> DeleteTopicHistoryAsync(
+        IRequestInput input,
+        long channelId,
+        int topMsgId)
+    {
+        if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ManageTopics))
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        if (topMsgId <= ForumTopicHelper.GeneralTopicId)
+        {
+            RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+        }
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var topicFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.Eq("TopicId", topMsgId)
+        );
+
+        var topic = await topicsCol.Find(topicFilter).FirstOrDefaultAsync();
+        if (topic == null)
+        {
+            RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        // Find messages belonging to this topic from the read model (read-only query; never raw-delete eventflow-*).
+        var messagesCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel");
+        var messageFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("OwnerPeerId", channelId),
+            Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.Eq("TopMsgId", topMsgId),
+                Builders<BsonDocument>.Filter.Eq("ReplyToMsgId", topMsgId),
+                Builders<BsonDocument>.Filter.Eq("MessageId", topMsgId)
+            )
+        );
+
+        var pageSize = MyTelegramConsts.ClearHistoryDefaultPageSize;
+        var batchDocs = await messagesCol
+            .Find(messageFilter)
+            .Sort(Builders<BsonDocument>.Sort.Descending("MessageId"))
+            .Limit(pageSize + 1)
+            .Project(Builders<BsonDocument>.Projection.Include("MessageId"))
+            .ToListAsync();
+
+        var hasMore = batchDocs.Count > pageSize;
+        var messageIds = batchDocs
+            .Take(pageSize)
+            .Select(d => ForumTopicHelper.GetInt32(d, "MessageId", 0))
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+
+        var pts = await GetChannelPtsAsync(await channelAppService.GetAsync((long?)channelId));
+        var ptsCount = 0;
+
+        if (messageIds.Count > 0)
+        {
+            var readModels = await queryProcessor.ProcessAsync(
+                new GetMessagesByOwnerAndMessageIdListQuery(channelId, messageIds));
+            if (readModels.Count > 0)
+            {
+                await mentionCleanupService.OnMessagesDeletedAsync(readModels);
+            }
+
+            // Delete each message through EventFlow's MessageAggregate (never mutating eventflow-* directly).
+            var baseReqInfo = input.ToRequestInfo() with { ReqMsgId = 0 };
+            foreach (var msgId in messageIds)
+            {
+                var deleteCmd = new DeleteChannelMessageCommand(
+                    MessageId.Create(channelId, msgId),
+                    baseReqInfo with { RequestId = Guid.NewGuid() });
+                await commandBus.PublishAsync(deleteCmd);
+            }
+
+            var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(channelId, messageIds));
+            await commandBus.PublishAsync(new UpdateChannelTopMessageIdCommand(ChannelId.Create(channelId), newTopMessageId));
+
+            // Allocate durable channel PTS and broadcast TUpdateDeleteChannelMessages.
+            pts = await idGenerator.NextIdAsync(IdType.Pts, channelId, messageIds.Count);
+            ptsCount = messageIds.Count;
+            var globalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo);
+            await ptsHelper.IncrementPtsAsync(channelId, pts, ptsCount);
+
+            var deleteUpdate = new TUpdateDeleteChannelMessages
+            {
+                ChannelId = channelId,
+                Messages = new TVector<int>(messageIds),
+                Pts = pts,
+                PtsCount = ptsCount
+            };
+
+            var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            await commandBus.PublishAsync(new CreateUpdatesCommand(
+                UpdatesId.New,
+                channelId,
+                excludeAuthKeyId: null,
+                excludeUserId: null,
+                onlySendToUserId: null,
+                onlySendToThisAuthKeyId: null,
+                UpdatesType.Updates,
+                pts,
+                messageIds[0],
+                now,
+                globalSeqNo,
+                [deleteUpdate],
+                users: null,
+                chats: [channelId]));
+
+            await commandBus.PublishAsync(new UpdatePtsCommand(
+                PtsId.Create(channelId),
+                channelId,
+                0,
+                pts,
+                globalSeqNo,
+                0,
+                messageIds[0]));
+
+            var updates = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(deleteUpdate),
+                Users = new TVector<IUser>(),
+                Chats = new TVector<IChat>(),
+                Date = now,
+                Seq = 0
+            };
+
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.Channel, channelId),
+                updates,
+                excludeAuthKeyId: input.PermAuthKeyId,
+                pts: pts,
+                globalSeqNo: globalSeqNo);
+        }
+
+        if (!hasMore)
+        {
+            var forumTopic = ForumTopicHelper.ToForumTopic(topic, channelId, input.UserId);
+            await AdminLogHelper.LogDeleteTopic(mongoDatabase, channelId, input.UserId, forumTopic);
+            await topicsCol.DeleteOneAsync(topicFilter);
+        }
+
+        return new TAffectedHistory
+        {
+            Pts = pts,
+            PtsCount = ptsCount,
+            Offset = hasMore && messageIds.Count > 0 ? messageIds.Min() : 0
+        };
+    }
+
+    public async Task<IUpdates> UpdatePinnedForumTopicAsync(
+        IRequestInput input,
+        long channelId,
+        int topicId,
+        bool pinned)
+    {
+        if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ManageTopics))
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var filter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.Eq("TopicId", topicId)
+        );
+
+        var topic = await topicsCol.Find(filter).FirstOrDefaultAsync();
+        if (topic == null)
+        {
+            RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        var currentlyPinned = ForumTopicHelper.GetBoolean(topic, "Pinned", false);
+        if (currentlyPinned == pinned)
+        {
+            new RpcError(400, "PINNED_TOPIC_NOT_MODIFIED").ThrowRpcError();
+        }
+
+        var update = Builders<BsonDocument>.Update.Set("Pinned", pinned);
+        await topicsCol.UpdateOneAsync(filter, update);
+
+        var prevTopic = ForumTopicHelper.ToForumTopic(topic, channelId, input.UserId);
+        var updatedDoc = (BsonDocument)topic.Clone();
+        updatedDoc["Pinned"] = pinned;
+        var newTopic = ForumTopicHelper.ToForumTopic(updatedDoc, channelId, input.UserId);
+        await AdminLogHelper.LogPinTopic(mongoDatabase, channelId, input.UserId, prevTopic, newTopic);
+
+        var updatePinnedTopic = new TUpdatePinnedForumTopic
+        {
+            Pinned = pinned,
+            Peer = new TPeerChannel { ChannelId = channelId },
+            TopicId = topicId
+        };
+
+        var updates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(updatePinnedTopic),
+            Chats = new TVector<IChat>(),
+            Users = new TVector<IUser>(),
+            Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Seq = 0
+        };
+
+        // Push to caller's other sessions and all other channel participants.
+        await objectMessageSender.PushMessageToPeerAsync(
+            new Peer(PeerType.User, input.UserId),
+            updates,
+            excludeAuthKeyId: input.PermAuthKeyId);
+        await objectMessageSender.PushMessageToPeerAsync(
+            new Peer(PeerType.Channel, channelId),
+            updates,
+            excludeUserId: input.UserId);
+
+        return updates;
+    }
+
+    public async Task<IUpdates> ReorderPinnedForumTopicsAsync(
+        IRequestInput input,
+        long channelId,
+        IList<int> order,
+        bool force)
+    {
+        if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ManageTopics))
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
+        var pinnedFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+            Builders<BsonDocument>.Filter.Eq("Pinned", true)
+        );
+        var existingPinnedDocs = await topicsCol.Find(pinnedFilter).ToListAsync();
+        var existingPinnedIds = existingPinnedDocs.Select(ForumTopicHelper.GetTopicId).ToHashSet();
+
+        if (!force && order.Any(id => !existingPinnedIds.Contains(id)))
+        {
+            RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+        }
+
+        for (var i = 0; i < order.Count; i++)
+        {
+            var topicId = order[i];
+            var filter = Builders<BsonDocument>.Filter.And(
+                Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+                Builders<BsonDocument>.Filter.Eq("TopicId", topicId)
+            );
+            var updateBuilder = Builders<BsonDocument>.Update.Set("PinOrder", order.Count - i);
+            if (force)
+            {
+                updateBuilder = updateBuilder.Set("Pinned", true);
+            }
+
+            await topicsCol.UpdateOneAsync(filter, updateBuilder);
+        }
+
+        var updatePinnedTopics = new TUpdatePinnedForumTopics
+        {
+            Peer = new TPeerChannel { ChannelId = channelId },
+            Order = new TVector<int>(order)
+        };
+
+        var updates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(updatePinnedTopics),
+            Chats = new TVector<IChat>(),
+            Users = new TVector<IUser>(),
+            Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Seq = 0
+        };
+
+        // Push to caller's other sessions and all other channel participants.
+        await objectMessageSender.PushMessageToPeerAsync(
+            new Peer(PeerType.User, input.UserId),
+            updates,
+            excludeAuthKeyId: input.PermAuthKeyId);
+        await objectMessageSender.PushMessageToPeerAsync(
+            new Peer(PeerType.Channel, channelId),
+            updates,
+            excludeUserId: input.UserId);
+
+        return updates;
+    }
+
+    private async Task<IForumTopics> BuildForumTopicsResponseAsync(
+        IRequestInput input,
+        IChannelReadModel channelReadModel,
+        List<BsonDocument> topicDocs,
+        int totalCount)
+    {
+        var channelId = channelReadModel.ChannelId;
+        var peer = new Peer(PeerType.Channel, channelId);
+        var topicIds = topicDocs.Select(ForumTopicHelper.GetTopicId).Distinct().ToList();
+
+        var mentionCounts = await mentionReadStateService.GetTopicMentionCountsAsync(input.UserId, peer);
+        var topicDrafts = await ForumTopicHelper.GetTopicDraftsAsync(
+            queryProcessor,
+            draftConverterService,
+            input.UserId,
+            channelId,
+            input.Layer);
+
+        var readStates = await threadReadStateService.GetManyAsync(
+            input.UserId,
+            topicIds.Select(id => (channelId, id)).ToList());
+
+        // Resolve actual latest message ID per topic in a single batch query against eventflow-messagereadmodel.
+        var resolvedTopMsgIds = await ResolveLatestTopMessageIdsAsync(channelId, topicDocs);
+
+        var topMessageIdList = resolvedTopMsgIds.Values.Where(id => id > 0).Distinct().ToList();
+        IReadOnlyCollection<IMessageReadModel> topMessageReadModels = topMessageIdList.Count > 0
+            ? await queryProcessor.ProcessAsync(new GetMessagesByOwnerAndMessageIdListQuery(channelId, topMessageIdList))
+            : [];
+
+        // Compute per-topic unread counters.
+        var topics = new TVector<IForumTopic>();
+        var userIds = new HashSet<long>();
+        var channelIds = new HashSet<long> { channelId };
+
+        foreach (var doc in topicDocs)
+        {
+            var topicId = ForumTopicHelper.GetTopicId(doc);
+            var creatorId = ForumTopicHelper.GetCreatorId(doc);
+            if (creatorId > 0)
+            {
+                userIds.Add(creatorId);
+            }
+
+            readStates.TryGetValue(IThreadReadStateService.Key(channelId, topicId), out var readState);
+            var readInboxMaxId = readState?.ReadInboxMaxId ?? 0;
+            var readOutboxMaxId = readState?.ReadOutboxMaxId ?? 0;
+            var unreadCount = await threadReadStateService.GetUnreadCountAsync(channelId, topicId, readInboxMaxId, input.UserId);
+            var unreadReactionsCount = await CountUnreadReactionsInTopicAsync(input.UserId, peer, topicId);
+            var unreadPollVotesCount = await CountUnreadPollVotesInTopicAsync(input.UserId, peer, topicId);
+
+            mentionCounts.TryGetValue(topicId, out var unreadMentionsCount);
+            topicDrafts.TryGetValue(topicId, out var draft);
+            var effectiveTopMsgId = resolvedTopMsgIds.TryGetValue(topicId, out var topId)
+                ? topId
+                : ForumTopicHelper.GetTopMessageId(doc);
+
+            var counters = new ForumTopicCounters(
+                TopMessageId: effectiveTopMsgId,
+                ReadInboxMaxId: readInboxMaxId,
+                ReadOutboxMaxId: readOutboxMaxId,
+                UnreadCount: unreadCount,
+                UnreadMentionsCount: unreadMentionsCount,
+                UnreadReactionsCount: unreadReactionsCount,
+                UnreadPollVotesCount: unreadPollVotesCount);
+
+            topics.Add(ForumTopicHelper.ToForumTopic(doc, channelId, input.UserId, counters, draft));
+        }
+
+        // Convert top messages and collect all referenced users/chats.
+        var messagesList = topMessageReadModels.Count > 0
+            ? messageConverterService.ToMessageList(input.UserId, topMessageReadModels, [], [], [], input.Layer)
+            : [];
+
+        if (topMessageReadModels.Count > 0)
+        {
+            var (extraUserIds, extraChannelIds) = messageAppService.GetExtraPeerIds(topMessageReadModels);
+            foreach (var uid in extraUserIds)
+            {
+                if (uid > 0) userIds.Add(uid);
+            }
+
+            foreach (var cid in extraChannelIds)
+            {
+                if (cid > 0) channelIds.Add(cid);
+            }
+        }
+
+        var channelIdList = channelIds.ToList();
+        var channelMembers = await queryProcessor.ProcessAsync(
+            new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList));
+        var chats = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMembers, input.Layer);
+        var users = userIds.Count > 0
+            ? await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer)
+            : [];
+
+        var pts = await GetChannelPtsAsync(channelReadModel);
+
+        return new TForumTopics
+        {
+            Count = totalCount,
+            OrderByCreateDate = false,
+            Topics = topics,
+            Messages = new TVector<IMessage>(messagesList),
+            Chats = new TVector<IChat>(chats),
+            Users = new TVector<IUser>(users.Cast<IUser>()),
+            Pts = pts
+        };
+    }
+
+    private async Task<Dictionary<int, int>> ResolveLatestTopMessageIdsAsync(long channelId, List<BsonDocument> topicDocs)
+    {
+        var result = new Dictionary<int, int>();
+        if (topicDocs.Count == 0)
+        {
+            return result;
+        }
+
+        var topicIds = topicDocs.Select(ForumTopicHelper.GetTopicId).Distinct().ToList();
+        foreach (var doc in topicDocs)
+        {
+            var topicId = ForumTopicHelper.GetTopicId(doc);
+            result[topicId] = ForumTopicHelper.GetTopMessageId(doc);
+        }
+
+        var messagesCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel");
+        var filter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("OwnerPeerId", channelId),
+            Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.In("TopMsgId", topicIds),
+                Builders<BsonDocument>.Filter.In("MessageId", topicIds)
+            )
+        );
+
+        var projection = Builders<BsonDocument>.Projection
+            .Include("MessageId")
+            .Include("TopMsgId");
+
+        var msgDocs = await messagesCol.Find(filter).Project(projection).ToListAsync();
+        foreach (var msgDoc in msgDocs)
+        {
+            var msgId = ForumTopicHelper.GetInt32(msgDoc, "MessageId", 0);
+            if (msgId <= 0)
+            {
+                continue;
+            }
+
+            var topMsgId = ForumTopicHelper.GetInt32(msgDoc, "TopMsgId", 0);
+            var targetTopicId = topMsgId > 0 && result.ContainsKey(topMsgId)
+                ? topMsgId
+                : result.ContainsKey(msgId) ? msgId : 0;
+
+            if (targetTopicId > 0 && msgId > result[targetTopicId])
+            {
+                result[targetTopicId] = msgId;
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<int> CountUnreadReactionsInTopicAsync(long userId, Peer peer, int topicId)
+    {
+        var readState = await queryProcessor.ProcessAsync(
+            new GetUserConfigByKeyQuery(userId, ReactionReadState.GetKey(peer, topicId, null)));
+        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
+        var unread = await queryProcessor.ProcessAsync(
+            new GetMessagesWithUnreadReactionsQuery(
+                peer.PeerId,
+                userId,
+                peer,
+                0,
+                0,
+                100,
+                0,
+                0,
+                readDate,
+                topicId,
+                null));
+        return unread.Count;
+    }
+
+    private async Task<int> CountUnreadPollVotesInTopicAsync(long userId, Peer peer, int topicId)
+    {
+        var readState = await queryProcessor.ProcessAsync(
+            new GetUserConfigByKeyQuery(userId, PollVoteReadState.GetKey(peer, topicId)));
+        var readDate = PollVoteReadState.ParseReadDate(readState?.Value);
+
+        var pollMessages = await queryProcessor.ProcessAsync(
+            new GetPollMessagesQuery(
+                peer.PeerId,
+                userId,
+                0,
+                0,
+                100,
+                0,
+                0,
+                topicId));
+
+        var pollIds = pollMessages
+            .Where(p => p.PollId.HasValue)
+            .Select(p => p.PollId!.Value)
+            .Distinct()
+            .ToList();
+        if (pollIds.Count == 0)
+        {
+            return 0;
+        }
+
+        var polls = await queryProcessor.ProcessAsync(new GetPollsQuery(pollIds));
+        var publicPollIds = polls.Where(p => p.PublicVoters).Select(p => p.PollId).ToHashSet();
+        if (publicPollIds.Count == 0)
+        {
+            return 0;
+        }
+
+        var recentVotes = await queryProcessor.ProcessAsync(
+            new GetPollVotesByPollIdsQuery([.. publicPollIds], readDate));
+
+        return recentVotes
+            .Where(v => v.VoterPeerId != userId)
+            .Select(v => v.PollId)
+            .Distinct()
+            .Count();
+    }
+
+    private async Task<int> GetChannelPtsAsync(IChannelReadModel? channelReadModel)
+    {
+        if (channelReadModel == null)
+        {
+            return 0;
+        }
+
+        var ptsReadModel = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(channelReadModel.ChannelId));
+        var cachedPts = ptsHelper.GetCachedPts(channelReadModel.ChannelId);
+        return Math.Max(Math.Max(channelReadModel.Pts, ptsReadModel?.Pts ?? 0), cachedPts);
+    }
+}

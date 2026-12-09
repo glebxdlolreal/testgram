@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Obtain a list of similarly themed public channels, selected based on similarities in their <strong>subscriber bases</strong>.
@@ -17,7 +19,7 @@ internal sealed class GetChannelRecommendationsHandler(
     IChatConverterService chatConverterService,
     IUserAppService userAppService,
     IQueryProcessor queryProcessor,
-    IAccessHashHelper2 accessHashHelper,
+    IChannelInputResolver channelInputResolver,
     IAppConfigHelper appConfigHelper)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetChannelRecommendations, MyTelegram.Schema.Messages.IChats>
 {
@@ -29,15 +31,9 @@ internal sealed class GetChannelRecommendationsHandler(
         long? sourceChannelId = null;
         if (obj.Channel != null)
         {
-            if (obj.Channel is not TInputChannel inputChannel)
-            {
-                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-                throw new InvalidOperationException();
-            }
+            var resolvedChannelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
 
-            await accessHashHelper.CheckAccessHashAsync(input, inputChannel.ChannelId, inputChannel.AccessHash, AccessHashType.Channel);
-
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
+            var channelReadModel = await channelAppService.GetAsync(resolvedChannelId);
             if (channelReadModel == null || channelReadModel.IsDeleted)
             {
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
@@ -54,7 +50,7 @@ internal sealed class GetChannelRecommendationsHandler(
                 return EmptyResult();
             }
 
-            sourceChannelId = inputChannel.ChannelId;
+            sourceChannelId = resolvedChannelId;
         }
 
         var defaultLimit = appConfigHelper.GetInt32Value("recommended_channels_limit_default", DefaultLimitFallback);

@@ -4,6 +4,7 @@ using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Entities;
+using MyTelegram.Messenger.Services.HistoryTTL;
 using MyTelegram.Messenger.Services.Scheduled;
 using MyTelegram.Messenger.Services.VideoProcessing;
 
@@ -31,7 +32,8 @@ public class MessageAppService(
     IMessageEntityService messageEntityService,
     IQuickReplyService quickReplyService,
     IBoostService boostService,
-    ISlowModeTracker slowModeTracker)
+    ISlowModeTracker slowModeTracker,
+    IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
     private static byte[]? _encryptionKey;
@@ -1113,6 +1115,57 @@ public class MessageAppService(
                 }
             }
         }
+        int? effectiveTtlPeriod = quickReplyItem != null ? null : input.TtlPeriod;
+        var isTtlFromDefaultSetting = false;
+        if (quickReplyItem == null && (!effectiveTtlPeriod.HasValue || effectiveTtlPeriod.Value <= 0))
+        {
+            if (input.ToPeer.PeerType == PeerType.Channel)
+            {
+                if (channelReadModel?.TtlPeriod is > 0)
+                {
+                    effectiveTtlPeriod = channelReadModel.TtlPeriod;
+                }
+            }
+            else if (input.ToPeer.PeerType is PeerType.User or PeerType.Self &&
+                     input.SendMessageType != SendMessageType.MessageService)
+            {
+                var existingDialog = await queryProcessor.ProcessAsync(
+                    new GetDialogByIdQuery(DialogId.Create(input.SenderUserId, input.ToPeer).Value));
+                if (existingDialog != null)
+                {
+                    if (existingDialog.TtlPeriod is > 0)
+                    {
+                        effectiveTtlPeriod = existingDialog.TtlPeriod;
+                    }
+                }
+                else if (defaultHistoryTtlStore != null)
+                {
+                    var defaultTtl = await defaultHistoryTtlStore.GetAsync(input.SenderUserId);
+                    if (defaultTtl > 0)
+                    {
+                        effectiveTtlPeriod = defaultTtl;
+                        isTtlFromDefaultSetting = true;
+
+                        // Mirror default TTL to the recipient's new dialog in a 1:1 chat.
+                        if (input.ToPeer.PeerType == PeerType.User && input.ToPeer.PeerId != input.SenderUserId)
+                        {
+                            var recipientDialogId = DialogId.Create(input.ToPeer.PeerId, PeerType.User, input.SenderUserId);
+                            var recipientDialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(recipientDialogId.Value));
+                            if (recipientDialog == null)
+                            {
+                                await commandBus.PublishAsync(new SetDialogTtlPeriodCommand(
+                                    recipientDialogId,
+                                    input.RequestInfo with { ReqMsgId = 0, RequestId = Guid.NewGuid() },
+                                    input.ToPeer.PeerId,
+                                    new Peer(PeerType.User, input.SenderUserId),
+                                    defaultTtl));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         var messageItem = new MessageItem(
             input.ToPeer with { PeerId = ownerPeerId /*, AccessHash = 0 */ },
             input.ToPeer,
@@ -1170,7 +1223,8 @@ public class MessageAppService(
             SuggestedPost: input.SuggestedPost,
             PaidSuggestedPostStars: post && input.PaidSuggestedPostStars,
             PaidSuggestedPostTon: post && input.PaidSuggestedPostTon,
-            TtlPeriod: quickReplyItem != null ? null : input.TtlPeriod,
+            TtlPeriod: effectiveTtlPeriod,
+            IsTtlFromDefaultSetting: isTtlFromDefaultSetting,
             NoForwards: quickReplyItem == null && canSetMessageNoForwards,
             QuickReplyItem: quickReplyItem,
             IsBusinessAutoReply: input.IsBusinessAutoReply,

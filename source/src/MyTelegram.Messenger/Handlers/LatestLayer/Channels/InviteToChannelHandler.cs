@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Premium;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
@@ -32,15 +33,22 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class InviteToChannelHandler(ICommandBus commandBus, IPeerHelper peerHelper, IPrivacyAppService privacyAppService, IChannelAppService channelAppService, IUserAppService userAppService, IQueryProcessor queryProcessor, IChannelAdminRightsChecker channelAdminRightsChecker, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard, IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<RequestInviteToChannel, IInvitedUsers>
+internal sealed class InviteToChannelHandler(
+    ICommandBus commandBus,
+    IPeerHelper peerHelper,
+    IPrivacyAppService privacyAppService,
+    IChannelAppService channelAppService,
+    IUserAppService userAppService,
+    IQueryProcessor queryProcessor,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IMongoDatabase mongoDatabase,
+    IPremiumLimitGuard premiumLimitGuard,
+    IBlockCacheAppService blockCacheAppService,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestInviteToChannel, IInvitedUsers>
 {
     protected override async Task<IInvitedUsers> HandleCoreAsync(IRequestInput input, RequestInviteToChannel obj)
     {
-        if (obj.Channel is not TInputChannel inputChannel)
-        {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-            return null!;
-        }
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
 
         {
             if (obj.Users.Count > 20)
@@ -48,8 +56,7 @@ internal sealed class InviteToChannelHandler(ICommandBus commandBus, IPeerHelper
                 RpcErrors.RpcErrors400.UsersTooMuch.ThrowRpcError();
             }
 
-            var channelId = inputChannel.ChannelId;
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
+            var channelReadModel = await channelAppService.GetAsync(channelId);
             channelReadModel.ThrowExceptionIfChannelDeleted();
 
             // Admins with InviteUsers right can always invite; regular members of a supergroup can invite if not restricted

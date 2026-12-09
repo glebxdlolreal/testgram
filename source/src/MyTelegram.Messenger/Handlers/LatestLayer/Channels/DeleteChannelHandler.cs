@@ -23,13 +23,17 @@ internal sealed class DeleteChannelHandler(
     IPeerHelper peerHelper,
     IChannelAppService channelAppService,
     IChannelDeletionCleanupService channelDeletionCleanupService,
-    ILogger<DeleteChannelHandler> logger)
+    ILogger<DeleteChannelHandler> logger,
+    IChannelInputResolver? channelInputResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestDeleteChannel, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestDeleteChannel obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
-        var peer = peerHelper.GetChannel(obj.Channel);
+        var channelId = channelInputResolver != null
+            ? await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel)
+            : peerHelper.GetChannel(obj.Channel).PeerId;
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+        var peer = new Peer(PeerType.Channel, channelId);
         var channel = await channelAppService.GetAsync((long?)peer.PeerId);
         if (channel == null || channel.IsDeleted)
         {

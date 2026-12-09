@@ -22,7 +22,9 @@ public class DialogSnapshot(
     bool antiSpamMentionConsumed = false,
     bool mentionRecountRequired = false,
     string? mentionReadOperation = null,
-    List<int>? unreadReactionMessageIds = null
+    List<int>? unreadReactionMessageIds = null,
+    bool viewForumAsMessages = false,
+    int? ttlPeriod = null
     )
     : ISnapshot
 {
@@ -66,4 +68,6 @@ public class DialogSnapshot(
     public int TopMessage { get; } = topMessage;
     public int UnreadCount { get; } = unreadCount;
     public bool UnreadMark { get; } = unreadMark;
+    public bool ViewForumAsMessages { get; } = viewForumAsMessages;
+    public int? TtlPeriod { get; } = ttlPeriod;
 }

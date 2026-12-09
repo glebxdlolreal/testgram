@@ -443,6 +443,18 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
         Emit(new ReadOutboxMaxIdUpdatedEvent(requestInfo, ownerUserId, _state.ToPeer.PeerId, readOutboxMaxId));
     }
 
+    [DoNotInheritRequestCommand]
+    public void ToggleViewForumAsMessages(RequestInfo requestInfo, long ownerId, Peer toPeer, bool enabled)
+    {
+        Emit(new DialogViewForumAsMessagesChangedEvent(requestInfo, ownerId, toPeer, enabled));
+    }
+
+    [DoNotInheritRequestCommand]
+    public void SetDialogTtlPeriod(RequestInfo requestInfo, long ownerId, Peer toPeer, int ttlPeriod)
+    {
+        Emit(new DialogTtlPeriodUpdatedEvent(requestInfo, ownerId, toPeer, ttlPeriod));
+    }
+
     public void UpdateDialogTopMessageId(int newTopMessageId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
@@ -472,7 +484,9 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
             _state.AntiSpamMentionConsumed,
             _state.MentionRecountRequired,
             _state.MentionReadOperation,
-            [.. _state.UnreadReactionMessageIds]
+            [.. _state.UnreadReactionMessageIds],
+            _state.ViewForumAsMessages,
+            _state.TtlPeriod
         ));
 
     }

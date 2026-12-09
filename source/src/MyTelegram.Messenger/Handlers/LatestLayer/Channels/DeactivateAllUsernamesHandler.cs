@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 /// <summary>
@@ -15,23 +17,42 @@ internal sealed class DeactivateAllUsernamesHandler(
     IQueryProcessor queryProcessor,
     IAccessHashHelper2 accessHashHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    ICommandBus commandBus)
+    ICommandBus commandBus,
+    IChannelInputResolver? channelInputResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestDeactivateAllUsernames, IBool>
 {
+    internal DeactivateAllUsernamesHandler(
+        IQueryProcessor queryProcessor,
+        IAccessHashHelper2 accessHashHelper,
+        IChannelAdminRightsChecker channelAdminRightsChecker,
+        ICommandBus commandBus)
+        : this(queryProcessor, accessHashHelper, channelAdminRightsChecker, commandBus, null)
+    {
+    }
+
     protected override async Task<IBool> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestDeactivateAllUsernames obj)
     {
-        if (obj.Channel is not TInputChannel inputChannel)
+        long channelId;
+        if (channelInputResolver != null)
+        {
+            channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        }
+        else if (obj.Channel is TInputChannel inputChannel)
+        {
+            await accessHashHelper.CheckAccessHashAsync(input, inputChannel);
+            channelId = inputChannel.ChannelId;
+        }
+        else
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        await accessHashHelper.CheckAccessHashAsync(input, inputChannel);
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(inputChannel.ChannelId, input.UserId);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
 
-        var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(inputChannel.ChannelId));
+        var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelId));
         if (channel == null)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();

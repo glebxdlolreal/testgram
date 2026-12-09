@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Edit location of geogroup, see <a href="https://corefork.telegram.org/api/nearby">here »</a> for more info on geogroups.
@@ -14,7 +16,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class EditLocationHandler(
-    IAccessHashHelper2 accessHashHelper2,
+    IChannelInputResolver channelInputResolver,
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     ICommandBus commandBus)
@@ -22,14 +24,8 @@ internal sealed class EditLocationHandler(
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestEditLocation obj)
     {
-        if (obj.Channel is not TInputChannel inputChannel)
-        {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-            return null!;
-        }
-
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-        var channel = await channelAppService.GetAsync(inputChannel.ChannelId);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channel = await channelAppService.GetAsync(channelId);
         if (channel == null || channel.IsDeleted)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
@@ -41,7 +37,7 @@ internal sealed class EditLocationHandler(
         }
 
         await channelAdminRightsChecker.CheckAdminRightAsync(
-            inputChannel.ChannelId,
+            channelId,
             input.UserId,
             rights => rights.ChangeInfo,
             RpcErrors.RpcErrors400.ChatAdminRequired);
@@ -68,7 +64,7 @@ internal sealed class EditLocationHandler(
         }
 
         var command = new EditLocationCommand(
-            ChannelId.Create(inputChannel.ChannelId),
+            ChannelId.Create(channelId),
             input.ToRequestInfo(),
             newGeoPoint,
             newAddress);

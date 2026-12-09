@@ -1,9 +1,10 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 /// <summary>
-/// Convert a <a href="https://corefork.telegram.org/api/channel">supergroup</a> to a <a href="https://corefork.telegram.org/api/channel">gigagroup</a>, when requested by <a href="https://corefork.telegram.org/api/config#channel-suggestions">channel suggestions</a>.
+/// Convert a <a href="https://corefork.telegram.org/api/channel">supergroup</a> to a <a href="https://corefork.telegram.org/api/channel">gigagroup</a>.
 /// Possible errors
 /// Code Type Description
 /// 400 CHANNEL_ID_INVALID The specified supergroup ID is invalid.
@@ -18,60 +19,63 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class ConvertToGigagroupHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
+    IChannelInputResolver channelInputResolver,
+    IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<RequestConvertToGigagroup, IUpdates>
+    ICommandBus commandBus,
+    IEventBus eventBus,
+    IChatConverterService chatConverterService,
+    IChannelUpdateNotifier channelUpdateNotifier)
+    : RpcResultObjectHandler<RequestConvertToGigagroup, IUpdates>
 {
+    private const int MinParticipantsForGigagroup = 200;
+
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestConvertToGigagroup obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
 
-        IInputPeer inputPeer;
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            inputPeer = new TInputPeerChannel { ChannelId = inputChannel.ChannelId, AccessHash = inputChannel.AccessHash };
-        }
-        else if (obj.Channel is TInputChannelFromMessage inputChannelFromMessage)
-        {
-            inputPeer = new TInputPeerChannelFromMessage
-            {
-                Peer = inputChannelFromMessage.Peer,
-                MsgId = inputChannelFromMessage.MsgId,
-                ChannelId = inputChannelFromMessage.ChannelId
-            };
-        }
-        else
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted || channelReadModel.Broadcast || channelReadModel.IsMonoforum)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        var channelId = peer.PeerId;
-        var collection = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        var channelDoc = await collection.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).FirstOrDefaultAsync();
-
-        if (channelDoc == null)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        if (channelDoc.Contains("Broadcast") && channelDoc["Broadcast"].AsBoolean)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        if (channelDoc.Contains("Forum") && channelDoc["Forum"].AsBoolean)
+        if (channelReadModel.Forum)
+        {
             RpcErrors.RpcErrors400.ForumEnabled.ThrowRpcError();
+        }
 
-        var participantsCount = channelDoc.Contains("ParticipantsCount") ? channelDoc["ParticipantsCount"].AsInt32 : 0;
-        if (participantsCount < 200)
+        if (channelReadModel.Gigagroup)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        if ((channelReadModel.ParticipantsCount ?? 0) < MinParticipantsForGigagroup)
+        {
             RpcErrors.RpcErrors400.ParticipantsTooFew.ThrowRpcError();
+        }
 
-        var filter = Builders<BsonDocument>.Filter.Eq("ChannelId", channelId);
-        var update = Builders<BsonDocument>.Update.Set("Gigagroup", true);
-        await collection.UpdateOneAsync(filter, update);
+        await commandBus.PublishAsync(new ConvertToGigagroupCommand(ChannelId.Create(channelId), input.ToRequestInfo()));
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
 
-        return new TUpdates { Updates = new TVector<IUpdate>(), Chats = new TVector<IChat>(), Users = new TVector<IUser>(), Date = CurrentDate };
+        await channelUpdateNotifier.NotifyChannelChangedAsync(input, channelId);
+
+        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer);
+        if (channel is TChannel tChannel)
+        {
+            tChannel.Gigagroup = true;
+        }
+
+        return new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateChannel { ChannelId = channelId }),
+            Chats = new TVector<IChat>(channel),
+            Users = new TVector<IUser>(),
+            Date = CurrentDate,
+            Seq = 0
+        };
     }
 }

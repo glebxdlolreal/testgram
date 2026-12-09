@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Get the participants of a <a href="https://corefork.telegram.org/api/channel">supergroup/channel</a>
@@ -13,135 +15,138 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetParticipantsHandler(IQueryProcessor queryProcessor, IChatConverterService chatConverterService, IUserConverterService userConverterService, IPhotoAppService photoAppService, IRpcErrorHelper rpcErrorHelper, IChannelAdminRightsChecker channelAdminRightsChecker, IChannelAppService channelAppService) : RpcResultObjectHandler<RequestGetParticipants, IChannelParticipants>
+internal sealed class GetParticipantsHandler(
+    IQueryProcessor queryProcessor,
+    IChatConverterService chatConverterService,
+    IUserConverterService userConverterService,
+    IPhotoAppService photoAppService,
+    IRpcErrorHelper rpcErrorHelper,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IChannelAppService channelAppService,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestGetParticipants, IChannelParticipants>
 {
     protected override async Task<IChannelParticipants> HandleCoreAsync(IRequestInput input, RequestGetParticipants obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+        var participants = new TChannelParticipants
         {
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
-            channelReadModel.ThrowExceptionIfChannelDeleted();
-            var participants = new TChannelParticipants
+            Chats = new TVector<IChat>(),
+            Count = channelReadModel.ParticipantsCount ?? 0,
+            Participants = new TVector<MyTelegram.Schema.IChannelParticipant>(),
+            Users = new TVector<IUser>()
+        };
+        if (channelReadModel.Broadcast)
+        {
+            if (channelReadModel.CreatorId != input.UserId && channelReadModel.AdminList.FirstOrDefault(p => p.UserId == input.UserId) == null)
             {
-                Chats = new TVector<IChat>(),
-                Count = channelReadModel.ParticipantsCount ?? 0,
-                Participants = new TVector<MyTelegram.Schema.IChannelParticipant>(),
-                Users = new TVector<IUser>()
-            };
-            if (channelReadModel.Broadcast)
+                return participants;
+            }
+        }
+        else
+        {
+            if (channelReadModel.ParticipantsHidden)
             {
-                if (channelReadModel.CreatorId != input.UserId && channelReadModel.AdminList.FirstOrDefault(p => p.UserId == input.UserId) == null)
+                if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.ChangeInfo))
                 {
                     return participants;
                 }
             }
-            else
+
+            var joinedChannelIdList = await queryProcessor.ProcessAsync(new GetJoinedChannelIdListQuery(input.UserId, [channelId]));
+            // Private group (monoforums don't require joining)
+            if (channelReadModel.LinkedChatId == null && string.IsNullOrEmpty(channelReadModel.UserName) && joinedChannelIdList.Count == 0 && !channelReadModel.IsMonoforum)
             {
-                if (channelReadModel.ParticipantsHidden)
-                {
-                    if (!await channelAdminRightsChecker.HasChatAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.ChangeInfo))
-                    {
-                        return participants;
-                    }
-                }
-
-                var joinedChannelIdList = await queryProcessor.ProcessAsync(new GetJoinedChannelIdListQuery(input.UserId, [inputChannel.ChannelId]));
-                // Private group (monoforums don't require joining)
-                if (channelReadModel.LinkedChatId == null && string.IsNullOrEmpty(channelReadModel.UserName) && joinedChannelIdList.Count == 0 && !channelReadModel.IsMonoforum)
-                {
-                    RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
-                }
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
             }
-
-            var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
-            //ChatAdminRights? adminRights = null;
-            bool isAdmin = channelReadModel.CreatorId == input.UserId || (channelMemberReadModel != null && channelMemberReadModel.AdminRights != 0 && channelMemberReadModel.IsAdmin);
-            var onlyAdmin = false;
-            var onlyBanned = false;
-            var onlyBots = false;
-            var onlyKicked = false;
-            string? keyword = null;
-            switch (obj.Filter)
-            {
-                case TChannelParticipantsAdmins:
-                    onlyAdmin = true;
-                    break;
-                case TChannelParticipantsBanned:
-                    if (!isAdmin)
-                    {
-                        return participants;
-                    }
-
-                    onlyBanned = true;
-                    break;
-                case TChannelParticipantsBots:
-                    onlyBots = true;
-                    break;
-                case TChannelParticipantsContacts:
-                    break;
-                case TChannelParticipantsKicked channelParticipantsKicked:
-                    if (!isAdmin)
-                    {
-                        return participants;
-                    }
-
-                    onlyKicked = true;
-                    keyword = channelParticipantsKicked.Q;
-                    break;
-                case TChannelParticipantsMentions:
-                    break;
-                case TChannelParticipantsRecent:
-                    break;
-                case TChannelParticipantsSearch channelParticipantsSearch:
-                    keyword = channelParticipantsSearch.Q;
-                    break;
-            }
-
-            var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMembersByChannelIdQuery(inputChannel.ChannelId, [], obj.Offset, obj.Limit, onlyAdmin, onlyBots, onlyKicked, onlyBanned, keyword));
-            var participantCount = channelReadModel.ParticipantsCount ?? 0;
-            if (!isAdmin)
-            {
-                // Remove anonymous admin
-                var newChannelMemberReadModels = channelMemberReadModels.ToList();
-                newChannelMemberReadModels.RemoveAll(p =>
-                {
-                    if (p is { IsAdmin: true, IsBot: false })
-                    {
-                        var anonymous = (p.AdminRights & (1 << 10)) != 0;
-                        if (anonymous)
-                        {
-                            participantCount--;
-                        }
-
-                        return anonymous;
-                    }
-
-                    return false;
-                });
-                channelMemberReadModels = newChannelMemberReadModels;
-            }
-
-            if (channelMemberReadModels.Count == 0)
-            {
-                return participants;
-            }
-
-            var forceNotLeft = false;
-            var userIds = channelMemberReadModels.Select(p => p.UserId).ToList();
-            if (channelMemberReadModel != null)
-            {
-                userIds.Add(channelMemberReadModel.InviterId);
-                if (channelMemberReadModel is { Kicked: false, Left: false })
-                {
-                    forceNotLeft = true;
-                }
-            }
-
-            var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
-            var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-            return chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft, input.Layer);
         }
 
-        throw new NotImplementedException();
+        var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
+        bool isAdmin = channelReadModel.CreatorId == input.UserId || (channelMemberReadModel != null && channelMemberReadModel.AdminRights != 0 && channelMemberReadModel.IsAdmin);
+        var onlyAdmin = false;
+        var onlyBanned = false;
+        var onlyBots = false;
+        var onlyKicked = false;
+        string? keyword = null;
+        switch (obj.Filter)
+        {
+            case TChannelParticipantsAdmins:
+                onlyAdmin = true;
+                break;
+            case TChannelParticipantsBanned:
+                if (!isAdmin)
+                {
+                    return participants;
+                }
+
+                onlyBanned = true;
+                break;
+            case TChannelParticipantsBots:
+                onlyBots = true;
+                break;
+            case TChannelParticipantsContacts:
+                break;
+            case TChannelParticipantsKicked channelParticipantsKicked:
+                if (!isAdmin)
+                {
+                    return participants;
+                }
+
+                onlyKicked = true;
+                keyword = channelParticipantsKicked.Q;
+                break;
+            case TChannelParticipantsMentions:
+                break;
+            case TChannelParticipantsRecent:
+                break;
+            case TChannelParticipantsSearch channelParticipantsSearch:
+                keyword = channelParticipantsSearch.Q;
+                break;
+        }
+
+        var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMembersByChannelIdQuery(channelId, [], obj.Offset, obj.Limit, onlyAdmin, onlyBots, onlyKicked, onlyBanned, keyword));
+        var participantCount = channelReadModel.ParticipantsCount ?? 0;
+        if (!isAdmin)
+        {
+            // Remove anonymous admin
+            var newChannelMemberReadModels = channelMemberReadModels.ToList();
+            newChannelMemberReadModels.RemoveAll(p =>
+            {
+                if (p is { IsAdmin: true, IsBot: false })
+                {
+                    var anonymous = (p.AdminRights & (1 << 10)) != 0;
+                    if (anonymous)
+                    {
+                        participantCount--;
+                    }
+
+                    return anonymous;
+                }
+
+                return false;
+            });
+            channelMemberReadModels = newChannelMemberReadModels;
+        }
+
+        if (channelMemberReadModels.Count == 0)
+        {
+            return participants;
+        }
+
+        var forceNotLeft = false;
+        var userIds = channelMemberReadModels.Select(p => p.UserId).ToList();
+        if (channelMemberReadModel != null)
+        {
+            userIds.Add(channelMemberReadModel.InviterId);
+            if (channelMemberReadModel is { Kicked: false, Left: false })
+            {
+                forceNotLeft = true;
+            }
+        }
+
+        var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
+        var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
+        return chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft, input.Layer);
     }
 }

@@ -2,6 +2,7 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Edit the description of a <a href="https://corefork.telegram.org/api/channel">group/supergroup/channel</a>.
 /// Possible errors
@@ -24,29 +25,98 @@ internal sealed class EditChatAboutHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
     IChannelAppService channelAppService,
-    IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditChatAbout, IBool>
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IAccessHashHelper2 accessHashHelper2,
+    IFromMessagePeerResolver fromMessagePeerResolver,
+    IMongoDatabase mongoDatabase)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditChatAbout, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestEditChatAbout obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        switch (peer.PeerType)
+        long channelId;
+        bool isBasicChat = false;
+
+        switch (obj.Peer)
         {
-            case PeerType.Channel:
+            case TInputPeerChannel inputPeerChannel:
+                await accessHashHelper2.CheckAccessHashAsync(input, inputPeerChannel);
+                channelId = inputPeerChannel.ChannelId;
+                break;
+            case TInputPeerChannelFromMessage fromMessage:
+                channelId = await fromMessagePeerResolver.ResolveChannelIdAsync(
+                    input,
+                    fromMessage.Peer,
+                    fromMessage.MsgId,
+                    fromMessage.ChannelId);
+                break;
+            case TInputPeerChat inputPeerChat:
+                if (inputPeerChat.ChatId <= 0)
                 {
-                    // Read before publishing: the command updates the read model asynchronously.
-                    var channelFull = await channelAppService.GetChannelFullAsync(peer.PeerId);
-
-                    var command = new EditChannelAboutCommand(ChannelId.Create(peer.PeerId), input.ToRequestInfo(), input.UserId, obj.About);
-                    await commandBus.PublishAsync(command, CancellationToken.None);
-
-                    await AdminLogHelper.LogChangeAbout(mongoDatabase, peer.PeerId, input.UserId,
-                        channelFull?.About ?? string.Empty, obj.About ?? string.Empty);
-
-                    //return new TBoolTrue();
-                    return null!;
+                    RpcErrors.RpcErrors400.ChatIdInvalid.ThrowRpcError();
                 }
+                channelId = inputPeerChat.ChatId;
+                isBasicChat = true;
+                break;
+            default:
+                var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+                if (peer.PeerType is PeerType.Channel or PeerType.Chat)
+                {
+                    channelId = peer.PeerId;
+                    isBasicChat = peer.PeerType == PeerType.Chat;
+                    break;
+                }
+
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                return new TBoolFalse();
         }
 
-        throw new NotImplementedException();
+        var channel = await channelAppService.GetAsync((long?)channelId);
+        if (channel == null || channel.IsDeleted)
+        {
+            if (isBasicChat)
+            {
+                RpcErrors.RpcErrors400.ChatIdInvalid.ThrowRpcError();
+            }
+            else
+            {
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            }
+        }
+
+        if (obj.About?.Length > MyTelegramConsts.ChatAboutMaxLength)
+        {
+            RpcErrors.RpcErrors400.ChatAboutTooLong.ThrowRpcError();
+        }
+
+        await channelAdminRightsChecker.CheckAdminRightAsync(
+            channelId,
+            input.UserId,
+            r => r.ChangeInfo,
+            RpcErrors.RpcErrors400.ChatAdminRequired);
+
+        // Read before publishing: the command updates the read model asynchronously.
+        var channelFull = await channelAppService.GetChannelFullAsync(channelId);
+        var currentAbout = channelFull?.About ?? string.Empty;
+        var nextAbout = obj.About ?? string.Empty;
+        if (string.Equals(currentAbout, nextAbout, StringComparison.Ordinal))
+        {
+            RpcErrors.RpcErrors400.ChatAboutNotModified.ThrowRpcError();
+        }
+
+        var command = new EditChannelAboutCommand(
+            ChannelId.Create(channelId),
+            input.ToRequestInfo(),
+            input.UserId,
+            obj.About);
+        await commandBus.PublishAsync(command, CancellationToken.None);
+
+        await AdminLogHelper.LogChangeAbout(
+            mongoDatabase,
+            channelId,
+            input.UserId,
+            currentAbout,
+            nextAbout);
+
+        return null!;
     }
 }

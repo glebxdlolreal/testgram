@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -25,7 +26,8 @@ internal sealed class UpdateColorHandler(
     IBoostLevelCalculator boostLevelCalculator,
     IAppConfigHelper appConfigHelper,
     IQueryProcessor queryProcessor,
-    IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateColor, MyTelegram.Schema.IUpdates>
+    IMongoDatabase mongoDatabase,
+    IChannelInputResolver? channelInputResolver = null) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateColor, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Matches <c>channel_bg_icon_level_min</c> in the app config.</summary>
     private const int ChannelBgIconLevelMin = 4;
@@ -38,9 +40,16 @@ internal sealed class UpdateColorHandler(
 
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdateColor obj)
     {
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-
-        var channel = peerHelper.GetChannel(obj.Channel);
+        Peer channel;
+        if (channelInputResolver != null)
+        {
+            channel = await channelInputResolver.ResolveChannelPeerAsync(input, obj.Channel);
+        }
+        else
+        {
+            await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
+            channel = peerHelper.GetChannel(obj.Channel);
+        }
         // Repainting a channel is an appearance change, so it needs ChangeInfo -- the same right
         // every sibling appearance handler checks (UpdateEmojiStatus, EditPhoto, EditTitle).
         // PinMessages is an independent flag: an admin promoted with only pin_messages, which

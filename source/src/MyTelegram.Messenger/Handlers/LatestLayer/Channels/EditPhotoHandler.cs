@@ -2,6 +2,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Photos;
 
 /// <summary>
@@ -36,22 +37,28 @@ internal sealed class EditPhotoHandler(
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor,
     IFileReferenceHelper fileReferenceHelper,
-    IVideoAvatarService? videoAvatarService = null)
+    IVideoAvatarService? videoAvatarService = null,
+    IChannelInputResolver? channelInputResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditPhoto, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditPhoto obj)
     {
-        long channelId = 0;
-        if (obj.Channel is TInputChannel inputChannel)
+        long channelId;
+        if (channelInputResolver != null)
+        {
+            channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        }
+        else if (obj.Channel is TInputChannel inputChannel)
         {
             channelId = inputChannel.ChannelId;
         }
         else
         {
-            throw new NotImplementedException();
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            return null!;
         }
 
-        await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, adminRights => adminRights.ChangeInfo);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, adminRights => adminRights.ChangeInfo);
         IPhoto photo = new TPhotoEmpty();
         long? photoId = null;
 

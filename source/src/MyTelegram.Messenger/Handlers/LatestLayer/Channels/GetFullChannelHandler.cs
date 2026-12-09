@@ -47,16 +47,14 @@ internal sealed class GetFullChannelHandler(
     IStickerSetStore stickerSetStore,
     IStickerSetMapper stickerSetMapper,
     IInstalledStickerSetStore installedStickerSetStore,
-    ISlowModeTracker slowModeTracker) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
+    ISlowModeTracker slowModeTracker,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetFullChannel obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-            var channelId = inputChannel.ChannelId;
-            var channelReadModel = await channelAppService.GetAsync((long?)channelId);
-            channelReadModel.ThrowExceptionIfChannelDeleted();
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
 
             var channelFullReadModel = await channelAppService.GetChannelFullAsync(channelId);
             if (channelFullReadModel == null)
@@ -188,9 +186,6 @@ internal sealed class GetFullChannelHandler(
             }
 
             return chatFull;
-        }
-
-        throw new NotImplementedException();
     }
 
     private async Task SetActiveGroupCallAsync(
@@ -448,11 +443,30 @@ internal sealed class GetFullChannelHandler(
                     tFull.Emojiset = stickerSetMapper.BuildHeader(input, stickerSetDoc, installed);
                 }
             }
+
+            tFull.CanSetStickers = true;
+            var groupStickerSetId = channelReadModel.StickerSetId;
+            if (groupStickerSetId is > 0)
+            {
+                var groupStickerSetDoc = await stickerSetStore.FindByIdAsync(groupStickerSetId.Value);
+                if (groupStickerSetDoc != null)
+                {
+                    var overlay = await installedStickerSetStore.GetOverlayAsync(input.UserId, [groupStickerSetId.Value]);
+                    overlay.TryGetValue(groupStickerSetId.Value, out var installed);
+                    tFull.Stickerset = stickerSetMapper.BuildHeader(input, groupStickerSetDoc, installed);
+                }
+            }
+            else
+            {
+                tFull.Stickerset = null;
+            }
         }
         else
         {
             tFull.BoostsUnrestrict = null;
             tFull.Emojiset = null;
+            tFull.CanSetStickers = false;
+            tFull.Stickerset = null;
         }
 
         // Per-user slowmode countdown (suppressed for creator, admins, and boosters meeting boosts_unrestrict)

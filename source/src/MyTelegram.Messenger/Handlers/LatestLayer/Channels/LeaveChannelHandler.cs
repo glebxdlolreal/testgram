@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -20,25 +21,20 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class LeaveChannelHandler(
-    IPeerHelper peerHelper,
+    IChannelInputResolver channelInputResolver,
     ICommandBus commandBus,
     IMongoDatabase mongoDatabase)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestLeaveChannel, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestLeaveChannel obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            var channel = peerHelper.GetChannel(obj.Channel);
-            var command = new LeaveChannelCommand(ChannelMemberId.Create(channel.PeerId, input.UserId), input.ToRequestInfo(), channel.PeerId, input.UserId, false);
-            await commandBus.PublishAsync(command);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var command = new LeaveChannelCommand(ChannelMemberId.Create(channelId, input.UserId), input.ToRequestInfo(), channelId, input.UserId, false);
+        await commandBus.PublishAsync(command);
 
-            // Log to admin log
-            await AdminLogHelper.LogParticipantLeave(mongoDatabase, channel.PeerId, input.UserId);
+        // Log to admin log
+        await AdminLogHelper.LogParticipantLeave(mongoDatabase, channelId, input.UserId);
 
-            return null !;
-        }
-
-        throw new NotImplementedException();
+        return null !;
     }
 }

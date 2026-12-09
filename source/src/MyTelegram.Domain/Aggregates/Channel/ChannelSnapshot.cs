@@ -51,7 +51,9 @@ public class ChannelSnapshot(
     int level = 0,
     int boostsToUnblockRestrictions = 0,
     bool restrictedSponsored = false,
-    string? mainProfileTab = null
+    string? mainProfileTab = null,
+    bool gigagroup = false,
+    bool joinToSend = false
 )
     : ISnapshot
 {
@@ -124,4 +126,6 @@ public class ChannelSnapshot(
     public int BoostsToUnblockRestrictions { get; } = boostsToUnblockRestrictions;
     public bool RestrictedSponsored { get; } = restrictedSponsored;
     public string? MainProfileTab { get; } = mainProfileTab;
+    public bool Gigagroup { get; } = gigagroup;
+    public bool JoinToSend { get; } = joinToSend;
 }

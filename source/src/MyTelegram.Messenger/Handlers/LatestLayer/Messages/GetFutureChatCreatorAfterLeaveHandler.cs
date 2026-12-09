@@ -1,17 +1,23 @@
-﻿
-namespace MyTelegram.Messenger.Handlers.Messages;
+﻿using MyTelegram.Messenger.Services.Channels;
+
+namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// Returns the user who will become the creator of the chat/group/channel if the current creator leaves.
+/// <para><c>See <a href="https://corefork.telegram.org/method/messages.getFutureChatCreatorAfterLeave"/> </c></para>
 /// </summary>
 /// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetFutureChatCreatorAfterLeaveHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetFutureChatCreatorAfterLeave, MyTelegram.Schema.IUser>, IObjectHandler
+internal sealed class GetFutureChatCreatorAfterLeaveHandler(
+    IChatOwnershipTransferService ownershipTransferService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetFutureChatCreatorAfterLeave, MyTelegram.Schema.IUser>
 {
-    protected override Task<MyTelegram.Schema.IUser> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetFutureChatCreatorAfterLeave obj)
+    protected override async Task<MyTelegram.Schema.IUser> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetFutureChatCreatorAfterLeave obj)
     {
-        throw new NotImplementedException();
+        var channelId = await ownershipTransferService.ResolvePeerToChannelIdAsync(input, obj.Peer);
+        return await ownershipTransferService.GetFutureCreatorAfterLeaveAsync(input, channelId);
     }
 }
-

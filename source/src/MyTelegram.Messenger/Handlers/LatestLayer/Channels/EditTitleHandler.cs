@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -23,39 +24,37 @@ internal sealed class EditTitleHandler(
     IRandomHelper randomHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditTitle, MyTelegram.Schema.IUpdates>
+    IQueryProcessor queryProcessor,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditTitle, MyTelegram.Schema.IUpdates>
 {
     private const int MaxTitleLength = 128;
 
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditTitle obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+
+        if (string.IsNullOrWhiteSpace(obj.Title))
         {
-            if (string.IsNullOrWhiteSpace(obj.Title))
-            {
-                RpcErrors.RpcErrors400.ChatTitleEmpty.ThrowRpcError();
-            }
-
-            if (obj.Title.Length > MaxTitleLength)
-            {
-                RpcErrors.RpcErrors400.TitleInvalid.ThrowRpcError();
-            }
-
-            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, adminRights => adminRights.ChangeInfo);
-
-            // Get current title for admin log
-            var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(inputChannel.ChannelId));
-            var prevTitle = channelReadModel?.Title ?? "";
-
-            // Log to admin log
-            await AdminLogHelper.LogChangeTitle(mongoDatabase, inputChannel.ChannelId, input.UserId, prevTitle, obj.Title);
-
-            var command = new EditChannelTitleCommand(ChannelId.Create(inputChannel.ChannelId), input.ToRequestInfo(), obj.Title, new TMessageActionChatEditTitle { Title = obj.Title }, randomHelper.NextInt64());
-            await commandBus.PublishAsync(command, CancellationToken.None);
-
-            return null !;
+            RpcErrors.RpcErrors400.ChatTitleEmpty.ThrowRpcError();
         }
 
-        throw new NotImplementedException();
+        if (obj.Title.Length > MaxTitleLength)
+        {
+            RpcErrors.RpcErrors400.TitleInvalid.ThrowRpcError();
+        }
+
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, adminRights => adminRights.ChangeInfo);
+
+        // Get current title for admin log
+        var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelId));
+        var prevTitle = channelReadModel?.Title ?? "";
+
+        // Log to admin log
+        await AdminLogHelper.LogChangeTitle(mongoDatabase, channelId, input.UserId, prevTitle, obj.Title);
+
+        var command = new EditChannelTitleCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Title, new TMessageActionChatEditTitle { Title = obj.Title }, randomHelper.NextInt64());
+        await commandBus.PublishAsync(command, CancellationToken.None);
+
+        return null !;
     }
 }

@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
@@ -17,7 +18,8 @@ internal sealed class SetBoostsToUnblockRestrictionsHandler(
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     ICommandBus commandBus,
-    IEventBus eventBus)
+    IEventBus eventBus,
+    IChannelInputResolver? channelInputResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions, MyTelegram.Schema.IUpdates>
 {
     private const int MaxUnblockBoosts = 8;
@@ -26,22 +28,30 @@ internal sealed class SetBoostsToUnblockRestrictionsHandler(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestSetBoostsToUnblockRestrictions obj)
     {
-        if (obj.Channel is not TInputChannel inputChannel)
+        long channelId;
+        if (channelInputResolver != null)
+        {
+            channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        }
+        else if (obj.Channel is TInputChannel inputChannel)
+        {
+            await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
+            channelId = inputChannel.ChannelId;
+        }
+        else
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-
-        var channelReadModel = await channelAppService.GetAsync((long?)inputChannel.ChannelId);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
         if (channelReadModel == null || channelReadModel.Broadcast || channelReadModel.IsMonoforum)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        await channelAdminRightsChecker.CheckAdminRightAsync(inputChannel.ChannelId, input.UserId, p => p.BanUsers);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.BanUsers);
 
         if (obj.Boosts < 0 || obj.Boosts > MaxUnblockBoosts)
         {
@@ -49,12 +59,12 @@ internal sealed class SetBoostsToUnblockRestrictionsHandler(
         }
 
         var command = new SetBoostsToUnblockRestrictionsCommand(
-            ChannelId.Create(inputChannel.ChannelId),
+            ChannelId.Create(channelId),
             input.ToRequestInfo(),
             obj.Boosts);
         await commandBus.PublishAsync(command);
-        channelAppService.InvalidateCache(inputChannel.ChannelId);
-        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(inputChannel.ChannelId));
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
 
         return null!;
     }

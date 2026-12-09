@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Delete all messages sent by a specific participant of a given supergroup
@@ -14,31 +16,33 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class DeleteParticipantHistoryHandler(IQueryProcessor queryProcessor, ICommandBus commandBus, IPeerHelper peerHelper, IPtsHelper ptsHelper, IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<RequestDeleteParticipantHistory, IAffectedHistory>
+internal sealed class DeleteParticipantHistoryHandler(
+    IQueryProcessor queryProcessor,
+    ICommandBus commandBus,
+    IPeerHelper peerHelper,
+    IPtsHelper ptsHelper,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestDeleteParticipantHistory, IAffectedHistory>
 {
     protected override async Task<IAffectedHistory> HandleCoreAsync(IRequestInput input, RequestDeleteParticipantHistory obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, rights => rights.DeleteMessages, RpcErrors.RpcErrors403.ChatAdminRequired);
+        var peer = peerHelper.GetPeer(obj.Participant);
+        var messageIds = (await queryProcessor.ProcessAsync(new GetMessageIdListByUserIdQuery(channelId, peer.PeerId, MyTelegramConsts.ClearHistoryDefaultPageSize))).ToList();
+        if (messageIds.Count > 0)
         {
-            await channelAdminRightsChecker.CheckAdminRightAsync(inputChannel.ChannelId, input.UserId, rights => rights.DeleteMessages, RpcErrors.RpcErrors403.ChatAdminRequired);
-            var peer = peerHelper.GetPeer(obj.Participant);
-            var messageIds = (await queryProcessor.ProcessAsync(new GetMessageIdListByUserIdQuery(inputChannel.ChannelId, peer.PeerId, MyTelegramConsts.ClearHistoryDefaultPageSize))).ToList();
-            if (messageIds.Count > 0)
-            {
-                var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(inputChannel.ChannelId, messageIds));
-                var command = new StartDeleteParticipantHistoryCommand(TempId.New, input.ToRequestInfo(), inputChannel.ChannelId, messageIds, newTopMessageId);
-                await commandBus.PublishAsync(command);
-                return null!;
-            }
-
-            return new TAffectedHistory
-            {
-                Pts = ptsHelper.GetCachedPts(inputChannel.ChannelId),
-                PtsCount = 0,
-                Offset = 0
-            };
+            var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(channelId, messageIds));
+            var command = new StartDeleteParticipantHistoryCommand(TempId.New, input.ToRequestInfo(), channelId, messageIds, newTopMessageId);
+            await commandBus.PublishAsync(command);
+            return null!;
         }
 
-        throw new NotImplementedException();
+        return new TAffectedHistory
+        {
+            Pts = ptsHelper.GetCachedPts(channelId),
+            PtsCount = 0,
+            Offset = 0
+        };
     }
 }

@@ -2,6 +2,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 /// <summary>
 /// Associate a group to a channel as <a href="https://corefork.telegram.org/api/discussion">discussion group</a> for that channel
@@ -19,11 +20,27 @@ using MyTelegram.Messenger.Helpers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SetDiscussionGroupHandler(ICommandBus commandBus, IChannelAdminRightsChecker channelAdminRightsChecker, IChannelAppService channelAppService, IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSetDiscussionGroup, IBool>
+internal sealed class SetDiscussionGroupHandler(
+    ICommandBus commandBus,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IChannelAppService channelAppService,
+    IMongoDatabase mongoDatabase,
+    IChannelInputResolver? channelInputResolver = null) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSetDiscussionGroup, IBool>
 {
+    internal SetDiscussionGroupHandler(
+        ICommandBus commandBus,
+        IChannelAdminRightsChecker channelAdminRightsChecker,
+        IChannelAppService channelAppService,
+        IMongoDatabase mongoDatabase)
+        : this(commandBus, channelAdminRightsChecker, channelAppService, mongoDatabase, null)
+    {
+    }
+
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSetDiscussionGroup obj)
     {
-        var broadcastChannelId = channelAdminRightsChecker.GetChannelId(obj.Broadcast);
+        var broadcastChannelId = channelInputResolver != null
+            ? await channelInputResolver.ResolveOptionalChannelIdAsync(input, obj.Broadcast)
+            : channelAdminRightsChecker.GetChannelId(obj.Broadcast);
         if (broadcastChannelId == null)
         {
             RpcErrors.RpcErrors400.BroadcastIdInvalid.ThrowRpcError();
@@ -44,7 +61,9 @@ internal sealed class SetDiscussionGroupHandler(ICommandBus commandBus, IChannel
         long? groupId = null;
         if (obj.Group is not TInputChannelEmpty)
         {
-            groupId = channelAdminRightsChecker.GetChannelId(obj.Group);
+            groupId = channelInputResolver != null
+                ? await channelInputResolver.ResolveOptionalChannelIdAsync(input, obj.Group)
+                : channelAdminRightsChecker.GetChannelId(obj.Group);
             if (groupId == null)
             {
                 RpcErrors.RpcErrors400.MegagroupIdInvalid.ThrowRpcError();

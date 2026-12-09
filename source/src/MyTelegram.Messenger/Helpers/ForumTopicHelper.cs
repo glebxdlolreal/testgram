@@ -3,6 +3,15 @@ using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Helpers;
 
+internal readonly record struct ForumTopicCounters(
+    int TopMessageId,
+    int ReadInboxMaxId,
+    int ReadOutboxMaxId,
+    int UnreadCount,
+    int UnreadMentionsCount,
+    int UnreadReactionsCount,
+    int UnreadPollVotesCount);
+
 internal static class ForumTopicHelper
 {
     public const int GeneralTopicId = 1;
@@ -48,17 +57,38 @@ internal static class ForumTopicHelper
 
     public static int GetTopicId(BsonDocument doc) => GetInt32(doc, "TopicId", GeneralTopicId);
 
-    /// <param name="unreadMentionsCount">
-    /// Unread mentions of the current user inside this topic. A forum keeps a mention counter per
-    /// topic on top of the dialog one, see https://corefork.telegram.org/api/mentions
-    /// </param>
-    /// <param name="draft">
-    /// The draft the current user holds in this topic, if any. A topic keeps its own draft, keyed by the
-    /// <c>top_msg_id</c> the client sends in <c>messages.saveDraft</c>, see
-    /// https://corefork.telegram.org/api/drafts
-    /// </param>
-    public static TForumTopic ToForumTopic(BsonDocument doc, long channelId, long currentUserId = 0,
-        int unreadMentionsCount = 0, IDraftMessage? draft = null)
+    public static int GetTopMessageId(BsonDocument doc) => GetInt32(doc, "TopMessageId", GetTopicId(doc));
+
+    public static long GetCreatorId(BsonDocument doc) => GetInt64(doc, "CreatorId", 0);
+
+    public static TForumTopic ToForumTopic(
+        BsonDocument doc,
+        long channelId,
+        long currentUserId = 0,
+        int unreadMentionsCount = 0,
+        IDraftMessage? draft = null)
+    {
+        var counters = new ForumTopicCounters(
+            TopMessageId: GetTopMessageId(doc),
+            ReadInboxMaxId: 0,
+            ReadOutboxMaxId: 0,
+            UnreadCount: 0,
+            UnreadMentionsCount: unreadMentionsCount,
+            UnreadReactionsCount: 0,
+            UnreadPollVotesCount: 0);
+        return ToForumTopic(doc, channelId, currentUserId, counters, draft);
+    }
+
+    /// <summary>
+    /// Converts a <c>forum_topics</c> document plus real per-user read counters and draft into a
+    /// <see cref="TForumTopic"/>.
+    /// </summary>
+    public static TForumTopic ToForumTopic(
+        BsonDocument doc,
+        long channelId,
+        long currentUserId,
+        ForumTopicCounters counters,
+        IDraftMessage? draft = null)
     {
         var topicId = GetInt32(doc, "TopicId", GeneralTopicId);
         var creatorId = GetInt64(doc, "CreatorId", 0);
@@ -73,13 +103,13 @@ internal static class ForumTopicHelper
             Title = GetString(doc, "Title", topicId == GeneralTopicId ? "General" : string.Empty),
             IconColor = GetInt32(doc, "IconColor", DefaultIconColor),
             IconEmojiId = iconEmojiId == 0 ? null : iconEmojiId,
-            TopMessage = GetInt32(doc, "TopMessageId", topicId),
-            ReadInboxMaxId = 0,
-            ReadOutboxMaxId = 0,
-            UnreadCount = 0,
-            UnreadMentionsCount = unreadMentionsCount,
-            UnreadReactionsCount = 0,
-            UnreadPollVotesCount = 0,
+            TopMessage = counters.TopMessageId > 0 ? counters.TopMessageId : GetTopMessageId(doc),
+            ReadInboxMaxId = counters.ReadInboxMaxId,
+            ReadOutboxMaxId = counters.ReadOutboxMaxId,
+            UnreadCount = counters.UnreadCount,
+            UnreadMentionsCount = counters.UnreadMentionsCount,
+            UnreadReactionsCount = counters.UnreadReactionsCount,
+            UnreadPollVotesCount = counters.UnreadPollVotesCount,
             FromId = new TPeerUser { UserId = creatorId },
             NotifySettings = new TPeerNotifySettings(),
             Closed = GetBoolean(doc, "Closed", false),
@@ -158,23 +188,45 @@ internal static class ForumTopicHelper
         }
     }
 
-    private static int GetInt32(BsonDocument doc, string name, int defaultValue)
+    public static int GetInt32(BsonDocument doc, string name, int defaultValue)
     {
-        return doc.TryGetValue(name, out var value) && !value.IsBsonNull ? value.ToInt32() : defaultValue;
+        if (!doc.TryGetValue(name, out var value) || value.IsBsonNull)
+        {
+            return defaultValue;
+        }
+
+        return value.BsonType switch
+        {
+            BsonType.Int32 => value.AsInt32,
+            BsonType.Int64 => (int)value.AsInt64,
+            BsonType.Double => (int)value.AsDouble,
+            _ => defaultValue
+        };
     }
 
-    private static long GetInt64(BsonDocument doc, string name, long defaultValue)
+    public static long GetInt64(BsonDocument doc, string name, long defaultValue)
     {
-        return doc.TryGetValue(name, out var value) && !value.IsBsonNull ? value.ToInt64() : defaultValue;
+        if (!doc.TryGetValue(name, out var value) || value.IsBsonNull)
+        {
+            return defaultValue;
+        }
+
+        return value.BsonType switch
+        {
+            BsonType.Int64 => value.AsInt64,
+            BsonType.Int32 => value.AsInt32,
+            BsonType.Double => (long)value.AsDouble,
+            _ => defaultValue
+        };
     }
 
-    private static string GetString(BsonDocument doc, string name, string defaultValue)
+    public static string GetString(BsonDocument doc, string name, string defaultValue)
     {
-        return doc.TryGetValue(name, out var value) && !value.IsBsonNull ? value.AsString : defaultValue;
+        return doc.TryGetValue(name, out var value) && value.BsonType == BsonType.String ? value.AsString : defaultValue;
     }
 
-    private static bool GetBoolean(BsonDocument doc, string name, bool defaultValue)
+    public static bool GetBoolean(BsonDocument doc, string name, bool defaultValue)
     {
-        return doc.TryGetValue(name, out var value) && !value.IsBsonNull ? value.ToBoolean() : defaultValue;
+        return doc.TryGetValue(name, out var value) && value.BsonType == BsonType.Boolean ? value.AsBoolean : defaultValue;
     }
 }

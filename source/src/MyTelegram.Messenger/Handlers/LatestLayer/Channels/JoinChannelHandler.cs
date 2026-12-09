@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Premium;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
@@ -32,80 +33,80 @@ internal sealed class JoinChannelHandler(
     IChannelAppService channelAppService,
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase,
-    IPremiumLimitGuard premiumLimitGuard)
+    IPremiumLimitGuard premiumLimitGuard,
+    IChannelInputResolver channelInputResolver)
     : RpcResultObjectHandler<RequestJoinChannel, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestJoinChannel obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+
+        // Private channels/groups (no username) can only be joined via an invite link,
+        // except for discussion groups linked to a public channel or a channel the user is already in
+        var hasPublicUsername = !string.IsNullOrEmpty(channelReadModel.UserName) ||
+                                channelReadModel.Usernames?.Any(u => u.Active) == true;
+        if (!hasPublicUsername)
         {
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
-            channelReadModel.ThrowExceptionIfChannelDeleted();
-
-            // Private channels/groups (no username) can only be joined via an invite link,
-            // except for discussion groups linked to a public channel or a channel the user is already in
-            if (string.IsNullOrEmpty(channelReadModel.UserName))
+            var canJoinAsDiscussionGroup = false;
+            if (!channelReadModel.Broadcast && channelReadModel.LinkedChatId is > 0)
             {
-                var canJoinAsDiscussionGroup = false;
-                if (!channelReadModel.Broadcast && channelReadModel.LinkedChatId is > 0)
+                var linkedChannel = await channelAppService.GetAsync((long?)channelReadModel.LinkedChatId.Value);
+                if (linkedChannel is { IsDeleted: false })
                 {
-                    var linkedChannel = await channelAppService.GetAsync((long?)channelReadModel.LinkedChatId.Value);
-                    if (linkedChannel is { IsDeleted: false })
-                    {
-                        canJoinAsDiscussionGroup = !string.IsNullOrEmpty(linkedChannel.UserName) ||
-                            await channelAppService.IsChannelMemberAsync(input.UserId, linkedChannel.ChannelId);
-                    }
-                }
-
-                if (!canJoinAsDiscussionGroup)
-                {
-                    RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+                    canJoinAsDiscussionGroup = !string.IsNullOrEmpty(linkedChannel.UserName) ||
+                        linkedChannel.Usernames?.Any(u => u.Active) == true ||
+                        await channelAppService.IsChannelMemberAsync(input.UserId, linkedChannel.ChannelId);
                 }
             }
 
-            var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
-            if (channelMemberReadModel != null)
+            if (!canJoinAsDiscussionGroup)
             {
-                // An expired ban must not keep the user out any more.
-                if (BannedRightsHelper.IsCurrentlyKicked(channelMemberReadModel, CurrentDate))
-                {
-                    RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
-                }
-                else
-                {
-                    if (!channelMemberReadModel.Left)
-                    {
-                        RpcErrors.RpcErrors400.UserAlreadyParticipant.ThrowRpcError();
-                    }
-                }
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
             }
+        }
 
-            var channelHistoryMinId = 0;
-            if (channelReadModel.HiddenPreHistory)
+        var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
+        if (channelMemberReadModel != null)
+        {
+            // An expired ban must not keep the user out any more.
+            if (BannedRightsHelper.IsCurrentlyKicked(channelMemberReadModel, CurrentDate))
             {
-                channelHistoryMinId = channelReadModel.TopMessageId;
-            }
-
-            if (channelReadModel.JoinRequest)
-            {
-                var command = new CreateJoinChannelRequestCommand(JoinChannelId.Create(channelReadModel.ChannelId, input.UserId), input.ToRequestInfo(), channelReadModel.ChannelId, null);
-                await commandBus.PublishAsync(command);
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
             }
             else
             {
-                // channels_limit_default / _premium. See https://corefork.telegram.org/api/premium#doubled-limits
-                await premiumLimitGuard.EnsureCanJoinChannelAsync(input.UserId);
-
-                var command = new StartJoinChannelCommand(TempId.New, input.ToRequestInfo(), channelReadModel.ChannelId, channelReadModel.Broadcast, channelReadModel.TopMessageId, channelHistoryMinId);
-                await commandBus.PublishAsync(command);
-
-                // Log to admin log
-                await AdminLogHelper.LogParticipantJoin(mongoDatabase, channelReadModel.ChannelId, input.UserId);
+                if (!channelMemberReadModel.Left)
+                {
+                    RpcErrors.RpcErrors400.UserAlreadyParticipant.ThrowRpcError();
+                }
             }
-
-            return null !;
         }
 
-        throw new NotImplementedException();
+        var channelHistoryMinId = 0;
+        if (channelReadModel.HiddenPreHistory)
+        {
+            channelHistoryMinId = channelReadModel.TopMessageId;
+        }
+
+        if (channelReadModel.JoinRequest)
+        {
+            var command = new CreateJoinChannelRequestCommand(JoinChannelId.Create(channelReadModel.ChannelId, input.UserId), input.ToRequestInfo(), channelReadModel.ChannelId, null);
+            await commandBus.PublishAsync(command);
+        }
+        else
+        {
+            // channels_limit_default / _premium. See https://corefork.telegram.org/api/premium#doubled-limits
+            await premiumLimitGuard.EnsureCanJoinChannelAsync(input.UserId);
+
+            var command = new StartJoinChannelCommand(TempId.New, input.ToRequestInfo(), channelReadModel.ChannelId, channelReadModel.Broadcast, channelReadModel.TopMessageId, channelHistoryMinId);
+            await commandBus.PublishAsync(command);
+
+            // Log to admin log
+            await AdminLogHelper.LogParticipantJoin(mongoDatabase, channelReadModel.ChannelId, input.UserId);
+        }
+
+        return null !;
     }
 }

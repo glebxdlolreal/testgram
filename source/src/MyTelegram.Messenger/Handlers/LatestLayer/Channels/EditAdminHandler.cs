@@ -2,6 +2,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 /// <summary>
 /// Modify the admin rights of a user in a <a href="https://corefork.telegram.org/api/channel">supergroup/channel</a>.
@@ -38,21 +39,27 @@ using MyTelegram.Messenger.Helpers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class EditAdminHandler(ICommandBus commandBus, IChannelAppService channelAppService, IPeerHelper peerHelper, IQueryProcessor queryProcessor, IChannelAdminRightsChecker channelAdminRightsChecker, IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditAdmin, MyTelegram.Schema.IUpdates>
+internal sealed class EditAdminHandler(
+    ICommandBus commandBus,
+    IChannelAppService channelAppService,
+    IPeerHelper peerHelper,
+    IQueryProcessor queryProcessor,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IMongoDatabase mongoDatabase,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditAdmin, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestEditAdmin obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channelReadModel = await channelAppService.GetAsync(channelId);
 
-            AdminRankHelper.ValidateOrThrow(obj.Rank);
+        AdminRankHelper.ValidateOrThrow(obj.Rank);
 
-            // Without add_admins the user is not allowed to touch admins at all…
-            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, p => p.AddAdmins);
+        // Without add_admins the user is not allowed to touch admins at all…
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.AddAdmins);
 
-            // …and with it, they may only hand out rights they hold themselves.
-            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, p =>
+        // …and with it, they may only hand out rights they hold themselves.
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p =>
             {
                 if (obj.AdminRights.ChangeInfo && !p.ChangeInfo)
                 {
@@ -145,7 +152,7 @@ internal sealed class EditAdminHandler(ICommandBus commandBus, IChannelAppServic
             var chatInviteReadModel = await queryProcessor.ProcessAsync(new GetPermanentChatInviteQuery(channelReadModel.ChannelId, peer.PeerId));
             var isBot = peerHelper.IsBotUser(peer.PeerId);
             var shouldCreatePermanentChatInvite = chatInviteReadModel == null;
-            var channelMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(inputChannel.ChannelId, peer.PeerId));
+            var channelMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, peer.PeerId));
 
             // Create admin log entry
             var prevParticipant = channelMember != null && channelMember.AdminRights != 0
@@ -180,7 +187,7 @@ internal sealed class EditAdminHandler(ICommandBus commandBus, IChannelAppServic
                           channelMember?.PromotedBy == input.UserId ||
                           channelMember?.AdminRights == 0;
 
-            var command = new EditChannelAdminCommand(ChannelId.Create(inputChannel.ChannelId), input.ToRequestInfo(), input.UserId, canEdit, peer.PeerId, isBot, channelMember != null, new ChatAdminRights(obj.AdminRights.Flags), obj.Rank, CurrentDate, shouldCreatePermanentChatInvite);
+            var command = new EditChannelAdminCommand(ChannelId.Create(channelId), input.ToRequestInfo(), input.UserId, canEdit, peer.PeerId, isBot, channelMember != null, new ChatAdminRights(obj.AdminRights.Flags), obj.Rank, CurrentDate, shouldCreatePermanentChatInvite);
             await commandBus.PublishAsync(command);
 
             // Logged only once the command went through, so a rejected change leaves no admin log entry.
@@ -195,17 +202,14 @@ internal sealed class EditAdminHandler(ICommandBus commandBus, IChannelAppServic
 
             if (wasAdmin && rightsUnchanged && !string.Equals(prevRank, newRank, StringComparison.Ordinal))
             {
-                await Helpers.AdminLogHelper.LogParticipantEditRank(mongoDatabase, inputChannel.ChannelId,
+                await Helpers.AdminLogHelper.LogParticipantEditRank(mongoDatabase, channelId,
                     input.UserId, peer.PeerId, prevRank, newRank);
             }
             else
             {
-                await Helpers.AdminLogHelper.LogEditAdmin(mongoDatabase, inputChannel.ChannelId, input.UserId, prevParticipant, newParticipant);
+                await Helpers.AdminLogHelper.LogEditAdmin(mongoDatabase, channelId, input.UserId, prevParticipant, newParticipant);
             }
 
             return null !;
-        }
-
-        throw new NotImplementedException();
     }
 }

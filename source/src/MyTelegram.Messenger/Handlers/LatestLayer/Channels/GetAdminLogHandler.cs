@@ -1,5 +1,6 @@
-using MongoDB.Driver;
 using MongoDB.Bson;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
@@ -13,7 +14,8 @@ internal sealed class GetAdminLogHandler(
     IUserConverterService userConverterService,
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IChatConverterService chatConverterService)
+    IChatConverterService chatConverterService,
+    IChannelInputResolver channelInputResolver)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetAdminLog, MyTelegram.Schema.Channels.IAdminLogResults>
 {
     private const int DefaultLimit = 100;
@@ -29,13 +31,8 @@ internal sealed class GetAdminLogHandler(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestGetAdminLog obj)
     {
-        // GetChannel validates the access hash and also accepts inputChannelFromMessage.
-        var peer = peerHelper.GetChannel(obj.Channel);
-
-        if (peer.PeerType != PeerType.Channel)
-        {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-        }
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var peer = new Peer(PeerType.Channel, channelId);
 
         var channelReadModel = await channelAppService.GetAsync(peer.PeerId);
         if (channelReadModel == null)

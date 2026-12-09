@@ -41,7 +41,13 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     IApply<ChannelEmojiStickersUpdatedEvent>,
     IApply<ChannelSponsoredMessagesRestrictedEvent>,
     IApply<ChannelLocationEditedEvent>,
-    IApply<ChannelMainProfileTabUpdatedEvent>
+    IApply<ChannelMainProfileTabUpdatedEvent>,
+    IApply<ChannelCreatorChangedEvent>,
+    IApply<ChannelStickerSetUpdatedEvent>,
+    IApply<ChannelConvertedToGigagroupEvent>,
+    IApply<ChannelForumToggledEvent>,
+    IApply<ChannelJoinToSendUpdatedEvent>,
+    IApply<ChannelTtlPeriodUpdatedEvent>
 {
     public Dictionary<long, ChatAdmin> ChatAdmins { get; private set; } = [];
     public static ChatBannedRights InitRights => ChatBannedRights.CreateDefaultBannedRights();
@@ -106,6 +112,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public int BoostsToUnblockRestrictions { get; private set; }
     public bool RestrictedSponsored { get; private set; }
     public string? MainProfileTab { get; private set; }
+    public bool Gigagroup { get; private set; }
+    public bool JoinToSend { get; private set; }
 
     public void Apply(ChannelAboutEditedEvent aggregateEvent)
     {
@@ -380,6 +388,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         BoostsToUnblockRestrictions = snapshot.BoostsToUnblockRestrictions;
         RestrictedSponsored = snapshot.RestrictedSponsored;
         MainProfileTab = snapshot.MainProfileTab;
+        Gigagroup = snapshot.Gigagroup;
+        JoinToSend = snapshot.JoinToSend;
     }
     public void Apply(ChannelTopMessageIdUpdatedEvent aggregateEvent)
     {
@@ -449,5 +459,72 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public void Apply(ChannelMainProfileTabUpdatedEvent aggregateEvent)
     {
         MainProfileTab = aggregateEvent.MainProfileTab;
+    }
+
+    public void Apply(ChannelCreatorChangedEvent aggregateEvent)
+    {
+        var oldCreatorRank = ChatAdmins.TryGetValue(aggregateEvent.OldCreatorUserId, out var oldAdmin)
+            ? oldAdmin.Rank
+            : string.Empty;
+        var existingNewRank = ChatAdmins.TryGetValue(aggregateEvent.NewCreatorUserId, out var existingNewAdmin)
+            ? existingNewAdmin.Rank
+            : string.Empty;
+
+        CreatorId = aggregateEvent.NewCreatorUserId;
+
+        var oldCreatorRights = ChatAdminRights.GetCreatorRights();
+        if (oldAdmin != null)
+        {
+            oldCreatorRights.Anonymous = oldAdmin.AdminRights.Anonymous;
+        }
+
+        ChatAdmins[aggregateEvent.OldCreatorUserId] = new ChatAdmin(
+            aggregateEvent.NewCreatorUserId,
+            true,
+            aggregateEvent.OldCreatorUserId,
+            oldCreatorRights,
+            oldCreatorRank);
+
+        var newCreatorRights = ChatAdminRights.GetCreatorRights();
+        if (existingNewAdmin != null)
+        {
+            newCreatorRights.Anonymous = existingNewAdmin.AdminRights.Anonymous;
+        }
+
+        var rank = !string.IsNullOrEmpty(aggregateEvent.NewCreatorRank)
+            ? aggregateEvent.NewCreatorRank
+            : existingNewRank;
+        ChatAdmins[aggregateEvent.NewCreatorUserId] = new ChatAdmin(
+            aggregateEvent.NewCreatorUserId,
+            true,
+            aggregateEvent.NewCreatorUserId,
+            newCreatorRights,
+            rank);
+    }
+
+    public void Apply(ChannelStickerSetUpdatedEvent aggregateEvent)
+    {
+        StickerSetId = aggregateEvent.StickerSetId;
+    }
+
+    public void Apply(ChannelConvertedToGigagroupEvent aggregateEvent)
+    {
+        Gigagroup = true;
+    }
+
+    public void Apply(ChannelForumToggledEvent aggregateEvent)
+    {
+        Forum = aggregateEvent.Enabled;
+        ForumTabs = aggregateEvent.ForumTabs;
+    }
+
+    public void Apply(ChannelJoinToSendUpdatedEvent aggregateEvent)
+    {
+        JoinToSend = aggregateEvent.Enabled;
+    }
+
+    public void Apply(ChannelTtlPeriodUpdatedEvent aggregateEvent)
+    {
+        TtlPeriod = aggregateEvent.TtlPeriod > 0 ? aggregateEvent.TtlPeriod : null;
     }
 }

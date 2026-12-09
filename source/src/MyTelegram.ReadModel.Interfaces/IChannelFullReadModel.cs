@@ -39,4 +39,10 @@ public interface IChannelFullReadModel : IReadModel
     List<long>? RecentRequesters { get; }
     bool ParticipantsHidden { get; }
     string? MainProfileTab { get; }
+    long? StickerSetId => null;
+    long? StickerSetAccessHash => null;
+    string? StickerSetTitle => null;
+    string? StickerSetShortName => null;
+    int StickerSetCount => 0;
+    int StickerSetHash => 0;
 }
