@@ -242,7 +242,11 @@ public sealed partial class PremiumBotService(
 
         var purchase = ReadPurchase(storedInvoice);
         await EnsureCanBuyAsync(input.UserId, storedInvoice, purchase);
-        var charge = await premiumCardCheckout.ChargeAsync(intent, request.Credentials);
+        var charge = await premiumCardCheckout.ChargeAsync(intent, request.Credentials, request.TipAmount ?? 0);
+        if (!string.IsNullOrEmpty(charge.VerificationUrl))
+        {
+            return new TPaymentVerificationNeeded { Url = charge.VerificationUrl };
+        }
 
         // Paid. What was bought is delivered by the command server, the one process that may send messages.
         await eventBus.PublishAsync(new PremiumBotPaymentSettledEvent(input.UserId, input.PermAuthKeyId, input.Layer, storedInvoice.Id,

@@ -26,7 +26,8 @@ public class StatsService(
     IMessageAppService messageAppService,
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IFileReferenceHelper? fileReferenceHelper = null)
     : IStatsService, ITransientDependency
 {
     private const string StoriesCollectionName = "stories";
@@ -120,12 +121,9 @@ public class StatsService(
             InteractionsGraph = await BuildMultiSeriesGraphAsync(channel, graphPeriod,
                 [(StatsMetricNames.Views, "Views", "primary"), (StatsMetricNames.Shares, "Shares", "golden")],
                 GraphKind.Step, dark, snapshotId, nowUnix, viewsHourlyZoom),
-            // Instant View is not supported by this server, so IV interactions are genuinely zero.
             IvInteractionsGraph = await BuildMultiSeriesGraphAsync(channel, graphPeriod,
-                [("iv_views", "Views", "primary"), ("iv_shares", "Shares", "golden")],
+                [(StatsMetricNames.IvViews, "Views", "primary"), (StatsMetricNames.IvShares, "Shares", "golden")],
                 GraphKind.Step, dark, snapshotId, nowUnix),
-            // View sources (URL/search/other channels) are not tracked; with no recorded categories the
-            // Graph_Builder emits a statsGraphError for this slot.
             ViewsBySourceGraph = await BuildCategoryGraphAsync(channel, StatsMetricNames.Views, graphPeriod, GraphKind.StackedBar, dark, snapshotId, nowUnix),
             NewFollowersBySourceGraph = await BuildCategoryGraphAsync(channel, StatsMetricNames.JoinsBySource, graphPeriod, GraphKind.StackedBar, dark, snapshotId, nowUnix),
             LanguagesGraph = await BuildCategoryGraphAsync(channel, StatsMetricNames.JoinsByLanguage, graphPeriod, GraphKind.Pie, dark, snapshotId, nowUnix),
@@ -918,38 +916,103 @@ public class StatsService(
 
         var forwards = new TVector<IPublicForward>();
         var readModels = new List<IMessageReadModel>(page.Items.Count);
+        var extraUserIds = new HashSet<long>();
+        var extraChannelIds = new HashSet<long>();
+        var storiesCollection = mongoDatabase?.GetCollection<StoryDocument>(StoriesCollectionName);
+        var effectiveFileReferenceHelper = fileReferenceHelper ?? FallbackFileReferenceHelper.Instance;
 
         foreach (var item in page.Items)
         {
-            // A recorded forward references the forwarding channel message by (peerId, msgId). Resolve it to
-            // a schema message; skip forwards whose message can no longer be read.
-            var readModel = await queryProcessor.ProcessAsync(
-                new GetMessageByPeerIdAndMessageIdQuery(item.ForwardingPeerId, item.ForwardingMsgId));
-            if (readModel == null)
+            if (item.TargetType == ForwardTargetType.Story)
             {
+                if (storiesCollection == null)
+                {
+                    continue;
+                }
+
+                var storyDoc = await FindForwardStoryAsync(storiesCollection, item);
+                if (storyDoc == null)
+                {
+                    continue;
+                }
+
+                var storyItem = StoryHelper.ConvertToStoryItem(effectiveFileReferenceHelper, storyDoc, input.UserId);
+                if (storyItem is TStoryItemDeleted)
+                {
+                    continue;
+                }
+
+                forwards.Add(new TPublicForwardStory
+                {
+                    Peer = StoryHelper.CreatePeer(storyDoc.OwnerPeerType, storyDoc.OwnerPeerId),
+                    Story = storyItem
+                });
+
+                CollectStoryPeer(storyDoc.OwnerPeerType, storyDoc.OwnerPeerId, extraUserIds, extraChannelIds);
+                if (storyDoc.FwdFromPeerId > 0)
+                {
+                    CollectStoryPeer(storyDoc.FwdFromPeerType, storyDoc.FwdFromPeerId, extraUserIds, extraChannelIds);
+                }
+
                 continue;
             }
 
-            readModels.Add(readModel);
-            var message = messageConverterService.ToMessage(input.UserId, readModel, layer: input.Layer);
-            forwards.Add(new TPublicForwardMessage { Message = message });
+            // A recorded forward references the forwarding channel message by (peerId, msgId). Resolve it to
+            // a schema message; for story sources fall back to checking the stories collection if a legacy
+            // repost record had default TargetType == Message.
+            var readModel = await queryProcessor.ProcessAsync(
+                new GetMessageByPeerIdAndMessageIdQuery(item.ForwardingPeerId, item.ForwardingMsgId));
+            if (readModel != null)
+            {
+                readModels.Add(readModel);
+                var message = messageConverterService.ToMessage(input.UserId, readModel, layer: input.Layer);
+                forwards.Add(new TPublicForwardMessage { Message = message });
+                extraChannelIds.Add(item.ForwardingPeerId);
+                continue;
+            }
+
+            if (source.Type == ForwardSourceType.Story && storiesCollection != null)
+            {
+                var storyDoc = await FindForwardStoryAsync(storiesCollection, item);
+                if (storyDoc != null)
+                {
+                    var storyItem = StoryHelper.ConvertToStoryItem(effectiveFileReferenceHelper, storyDoc, input.UserId);
+                    if (storyItem is not TStoryItemDeleted)
+                    {
+                        forwards.Add(new TPublicForwardStory
+                        {
+                            Peer = StoryHelper.CreatePeer(storyDoc.OwnerPeerType, storyDoc.OwnerPeerId),
+                            Story = storyItem
+                        });
+                        CollectStoryPeer(storyDoc.OwnerPeerType, storyDoc.OwnerPeerId, extraUserIds, extraChannelIds);
+                    }
+                }
+            }
         }
 
-        // Collect the chat/user entities referenced by the resolved forward messages, plus the forwarding
-        // channels themselves, so the response carries every referenced entity (Requirements 6.4, 7.4).
-        var (userIds, channelIds) = messageAppService.GetExtraPeerIds(readModels);
-        foreach (var item in page.Items)
+        // Collect the chat/user entities referenced by the resolved forward messages/stories, plus the
+        // forwarding peers themselves, so the response carries every referenced entity (Requirements 6.4, 7.4).
+        var (userIdSet, channelIdSet) = readModels.Count > 0
+            ? messageAppService.GetExtraPeerIds(readModels)
+            : (new HashSet<long>(), new HashSet<long>());
+
+        foreach (var uid in extraUserIds)
         {
-            channelIds.Add(item.ForwardingPeerId);
+            userIdSet.Add(uid);
         }
 
-        var chats = channelIds.Count == 0
-            ? new List<IChat>()
-            : await chatConverterService.GetChannelListAsync(input, channelIds.ToList(), layer: input.Layer);
+        foreach (var cid in extraChannelIds)
+        {
+            channelIdSet.Add(cid);
+        }
 
-        var users = userIds.Count == 0
+        var chats = channelIdSet.Count == 0
+            ? new List<IChat>()
+            : await chatConverterService.GetChannelListAsync(input, channelIdSet.ToList(), layer: input.Layer);
+
+        var users = userIdSet.Count == 0
             ? new List<ILayeredUser>()
-            : await userConverterService.GetUserListAsync(input, userIds.ToList(), layer: input.Layer);
+            : await userConverterService.GetUserListAsync(input, userIdSet.ToList(), layer: input.Layer);
 
         return new TPublicForwards
         {
@@ -959,5 +1022,52 @@ public class StatsService(
             Chats = new TVector<IChat>(chats),
             Users = new TVector<IUser>(users.Cast<IUser>())
         };
+    }
+
+    private static async Task<StoryDocument?> FindForwardStoryAsync(
+        IMongoCollection<StoryDocument> storiesCollection,
+        PublicForwardRecord item)
+    {
+        var filter = Builders<StoryDocument>.Filter.And(
+            Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, item.ForwardingPeerId),
+            Builders<StoryDocument>.Filter.Eq(s => s.StoryId, item.ForwardingMsgId),
+            Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false));
+
+        var ownerPeerType = StoryHelper.ToStoryPeerType(item.ForwardingPeerType);
+        var matchingByType = await storiesCollection
+            .Find(filter & Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, ownerPeerType))
+            .FirstOrDefaultAsync();
+        if (matchingByType != null)
+        {
+            return matchingByType;
+        }
+
+        return await storiesCollection.Find(filter).FirstOrDefaultAsync();
+    }
+
+    private static void CollectStoryPeer(int peerType, long peerId, HashSet<long> userIds, HashSet<long> channelIds)
+    {
+        if (peerId == 0)
+        {
+            return;
+        }
+
+        if (peerType == StoryHelper.PeerTypeUser)
+        {
+            userIds.Add(peerId);
+        }
+        else if (peerType == StoryHelper.PeerTypeChannel)
+        {
+            channelIds.Add(peerId);
+        }
+    }
+
+    private sealed class FallbackFileReferenceHelper : IFileReferenceHelper
+    {
+        public static readonly FallbackFileReferenceHelper Instance = new();
+        public FileReferenceMode Mode => FileReferenceMode.Off;
+        public byte[] Create(AccessHashType type, long id) => [];
+        public FileReferenceState Validate(ReadOnlySpan<byte> reference, AccessHashType type, long id) => FileReferenceState.Valid;
+        public void Check(ReadOnlySpan<byte> reference, AccessHashType type, long id, int? index = null, bool isCover = false) { }
     }
 }

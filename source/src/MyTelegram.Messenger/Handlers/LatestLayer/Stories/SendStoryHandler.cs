@@ -28,7 +28,9 @@ internal sealed class SendStoryHandler(
     IStoryUpdatesSender storyUpdatesSender,
     IMessageEntityService messageEntityService,
     IFileReferenceHelper fileReferenceHelper,
-    IBoostLevelCalculator boostLevelCalculator)
+    IBoostLevelCalculator boostLevelCalculator,
+    IPublicForwardStore? publicForwardStore = null,
+    IChannelAppService? channelAppService = null)
     : RpcResultObjectHandler<RequestSendStory, IUpdates>
 {
     /// <summary>
@@ -87,8 +89,9 @@ internal sealed class SendStoryHandler(
             ExpireDate = expireDate,
             Caption = obj.Caption,
             Pinned = obj.Pinned,
-            // Every story is archived on creation; `pinned` additionally keeps it on the profile.
-            Archived = true,
+            // Non-pinned stories start active and are marked Archived + ExpiredNotified when they expire.
+            Archived = false,
+            ExpiredNotified = false,
             NoForwards = obj.Noforwards,
             RandomId = obj.RandomId,
             Period = period,
@@ -149,6 +152,8 @@ internal sealed class SendStoryHandler(
             await _storyCollection.UpdateOneAsync(
                 s => s.Id == sourceStory.Id,
                 Builders<StoryDocument>.Update.Inc(s => s.ForwardsCount, 1));
+
+            await RecordStoryShareStatsAsync(sourceStory, storyDocument);
         }
 
         foreach (var albumId in storyDocument.AlbumIds)
@@ -358,6 +363,68 @@ internal sealed class SendStoryHandler(
                 new StatsEntityKey(StatsEntityType.Channel, ownerPeerId, 0), StatsMetricNames.StoryPosts,
                 storyUtcDay, 1);
         }
+    }
+
+    private async Task RecordStoryShareStatsAsync(StoryDocument sourceStory, StoryDocument repostStory)
+    {
+        var utcDay = StatsIngestionTime.ToUtcDayOrNow((int)repostStory.Date);
+
+        // Per-story share counter on the source story entity.
+        await metricsStore.RecordAsync(
+            new StatsEntityKey(StatsEntityType.Story, sourceStory.OwnerPeerId, sourceStory.StoryId),
+            StatsMetricNames.Shares,
+            utcDay,
+            1);
+
+        // Channel-level story shares metric for broadcast/channel story interactions and shares-per-story mean.
+        if (sourceStory.OwnerPeerType == StoryHelper.PeerTypeChannel)
+        {
+            await metricsStore.RecordAsync(
+                new StatsEntityKey(StatsEntityType.Channel, sourceStory.OwnerPeerId, 0),
+                StatsMetricNames.StoryShares,
+                utcDay,
+                1);
+        }
+
+        // Record public repost in IPublicForwardStore (ForwardSourceType.Story) so stats.getStoryPublicForwards
+        // and story views/reactions lists surface the public repost.
+        if (publicForwardStore == null)
+        {
+            return;
+        }
+
+        var isPublicRepost = false;
+        PeerType forwardingPeerType;
+        if (repostStory.OwnerPeerType == StoryHelper.PeerTypeChannel)
+        {
+            forwardingPeerType = PeerType.Channel;
+            var channel = channelAppService != null
+                ? await channelAppService.GetAsync((long?)repostStory.OwnerPeerId)
+                : null;
+            isPublicRepost = channel != null && !channel.IsDeleted && !string.IsNullOrEmpty(channel.UserName);
+        }
+        else
+        {
+            forwardingPeerType = PeerType.User;
+            isPublicRepost = repostStory.PrivacyRules.Count == 0 ||
+                             repostStory.PrivacyRules.Any(r => r.Type == StoryPrivacyRuleType.AllowAll);
+        }
+
+        if (!isPublicRepost)
+        {
+            return;
+        }
+
+        var sourceKey = new ForwardSourceKey(ForwardSourceType.Story, sourceStory.OwnerPeerId, sourceStory.StoryId);
+        var orderKey = PublicForwardIngestionSubscriber.ComputeOrderKey((int)repostStory.Date, repostStory.StoryId);
+        await publicForwardStore.RecordAsync(
+            sourceKey,
+            new PublicForwardRecord(
+                repostStory.OwnerPeerId,
+                repostStory.StoryId,
+                orderKey,
+                ForwardTargetType.Story,
+                forwardingPeerType));
     }
 
     private IUpdates BuildUpdates(StoryDocument storyDocument, long randomId, long requestingUserId)

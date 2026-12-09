@@ -1,17 +1,64 @@
-﻿
-namespace MyTelegram.Messenger.Handlers.Bots;
+﻿using System.Text.RegularExpressions;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Fragment;
+
+namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// Check whether a bot username is valid and available.
+/// Possible errors:
+/// 400 USERNAME_INVALID The provided username is not valid.
+/// 400 USERNAME_SUFFIX_MISSING Bot usernames must end with "bot".
+/// 400 USERNAME_OCCUPIED The provided username is already occupied.
+/// <para><c>See <a href="https://corefork.telegram.org/method/bots.checkUsername"/> </c></para>
 /// </summary>
 /// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
+/// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class CheckUsernameHandler : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCheckUsername, IBool>, IObjectHandler
+internal sealed partial class CheckUsernameHandler(
+    IMongoDatabase mongoDatabase,
+    IFragmentCollectibleCatalog collectibleCatalog)
+    : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCheckUsername, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestCheckUsername obj)
+    private static readonly RpcError UsernameSuffixMissing = new(400, "USERNAME_SUFFIX_MISSING");
+
+    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_]{3,31}$", RegexOptions.CultureInvariant)]
+    private static partial Regex ValidUsernameSyntaxRegex();
+
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Bots.RequestCheckUsername obj)
     {
-        throw new NotImplementedException();
+        var username = (obj.Username ?? string.Empty).Trim();
+        if (username.Length is < 5 or > 32 || !ValidUsernameSyntaxRegex().IsMatch(username))
+        {
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
+        }
+
+        if (!username.EndsWith("bot", StringComparison.OrdinalIgnoreCase))
+        {
+            UsernameSuffixMissing.ThrowRpcError();
+        }
+
+        var lower = username.ToLowerInvariant();
+        var taken = await mongoDatabase.GetCollection<BsonDocument>("eventflow-usernamereadmodel")
+            .Find(Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.Eq("_id", $"username-{lower}"),
+                Builders<BsonDocument>.Filter.Regex("UserName", new BsonRegularExpression($"^{Regex.Escape(lower)}$", "i"))))
+            .Limit(1)
+            .AnyAsync();
+
+        if (taken)
+        {
+            RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
+        }
+
+        if (await collectibleCatalog.FindUsernameAsync(lower) != null)
+        {
+            RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
+        }
+
+        return new TBoolTrue();
     }
 }
-

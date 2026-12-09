@@ -17,7 +17,9 @@ namespace MyTelegram.Messenger.Services.Stats.Ingestion;
 /// top-hours graph). The legacy <c>MessageViewsIncrementedEvent</c> lacked the owner; the post's initial
 /// view count is still captured at creation time.</para>
 /// </summary>
-public sealed class MessageMetricsSubscriber(IMetricsStore metricsStore)
+public sealed class MessageMetricsSubscriber(
+    IMetricsStore metricsStore,
+    IQueryProcessor? queryProcessor = null)
     : ISubscribeSynchronousTo<MessageAggregate, MessageId, OutboxMessageCreatedEvent>,
         ISubscribeSynchronousTo<MessageAggregate, MessageId, MessageForwardedEvent>,
         ISubscribeSynchronousTo<MessageAggregate, MessageId, MessageReactionsUpdatedEvent>,
@@ -55,10 +57,18 @@ public sealed class MessageMetricsSubscriber(IMetricsStore metricsStore)
 
         // Initial view count captured at post time, recorded against both entities so the channel total
         // stays equal to the sum of its posts' views (subsequent views arrive via the view event).
+        // Include a view-source breakdown so views_by_source_graph populates alongside total views.
         if (item.Views is > 0)
         {
+            var viewSource = ResolveViewSource(item.FwdHeader);
             await metricsStore.RecordAsync(messageEntity, StatsMetricNames.Views, utcDay, item.Views.Value);
-            await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Views, utcDay, item.Views.Value);
+            await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Views, utcDay, item.Views.Value,
+                new Dictionary<string, long> { [viewSource] = item.Views.Value });
+
+            if (HasInstantView(item.Media))
+            {
+                await metricsStore.RecordAsync(channelEntity, StatsMetricNames.IvViews, utcDay, item.Views.Value);
+            }
         }
 
         // Top-poster breakdown keyed by the posting user id (supergroup top posters).
@@ -96,6 +106,11 @@ public sealed class MessageMetricsSubscriber(IMetricsStore metricsStore)
 
         await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Shares, utcDay, 1);
         await metricsStore.RecordAsync(messageEntity, StatsMetricNames.Shares, utcDay, 1);
+
+        if (HasInstantView(source.Media))
+        {
+            await metricsStore.RecordAsync(channelEntity, StatsMetricNames.IvShares, utcDay, 1);
+        }
     }
 
     public async Task HandleAsync(
@@ -153,11 +168,30 @@ public sealed class MessageMetricsSubscriber(IMetricsStore metricsStore)
         var messageEntity = new StatsEntityKey(StatsEntityType.Message, channelId, e.MessageId);
 
         // One event per successfully deduplicated viewer (ChannelMessageViewsAppService); attribute the
-        // view to the channel (aggregate views + hour bucket) and the individual post.
-        await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Views, utcDay, 1);
+        // view to the channel (aggregate views + source breakdown + hour bucket) and the individual post.
+        var viewSource = "Followers";
+        var hasIv = false;
+        if (queryProcessor != null)
+        {
+            var messageReadModel = await queryProcessor.ProcessAsync(
+                new GetMessageByPeerIdAndMessageIdQuery(channelId, e.MessageId), cancellationToken);
+            if (messageReadModel != null)
+            {
+                viewSource = ResolveViewSource(messageReadModel.FwdHeader);
+                hasIv = HasInstantView(messageReadModel);
+            }
+        }
+
+        await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Views, utcDay, 1,
+            new Dictionary<string, long> { [viewSource] = 1 });
         await metricsStore.RecordAsync(channelEntity, StatsMetricNames.ViewsByHour, utcDay, 1,
             new Dictionary<string, long> { [HourKey(now)] = 1 });
         await metricsStore.RecordAsync(messageEntity, StatsMetricNames.Views, utcDay, 1);
+
+        if (hasIv)
+        {
+            await metricsStore.RecordAsync(channelEntity, StatsMetricNames.IvViews, utcDay, 1);
+        }
     }
 
     /// <summary>Hour-of-day breakdown key ("0".."23", UTC) for a Unix-second timestamp.</summary>
@@ -181,5 +215,46 @@ public sealed class MessageMetricsSubscriber(IMetricsStore metricsStore)
         }
 
         return string.IsNullOrEmpty(reaction.Emoticon) ? "unknown" : reaction.Emoticon;
+    }
+
+    private static string ResolveViewSource(MessageFwdHeader? fwdHeader)
+    {
+        if (fwdHeader == null)
+        {
+            return "Followers";
+        }
+
+        return fwdHeader.FromId?.PeerType switch
+        {
+            PeerType.Channel => "Channels",
+            PeerType.Chat => "Groups",
+            PeerType.User => "Private chats",
+            _ => "Other"
+        };
+    }
+
+    private static bool HasInstantView(IMessageMedia? media) =>
+        media is TMessageMediaWebPage { Webpage: MyTelegram.Schema.TWebPage { CachedPage: not null } };
+
+    private static bool HasInstantView(IMessageReadModel readModel)
+    {
+        if (readModel.Media2 != null)
+        {
+            return HasInstantView(readModel.Media2);
+        }
+
+        if (readModel.Media is { Length: > 0 })
+        {
+            try
+            {
+                return HasInstantView(readModel.Media.ToTObject<IMessageMedia>());
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
     }
 }

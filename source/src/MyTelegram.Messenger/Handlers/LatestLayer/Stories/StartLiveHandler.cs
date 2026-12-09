@@ -6,6 +6,13 @@ using MyTelegram.Schema;
 using MyTelegram.Schema.Stories;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Stories;
+
+/// <summary>
+/// Starts a live <a href="https://corefork.telegram.org/api/stories">Telegram Story</a>.
+/// Enforces active-story / channel boost quotas, uses the configured datacenter ID, and pushes
+/// <c>updateStory</c> to eligible viewers.
+/// <para><c>See <a href="https://corefork.telegram.org/method/stories.startLive"/> </c></para>
+/// </summary>
 internal sealed class StartLiveHandler(
     IIdGenerator idGenerator,
     IMongoDatabase mongoDatabase,
@@ -15,7 +22,9 @@ internal sealed class StartLiveHandler(
     IUserAppService userAppService,
     IMessageEntityService messageEntityService,
     IFileReferenceHelper fileReferenceHelper,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IStoryUpdatesSender? storyUpdatesSender = null,
+    IBoostLevelCalculator? boostLevelCalculator = null)
     : RpcResultObjectHandler<RequestStartLive, IUpdates>
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -28,17 +37,11 @@ internal sealed class StartLiveHandler(
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestStartLive obj)
     {
         // Starting a live story posts a story as the peer, so it needs the same right as sendStory.
-        await storyAccessService.ResolveOwnedPeerAsync(obj.Peer, input.UserId, StoryRight.Post);
+        var (ownerPeerId, ownerPeerType) =
+            await storyAccessService.ResolveOwnedPeerAsync(obj.Peer, input.UserId, StoryRight.Post);
 
         var ownerPeer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (ownerPeer == null)
-        {
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-            return null!;
-        }
-
-        var ownerPeerType = StoryHelper.ToStoryPeerType(ownerPeer.PeerType);
-        if (ownerPeerType < 0)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
             return null!;
@@ -49,7 +52,7 @@ internal sealed class StartLiveHandler(
         long expireDate = currentDate + period;
 
         var existingStory = await _storyCollection.Find(s =>
-                s.OwnerPeerId == ownerPeer.PeerId &&
+                s.OwnerPeerId == ownerPeerId &&
                 s.OwnerPeerType == ownerPeerType &&
                 s.RandomId == obj.RandomId &&
                 s.IsLive &&
@@ -66,11 +69,19 @@ internal sealed class StartLiveHandler(
             }
         }
 
+        var isPremium = (await userAppService.GetAsync((long?)input.UserId))?.Premium ?? false;
+        if (!string.IsNullOrEmpty(obj.Caption) && obj.Caption.Length > storyConfigProvider.GetCaptionLengthLimit(isPremium))
+        {
+            RpcErrors.RpcErrors400.MediaCaptionTooLong.ThrowRpcError();
+        }
+
+        await EnsureActiveStoryLimitAsync(ownerPeerId, ownerPeerType, isPremium, currentDate);
+
         // Story ids belong to the owner peer, not to the admin who started the stream.
-        var storyId = await idGenerator.NextIdAsync(IdType.StoryId, ownerPeer.PeerId);
+        var storyId = await idGenerator.NextIdAsync(IdType.StoryId, ownerPeerId);
         var groupCallId = await idGenerator.NextIdAsync(IdType.MessageId, input.UserId);
         var groupCallAccessHash = GroupCallStateHelper.CreateAccessHash();
-        var streamId = GroupCallRtmpHelper.GetStreamId(ownerPeer.PeerId, (int)ownerPeer.PeerType, liveStory: true);
+        var streamId = GroupCallRtmpHelper.GetStreamId(ownerPeerId, (int)ownerPeer.PeerType, liveStory: true);
         var savedRtmpStream = obj.RtmpStream
             ? await _rtmpStreamCollection.Find(stream => stream.Id == streamId).FirstOrDefaultAsync()
             : null;
@@ -78,7 +89,7 @@ internal sealed class StartLiveHandler(
         {
             savedRtmpStream = GroupCallRtmpHelper.CreateStreamDocument(
                 streamId,
-                ownerPeer.PeerId,
+                ownerPeerId,
                 (int)ownerPeer.PeerType,
                 GroupCallRtmpHelper.GetRtmpStreamUrl(options.CurrentValue),
                 date: (int)currentDate);
@@ -101,9 +112,6 @@ internal sealed class StartLiveHandler(
         var isCloseFriends = privacyRules.Any(r => r.Type == StoryPrivacyRuleType.AllowCloseFriends);
         var messagesEnabled = obj.MessagesEnabled ?? true;
 
-        // A live story carries a styled caption just like a regular one, and the same
-        // stories_entities gate applies. See https://corefork.telegram.org/api/entities
-        var isPremium = (await userAppService.GetAsync((long?)input.UserId))?.Premium ?? false;
         var captionEntities = (await messageEntityService.ProcessAsync(
                 obj.Caption,
                 obj.Entities,
@@ -114,10 +122,12 @@ internal sealed class StartLiveHandler(
                 }))
             .Entities;
 
+        var dcId = options.CurrentValue.ThisDcId > 0 ? options.CurrentValue.ThisDcId : 1;
+
         var storyDocument = new StoryDocument
         {
             Id = ObjectId.GenerateNewId(),
-            OwnerPeerId = ownerPeer.PeerId,
+            OwnerPeerId = ownerPeerId,
             OwnerPeerType = ownerPeerType,
             StoryId = storyId,
             Date = currentDate,
@@ -125,14 +135,14 @@ internal sealed class StartLiveHandler(
             Caption = obj.Caption,
             Entities = StoryHelper.SerializeEntities(captionEntities),
             Pinned = obj.Pinned,
-            // Like any other story, a live story is archived on creation.
-            Archived = true,
+            Archived = false,
+            ExpiredNotified = false,
             NoForwards = obj.Noforwards,
-            MediaDcId = 2,
+            MediaDcId = dcId,
             ViewsCount = 0,
             ForwardsCount = 0,
             ReactionsCount = 0,
-            Period = (int)period,
+            Period = period,
             IsLive = true,
             PrivacyRules = privacyRules,
             CloseFriends = isCloseFriends,
@@ -152,7 +162,7 @@ internal sealed class StartLiveHandler(
             CallId = groupCallId,
             AccessHash = groupCallAccessHash,
             RandomId = unchecked((int)obj.RandomId),
-            PeerId = ownerPeer.PeerId,
+            PeerId = ownerPeerId,
             PeerType = (int)ownerPeer.PeerType,
             CreatorId = input.UserId,
             RtmpStream = obj.RtmpStream,
@@ -169,7 +179,74 @@ internal sealed class StartLiveHandler(
         await _groupCallCollection.InsertOneAsync(groupCallDoc);
         await _storyCollection.InsertOneAsync(storyDocument);
 
+        if (storyUpdatesSender != null)
+        {
+            await storyUpdatesSender.PushStoryUpdateAsync(
+                storyDocument,
+                new TUpdates
+                {
+                    Updates = new TVector<IUpdate>
+                    {
+                        new TUpdateStory
+                        {
+                            Peer = StoryHelper.CreatePeer(ownerPeerType, ownerPeerId),
+                            Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, storyDocument)
+                        }
+                    },
+                    Chats = new TVector<IChat>(),
+                    Users = new TVector<IUser>(),
+                    Date = CurrentDate
+                },
+                excludeUserId: input.UserId);
+        }
+
         return BuildUpdates(groupCallDoc, storyDocument, obj.RandomId);
+    }
+
+    private async Task EnsureActiveStoryLimitAsync(long ownerPeerId, int ownerPeerType, bool isPremium, long currentTime)
+    {
+        if (ownerPeerType == StoryHelper.PeerTypeChannel)
+        {
+            if (boostLevelCalculator != null)
+            {
+                var level = await boostLevelCalculator.GetLevelAsync(ownerPeerId);
+                if (level <= 0)
+                {
+                    RpcErrors.RpcErrors400.BoostsRequired.ThrowRpcError();
+                }
+
+                var sentLast24h = await _storyCollection.CountDocumentsAsync(
+                    Builders<StoryDocument>.Filter.And(
+                        Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, ownerPeerId),
+                        Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, StoryHelper.PeerTypeChannel),
+                        Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
+                        Builders<StoryDocument>.Filter.Gte(s => s.Date, currentTime - 86400)));
+
+                if (sentLast24h >= level)
+                {
+                    RpcErrors.RpcErrors400.StoriesTooMuch.ThrowRpcError();
+                }
+            }
+
+            return;
+        }
+
+        if (ownerPeerType != StoryHelper.PeerTypeUser)
+        {
+            return;
+        }
+
+        var activeCount = await _storyCollection.CountDocumentsAsync(
+            Builders<StoryDocument>.Filter.And(
+                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, ownerPeerId),
+                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, ownerPeerType),
+                Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
+                Builders<StoryDocument>.Filter.Gte(s => s.ExpireDate, currentTime)));
+
+        if (activeCount >= storyConfigProvider.GetExpiringLimit(isPremium))
+        {
+            RpcErrors.RpcErrors400.StoriesTooMuch.ThrowRpcError();
+        }
     }
 
     private IUpdates BuildUpdates(GroupCallDocument groupCall, StoryDocument storyDocument, long randomId)

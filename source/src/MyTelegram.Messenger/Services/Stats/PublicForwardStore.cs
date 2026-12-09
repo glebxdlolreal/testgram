@@ -34,6 +34,8 @@ public class PublicForwardStore(IMongoDatabase mongoDatabase) : IPublicForwardSt
             SourceItemId = source.ItemId,
             ForwardingPeerId = record.ForwardingPeerId,
             ForwardingMsgId = record.ForwardingMsgId,
+            TargetType = record.TargetType,
+            ForwardingPeerType = record.ForwardingPeerType,
             OrderKey = record.OrderKey,
             Removed = false
         };
@@ -100,7 +102,12 @@ public class PublicForwardStore(IMongoDatabase mongoDatabase) : IPublicForwardSt
         var pageDocs = hasMore ? docs.Take(pageSize).ToList() : docs;
 
         var items = pageDocs
-            .Select(d => new PublicForwardRecord(d.ForwardingPeerId, d.ForwardingMsgId, d.OrderKey))
+            .Select(d => new PublicForwardRecord(
+                d.ForwardingPeerId,
+                d.ForwardingMsgId,
+                d.OrderKey,
+                d.TargetType,
+                d.ForwardingPeerType == PeerType.Empty ? PeerType.Channel : d.ForwardingPeerType))
             .ToList();
 
         string? nextOffset = null;

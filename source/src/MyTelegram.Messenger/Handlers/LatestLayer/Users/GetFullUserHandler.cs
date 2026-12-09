@@ -133,7 +133,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         await SetStarsRatingAsync(targetUserId, userFull, isSelf: input.UserId == targetUserId);
         await SetDisallowedGiftsAsync(targetUserId, userFull);
         await SetBotVerificationAsync(targetUserId, userFull, user);
-        await SetBotInfoAsync(targetUserId, userFull);
+        await SetBotInfoAsync(input, targetUserId, userFull);
         await SetUserStoriesAsync(targetUserId, userFull, user as TUser, input.UserId);
         await SetSavedMusicAsync(targetUserId, userFull, input.UserId);
         await SetChatThemeAsync(input.UserId, targetUserId, userFull);
@@ -495,56 +495,84 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     /// official clients gate the whole verification UI on, so it must not replace the rest of the
     /// bot info the owner set through <c>bots.setBotInfo</c>.
     /// </summary>
-    private async Task SetBotInfoAsync(long botUserId, IUserFull userFull)
+    private async Task SetBotInfoAsync(IRequestInput input, long botUserId, IUserFull userFull)
     {
         var botUser = await userAppService.GetAsync(botUserId);
         if (botUser == null || !botUser.Bot || botUser.IsDeleted == true)
             return;
 
+        var device = await queryProcessor.ProcessAsync(new GetDeviceByAuthKeyIdQuery(input.PermAuthKeyId));
+        var langChain = BotCommandScopeHelper.BuildLanguageFallbackChain(device?.LangCode);
+
         var botInfo = new TBotInfo
         {
             UserId = botUserId,
-            Commands = await GetBotCommandsAsync(botUserId),
-            MenuButton = await GetBotMenuButtonAsync(botUserId)
+            Commands = await GetBotCommandsAsync(botUserId, input.UserId, langChain),
+            MenuButton = await GetBotMenuButtonAsync(botUserId, input.UserId)
         };
 
-        var infoDoc = await mongoDatabase.GetCollection<BsonDocument>("bot_info")
+        var infoDocs = await mongoDatabase.GetCollection<BsonDocument>("bot_info")
             .Find(Builders<BsonDocument>.Filter.Eq("BotId", botUserId) &
-                  Builders<BsonDocument>.Filter.Eq("LangCode", ""))
-            .FirstOrDefaultAsync();
-        if (infoDoc != null && infoDoc.TryGetValue("Description", out var description) && description.IsString)
+                  Builders<BsonDocument>.Filter.In("LangCode", langChain))
+            .ToListAsync();
+
+        var orderedInfoDocs = langChain
+            .Select(lang => infoDocs.FirstOrDefault(d =>
+                d.TryGetValue("LangCode", out var l) && l.IsString &&
+                string.Equals(l.AsString, lang, StringComparison.OrdinalIgnoreCase)))
+            .Where(d => d != null)
+            .Cast<BsonDocument>()
+            .ToList();
+
+        foreach (var doc in orderedInfoDocs)
         {
-            botInfo.Description = description.AsString;
+            if (botInfo.Description == null &&
+                doc.TryGetValue("Description", out var description) && description.IsString &&
+                !string.IsNullOrEmpty(description.AsString))
+            {
+                botInfo.Description = description.AsString;
+            }
+
+            if (botInfo.DescriptionPhoto == null && botInfo.DescriptionDocument == null &&
+                doc.TryGetValue("DescriptionMedia", out var descriptionMedia) &&
+                descriptionMedia.BsonType == BsonType.Binary)
+            {
+                // The "What can this bot do?" picture from @BotFather's /setdescriptionpic, stored as the
+                // messageMedia it was sent as: a photo, or an animation document.
+                var mediaBuffer = new ReadOnlyMemory<byte>(descriptionMedia.AsByteArray);
+                switch (mediaBuffer.Read<IMessageMedia>())
+                {
+                    case TMessageMediaPhoto { Photo: { } photo }:
+                        botInfo.DescriptionPhoto = photo;
+                        break;
+                    case TMessageMediaDocument { Document: { } document }:
+                        botInfo.DescriptionDocument = document;
+                        break;
+                }
+            }
+
+            // Set with @BotFather's /setprivacypolicy; clients link it from the bot's profile.
+            if (botInfo.PrivacyPolicyUrl == null &&
+                doc.TryGetValue("PrivacyPolicyUrl", out var privacyPolicyUrl) &&
+                privacyPolicyUrl.IsString && !string.IsNullOrEmpty(privacyPolicyUrl.AsString))
+            {
+                botInfo.PrivacyPolicyUrl = privacyPolicyUrl.AsString;
+            }
         }
 
-        // The "What can this bot do?" picture from @BotFather's /setdescriptionpic, stored as the
-        // messageMedia it was sent as: a photo, or an animation document.
-        if (infoDoc != null && infoDoc.TryGetValue("DescriptionMedia", out var descriptionMedia) &&
-            descriptionMedia.BsonType == BsonType.Binary)
+        // Apply localized About text when the caller has a non-default language override.
+        var localizedAboutDoc = orderedInfoDocs.FirstOrDefault(d =>
+            d.TryGetValue("LangCode", out var l) && l.IsString && !string.IsNullOrEmpty(l.AsString) &&
+            d.TryGetValue("About", out var a) && a.IsString && !string.IsNullOrEmpty(a.AsString));
+        if (localizedAboutDoc != null)
         {
-            var mediaBuffer = new ReadOnlyMemory<byte>(descriptionMedia.AsByteArray);
-            switch (mediaBuffer.Read<IMessageMedia>())
-            {
-                case TMessageMediaPhoto { Photo: { } photo }:
-                    botInfo.DescriptionPhoto = photo;
-                    break;
-                case TMessageMediaDocument { Document: { } document }:
-                    botInfo.DescriptionDocument = document;
-                    break;
-            }
+            userFull.About = localizedAboutDoc["About"].AsString;
         }
 
         userFull.BotGroupAdminRights = await MyTelegram.Messenger.Services.Bots.BotDefaultAdminRights.GetAsync(
             mongoDatabase, botUserId, MyTelegram.Messenger.Services.Bots.BotDefaultAdminRights.Group);
         userFull.BotBroadcastAdminRights = await MyTelegram.Messenger.Services.Bots.BotDefaultAdminRights.GetAsync(
             mongoDatabase, botUserId, MyTelegram.Messenger.Services.Bots.BotDefaultAdminRights.Broadcast);
-
-        // Set with @BotFather's /setprivacypolicy; clients link it from the bot's profile.
-        if (infoDoc != null && infoDoc.TryGetValue("PrivacyPolicyUrl", out var privacyPolicyUrl) &&
-            privacyPolicyUrl.IsString)
-        {
-            botInfo.PrivacyPolicyUrl = privacyPolicyUrl.AsString;
-        }
 
         var settings = await botVerificationStore.GetVerifierSettingsAsync(botUserId);
         if (settings != null)
@@ -578,21 +606,66 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     }
 
     /// <summary>
-    /// The default-scope commands written by <c>bots.setBotCommands</c>. They travel inside
-    /// <c>botInfo</c>, so leaving them out would empty the "/" menu of every bot that has some.
+    /// Resolves bot commands for a private chat between <paramref name="selfUserId"/> and
+    /// <paramref name="botUserId"/> by scope specificity (<c>PeerUser</c> &gt; <c>Peer</c> &gt;
+    /// <c>Users</c> &gt; <c>Default</c>) and caller language with fallback to <c>""</c>.
     /// </summary>
-    private async Task<TVector<IBotCommand>> GetBotCommandsAsync(long botUserId)
+    private async Task<TVector<IBotCommand>> GetBotCommandsAsync(long botUserId, long selfUserId, List<string> langChain)
     {
         var commands = new TVector<IBotCommand>();
 
-        var doc = await mongoDatabase.GetCollection<BsonDocument>("bot_commands")
-            .Find(Builders<BsonDocument>.Filter.Eq("BotId", botUserId) &
-                  Builders<BsonDocument>.Filter.Eq("ScopeType", nameof(TBotCommandScopeDefault)) &
-                  Builders<BsonDocument>.Filter.Eq("PeerId", BsonNull.Value) &
-                  Builders<BsonDocument>.Filter.Eq("LangCode", ""))
-            .FirstOrDefaultAsync();
+        var scopeNames = new[]
+        {
+            nameof(TBotCommandScopePeerUser),
+            nameof(TBotCommandScopePeer),
+            nameof(TBotCommandScopeUsers),
+            nameof(TBotCommandScopeDefault)
+        };
 
-        if (doc == null || !doc.TryGetValue("Commands", out var value) || !value.IsBsonArray)
+        var docs = await mongoDatabase.GetCollection<BsonDocument>("bot_commands")
+            .Find(Builders<BsonDocument>.Filter.Eq("BotId", botUserId) &
+                  Builders<BsonDocument>.Filter.In("ScopeType", scopeNames) &
+                  Builders<BsonDocument>.Filter.In("LangCode", langChain))
+            .ToListAsync();
+
+        if (docs.Count == 0)
+        {
+            return commands;
+        }
+
+        BsonDocument? selectedDoc = null;
+        var candidates = new (string ScopeType, long? PeerId, long? UserId)[]
+        {
+            (nameof(TBotCommandScopePeerUser), selfUserId, selfUserId),
+            (nameof(TBotCommandScopePeer), selfUserId, null),
+            (nameof(TBotCommandScopeUsers), null, null),
+            (nameof(TBotCommandScopeDefault), null, null)
+        };
+
+        foreach (var (scopeType, expectedPeerId, expectedUserId) in candidates)
+        {
+            foreach (var lang in langChain)
+            {
+                var match = docs.FirstOrDefault(d =>
+                    string.Equals(d.GetValue("ScopeType", BsonString.Empty).AsString, scopeType, StringComparison.Ordinal) &&
+                    string.Equals(d.GetValue("LangCode", BsonString.Empty).AsString, lang, StringComparison.OrdinalIgnoreCase) &&
+                    MatchesNullableInt64(d, "PeerId", expectedPeerId) &&
+                    MatchesNullableInt64(d, "UserId", expectedUserId));
+
+                if (match != null)
+                {
+                    selectedDoc = match;
+                    break;
+                }
+            }
+
+            if (selectedDoc != null)
+            {
+                break;
+            }
+        }
+
+        if (selectedDoc == null || !selectedDoc.TryGetValue("Commands", out var value) || !value.IsBsonArray)
         {
             return commands;
         }
@@ -609,13 +682,41 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         return commands;
     }
 
-    /// <summary>The menu button set by <c>bots.setBotMenuButton</c> for all users of the bot.</summary>
-    private async Task<IBotMenuButton> GetBotMenuButtonAsync(long botUserId)
+    private static bool MatchesNullableInt64(BsonDocument doc, string field, long? expected)
     {
-        var doc = await mongoDatabase.GetCollection<BsonDocument>("bot_menu_buttons")
+        if (!doc.TryGetValue(field, out var val) || val.IsBsonNull)
+        {
+            return !expected.HasValue;
+        }
+
+        if (!expected.HasValue)
+        {
+            return false;
+        }
+
+        return val.BsonType switch
+        {
+            BsonType.Int64 => val.AsInt64 == expected.Value,
+            BsonType.Int32 => val.AsInt32 == expected.Value,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Resolves the menu button set by <c>bots.setBotMenuButton</c>: per-user override first,
+    /// falling back to the bot-wide default (<c>UserId == null</c>).
+    /// </summary>
+    private async Task<IBotMenuButton> GetBotMenuButtonAsync(long botUserId, long selfUserId)
+    {
+        var docs = await mongoDatabase.GetCollection<BsonDocument>("bot_menu_buttons")
             .Find(Builders<BsonDocument>.Filter.Eq("BotId", botUserId) &
-                  Builders<BsonDocument>.Filter.Eq("UserId", BsonNull.Value))
-            .FirstOrDefaultAsync();
+                  Builders<BsonDocument>.Filter.Or(
+                      Builders<BsonDocument>.Filter.Eq("UserId", selfUserId),
+                      Builders<BsonDocument>.Filter.Eq("UserId", BsonNull.Value)))
+            .ToListAsync();
+
+        var doc = docs.FirstOrDefault(d => MatchesNullableInt64(d, "UserId", selfUserId))
+                  ?? docs.FirstOrDefault(d => MatchesNullableInt64(d, "UserId", null));
 
         if (doc == null || !doc.TryGetValue("Button", out var value) || !value.IsBsonDocument)
         {
@@ -699,26 +800,23 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             var program = await programsCol.Find(filter).FirstOrDefaultAsync();
             if (program != null)
             {
-                long dailyRevenue = 100; // Default estimate
-                if (program.Contains("daily_revenue_per_user"))
-                {
-                    var revenueValue = program["daily_revenue_per_user"];
-                    dailyRevenue = revenueValue.BsonType == BsonType.Int64
-                        ? revenueValue.AsInt64
-                        : revenueValue.AsInt32;
-                }
+                var programMap = new Dictionary<long, BsonDocument> { [targetUserId] = program };
+                var revenueMap = await MyTelegram.Messenger.Services.Payments.StarRefAffiliateHelper
+                    .ComputeDailyRevenuePerUserAsync(mongoDatabase, [targetUserId], programMap);
+                var (wholeStars, nanos) = revenueMap.GetValueOrDefault(targetUserId);
+                var durationMonths = (int)MyTelegram.Messenger.Services.Payments.StarRefAffiliateHelper.ReadInt64(program, "duration_months");
+                var endDate = (int)MyTelegram.Messenger.Services.Payments.StarRefAffiliateHelper.ReadInt64(program, "end_date");
 
                 userFull.StarrefProgram = new TStarRefProgram
                 {
                     BotId = targetUserId,
-                    CommissionPermille = program["commission_permille"].AsInt32,
-                    DurationMonths = program.Contains("duration_months") && program["duration_months"].AsInt32 > 0
-                        ? program["duration_months"].AsInt32
-                        : null,
+                    CommissionPermille = (int)MyTelegram.Messenger.Services.Payments.StarRefAffiliateHelper.ReadInt64(program, "commission_permille"),
+                    DurationMonths = durationMonths > 0 ? durationMonths : null,
+                    EndDate = endDate > now ? endDate : null,
                     DailyRevenuePerUser = new TStarsAmount
                     {
-                        Amount = dailyRevenue,
-                        Nanos = 0
+                        Amount = wholeStars,
+                        Nanos = nanos
                     }
                 };
             }

@@ -16,7 +16,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 internal sealed class DismissSuggestionHandler(
     IDismissedSuggestionAppService dismissedSuggestionAppService,
     IPeerHelper peerHelper,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAccessHashHelper2? accessHashHelper = null)
     : RpcResultObjectHandler<RequestDismissSuggestion, IBool>
 {
     /// <summary>Suggestion names are short config identifiers; anything longer is not one.</summary>
@@ -36,8 +37,17 @@ internal sealed class DismissSuggestionHandler(
         }
 
         // Global (app config) suggestions come with inputPeerEmpty; channel suggestions carry the
-        // channel, and the access hash is validated by resolving the peer.
-        var peer = obj.Peer is TInputPeerEmpty ? null : peerHelper.GetPeer(obj.Peer, input.UserId);
+        // channel, and the access hash must be validated before persisting the dismissal.
+        Peer? peer = null;
+        if (obj.Peer is not null and not TInputPeerEmpty)
+        {
+            if (accessHashHelper != null)
+            {
+                await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+            }
+
+            peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        }
 
         await dismissedSuggestionAppService.DismissAsync(input.UserId, peer, suggestion);
 

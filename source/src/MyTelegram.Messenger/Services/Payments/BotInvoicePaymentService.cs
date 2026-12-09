@@ -27,7 +27,17 @@ public interface IBotInvoicePaymentService
         IRequestInput input,
         IInputInvoice invoice,
         string? requestedInfoId,
-        string? shippingOptionId);
+        string? shippingOptionId,
+        long tipAmount = 0);
+
+    /// <summary>
+    /// Settles a third-party bot fiat invoice via Stripe card checkout (including pre-checkout query,
+    /// tip validation, 3DS <c>TPaymentVerificationNeeded</c>, service message and payment receipt).
+    /// </summary>
+    Task<Schema.Payments.IPaymentResult> PayFiatAsync(
+        IRequestInput input,
+        BotInvoiceDocument storedInvoice,
+        Schema.Payments.RequestSendPaymentForm request);
 
     /// <summary>
     /// Records an invoice that was settled outside the Stars ledger (a card charge for a built-in bot's
@@ -57,7 +67,8 @@ public class BotInvoicePaymentService(
     ICommandBus commandBus,
     IIdGenerator idGenerator,
     IStarsSubscriptionService starsSubscriptionService,
-    ILogger<BotInvoicePaymentService> logger) : IBotInvoicePaymentService, ITransientDependency
+    ILogger<BotInvoicePaymentService> logger,
+    Services.Premium.IPremiumCardCheckout? cardCheckout = null) : IBotInvoicePaymentService, ITransientDependency
 {
     /// <summary>"Telegram must receive an answer within 10 seconds after the pre-checkout query was sent."</summary>
     private static readonly TimeSpan PrecheckoutTimeout = TimeSpan.FromSeconds(10);
@@ -79,7 +90,8 @@ public class BotInvoicePaymentService(
         IRequestInput input,
         IInputInvoice invoice,
         string? requestedInfoId,
-        string? shippingOptionId)
+        string? shippingOptionId,
+        long tipAmount = 0)
     {
         // The invoice the bot actually created — payload, provider and every invoice flag — lives in
         // the server side store; messageMediaInvoice only ever carried the display fields.
@@ -90,10 +102,10 @@ public class BotInvoicePaymentService(
         }
 
         var botId = storedInvoice!.BotId;
-        var totalAmount = storedInvoice.TotalAmount;
         var title = storedInvoice.Title;
         var payload = storedInvoice.Payload;
         var invoiceDetails = BotInvoiceHelper.ReadInvoice(storedInvoice);
+        var totalAmount = ValidateAndApplyTip(storedInvoice.TotalAmount, invoiceDetails, tipAmount);
 
         var botUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(botId));
         if (botUser == null || !botUser.Bot)
@@ -197,14 +209,8 @@ public class BotInvoicePaymentService(
                 await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, affiliatePeerId);
             }
 
-            var connectionsCol = mongoDatabase.GetCollection<BsonDocument>("connected_star_ref_bots");
-            await connectionsCol.UpdateOneAsync(
-                Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("bot_id", botId),
-                    affiliatePeerType == PeerType.User
-                        ? Builders<BsonDocument>.Filter.Eq("peer_user_id", affiliatePeerId)
-                        : Builders<BsonDocument>.Filter.Eq("peer_channel_id", affiliatePeerId)),
-                Builders<BsonDocument>.Update.Inc("participants", 1).Inc("revenue", commissionAmount));
+            await StarRefAffiliateHelper.IncrementConnectionRevenueAsync(
+                mongoDatabase, botId, affiliatePeerId, affiliatePeerType, commissionAmount);
 
             logger.LogInformation("Affiliate commission transferred: affiliate={Affiliate} amount={Amount}",
                 affiliatePeerId, commissionAmount);
@@ -217,7 +223,7 @@ public class BotInvoicePaymentService(
         logger.LogInformation("Bot invoice paid: userId={UserId} botId={BotId} amount={Amount} commission={Commission}",
             input.UserId, botId, totalAmount, commissionAmount);
 
-        await CompleteAsync(input, storedInvoice, invoiceDetails, chargeId, requestedInfo, shippingOptionId);
+        await CompleteAsync(input, storedInvoice, invoiceDetails, chargeId, requestedInfo, shippingOptionId, totalAmountOverride: totalAmount);
 
         return new Schema.Payments.TPaymentResult
         {
@@ -230,6 +236,102 @@ public class BotInvoicePaymentService(
                 Seq = 0
             }
         };
+    }
+
+    public async Task<Schema.Payments.IPaymentResult> PayFiatAsync(
+        IRequestInput input,
+        BotInvoiceDocument storedInvoice,
+        Schema.Payments.RequestSendPaymentForm request)
+    {
+        if (cardCheckout == null)
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+        }
+
+        var botUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(storedInvoice.BotId));
+        if (botUser == null || !botUser.Bot)
+        {
+            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        }
+
+        var invoiceDetails = BotInvoiceHelper.ReadInvoice(storedInvoice);
+        var tipAmount = request.TipAmount ?? 0;
+        var totalAmount = ValidateAndApplyTip(storedInvoice.TotalAmount, invoiceDetails, tipAmount);
+
+        var requestedInfo = await ReadValidatedInfoAsync(input.UserId, request.RequestedInfoId);
+        if (invoiceDetails.ShippingAddressRequested && requestedInfo?.ShippingAddress == null)
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+        }
+
+        var intent = await cardCheckout!.FindAsync(request.FormId, input.UserId);
+        if (intent.PremiumKind != Services.Premium.PremiumCardCheckout.KindThirdPartyBotInvoice ||
+            (intent.BotInvoiceId != null &&
+             intent.BotInvoiceId != storedInvoice.Id &&
+             intent.BotInvoiceId != BotInvoiceHelper.MakeSlugId(storedInvoice.Slug)))
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+        }
+
+        var (precheckoutSuccess, precheckoutError) = await SendPrecheckoutQueryAndWaitAsync(
+            storedInvoice.BotId,
+            input.UserId,
+            storedInvoice.Payload,
+            storedInvoice.Currency,
+            totalAmount,
+            requestedInfo,
+            request.ShippingOptionId);
+
+        if (!precheckoutSuccess)
+        {
+            throw new RpcException(new RpcError(400, precheckoutError ?? "PRECHECKOUT_FAILED"));
+        }
+
+        var charge = await cardCheckout.ChargeAsync(intent, request.Credentials, tipAmount);
+        if (!string.IsNullOrEmpty(charge.VerificationUrl))
+        {
+            return new Schema.Payments.TPaymentVerificationNeeded { Url = charge.VerificationUrl };
+        }
+
+        await CompleteAsync(
+            input,
+            storedInvoice,
+            invoiceDetails,
+            intent.PaymentIntentId,
+            requestedInfo,
+            request.ShippingOptionId,
+            charge.CredentialsTitle,
+            totalAmountOverride: totalAmount);
+
+        return new Schema.Payments.TPaymentResult
+        {
+            Updates = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(),
+                Users = new TVector<IUser>(),
+                Chats = new TVector<IChat>(),
+                Date = DateTime.UtcNow.ToTimestamp(),
+                Seq = 0
+            }
+        };
+    }
+
+    private static long ValidateAndApplyTip(long baseAmount, IInvoice invoiceDetails, long tipAmount)
+    {
+        if (tipAmount < 0)
+        {
+            RpcErrors.RpcErrors400.CurrencyTotalAmountInvalid.ThrowRpcError();
+        }
+
+        if (tipAmount > 0)
+        {
+            if (invoiceDetails.MaxTipAmount is not > 0 || tipAmount > invoiceDetails.MaxTipAmount.Value)
+            {
+                RpcErrors.RpcErrors400.CurrencyTotalAmountInvalid.ThrowRpcError();
+            }
+        }
+
+        return baseAmount + tipAmount;
     }
 
     /// <summary>
@@ -273,37 +375,12 @@ public class BotInvoicePaymentService(
         return buyerCopy?.OwnerPeerId == buyerUserId ? buyerCopy : null;
     }
 
-    private async Task<(long Amount, int Permille, long PeerId, PeerType PeerType)> ResolveAffiliateAsync(
+    private Task<(long Amount, int Permille, long PeerId, PeerType PeerType)> ResolveAffiliateAsync(
         long userId,
         long botId,
         long totalAmount)
     {
-        var referral = await mongoDatabase.GetCollection<BsonDocument>("star_referrals")
-            .Find(Builders<BsonDocument>.Filter.And(
-                Builders<BsonDocument>.Filter.Eq("user_id", userId),
-                Builders<BsonDocument>.Filter.Eq("bot_id", botId),
-                Builders<BsonDocument>.Filter.Eq("revoked", false)))
-            .FirstOrDefaultAsync();
-
-        if (referral == null)
-        {
-            return (0, 0, 0, PeerType.User);
-        }
-
-        var permille = referral["commission_permille"].AsInt32;
-        var amount = totalAmount * permille / 1000;
-
-        if (referral.Contains("peer_user_id") && !referral["peer_user_id"].IsBsonNull && referral["peer_user_id"].AsInt64 > 0)
-        {
-            return (amount, permille, referral["peer_user_id"].AsInt64, PeerType.User);
-        }
-
-        if (referral.Contains("peer_channel_id") && !referral["peer_channel_id"].IsBsonNull && referral["peer_channel_id"].AsInt64 > 0)
-        {
-            return (amount, permille, referral["peer_channel_id"].AsInt64, PeerType.Channel);
-        }
-
-        return (0, 0, 0, PeerType.User);
+        return StarRefAffiliateHelper.ResolveAffiliateAsync(mongoDatabase, userId, botId, totalAmount);
     }
 
     /// <summary>
@@ -457,8 +534,10 @@ public class BotInvoicePaymentService(
         string chargeId,
         IPaymentRequestedInfo? requestedInfo,
         string? shippingOptionId,
-        string? credentialsTitle = null)
+        string? credentialsTitle = null,
+        long? totalAmountOverride = null)
     {
+        var effectiveTotalAmount = totalAmountOverride ?? storedInvoice.TotalAmount;
         // The buyer is the sender of the service message, so its id comes from the buyer's id space —
         // the same one payments.getPaymentReceipt will quote back.
         var receiptMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, input.UserId);
@@ -476,7 +555,7 @@ public class BotInvoicePaymentService(
                 storedInvoice.BotId,
                 chargeId,
                 period,
-                storedInvoice.TotalAmount,
+                effectiveTotalAmount,
                 storedInvoice.Title,
                 storedInvoice.Photo,
                 storedInvoice.Slug);
@@ -486,7 +565,7 @@ public class BotInvoicePaymentService(
         var action = new TMessageActionPaymentSentMe
         {
             Currency = storedInvoice.Currency,
-            TotalAmount = storedInvoice.TotalAmount,
+            TotalAmount = effectiveTotalAmount,
             Payload = storedInvoice.Payload,
             Info = requestedInfo,
             ShippingOptionId = shippingOptionId,
@@ -537,7 +616,7 @@ public class BotInvoicePaymentService(
             Photo = storedInvoice.Photo,
             Invoice = storedInvoice.Invoice,
             Currency = storedInvoice.Currency,
-            TotalAmount = storedInvoice.TotalAmount,
+            TotalAmount = effectiveTotalAmount,
             TransactionId = chargeId,
             Info = requestedInfo?.ToBytes(),
             ShippingOptionId = shippingOptionId,

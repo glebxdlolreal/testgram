@@ -1,4 +1,6 @@
 using EventFlow.Subscribers;
+using MyTelegram.Messenger.Services.Stats.Ingestion;
+using MyTelegram.Messenger.Services.Stories;
 
 namespace MyTelegram.Messenger.Services.Stats;
 
@@ -32,7 +34,8 @@ namespace MyTelegram.Messenger.Services.Stats;
 public class PublicForwardIngestionSubscriber(
     IPublicForwardStore publicForwardStore,
     IChannelAppService channelAppService,
-    ILogger<PublicForwardIngestionSubscriber> logger)
+    ILogger<PublicForwardIngestionSubscriber> logger,
+    IMetricsStore? metricsStore = null)
     : ISubscribeSynchronousTo<SendMessageSaga, SendMessageSagaId, SendOutboxMessageCompletedSagaEvent>,
         ISubscribeSynchronousTo<MessageAggregate, MessageId, ChannelMessageDeletedEvent>
 {
@@ -80,31 +83,77 @@ public class PublicForwardIngestionSubscriber(
             return;
         }
 
-        // Must be a forward of an original channel post: FromId identifies the source channel and
-        // ChannelPost identifies the source message id (the same identity used elsewhere to recognise
-        // channel-post forwards).
+        // Check whether this message is either a forward of an original channel post OR a story
+        // forward embedded via messageMediaStory.
         var fwd = item.FwdHeader;
-        if (fwd?.FromId is not { PeerType: PeerType.Channel } fromChannel || !fwd.ChannelPost.HasValue)
+        if (fwd?.FromId is { PeerType: PeerType.Channel } fromChannel && fwd.ChannelPost.HasValue)
         {
+            // Requirement 11.5: only record when the forwarding channel has a public username.
+            var forwardingChannel = await channelAppService.GetAsync((long?)item.OwnerPeer.PeerId);
+            if (forwardingChannel == null || string.IsNullOrEmpty(forwardingChannel.UserName))
+            {
+                return;
+            }
+
+            var source = new ForwardSourceKey(ForwardSourceType.Message, fromChannel.PeerId, fwd.ChannelPost.Value);
+            var orderKey = ComputeOrderKey(item.Date, item.MessageId);
+            var record = new PublicForwardRecord(
+                item.OwnerPeer.PeerId,
+                item.MessageId,
+                orderKey,
+                ForwardTargetType.Message,
+                PeerType.Channel);
+
+            await publicForwardStore.RecordAsync(source, record);
+
+            logger.LogDebug(
+                "Recorded public forward of channel message {SourceChannelId}:{SourceMsgId} by public channel {FwdPeerId}:{FwdMsgId}",
+                source.OwnerPeerId, source.ItemId, record.ForwardingPeerId, record.ForwardingMsgId);
             return;
         }
 
-        // Requirement 11.5: only record when the forwarding channel has a public username.
-        var forwardingChannel = await channelAppService.GetAsync((long?)item.OwnerPeer.PeerId);
-        if (forwardingChannel == null || string.IsNullOrEmpty(forwardingChannel.UserName))
+        if (item.Media is TMessageMediaStory { Peer: not null, Id: > 0 } storyMedia)
         {
-            return;
+            var sourcePeer = storyMedia.Peer switch
+            {
+                TPeerChannel ch => new Peer(PeerType.Channel, ch.ChannelId),
+                TPeerUser u => new Peer(PeerType.User, u.UserId),
+                TPeerChat c => new Peer(PeerType.Chat, c.ChatId),
+                _ => null
+            };
+            if (sourcePeer == null)
+            {
+                return;
+            }
+
+            var forwardingChannel = await channelAppService.GetAsync((long?)item.OwnerPeer.PeerId);
+            if (forwardingChannel != null && !string.IsNullOrEmpty(forwardingChannel.UserName))
+            {
+                var source = new ForwardSourceKey(ForwardSourceType.Story, sourcePeer.PeerId, storyMedia.Id);
+                var orderKey = ComputeOrderKey(item.Date, item.MessageId);
+                var record = new PublicForwardRecord(
+                    item.OwnerPeer.PeerId,
+                    item.MessageId,
+                    orderKey,
+                    ForwardTargetType.Message,
+                    PeerType.Channel);
+
+                await publicForwardStore.RecordAsync(source, record);
+            }
+
+            if (metricsStore != null)
+            {
+                var utcDay = StatsIngestionTime.ToUtcDayOrNow(item.Date);
+                var storyEntity = new StatsEntityKey(StatsEntityType.Story, sourcePeer.PeerId, storyMedia.Id);
+                await metricsStore.RecordAsync(storyEntity, StatsMetricNames.Shares, utcDay, 1);
+
+                if (sourcePeer.PeerType == PeerType.Channel)
+                {
+                    var channelEntity = new StatsEntityKey(StatsEntityType.Channel, sourcePeer.PeerId, 0);
+                    await metricsStore.RecordAsync(channelEntity, StatsMetricNames.StoryShares, utcDay, 1);
+                }
+            }
         }
-
-        var source = new ForwardSourceKey(ForwardSourceType.Message, fromChannel.PeerId, fwd.ChannelPost.Value);
-        var orderKey = ComputeOrderKey(item.Date, item.MessageId);
-        var record = new PublicForwardRecord(item.OwnerPeer.PeerId, item.MessageId, orderKey);
-
-        await publicForwardStore.RecordAsync(source, record);
-
-        logger.LogDebug(
-            "Recorded public forward of channel message {SourceChannelId}:{SourceMsgId} by public channel {FwdPeerId}:{FwdMsgId}",
-            source.OwnerPeerId, source.ItemId, record.ForwardingPeerId, record.ForwardingMsgId);
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <summary>
@@ -105,8 +106,13 @@ internal sealed class ResolveUsernameHandler(
     {
         try
         {
-            // Extract link_id from referer (format: "linkId" or full URL)
-            var linkId = referer.Contains("?") ? referer.Split('?').Last().Split('=').Last() : referer;
+            // Extract link_id from referer (stripping query params and Telegram's "_tgr_" prefix)
+            var linkId = StarRefAffiliateHelper.ExtractLinkId(referer);
+            if (string.IsNullOrEmpty(linkId))
+            {
+                RpcErrors.RpcErrors400.StarrefExpired.ThrowRpcError();
+                return;
+            }
 
             // Find the affiliate connection by link_id
             var connectionsCol = mongoDatabase.GetCollection<BsonDocument>("connected_star_ref_bots");
@@ -127,11 +133,18 @@ internal sealed class ResolveUsernameHandler(
                 return;
             }
 
+            var botId = StarRefAffiliateHelper.ReadInt64(connection, "bot_id");
+            var affiliatePeerId = StarRefAffiliateHelper.ReadInt64(connection, "peer_id");
+            var rawPeerType = (PeerType)(int)StarRefAffiliateHelper.ReadInt64(connection, "peer_type");
+            var affiliatePeerType = rawPeerType == PeerType.Channel ? PeerType.Channel : PeerType.User;
+            var commissionPermille = (int)StarRefAffiliateHelper.ReadInt64(connection, "commission_permille");
+            var durationMonths = (int)StarRefAffiliateHelper.ReadInt64(connection, "duration_months");
+
             // Check if user already used this bot (first-time referral only)
             var userBotsCol = mongoDatabase.GetCollection<BsonDocument>("user_bot_starts");
             var userBotFilter = Builders<BsonDocument>.Filter.And(
                 Builders<BsonDocument>.Filter.Eq("user_id", userId),
-                Builders<BsonDocument>.Filter.Eq("bot_id", connection["bot_id"].AsInt64)
+                Builders<BsonDocument>.Filter.Eq("bot_id", botId)
             );
             var existingStart = await userBotsCol.Find(userBotFilter).FirstOrDefaultAsync();
 
@@ -141,22 +154,25 @@ internal sealed class ResolveUsernameHandler(
                 return;
             }
 
-            // Record the referral
+            // Record the referral with aligned schema fields and explicit revoked=false
             var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var referralDoc = new BsonDocument
             {
-                ["_id"] = $"referral-{userId}-{connection["bot_id"].AsInt64}",
+                ["_id"] = $"referral-{userId}-{botId}",
                 ["user_id"] = userId,
-                ["bot_id"] = connection["bot_id"].AsInt64,
-                ["affiliate_peer_id"] = connection["peer_id"].AsInt64,
-                ["affiliate_peer_type"] = connection["peer_type"].AsInt32,
+                ["bot_id"] = botId,
+                ["affiliate_peer_id"] = affiliatePeerId,
+                ["affiliate_peer_type"] = (int)affiliatePeerType,
+                ["peer_user_id"] = affiliatePeerType == PeerType.User ? (BsonValue)affiliatePeerId : BsonNull.Value,
+                ["peer_channel_id"] = affiliatePeerType == PeerType.Channel ? (BsonValue)affiliatePeerId : BsonNull.Value,
                 ["link_id"] = linkId,
                 ["date"] = now,
-                ["commission_permille"] = connection["commission_permille"].AsInt32,
-                ["duration_months"] = connection["duration_months"].AsInt32,
-                ["expires_at"] = connection["duration_months"].AsInt32 > 0
-                    ? now + (connection["duration_months"].AsInt32 * 30 * 24 * 60 * 60)
-                    : 0 // 0 = no expiration
+                ["commission_permille"] = commissionPermille,
+                ["duration_months"] = durationMonths,
+                ["expires_at"] = durationMonths > 0
+                    ? now + (durationMonths * 30 * 24 * 60 * 60)
+                    : 0, // 0 = no expiration
+                ["revoked"] = false
             };
 
             var referralsCol = mongoDatabase.GetCollection<BsonDocument>("star_referrals");
@@ -169,9 +185,9 @@ internal sealed class ResolveUsernameHandler(
             // Mark that user started this bot
             await userBotsCol.InsertOneAsync(new BsonDocument
             {
-                ["_id"] = $"userbot-{userId}-{connection["bot_id"].AsInt64}",
+                ["_id"] = $"userbot-{userId}-{botId}",
                 ["user_id"] = userId,
-                ["bot_id"] = connection["bot_id"].AsInt64,
+                ["bot_id"] = botId,
                 ["date"] = now
             });
         }

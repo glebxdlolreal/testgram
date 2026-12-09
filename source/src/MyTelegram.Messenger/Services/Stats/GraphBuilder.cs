@@ -102,25 +102,33 @@ public sealed class GraphBuilder(IAsyncGraphStore asyncGraphStore) : IGraphBuild
                 return new TStatsGraphError { Error = NoDataError };
             }
 
-            // A multi-series line graph is rendered by DoubleLinearChartData (graph type 1 — the
-            // views+shares, IV interactions and story interactions pairs), which scales each series
-            // against the largest one: linesK[i] = max / series.maxValue. The client's maxValue starts
-            // at 0 and only grows on positive samples, so a series with no positive value leaves
-            // maxValue == 0, divides by zero and throws ArithmeticException out of ChartData's
-            // constructor — killing the entire statistics screen, not just this card. Emit "no data"
-            // for the slot instead, which clients render as explanatory text.
+            // A multi-series paired-scale line graph is rendered by DoubleLinearChartData (graph type 1 —
+            // the views+shares, IV interactions, story interactions, and actions pairs), which scales each
+            // series against the largest one: linesK[i] = max / series.maxValue. The client's maxValue
+            // starts at 0 and only grows on positive samples, so emitting a series whose values are all
+            // <= 0 would leave maxValue == 0 and divide by zero (ArithmeticException).
             //
-            // Stacked-bar and pie graphs do no such cross-series division, so an empty category there
-            // stays a legitimate zero column and must not discard the whole graph. Note this covers both
-            // "line" and "step" — the client picks DoubleLinearChartData by the graph TYPE it was asked
-            // for (StatisticActivity passes graphType 1), not by the series type string in the payload.
+            // Rather than discarding the whole graph when e.g. views > 0 and shares == 0, filter out any
+            // non-positive series so the remaining positive series still renders safely (with y_scaled set
+            // to false when only one series survives). If no series has a positive value, emit "no data".
+            var effectiveSpec = spec;
             if (IsMultiSeriesLine(spec)
                 && spec.Series.Any(s => s.Values.All(v => v <= 0)))
             {
-                return new TStatsGraphError { Error = NoDataError };
+                var positiveSeries = spec.Series.Where(s => s.Values.Any(v => v > 0)).ToList();
+                if (positiveSeries.Count == 0)
+                {
+                    return new TStatsGraphError { Error = NoDataError };
+                }
+
+                effectiveSpec = spec with
+                {
+                    Series = positiveSeries,
+                    PairedScale = positiveSeries.Count > 1
+                };
             }
 
-            var json = SerializeGraphJson(spec, dark);
+            var json = SerializeGraphJson(effectiveSpec, dark);
             var graph = new TStatsGraph
             {
                 Json = new TDataJSON { Data = json }
@@ -129,9 +137,9 @@ public sealed class GraphBuilder(IAsyncGraphStore asyncGraphStore) : IGraphBuild
             // When the spec has an associated zoomed series, register it in the Async_Graph_Store and
             // carry the returned (non-empty) token as zoom_token; otherwise leave zoom_token unset
             // (Requirement 8.5). The token resolves to the zoomed series when supplied with its zoom x.
-            if (spec.Zoom != null)
+            if (effectiveSpec.Zoom != null)
             {
-                graph.ZoomToken = await asyncGraphStore.IssueTokenAsync(spec, snapshotId, dark, spec.Zoom, nowUnix);
+                graph.ZoomToken = await asyncGraphStore.IssueTokenAsync(effectiveSpec, snapshotId, dark, effectiveSpec.Zoom, nowUnix);
             }
 
             return graph;

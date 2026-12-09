@@ -1,3 +1,5 @@
+using System.Text;
+using MongoDB.Driver;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.Giveaways;
 using MyTelegram.Messenger.Services.Payments;
@@ -7,13 +9,11 @@ namespace MyTelegram.Messenger.Services.Premium;
 /// <summary>
 /// Premium bought through the App Store or Google Play (<c>payments.assignAppStoreTransaction</c> /
 /// <c>payments.assignPlayMarketTransaction</c>).
-/// </summary>
-/// <remarks>
-/// The store flow is "not available to third-party apps" and this server cannot check a receipt with
-/// Apple or Google, so unverified store receipts are always refused with <c>PAYMENT_PROVIDER_INVALID</c>
-/// after validating the request purpose.
+/// Validates purpose/pricing/gates first, then verifies the store receipt through
+/// <see cref="IStoreReceiptVerifier"/> when configured; unconfigured deployments honestly refuse
+/// with <c>PAYMENT_PROVIDER_INVALID</c>.
 /// See https://corefork.telegram.org/api/premium
-/// </remarks>
+/// </summary>
 public interface IPremiumStorePurchaseService
 {
     Task SettleAsync(IRequestInput input, string platform, ReadOnlyMemory<byte> receipt, IInputStorePaymentPurpose? purpose,
@@ -27,7 +27,13 @@ public sealed class PremiumStorePurchaseService(
     IQueryProcessor queryProcessor,
     IPremiumPurchaseGate premiumPurchaseGate,
     IPurchasePricing purchasePricing,
-    IGiveawayValidator? giveawayValidator = null) : IPremiumStorePurchaseService, ITransientDependency
+    IGiveawayValidator? giveawayValidator = null,
+    IStoreReceiptVerifier? receiptVerifier = null,
+    IPremiumSubscriptionService? subscriptionService = null,
+    IPremiumGiftService? giftService = null,
+    IGiveawayService? giveawayService = null,
+    IPremiumWelcomeNotifier? welcomeNotifier = null,
+    IMongoDatabase? mongoDatabase = null) : IPremiumStorePurchaseService, ITransientDependency
 {
     public async Task SettleAsync(IRequestInput input, string platform, ReadOnlyMemory<byte> receipt,
         IInputStorePaymentPurpose? purpose, string? storeProduct)
@@ -46,7 +52,6 @@ public sealed class PremiumStorePurchaseService(
 
             await premiumPurchaseGate.EnsureAllowedAsync(input.UserId, recipientUserId);
 
-            // The purpose names the price, not the term; the term is the one sold at that price.
             var prices = await purchasePricing.ForUserAsync(input.UserId);
             var months = premium.GetPeriods()
                 .FirstOrDefault(p => p.Gift && prices.Price(premium.GiftPrice(p.Months, 1)) == gift.Amount &&
@@ -57,7 +62,14 @@ public sealed class PremiumStorePurchaseService(
                 RpcErrors.RpcErrors400.MonthInvalid.ThrowRpcError();
             }
 
-            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            await VerifyAndClaimReceiptOrThrowAsync(input.UserId, platform, receipt, isSubscription: false);
+            if (giftService == null)
+            {
+                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                return;
+            }
+
+            await giftService.DeliverAsync(input, recipientUserId, months, gift.Currency, gift.Amount, message: null, source: platform);
             return;
         }
 
@@ -82,7 +94,40 @@ public sealed class PremiumStorePurchaseService(
                 RpcErrors.RpcErrors400.MonthInvalid.ThrowRpcError();
             }
 
-            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            await VerifyAndClaimReceiptOrThrowAsync(input.UserId, platform, receipt, isSubscription: false);
+            if (validated.BoostChannel != null)
+            {
+                if (giveawayService == null)
+                {
+                    RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                    return;
+                }
+
+                await giveawayService.DeliverChannelGiftCodesAsync(
+                    input,
+                    validated.BoostChannel.ChannelId,
+                    validated.RecipientUserIds,
+                    months,
+                    giftCode.Currency,
+                    giftCode.Amount,
+                    validated.Message);
+            }
+            else
+            {
+                if (giftService == null)
+                {
+                    RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                    return;
+                }
+
+                var amountPerUser = quantity == 0 ? giftCode.Amount : giftCode.Amount / quantity;
+                foreach (var recipientUserId in validated.RecipientUserIds)
+                {
+                    await giftService.DeliverAsync(input, recipientUserId, months, giftCode.Currency, amountPerUser,
+                        message: validated.Message, source: platform);
+                }
+            }
+
             return;
         }
 
@@ -102,19 +147,70 @@ public sealed class PremiumStorePurchaseService(
                 RpcErrors.RpcErrors400.OptionInvalid.ThrowRpcError();
             }
 
-            await giveawayValidator!.ValidatePremiumGiveawayAsync(input, premiumGiveaway, winners, months);
-            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            var validated = await giveawayValidator!.ValidatePremiumGiveawayAsync(input, premiumGiveaway, winners, months);
+            await VerifyAndClaimReceiptOrThrowAsync(input.UserId, platform, receipt, isSubscription: false);
+            if (giveawayService == null)
+            {
+                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                return;
+            }
+
+            await giveawayService.LaunchPremiumGiveawayAsync(input, validated);
             return;
         }
 
         await premiumPurchaseGate.EnsureAllowedAsync(input.UserId);
-        RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+        var verifiedSub = await VerifyAndClaimReceiptOrThrowAsync(input.UserId, platform, receipt, isSubscription: true);
+        if (subscriptionService == null)
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            return;
+        }
+
+        var subMonths = MonthsFromStoreProduct(verifiedSub.ProductId ?? storeProduct);
+        var granted = await subscriptionService.GrantAsync(input.UserId, PremiumDuration.DaysFromMonths(subMonths), platform, input.UserId);
+        if (granted.BecamePremium && welcomeNotifier != null)
+        {
+            await welcomeNotifier.NotifyAsync(input.UserId);
+        }
     }
 
-    /// <summary>
-    /// The term of a store product id such as <c>org.telegram.telegramPremium.yearly</c> (the ids
-    /// help.getPremiumPromo advertises); a monthly subscription when the id names no other term.
-    /// </summary>
+    private async Task<StoreReceiptVerificationResult> VerifyAndClaimReceiptOrThrowAsync(
+        long userId,
+        string platform,
+        ReadOnlyMemory<byte> receipt,
+        bool isSubscription)
+    {
+        if (receiptVerifier == null)
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        var result = string.Equals(platform, "appstore", StringComparison.OrdinalIgnoreCase)
+            ? await receiptVerifier.VerifyAppleAsync(receipt)
+            : await receiptVerifier.VerifyGooglePlayAsync(Encoding.UTF8.GetString(receipt.Span), isSubscriptionHint: isSubscription);
+
+        if (!result.IsVerified || string.IsNullOrWhiteSpace(result.TransactionId))
+        {
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        if (mongoDatabase != null)
+        {
+            var claimed = await receiptVerifier.TryClaimTransactionAsync(
+                mongoDatabase, platform, result.TransactionId, userId, result.ProductId);
+            if (!claimed)
+            {
+                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                return null!;
+            }
+        }
+
+        return result;
+    }
+
     public static int MonthsFromStoreProduct(string? storeProduct)
     {
         var product = storeProduct?.ToLowerInvariant() ?? string.Empty;
