@@ -7,6 +7,7 @@ using MyTelegram.Messenger.Services.Contacts;
 using MyTelegram.Messenger.Services.Dice;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Stories;
+using MyTelegram.Messenger.Services.WebPages;
 
 namespace MyTelegram.Messenger.Services.Impl;
 
@@ -20,7 +21,8 @@ public class MediaHelper(
     ILogger<MediaHelper> logger,
     IFileReferenceHelper fileReferenceHelper,
     IMongoDatabase mongoDatabase,
-    IStoryAccessService storyAccessService)
+    IStoryAccessService storyAccessService,
+    IWebPageScraperService? webPageScraperService = null)
     : IMediaHelper, ITransientDependency
 {
     public MessageType GeMessageType(IMessageMedia? media)
@@ -34,22 +36,140 @@ public class MediaHelper(
         {
             TMessageMediaContact => MessageType.Contacts,
             TMessageMediaDice => MessageType.Game,
-            TMessageMediaDocument => MessageType.Document,
+            TMessageMediaDocument docMedia => ClassifyDocumentMedia(docMedia),
             TMessageMediaEmpty => MessageType.Text,
             TMessageMediaGame => MessageType.Game,
             TMessageMediaGeo => MessageType.Geo,
             TMessageMediaGeoLive => MessageType.Geo,
-            TMessageMediaInvoice => MessageType.Text,
-            TMessageMediaPaidMedia => MessageType.Photo,
+            TMessageMediaGiveaway => MessageType.Text,
+            TMessageMediaGiveawayResults => MessageType.Text,
+            TMessageMediaInvoice => MessageType.Invoice,
+            TMessageMediaPaidMedia paidMedia => ClassifyPaidMedia(paidMedia),
             TMessageMediaPhoto => MessageType.Photo,
             TMessageMediaPoll => MessageType.Poll,
             TMessageMediaStory => MessageType.Text,
-            TMessageMediaToDo => MessageType.Text,
+            TMessageMediaToDo => MessageType.Todo,
             TMessageMediaUnsupported => MessageType.Text,
             TMessageMediaVenue => MessageType.Geo,
+            TMessageMediaVideoStream => MessageType.Video,
             TMessageMediaWebPage => MessageType.Url,
             _ => throw new ArgumentOutOfRangeException(nameof(media))
         };
+    }
+
+    internal static MessageType ClassifyDocumentMedia(TMessageMediaDocument docMedia)
+    {
+        var doc = docMedia.Document as TDocument;
+        var attributes = doc?.Attributes;
+        var mimeType = doc?.MimeType;
+
+        var isSticker = false;
+        var isAnimated = false;
+        var isVoice = docMedia.Voice;
+        var isRoundVideo = docMedia.Round;
+        var isVideo = docMedia.Video;
+        var isAudio = false;
+
+        if (attributes != null)
+        {
+            foreach (var attr in attributes)
+            {
+                switch (attr)
+                {
+                    case TDocumentAttributeSticker:
+                    case TDocumentAttributeCustomEmoji:
+                        isSticker = true;
+                        break;
+                    case TDocumentAttributeAnimated:
+                        isAnimated = true;
+                        break;
+                    case TDocumentAttributeAudio audio:
+                        if (audio.Voice)
+                        {
+                            isVoice = true;
+                        }
+                        else
+                        {
+                            isAudio = true;
+                        }
+                        break;
+                    case TDocumentAttributeVideo video:
+                        if (video.RoundMessage)
+                        {
+                            isRoundVideo = true;
+                        }
+                        else
+                        {
+                            isVideo = true;
+                        }
+                        break;
+                }
+            }
+        }
+
+        // Stickers (including animated/video stickers) stay Documents, never Gif or Video.
+        if (isSticker)
+        {
+            return MessageType.Document;
+        }
+
+        // GIFs in Telegram are silent MP4s with both documentAttributeAnimated and documentAttributeVideo,
+        // so animated takes precedence over plain video.
+        if (isAnimated || (!isRoundVideo && !isVoice &&
+                           string.Equals(mimeType, "image/gif", StringComparison.OrdinalIgnoreCase)))
+        {
+            return MessageType.Gif;
+        }
+
+        if (isVoice)
+        {
+            return MessageType.Voice;
+        }
+
+        if (isRoundVideo || isVideo ||
+            (!string.IsNullOrWhiteSpace(mimeType) &&
+             mimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)))
+        {
+            return MessageType.Video;
+        }
+
+        if (isAudio ||
+            (!string.IsNullOrWhiteSpace(mimeType) &&
+             mimeType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)))
+        {
+            return MessageType.Music;
+        }
+
+        return MessageType.Document;
+    }
+
+    private MessageType ClassifyPaidMedia(TMessageMediaPaidMedia paidMedia)
+    {
+        var items = paidMedia.ExtendedMedia;
+        if (items == null || items.Count == 0)
+        {
+            return MessageType.Photo;
+        }
+
+        var allVideo = true;
+        foreach (var item in items)
+        {
+            var isVideoItem = item switch
+            {
+                TMessageExtendedMedia { Media: TMessageMediaDocument doc } =>
+                    ClassifyDocumentMedia(doc) == MessageType.Video,
+                TMessageExtendedMediaPreview { VideoDuration: not null } => true,
+                _ => false
+            };
+
+            if (!isVideoItem)
+            {
+                allVideo = false;
+                break;
+            }
+        }
+
+        return allVideo ? MessageType.Video : MessageType.Photo;
     }
 
     public async Task<IEncryptedFile> SaveEncryptedFileAsync(long reqMsgId,
@@ -512,9 +632,54 @@ public class MediaHelper(
         };
     }
 
-    private Task<IMessageMedia> CreateMediaWebPageAsync(TInputMediaWebPage inputMediaWebPage)
+    private async Task<IMessageMedia> CreateMediaWebPageAsync(TInputMediaWebPage inputMediaWebPage, long selfUserId)
     {
-        throw new NotImplementedException();
+        if (string.IsNullOrWhiteSpace(inputMediaWebPage.Url))
+        {
+            if (inputMediaWebPage.Optional)
+            {
+                return new TMessageMediaEmpty();
+            }
+
+            RpcErrors.RpcErrors400.WebpageUrlInvalid.ThrowRpcError();
+        }
+
+        var normalizedUrl = webPageScraperService?.NormalizeUrl(inputMediaWebPage.Url);
+        if (normalizedUrl == null)
+        {
+            if (inputMediaWebPage.Optional)
+            {
+                return new TMessageMediaEmpty();
+            }
+
+            if (webPageScraperService == null)
+            {
+                RpcErrors.RpcErrors400.WebpageNotFound.ThrowRpcError();
+            }
+            else
+            {
+                RpcErrors.RpcErrors400.WebpageUrlInvalid.ThrowRpcError();
+            }
+        }
+
+        var webPage = await webPageScraperService!.GetWebPageAsync(normalizedUrl!, hash: 0, userId: selfUserId);
+        if (webPage is not Schema.TWebPage)
+        {
+            if (inputMediaWebPage.Optional)
+            {
+                return new TMessageMediaEmpty();
+            }
+
+            RpcErrors.RpcErrors400.WebpageNotFound.ThrowRpcError();
+        }
+
+        return new TMessageMediaWebPage
+        {
+            ForceLargeMedia = inputMediaWebPage.ForceLargeMedia,
+            ForceSmallMedia = !inputMediaWebPage.ForceLargeMedia && inputMediaWebPage.ForceSmallMedia,
+            Manual = true,
+            Webpage = webPage!
+        };
     }
 
     private async Task<IMessageMedia?> SaveMediaCoreAsync(IInputMedia? media, long selfUserId)
@@ -561,7 +726,7 @@ public class MediaHelper(
             case TInputMediaVenue inputMediaVenue:
                 return CreateMediaVenue(inputMediaVenue);
             case TInputMediaWebPage inputMediaWebPage:
-                return await CreateMediaWebPageAsync(inputMediaWebPage);
+                return await CreateMediaWebPageAsync(inputMediaWebPage, selfUserId);
             case TInputMediaTodo inputMediaTodo:
                 return CreateMediaTodo(inputMediaTodo);
             default:
