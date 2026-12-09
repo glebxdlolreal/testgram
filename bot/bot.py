@@ -13,7 +13,9 @@ import logging
 import os
 import re
 import signal
+import subprocess
 import sys
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import aio_pika
 import aiosqlite
@@ -65,6 +67,12 @@ CODES_EXCHANGE = os.environ.get("BOT_CODES_EXCHANGE", "telegram-bot-codes")
 CODES_QUEUE = os.environ.get("BOT_CODES_QUEUE", "telegram-bot-codes")
 CODES_ROUTING_KEY = os.environ.get("BOT_CODES_ROUTING_KEY", "code")
 PREFETCH_COUNT = int(os.environ.get("BOT_CODES_PREFETCH", "10"))
+RABBITMQ_CONNECT_TIMEOUT = float(os.environ.get("RABBITMQ_CONNECT_TIMEOUT", "10"))
+RABBITMQ_HEARTBEAT = int(os.environ.get("RABBITMQ_HEARTBEAT", "30"))
+RABBITMQ_RECONNECT_INITIAL_DELAY = 2.0
+RABBITMQ_RECONNECT_MAX_DELAY = 15.0
+RABBITMQ_WATCHDOG_INTERVAL = 30.0
+DOCKER_INSPECT_TIMEOUT = 5.0
 
 LANGUAGES = ("en", "ru")
 DEFAULT_LANG = "en"
@@ -128,42 +136,85 @@ def collect_bot_tokens():
     return tokens
 
 
+_last_detected_rabbitmq: tuple[str | None, str | None] | None = None
+
+
+def mask_amqp_url(url):
+    """Return an AMQP URL with its password replaced for safe logging."""
+    parts = urlsplit(url)
+    if parts.password is None:
+        return url
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = f":{parts.port}" if parts.port is not None else ""
+    user = parts.username or ""
+    netloc = f"{user}:******@{host}{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def with_connection_params(url):
+    """Ensure connection name and heartbeat query params are present on an AMQP URL.
+
+    aio_pika.connect ignores client_properties when given a URL string and reads name/heartbeat
+    from the URL query instead.
+    """
+    parts = urlsplit(url)
+    params = parse_qsl(parts.query, keep_blank_values=True)
+    existing = {k for k, _ in params}
+    if "name" not in existing:
+        params.append(("name", "testgram-bot"))
+    if "heartbeat" not in existing:
+        params.append(("heartbeat", str(RABBITMQ_HEARTBEAT)))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment))
+
+
 def get_rabbitmq_url():
     """Return the AMQP URL to consume codes from.
 
     RABBITMQ_URL=AUTO (the default) reads the broker's container IP with docker inspect: the stack does
     not publish 5672 on the host, so a bot running outside docker has to dial the container directly.
+    Called on every reconnect so a RabbitMQ container restart that assigns a new Docker IP recovers
+    automatically instead of retrying the stale IP forever.
     """
+    global _last_detected_rabbitmq
+
     url = os.environ.get("RABBITMQ_URL", "").strip()
     if url and url.upper() != "AUTO":
         return url
 
-    import subprocess
-
-    user = os.environ.get("RABBITMQ_USER", "test")
-    password = os.environ.get("RABBITMQ_PASSWORD", "testgram2024")
-    candidates = [
-        os.environ.get("RABBITMQ_CONTAINER", ""),
+    user = quote(os.environ.get("RABBITMQ_USER", "test"), safe="")
+    password = quote(os.environ.get("RABBITMQ_PASSWORD", "testgram2024"), safe="")
+    raw_candidates = [
+        os.environ.get("RABBITMQ_CONTAINER", "").strip(),
         "mytelegram-rabbitmq-1",
         "mytelegram_rabbitmq_1",
         "compose-rabbitmq-1",
         "compose_rabbitmq_1",
     ]
+    candidates = list(dict.fromkeys(name for name in raw_candidates if name))
 
-    for container in [name for name in candidates if name]:
+    for container in candidates:
         try:
-            ip = subprocess.check_output(
+            output = subprocess.check_output(
                 ["docker", "inspect", "-f",
-                 "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", container],
-                text=True, stderr=subprocess.DEVNULL,
+                 "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", container],
+                text=True, stderr=subprocess.DEVNULL, timeout=DOCKER_INSPECT_TIMEOUT,
             ).strip()
         except Exception:
             continue
-        if ip:
-            logger.info("RabbitMQ auto-detected at %s (%s)", ip, container)
+        ips = [ip for ip in output.split() if ip]
+        if ips:
+            ip = ips[0]
+            detected = (container, ip)
+            if detected != _last_detected_rabbitmq:
+                logger.info("RabbitMQ auto-detected at %s (%s)", ip, container)
+                _last_detected_rabbitmq = detected
             return f"amqp://{user}:{password}@{ip}/"
 
-    logger.warning("RabbitMQ auto-detect failed, falling back to localhost")
+    if _last_detected_rabbitmq != (None, "localhost"):
+        logger.warning("RabbitMQ auto-detect failed, falling back to localhost")
+        _last_detected_rabbitmq = (None, "localhost")
     return f"amqp://{user}:{password}@localhost/"
 
 BOT_TOKENS = collect_bot_tokens()
@@ -444,24 +495,101 @@ async def on_code_message(message: aio_pika.abc.AbstractIncomingMessage):
 
         await send_code(owner, phone, code, bot_id)
 
-async def consume_codes(url):
-    """Consume login codes until cancelled.
+async def _is_consumer_alive(connection, channel, consumer_tag):
+    """Return False if the AMQP connection, channel, or consumer is no longer active."""
+    if connection.is_closed or not connection.connected.is_set() or channel.is_closed:
+        return False
+    try:
+        underlay = await channel.get_underlay_channel()
+    except Exception:
+        return False
+    consumers = getattr(underlay, "consumers", None)
+    if isinstance(consumers, dict) and consumer_tag not in consumers:
+        return False
+    return True
 
-    connect_robust reconnects on its own, so a broker restart is a pause rather than a crash — the codes
-    published meanwhile wait in the durable queue.
+
+async def consume_codes(
+    url_provider=get_rabbitmq_url,
+    *,
+    connect_fn=aio_pika.connect,
+    reconnect_initial_delay=RABBITMQ_RECONNECT_INITIAL_DELAY,
+    reconnect_max_delay=RABBITMQ_RECONNECT_MAX_DELAY,
+    watchdog_interval=RABBITMQ_WATCHDOG_INTERVAL,
+    connect_timeout=RABBITMQ_CONNECT_TIMEOUT,
+):
+    """Consume login codes until cancelled, re-resolving the broker URL on every reconnect.
+
+    aio_pika.connect_robust keeps reconnecting to the single URL resolved at startup, which breaks
+    permanently when the RabbitMQ container restarts and gets a new Docker IP. Managing the reconnect
+    loop here lets RABBITMQ_URL=AUTO re-run docker inspect on every attempt while durable messages
+    wait in the queue.
     """
-    connection = await aio_pika.connect_robust(url, client_properties={"connection_name": "testgram-bot"})
-    async with connection:
-        channel = await connection.channel()
-        await channel.set_qos(prefetch_count=PREFETCH_COUNT)
-        exchange = await channel.declare_exchange(CODES_EXCHANGE, aio_pika.ExchangeType.DIRECT, durable=True)
-        queue = await channel.declare_queue(CODES_QUEUE, durable=True)
-        await queue.bind(exchange, routing_key=CODES_ROUTING_KEY)
+    delay = reconnect_initial_delay
 
-        logger.info("Consuming codes from %s (exchange %s, key %s)", CODES_QUEUE, CODES_EXCHANGE,
-                    CODES_ROUTING_KEY)
-        await queue.consume(on_code_message)
-        await asyncio.Future()
+    while True:
+        safe_url = "<unresolved>"
+        connection = None
+        try:
+            raw_url = await asyncio.to_thread(url_provider)
+            connect_url = with_connection_params(raw_url)
+            safe_url = mask_amqp_url(connect_url)
+            connection = await connect_fn(connect_url, timeout=connect_timeout)
+            disconnected = asyncio.Event()
+            close_reason = []
+
+            def on_close(_sender, exc=None):
+                if exc is not None and not close_reason:
+                    close_reason.append(exc)
+                disconnected.set()
+
+            connection.close_callbacks.add(on_close)
+
+            async with connection:
+                channel = await connection.channel()
+                channel.close_callbacks.add(on_close)
+                await channel.set_qos(prefetch_count=PREFETCH_COUNT)
+                exchange = await channel.declare_exchange(
+                    CODES_EXCHANGE, aio_pika.ExchangeType.DIRECT, durable=True
+                )
+                queue = await channel.declare_queue(CODES_QUEUE, durable=True)
+                await queue.bind(exchange, routing_key=CODES_ROUTING_KEY)
+
+                consumer_tag = await queue.consume(on_code_message)
+                logger.info(
+                    "Consuming codes from %s (exchange %s, key %s) via %s",
+                    CODES_QUEUE, CODES_EXCHANGE, CODES_ROUTING_KEY, safe_url,
+                )
+                delay = reconnect_initial_delay
+
+                while await _is_consumer_alive(connection, channel, consumer_tag):
+                    try:
+                        await asyncio.wait_for(disconnected.wait(), timeout=watchdog_interval)
+                        break
+                    except asyncio.TimeoutError:
+                        continue
+
+            reason = close_reason[0] if close_reason else "connection or consumer closed"
+            logger.warning(
+                "RabbitMQ connection %s lost (%s); reconnecting in %.1fs",
+                safe_url, reason, delay,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "RabbitMQ connection to %s failed (%s); reconnecting in %.1fs",
+                safe_url, exc, delay,
+            )
+        finally:
+            if connection is not None and not connection.is_closed:
+                try:
+                    await connection.close()
+                except Exception:
+                    pass
+
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, reconnect_max_delay)
 
 
 async def main():
@@ -502,7 +630,7 @@ async def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stopping.set)
 
-    consumer = asyncio.create_task(consume_codes(get_rabbitmq_url()), name="codes")
+    consumer = asyncio.create_task(consume_codes(), name="codes")
     polling = asyncio.create_task(dp.start_polling(*bots.values(), handle_signals=False), name="polling")
 
     logger.info("Running %d bot(s); no HTTP port is opened", len(bots))
