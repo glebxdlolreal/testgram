@@ -284,6 +284,66 @@ public sealed class MtProtoLayerProxyTests
         }
     }
 
+    [Fact]
+    public async Task AuthoritativeMissingAuthKey_FlagsAuthKeyNotFound_WhileNonAuthoritativePassesThrough()
+    {
+        var registry = new TlLayerRegistry();
+        var crypto = new MtProtoEnvelopeCrypto(new MyTelegram.Core.AesHelper());
+        var transcoder = new LayerTranscoder(registry, new Id32Mapper(), new SemanticRuleEngine());
+
+        var authKey = new byte[256];
+        RandomNumberGenerator.Fill(authKey);
+        const long authKeyId = -5495783815871666530L; // stale temp PFS key
+        var env = new MtProtoEnvelope(1L, 2L, 100L, 1, [0x6b, 0x18, 0xf9, 0xc4], IsMtProto1: false);
+        var (msgKey, enc) = crypto.EncryptV2Parts(authKey, env, MtProtoDirection.ClientToServer);
+        var packet = new EncryptedMessage(authKeyId, msgKey, enc, "conn-stale", ConnectionType.Generic, 0, "127.0.0.1", Guid.NewGuid(), 0);
+
+        // Authoritative miss -> must signal AuthKeyNotFound (-404) so PFS client renegotiates fresh temp key
+        var authMissProxy = new MtProtoLayerProxy(
+            crypto, transcoder, new StubMissAuthKeyStore(authoritative: true), new InMemorySessionLayerStore(), NullLogger<MtProtoLayerProxy>.Instance);
+        var authRes = await authMissProxy.TransformClientToServerWithStatusAsync(packet);
+        authRes.AuthKeyNotFound.ShouldBeTrue();
+
+        // Non-authoritative miss (e.g. transient DB outage) -> must NOT kick client with -404
+        var transientProxy = new MtProtoLayerProxy(
+            crypto, transcoder, new StubMissAuthKeyStore(authoritative: false), new InMemorySessionLayerStore(), NullLogger<MtProtoLayerProxy>.Instance);
+        var transRes = await transientProxy.TransformClientToServerWithStatusAsync(packet);
+        transRes.AuthKeyNotFound.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task LayerUpgradeOnSameAuthKey_UpdatesReusedSiblingPushSessionLayer()
+    {
+        var store = new InMemorySessionLayerStore(canonicalLayer: 224);
+        const long authKeyId = 0x12345678L;
+        const long mainSid1 = 0x1111L;
+        const long pushSid = 0x2222L;
+        const long mainSid2 = 0x3333L;
+
+        // Client originally ran Layer 224 on main + push sessions
+        await store.SetLayerAsync(authKeyId, mainSid1, 224);
+        await store.SetLayerAsync(authKeyId, pushSid, 224);
+        (await store.GetLayerAsync(authKeyId, pushSid)).ShouldBe(224);
+
+        // Client upgrades in-place to Layer 237 on a new main session while reusing pushSid
+        await store.SetLayerAsync(authKeyId, mainSid2, 237);
+        (await store.GetLayerAsync(authKeyId, pushSid)).ShouldBe(237);
+        (await store.GetLayerAsync(authKeyId, mainSid2)).ShouldBe(237);
+        (await store.MayRequireEgressTranscodingAsync(authKeyId)).ShouldBeTrue();
+    }
+
+    private sealed class StubMissAuthKeyStore(bool authoritative) : IAuthKeyStore
+    {
+        public ValueTask<byte[]?> GetAuthKeyAsync(long authKeyId, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<byte[]?>(null);
+
+        public ValueTask SetAuthKeyAsync(long authKeyId, byte[] authKeyData, bool isPermanent, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+
+        public ValueTask<AuthKeyLookupResult> ResolveAuthKeyAsync(long authKeyId, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult(new AuthKeyLookupResult(null, IsAuthoritativeMiss: authoritative));
+    }
+
     private static byte[] Serialize(TlValue v)
     {
         var w = new TlBinaryWriter();

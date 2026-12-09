@@ -92,15 +92,21 @@ public sealed class TlDefinition
 
 public sealed class TlLayerSchema
 {
+    private readonly IReadOnlyDictionary<uint, TlDefinition>? _historicalById;
+
     public int Layer { get; }
     public FrozenDictionary<uint, TlDefinition> ById { get; }
     public FrozenDictionary<string, TlDefinition> TypesByName { get; }
     public FrozenDictionary<string, TlDefinition> FunctionsByName { get; }
     public FrozenDictionary<string, TlDefinition[]> ConstructorsByReturnType { get; }
 
-    public TlLayerSchema(int layer, IEnumerable<TlDefinition> definitions)
+    public TlLayerSchema(
+        int layer,
+        IEnumerable<TlDefinition> definitions,
+        IReadOnlyDictionary<uint, TlDefinition>? historicalById = null)
     {
         Layer = layer;
+        _historicalById = historicalById;
         var byId = new Dictionary<uint, TlDefinition>();
         var typesByName = new Dictionary<string, TlDefinition>(StringComparer.Ordinal);
         var funcsByName = new Dictionary<string, TlDefinition>(StringComparer.Ordinal);
@@ -137,6 +143,28 @@ public sealed class TlLayerSchema
 
     public bool TryGetById(uint constructorId, [NotNullWhen(true)] out TlDefinition? def)
         => ById.TryGetValue(constructorId, out def);
+
+    /// <summary>
+    /// Looks up a constructor ID in this exact layer first, then falls back to the cross-layer
+    /// historical registry (for official clients like Android DrKLO that declare e.g. Layer 237
+    /// while still sending legacy method/type CIDs such as updates.getDifference#25939651 or
+    /// messages.importChatInvite#6c50051c).
+    /// </summary>
+    public bool TryGetByIdWithHistoricalFallback(uint constructorId, [NotNullWhen(true)] out TlDefinition? def)
+    {
+        if (ById.TryGetValue(constructorId, out def))
+        {
+            return true;
+        }
+
+        if (_historicalById != null && _historicalById.TryGetValue(constructorId, out def))
+        {
+            return true;
+        }
+
+        def = null;
+        return false;
+    }
 
     public bool TryGetType(string name, [NotNullWhen(true)] out TlDefinition? def)
         => TypesByName.TryGetValue(name, out def);

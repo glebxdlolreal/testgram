@@ -1,9 +1,17 @@
 namespace MyTelegram.LayerTranscoding.MtProto;
 
+public readonly record struct AuthKeyLookupResult(byte[]? KeyData, bool IsAuthoritativeMiss);
+
 public interface IAuthKeyStore
 {
     ValueTask<byte[]?> GetAuthKeyAsync(long authKeyId, CancellationToken cancellationToken = default);
     ValueTask SetAuthKeyAsync(long authKeyId, byte[] authKeyData, bool isPermanent, CancellationToken cancellationToken = default);
+
+    async ValueTask<AuthKeyLookupResult> ResolveAuthKeyAsync(long authKeyId, CancellationToken cancellationToken = default)
+    {
+        var key = await GetAuthKeyAsync(authKeyId, cancellationToken).ConfigureAwait(false);
+        return new AuthKeyLookupResult(key, IsAuthoritativeMiss: false);
+    }
 }
 
 public interface ISessionLayerStore
@@ -11,6 +19,8 @@ public interface ISessionLayerStore
     ValueTask<int?> GetLayerAsync(long authKeyId, long sessionId, CancellationToken cancellationToken = default);
     ValueTask SetLayerAsync(long authKeyId, long sessionId, int layer, bool isMtProto1 = false, CancellationToken cancellationToken = default);
     bool MayRequireEgressTranscoding(long authKeyId);
+    ValueTask<bool> MayRequireEgressTranscodingAsync(long authKeyId, CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(MayRequireEgressTranscoding(authKeyId));
     bool IsMtProto1Session(long authKeyId, long sessionId);
     void MarkNeedsEgressInterception(long authKeyId);
 }
@@ -53,6 +63,17 @@ public sealed class InMemorySessionLayerStore(int canonicalLayer = 224) : ISessi
 
     public ValueTask SetLayerAsync(long authKeyId, long sessionId, int layer, bool isMtProto1 = false, CancellationToken cancellationToken = default)
     {
+        if (_authKeyLayers.TryGetValue(authKeyId, out var prevLayer) && prevLayer != layer)
+        {
+            foreach (var k in _sessionLayers.Keys)
+            {
+                if (k.AuthKeyId == authKeyId)
+                {
+                    _sessionLayers.TryRemove(k, out _);
+                }
+            }
+        }
+
         if (sessionId != 0)
         {
             _sessionLayers[(authKeyId, sessionId)] = layer;
@@ -72,6 +93,9 @@ public sealed class InMemorySessionLayerStore(int canonicalLayer = 224) : ISessi
     }
 
     public bool MayRequireEgressTranscoding(long authKeyId) => _needsEgress.ContainsKey(authKeyId);
+
+    public ValueTask<bool> MayRequireEgressTranscodingAsync(long authKeyId, CancellationToken cancellationToken = default)
+        => ValueTask.FromResult(MayRequireEgressTranscoding(authKeyId));
 
     public bool IsMtProto1Session(long authKeyId, long sessionId)
         => _mtProto1Sessions.ContainsKey((authKeyId, sessionId));

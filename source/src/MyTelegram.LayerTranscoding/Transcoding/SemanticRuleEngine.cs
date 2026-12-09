@@ -142,7 +142,8 @@ public sealed class SemanticRuleEngine()
             return true;
         }
 
-        if (L224ToL235ButtonTypeMap.TryGetValue(name, out var btnTypeName)
+        if (expectedBoxedType != "KeyboardInlineButton"
+            && L224ToL235ButtonTypeMap.TryGetValue(name, out var btnTypeName)
             && dstSchema.TryGetType("keyboardButton", out var unifiedKb)
             && unifiedKb.ParamsByName.ContainsKey("type")
             && dstSchema.TryGetType(btnTypeName, out var btnTypeDef))

@@ -4,18 +4,34 @@ namespace MyTelegram.GatewayServer.BackgroundServices;
 
 public class MessageDataProcessor(
     IEventBus eventBus,
+    IClientDataSender clientDataSender,
     MtProtoLayerProxy? layerProxy = null)
     : IDataProcessor<UnencryptedMessage>,
         IDataProcessor<EncryptedMessage>, ITransientDependency
 {
+    // 0x6c, 0xfe, 0xff, 0xff (-404 AuthKeyNotFound)
+    private static readonly byte[] AuthKeyNotFoundData = [0x6c, 0xfe, 0xff, 0xff];
+
     public async Task ProcessAsync(EncryptedMessage data, CancellationToken cancellationToken = default)
     {
         try
         {
-            var outbound = layerProxy != null
-                ? await layerProxy.TransformClientToServerAsync(data, cancellationToken).ConfigureAwait(false)
-                : data;
-            await eventBus.PublishAsync(outbound).ConfigureAwait(false);
+            if (layerProxy != null)
+            {
+                var result = await layerProxy.TransformClientToServerWithStatusAsync(data, cancellationToken).ConfigureAwait(false);
+                if (result.AuthKeyNotFound)
+                {
+                    var response = new EncryptedMessageResponse(data.AuthKeyId, AuthKeyNotFoundData, data.ConnectionId, 2);
+                    await clientDataSender.SendAsync(response).ConfigureAwait(false);
+                    return;
+                }
+
+                await eventBus.PublishAsync(result.Message).ConfigureAwait(false);
+            }
+            else
+            {
+                await eventBus.PublishAsync(data).ConfigureAwait(false);
+            }
         }
         finally
         {

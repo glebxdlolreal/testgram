@@ -253,4 +253,147 @@ public sealed class SemanticMigrationRulesTests
         var chId32 = ((TlInt)toId.Fields["channel_id"]).Value;
         Id32.ToInt64(chId32).ShouldBe(800_000_000_003L);
     }
+
+    [Fact]
+    public void AndroidLayer237_LegacyUpdatesGetDifferenceCid_TranscodesRequestAndL237Response()
+    {
+        // Official Telegram Android (DrKLO) at LAYER=237 still sends updates.getDifference#25939651
+        // (historical L160..199 CID) while expecting Layer 237 updates.difference#b78fca40 with
+        // L237 user#b1b8cc83, channel#7ad15240, and message#7600b9d3.
+        var wReq = new TlBinaryWriter();
+        wReq.WriteUInt32(0x25939651u); // updates.getDifference (DrKLO Android L237)
+        wReq.WriteUInt32(0u);          // flags = 0
+        wReq.WriteInt32(10);           // pts
+        wReq.WriteInt32(1_700_000_000); // date
+        wReq.WriteInt32(0);            // qts
+
+        var inRes = Transcoder.TranscodeRequestToCanonical(wReq.ToArray(), 237);
+        inRes.Success.ShouldBeTrue();
+        inRes.SyntheticErrorCode.ShouldBeNull();
+        inRes.ClientMethodName.ShouldBe("updates.getDifference");
+        inRes.ClientReturnType.ShouldBe("updates.Difference");
+        inRes.CanonicalMethodName.ShouldBe("updates.getDifference");
+
+        // Canonical request uses L224 updates.getDifference#19c2f763
+        System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(inRes.CanonicalBytes!).ShouldBe(0x19c2f763u);
+
+        // Build Canonical Layer 224 updates.difference#00f49ca0 containing L224 User, Channel, Message
+        var canonicalDiff = new MyTelegram.Schema.Updates.TDifference
+        {
+            NewMessages =
+            [
+                new TMessage
+                {
+                    Id = 42,
+                    PeerId = new TPeerChannel { ChannelId = 800_000_000_001L },
+                    Date = 1_700_000_010,
+                    Message = "hello android 237"
+                }
+            ],
+            NewEncryptedMessages = [],
+            OtherUpdates = [],
+            Chats =
+            [
+                new TChannel
+                {
+                    Id = 800_000_000_001L,
+                    Title = "News",
+                    Photo = new TChatPhotoEmpty(),
+                    Date = 1_700_000_000
+                }
+            ],
+            Users =
+            [
+                new TUser
+                {
+                    Id = 2_010_001L,
+                    Self = true,
+                    FirstName = "Alice"
+                }
+            ],
+            State = new MyTelegram.Schema.Updates.TState { Pts = 11, Qts = 0, Date = 1_700_000_010, Seq = 1, UnreadCount = 0 }
+        };
+
+        var l237Bytes = Transcoder.TranscodeRpcResultToClient(
+            canonicalDiff.ToBytes(),
+            237,
+            inRes.ClientMethodName,
+            inRes.ClientReturnType,
+            inRes.CanonicalReturnType);
+
+        var r237 = new TlBinaryReader(l237Bytes);
+        var diff237 = r237.ReadBoxedObject(Registry.GetSchema(237)).ShouldBeOfType<TlObject>();
+        r237.Remaining.ShouldBe(0);
+        diff237.Definition.Name.ShouldBe("updates.difference");
+        diff237.Definition.ConstructorId.ShouldBe(0xb78fca40u);
+
+        var msg237 = diff237.Fields["new_messages"].ShouldBeOfType<TlVector>().Items[0].ShouldBeOfType<TlObject>();
+        msg237.Definition.ConstructorId.ShouldBe(0x7600b9d3u);
+
+        var ch237 = diff237.Fields["chats"].ShouldBeOfType<TlVector>().Items[0].ShouldBeOfType<TlObject>();
+        ch237.Definition.ConstructorId.ShouldBe(0x7ad15240u);
+
+        var user237 = diff237.Fields["users"].ShouldBeOfType<TlVector>().Items[0].ShouldBeOfType<TlObject>();
+        user237.Definition.ConstructorId.ShouldBe(0xb1b8cc83u);
+    }
+
+    [Fact]
+    public void AndroidLayer237_LegacyImportChatInviteCid_UsesLayer237ChatInviteJoinResultReturnType()
+    {
+        // Android DrKLO at LAYER=237 sends messages.importChatInvite#6c50051c (pre-235 CID)
+        // yet deserializes response as L237 messages.ChatInviteJoinResult.
+        var wReq = new TlBinaryWriter();
+        wReq.WriteUInt32(0x6c50051cu);
+        wReq.WriteString("invitehash123");
+
+        var inRes = Transcoder.TranscodeRequestToCanonical(wReq.ToArray(), 237);
+        inRes.Success.ShouldBeTrue();
+        inRes.SyntheticErrorCode.ShouldBeNull();
+        inRes.ClientMethodName.ShouldBe("messages.importChatInvite");
+        inRes.ClientReturnType.ShouldBe("messages.ChatInviteJoinResult");
+
+        var canonicalUpdates = new TUpdates
+        {
+            Updates = [],
+            Users = [],
+            Chats = [],
+            Date = 1_700_000_000,
+            Seq = 1
+        };
+
+        var outBytes = Transcoder.TranscodeRpcResultToClient(
+            canonicalUpdates.ToBytes(),
+            237,
+            inRes.ClientMethodName,
+            inRes.ClientReturnType,
+            inRes.CanonicalReturnType);
+
+        var r = new TlBinaryReader(outBytes);
+        var obj = r.ReadBoxedObject(Registry.GetSchema(237)).ShouldBeOfType<TlObject>();
+        r.Remaining.ShouldBe(0);
+        obj.Definition.Name.ShouldBe("messages.chatInviteJoinResultOk");
+    }
+
+    [Fact]
+    public void AndroidLayer237_UnimplementedAndUnbundledMethods_ReturnHonestMethodInvalid()
+    {
+        // 1. Bundled L237 method not in Canonical L224: account.getWebBrowserSettings#56655768
+        var w1 = new TlBinaryWriter();
+        w1.WriteUInt32(0x56655768u);
+        w1.WriteInt64(0L);
+        var r1 = Transcoder.TranscodeRequestToCanonical(w1.ToArray(), 237);
+        r1.Success.ShouldBeTrue();
+        r1.SyntheticErrorCode.ShouldBe(400);
+        r1.SyntheticErrorMessage.ShouldBe("METHOD_INVALID");
+        r1.ClientMethodName.ShouldBe("account.getWebBrowserSettings");
+
+        // 2. Client-specific L237 method absent from schema bundle: messages.getShareTheme#761b1c73
+        var w2 = new TlBinaryWriter();
+        w2.WriteUInt32(0x761b1c73u);
+        w2.WriteString("slug");
+        var r2 = Transcoder.TranscodeRequestToCanonical(w2.ToArray(), 237);
+        r2.Success.ShouldBeTrue();
+        r2.SyntheticErrorCode.ShouldBe(400);
+        r2.SyntheticErrorMessage.ShouldBe("METHOD_INVALID");
+    }
 }

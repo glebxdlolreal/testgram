@@ -45,6 +45,7 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
         }.ToFrozenDictionary();
 
     private readonly TlDefinition[] _allDefs;
+    private readonly FrozenDictionary<uint, TlDefinition> _historicalDefsById;
     private readonly FrozenDictionary<int, int[]> _layerDefIndices;
     private readonly int[] _sortedLayers;
     private readonly int[] _canonicalExtras;
@@ -86,6 +87,26 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
         _sortedLayers = map.Keys.OrderBy(k => k).ToArray();
         _canonicalExtras = bundle.CanonicalExtras ?? [];
 
+        // Build global cross-layer CID lookup ordered from lowest to highest layer so each CID maps
+        // to its most complete definition (identical wire layout across layers, with any extra flag bits).
+        var historicalById = new Dictionary<uint, TlDefinition>(_allDefs.Length);
+        foreach (var layerNum in _sortedLayers)
+        {
+            foreach (var idx in _layerDefIndices[layerNum])
+            {
+                var def = _allDefs[idx];
+                historicalById[def.ConstructorId] = def;
+            }
+        }
+
+        foreach (var idx in _canonicalExtras)
+        {
+            var def = _allDefs[idx];
+            historicalById[def.ConstructorId] = def;
+        }
+
+        _historicalDefsById = historicalById.ToFrozenDictionary();
+
         // Build canonical server schema: Layer 224 + Testgram server overrides (e.g. account.uploadWallPaper#dd853661,
         // messages.getPersonalChannelHistory#55fb0996). Applying canonicalExtras last ensures name lookups prefer the
         // constructor IDs accepted by SessionServer/MyTelegram.Schema while both IDs stay indexed in ById.
@@ -101,7 +122,7 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
             canonicalDefs.Add(_allDefs[idx]);
         }
 
-        CanonicalServerSchema = new TlLayerSchema(CanonicalLayer, canonicalDefs);
+        CanonicalServerSchema = new TlLayerSchema(CanonicalLayer, canonicalDefs, _historicalDefsById);
     }
 
     public bool IsValidLayer(int layer) => layer >= MinSupportedLayer && layer <= MaxSupportedLayer;
@@ -163,7 +184,7 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
             defs.Add(initDef);
         }
 
-        return new TlLayerSchema(effectiveLayer, defs);
+        return new TlLayerSchema(effectiveLayer, defs, _historicalDefsById);
     }
 
     private static SchemaBundleDto LoadEmbeddedBundle()

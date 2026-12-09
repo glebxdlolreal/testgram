@@ -4,6 +4,8 @@ using MyTelegram.LayerTranscoding.Transcoding;
 
 namespace MyTelegram.LayerTranscoding.MtProto;
 
+public readonly record struct InboundProxyResult(EncryptedMessage Message, bool AuthKeyNotFound);
+
 public sealed record PendingRpcInfo(
     int ClientLayer,
     string? ClientMethodName,
@@ -37,20 +39,38 @@ public sealed class MtProtoLayerProxy(
         EncryptedMessage message,
         CancellationToken cancellationToken = default)
     {
+        var res = await TransformClientToServerWithStatusAsync(message, cancellationToken).ConfigureAwait(false);
+        return res.Message;
+    }
+
+    public async ValueTask<InboundProxyResult> TransformClientToServerWithStatusAsync(
+        EncryptedMessage message,
+        CancellationToken cancellationToken = default)
+    {
         if (!Enabled || message.AuthKeyId == 0 || message.MsgKey.Length != 16 || message.EncryptedData.Length < 48)
         {
-            return message;
+            return new InboundProxyResult(message, AuthKeyNotFound: false);
         }
 
-        var authKey = await authKeyStore.GetAuthKeyAsync(message.AuthKeyId, cancellationToken).ConfigureAwait(false);
+        var lookup = await authKeyStore.ResolveAuthKeyAsync(message.AuthKeyId, cancellationToken).ConfigureAwait(false);
+        var authKey = lookup.KeyData;
         if (authKey == null)
         {
-            return message;
+            if (lookup.IsAuthoritativeMiss)
+            {
+                logger.LogInformation(
+                    "AuthKeyId={AuthKeyId:x} (ConnectionId={ConnectionId}) not found in gateway cache or permanent store; returning -404 so client renegotiates PFS temp key",
+                    message.AuthKeyId,
+                    message.ConnectionId);
+                return new InboundProxyResult(message, AuthKeyNotFound: true);
+            }
+
+            return new InboundProxyResult(message, AuthKeyNotFound: false);
         }
 
         if (!crypto.TryDecrypt(authKey, message.MsgKey.Span, message.EncryptedData.Span, MtProtoDirection.ClientToServer, out var envelope))
         {
-            return message;
+            return new InboundProxyResult(message, AuthKeyNotFound: false);
         }
 
         var currentLayer = await layerStore.GetLayerAsync(message.AuthKeyId, envelope.SessionId, cancellationToken).ConfigureAwait(false)
@@ -78,18 +98,20 @@ public sealed class MtProtoLayerProxy(
         // Fast-path: if payload didn't change and packet was already MTProto 2.0, forward original ciphertext untouched!
         if (!changed && !envelope.IsMtProto1)
         {
-            return message;
+            return new InboundProxyResult(message, AuthKeyNotFound: false);
         }
 
         var newEnvelope = envelope with { MessageData = newPayload, IsMtProto1 = false };
         var (newMsgKey, newEncrypted) = crypto.EncryptV2Parts(authKey, newEnvelope, MtProtoDirection.ClientToServer);
 
-        return message with
-        {
-            MsgKey = newMsgKey,
-            EncryptedData = newEncrypted,
-            MemoryOwner = null
-        };
+        return new InboundProxyResult(
+            message with
+            {
+                MsgKey = newMsgKey,
+                EncryptedData = newEncrypted,
+                MemoryOwner = null
+            },
+            AuthKeyNotFound: false);
     }
 
     public async ValueTask<EncryptedMessageResponse> TransformServerToClientAsync(
@@ -102,8 +124,8 @@ public sealed class MtProtoLayerProxy(
         }
 
         // Fast-path zero-copy bypass when this auth key has never negotiated a non-canonical layer
-        // and has no synthetic error pending.
-        if (!layerStore.MayRequireEgressTranscoding(response.AuthKeyId))
+        // and has no synthetic error pending (resolves cold-start state from Redis once after gateway restart).
+        if (!await layerStore.MayRequireEgressTranscodingAsync(response.AuthKeyId, cancellationToken).ConfigureAwait(false))
         {
             return response;
         }

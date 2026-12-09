@@ -80,18 +80,46 @@ public sealed class LayerTranscoder(
         var srcSchema = registry.GetSchema(effectiveClientLayer);
         var dstSchema = registry.CanonicalServerSchema;
 
-        // Parse request tree using client's layer schema
-        var reader = new TlBinaryReader(payload);
-        var srcValue = reader.ReadBoxedObject(srcSchema);
+        // Parse request tree using client's layer schema (with cross-layer historical CID fallback)
+        TlValue srcValue;
+        try
+        {
+            var reader = new TlBinaryReader(payload);
+            srcValue = reader.ReadBoxedObject(srcSchema);
+        }
+        catch (TlParseException ex) when (ex.UnknownConstructorId is uint unknownCid
+            && !dstSchema.TryGetById(unknownCid, out _))
+        {
+            // Client sent a method/constructor unknown to both the bundle and Canonical Layer 224
+            // (e.g. newly added client-specific L237 methods like messages.getShareTheme#761b1c73
+            // or bots.exportBotToken#0063b089): return honest 400 METHOD_INVALID instead of forwarding
+            // unparseable bytes that SessionServer drops with "Unsupported request".
+            return new InboundTranscodeResult(
+                Success: true,
+                CanonicalBytes: null,
+                DetectedClientLayer: detectedLayer,
+                ClientMethodName: $"0x{unknownCid:x8}",
+                ClientReturnType: "Object",
+                CanonicalMethodName: null,
+                CanonicalReturnType: null,
+                SyntheticErrorCode: 400,
+                SyntheticErrorMessage: "METHOD_INVALID");
+        }
+
         if (srcValue is not TlObject srcObj)
         {
             return new InboundTranscodeResult(false, null, detectedLayer, null, null, null, null);
         }
 
-        // Unwrap generic wrapper chain to discover the innermost RPC method for PendingRpcInfo tracking
+        // Unwrap generic wrapper chain to discover the innermost RPC method for PendingRpcInfo tracking.
+        // If the client sent a historical method CID (e.g. Android L237 sending messages.importChatInvite#6c50051c
+        // or updates.getDifference#25939651), resolve the expected return type from the client's negotiated layer
+        // (`srcSchema.TryGetFunction`) so responses match the client's active layer (e.g. ChatInviteJoinResult).
         var innerClientObj = UnwrapToInnermostQuery(srcObj);
         var clientMethodName = innerClientObj.Definition.Name;
-        var clientReturnType = innerClientObj.Definition.ReturnType;
+        var clientReturnType = srcSchema.TryGetFunction(clientMethodName, out var activeLayerFuncDef)
+            ? activeLayerFuncDef.ReturnType
+            : innerClientObj.Definition.ReturnType;
 
         // Check if the innermost method exists in canonical schema (directly or via legacy alias)
         string canonicalMethodName;

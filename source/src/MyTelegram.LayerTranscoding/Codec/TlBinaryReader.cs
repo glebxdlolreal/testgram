@@ -2,7 +2,10 @@ using MyTelegram.LayerTranscoding.Schema;
 
 namespace MyTelegram.LayerTranscoding.Codec;
 
-public sealed class TlParseException(string message) : Exception(message);
+public sealed class TlParseException(string message, uint? unknownConstructorId = null) : Exception(message)
+{
+    public uint? UnknownConstructorId { get; } = unknownConstructorId;
+}
 
 public ref struct TlBinaryReader
 {
@@ -195,9 +198,9 @@ public ref struct TlBinaryReader
             return new TlVector(items, "Object", isBare: false);
         }
 
-        if (!schema.TryGetById(constructorId, out var def))
+        if (!schema.TryGetByIdWithHistoricalFallback(constructorId, out var def))
         {
-            throw new TlParseException($"Unknown TL constructor 0x{constructorId:x8} in layer {schema.Layer}.");
+            throw new TlParseException($"Unknown TL constructor 0x{constructorId:x8} in layer {schema.Layer}.", constructorId);
         }
 
         return ReadObjectBody(schema, def, depth);
