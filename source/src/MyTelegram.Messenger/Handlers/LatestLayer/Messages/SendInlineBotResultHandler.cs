@@ -32,7 +32,9 @@ internal sealed class SendInlineBotResultHandler(
     IQueryProcessor queryProcessor,
     IBoostService boostService,
     IBlockCacheAppService blockCacheAppService,
-    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
+    IEventBus eventBus,
+    IInlineBotMessageStore? inlineBotMessageStore = null,
+    IOptions<MyTelegramMessengerServerOptions>? serverOptions = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
     private const string ResultsCollection = "inline_bot_results";
 
@@ -137,11 +139,28 @@ internal sealed class SendInlineBotResultHandler(
         // Tell the bot which result the user picked, so it can track usage / edit it later.
         if (botId > 0)
         {
+            TInputBotInlineMessageID64? inlineMsgId = null;
+            if (inlineBotMessageStore != null)
+            {
+                var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+                var dcId = serverOptions?.Value?.ThisDcId is > 0 and var configuredDcId ? configuredDcId : 2;
+                inlineMsgId = await inlineBotMessageStore.RegisterAsync(
+                    botId,
+                    ownerPeerId,
+                    peer.PeerType,
+                    peer.PeerId,
+                    messageId: 0,
+                    input.UserId,
+                    CurrentDate,
+                    dcId);
+            }
+
             await botUpdatesSender.PushUpdateToBotAsync(botId, new TUpdateBotInlineSend
             {
                 UserId = input.UserId,
                 Query = query,
-                Id = obj.Id
+                Id = obj.Id,
+                MsgId = inlineMsgId
             });
 
             // Picking a result is what topPeerCategoryBotsInline ranks — the inline query itself is not,

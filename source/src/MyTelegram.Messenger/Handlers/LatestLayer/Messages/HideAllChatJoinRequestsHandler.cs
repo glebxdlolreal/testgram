@@ -21,20 +21,47 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class HideAllChatJoinRequestsHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IChannelAppService channelAppService, IChatConverterService chatConverterService, IChannelAdminRightsChecker channelAdminRightsChecker, ICommandBus commandBus, IChatInviteLinkHelper chatInviteLinkHelper, IChatInviteExportedConverterService chatInviteExportedConverterService, MongoDB.Driver.IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestHideAllChatJoinRequests, MyTelegram.Schema.IUpdates>
+internal sealed class HideAllChatJoinRequestsHandler(
+    IQueryProcessor queryProcessor,
+    IPeerHelper peerHelper,
+    IChannelAppService channelAppService,
+    IChatConverterService chatConverterService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    ICommandBus commandBus,
+    IChatInviteLinkHelper chatInviteLinkHelper,
+    IChatInviteExportedConverterService chatInviteExportedConverterService,
+    MongoDB.Driver.IMongoDatabase mongoDatabase,
+    IPremiumLimitGuard premiumLimitGuard,
+    IAccessHashHelper2? accessHashHelper2 = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestHideAllChatJoinRequests, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestHideAllChatJoinRequests obj)
     {
-        var channelPeer = peerHelper.GetPeer(obj.Peer);
-        var channelId = channelPeer.PeerId;
-        if (string.IsNullOrEmpty(obj.Link))
+        if (obj.Peer is null or TInputPeerEmpty)
         {
-            RpcErrors.RpcErrors400.InviteHashEmpty.ThrowRpcError();
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        if (accessHashHelper2 != null)
+        {
+            await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
+        }
+
+        var channelPeer = peerHelper.GetPeer(obj.Peer);
+        if (channelPeer == null || channelPeer.PeerType != PeerType.Channel || channelPeer.PeerId <= 0)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        var channelId = channelPeer!.PeerId;
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
         }
 
         await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.InviteUsers, RpcErrors.RpcErrors403.ChatAdminRequired);
         long? inviteId = null;
-        if (!string.IsNullOrEmpty(obj.Link))
+        if (!string.IsNullOrWhiteSpace(obj.Link))
         {
             var chatInviteReadModel = await queryProcessor.ProcessAsync(new GetChatInviteByLinkQuery(chatInviteLinkHelper.GetHashFromLink(obj.Link)));
 
@@ -52,8 +79,7 @@ internal sealed class HideAllChatJoinRequestsHandler(IQueryProcessor queryProces
         bool broadcast = false;
         if (obj.Approved)
         {
-            var channelReadModel = await channelAppService.GetAsync(channelId);
-            if (channelReadModel.HiddenPreHistory)
+            if (channelReadModel!.HiddenPreHistory)
             {
                 channelHistoryMinId = channelReadModel.TopMessageId;
             }
