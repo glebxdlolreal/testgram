@@ -12,6 +12,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MyTelegram.Push.Tests" />
+    <InternalsVisibleTo Include="MyTelegram.Messenger.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <RdXmlFile Include="rd.xml" />
   </ItemGroup>
 

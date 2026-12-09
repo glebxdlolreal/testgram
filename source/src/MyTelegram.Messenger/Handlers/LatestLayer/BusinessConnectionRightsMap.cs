@@ -2,6 +2,7 @@ using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Schema.Account;
 using MyTelegram.Schema.Messages;
 using MyTelegram.Schema.Payments;
+using MyTelegram.Schema.Photos;
 using MyTelegram.Schema.Stories;
 
 namespace MyTelegram.Messenger.Handlers;
@@ -40,12 +41,15 @@ internal static class BusinessConnectionRightsMap
             RequestEditMessage r => new(p => p.Reply, r.Peer),
             RequestSetTyping r => new(p => p.Reply, r.Peer),
             RequestUpdatePinnedMessage r => new(p => p.Reply, r.Peer),
+            MyTelegram.Schema.Messages.RequestSendReaction r => new(p => p.Reply, r.Peer),
             MyTelegram.Schema.Messages.RequestReadHistory r => new(p => p.ReadMessages, r.Peer),
             // Which of the two rights applies depends on each message; the handler checks that.
             MyTelegram.Schema.Messages.RequestDeleteMessages => new(p => p.DeleteSentMessages || p.DeleteReceivedMessages),
             RequestUpdateProfile r => new(p =>
                 (r.FirstName == null && r.LastName == null || p.EditName) && (r.About == null || p.EditBio)),
             MyTelegram.Schema.Account.RequestUpdateUsername => new(p => p.EditUsername),
+            RequestUploadProfilePhoto => new(p => p.EditProfilePhoto),
+            RequestDeletePhotos => new(p => p.EditProfilePhoto),
             RequestSetGlobalPrivacySettings => new(p => p.ChangeGiftSettings),
             RequestGetSavedStarGifts r => new(p => p.ViewGifts, SelfPeer: r.Peer),
             RequestGetStarsStatus r => new(p => !r.Ton && p.ViewGifts, SelfPeer: r.Peer),
@@ -60,6 +64,8 @@ internal static class BusinessConnectionRightsMap
                 ? p.TransferStars
                 : p.TransferAndUpgradeGifts || p.TransferStars),
             RequestExportInvoice => new(p => p.TransferStars),
+            RequestSendStory r => new(p => p.ManageStories, SelfPeer: r.Peer),
+            RequestEditStory r => new(p => p.ManageStories, SelfPeer: r.Peer),
             RequestDeleteStories r => new(p => p.ManageStories, SelfPeer: r.Peer),
             _ => null
         };

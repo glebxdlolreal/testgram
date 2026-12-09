@@ -1,4 +1,8 @@
-﻿namespace MyTelegram.GatewayServer.Services;
+﻿using System.Buffers.Binary;
+using Microsoft.Extensions.Options;
+using MyTelegram.GatewayServer.Configurations;
+
+namespace MyTelegram.GatewayServer.Services;
 
 public sealed class MtpConnectionHandler(
     IClientManager clientManager,
@@ -7,7 +11,8 @@ public sealed class MtpConnectionHandler(
     ILogger<MtpConnectionHandler> logger,
     IClientDataSender clientDataSender,
     IHostApplicationLifetime applicationLifetime,
-    IMessageQueueProcessor<ClientDisconnectedEvent> messageQueueProcessor)
+    IMessageQueueProcessor<ClientDisconnectedEvent> messageQueueProcessor,
+    IOptions<MyTelegramGatewayServerOption> gatewayOptions)
     : ConnectionHandler
 {
     public override async Task OnConnectedAsync(ConnectionContext connection)
@@ -54,6 +59,12 @@ public sealed class MtpConnectionHandler(
                 clientManager.GetOnlineCount());
         }
 
+        MtProxySecret? mtProxySecret = null;
+        if (gatewayOptions.Value.MtProxy?.Enabled != false)
+        {
+            MtProxySecret.TryParse(gatewayOptions.Value.ResolveMtProxySecret(), out mtProxySecret);
+        }
+
         var clientData = new ClientData
         {
             ConnectionContext = connection,
@@ -61,7 +72,8 @@ public sealed class MtpConnectionHandler(
             ClientType = ClientType.Tcp,
             ClientIp = clientIp,
             ConnectionType = connectionTypeFeature?.ConnectionType ?? ConnectionType.Generic,
-            DcId = connectionTypeFeature?.DcId ?? 0
+            DcId = connectionTypeFeature?.DcId ?? 0,
+            MtProxySecret16 = mtProxySecret?.RawSecret16
         };
 
         clientManager.AddClient(connection.ConnectionId, clientData);
@@ -81,7 +93,7 @@ public sealed class MtpConnectionHandler(
 
             var processSendUnencryptedDataTask = ProcessSendUnencryptedDataAsync(clientData, connection, cancellationToken);
             var processSendDataTask = ProcessSendDataAsync(clientData, connection, cancellationToken);
-            var processReceiveDataTask = ProcessReceiveDataAsync(clientData, connection, cancellationToken);
+            var processReceiveDataTask = ProcessReceiveDataAsync(clientData, connection, mtProxySecret, cancellationToken);
 
             var tasks = new[]
             {
@@ -133,9 +145,6 @@ public sealed class MtpConnectionHandler(
         ClientData clientData,
         Task[] tasks)
     {
-        // Unblock any in-flight PipeReader/PipeWriter calls first; only complete the pipe ends
-        // AFTER all worker tasks have exited so ProcessReceiveDataAsync never observes a
-        // completed PipeReader while reading or advancing.
         try
         {
             connection.Transport.Input.CancelPendingRead();
@@ -158,15 +167,12 @@ public sealed class MtpConnectionHandler(
         }
         catch (OperationCanceledException)
         {
-            // Expected when the connection is closed.
         }
         catch (IOException)
         {
-            // Expected when the TCP connection is closed.
         }
         catch (ObjectDisposedException)
         {
-            // Expected when the transport is already disposed.
         }
         catch (Exception ex)
         {
@@ -181,7 +187,6 @@ public sealed class MtpConnectionHandler(
         }
         catch
         {
-            // The transport may already be completed.
         }
 
         try
@@ -190,16 +195,18 @@ public sealed class MtpConnectionHandler(
         }
         catch
         {
-            // The transport may already be completed.
         }
     }
 
     private async Task ProcessReceiveDataAsync(
         ClientData clientData,
         ConnectionContext connection,
+        MtProxySecret? mtProxySecret,
         CancellationToken cancellationToken)
     {
         var input = connection.Transport.Input;
+        var fakeTlsPending = new ArrayBufferWriter<byte>();
+        var maxClockSkewSeconds = gatewayOptions.Value.MtProxy?.MaxClockSkewSeconds ?? 300;
 
         try
         {
@@ -241,15 +248,98 @@ public sealed class MtpConnectionHandler(
                         break;
                     }
 
-                    if (!clientData.IsFirstPacketParsed)
+                    // 1. Optional MTProxy FakeTLS ClientHello handshake (0x16 0x03 0x01) when 0xee secret is configured.
+                    if (!clientData.IsFirstPacketParsed && !clientData.FakeTlsHandshakeCompleted
+                        && mtProxySecret is { IsFakeTls: true } && buffer.Length >= 3)
                     {
-                        messageParser.ProcessFirstUnencryptedPacket(ref buffer, clientData);
+                        byte[] prefix3 = new byte[3];
+                        buffer.Slice(0, 3).CopyTo(prefix3);
+                        if (FakeTlsHandshake.IsTlsClientHelloPrefix(prefix3))
+                        {
+                            var helloLen = (int)Math.Min(buffer.Length, 4096);
+                            var helloBuf = ArrayPool<byte>.Shared.Rent(helloLen);
+                            try
+                            {
+                                buffer.Slice(0, helloLen).CopyTo(helloBuf);
+                                var ok = FakeTlsHandshake.TryHandleClientHello(
+                                    helloBuf.AsSpan(0, helloLen),
+                                    mtProxySecret.RawSecret16,
+                                    DateTimeOffset.UtcNow,
+                                    maxClockSkewSeconds,
+                                    out var consumedBytes,
+                                    out var serverResponse,
+                                    out var needMoreData,
+                                    out var error);
+
+                                if (needMoreData)
+                                {
+                                    if (result.IsCompleted)
+                                    {
+                                        break;
+                                    }
+
+                                    continue;
+                                }
+
+                                if (!ok || serverResponse == null)
+                                {
+                                    throw new MtpTransportException(error ?? "FakeTLS ClientHello verification failed");
+                                }
+
+                                buffer = buffer.Slice(consumedBytes);
+                                clientData.FakeTlsEnabled = true;
+                                clientData.FakeTlsHandshakeCompleted = true;
+
+                                await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                                try
+                                {
+                                    await SendRawAsync(serverResponse, connection, cancellationToken).ConfigureAwait(false);
+                                }
+                                finally
+                                {
+                                    clientData.SendLock.Release();
+                                }
+
+                                logger.LogInformation("[ConnectionId: {ConnectionId}] MTProxy FakeTLS handshake completed",
+                                    clientData.ConnectionId);
+                            }
+                            finally
+                            {
+                                ArrayPool<byte>.Shared.Return(helloBuf);
+                            }
+                        }
                     }
 
-                    while (messageParser.TryParse(ref buffer, clientData, out var mtpMessage))
+                    var parsedMessages = new List<IMtpMessage>();
+                    if (clientData.FakeTlsEnabled)
                     {
-                        await ProcessDataAsync(mtpMessage, clientData).ConfigureAwait(false);
+                        // Unwrap TLS ApplicationData records into fakeTlsPending and feed MTProto parser.
+                        FakeTlsHandshake.UnwrapTlsRecords(ref buffer, fakeTlsPending);
+                        if (fakeTlsPending.WrittenCount > 0)
+                        {
+                            var mtpSeq = new ReadOnlySequence<byte>(fakeTlsPending.WrittenMemory);
+                            ParseFrames(ref mtpSeq, clientData, clientData.MtProxySecret16, parsedMessages);
+
+                            // Compact remaining unparsed bytes in fakeTlsPending.
+                            if (mtpSeq.IsEmpty)
+                            {
+                                fakeTlsPending.Clear();
+                            }
+                            else if (mtpSeq.Length < fakeTlsPending.WrittenCount)
+                            {
+                                var remaining = mtpSeq.ToArray();
+                                fakeTlsPending.Clear();
+                                fakeTlsPending.Write(remaining);
+                            }
+                        }
                     }
+                    else
+                    {
+                        ParseFrames(ref buffer, clientData, clientData.MtProxySecret16, parsedMessages);
+                    }
+
+                    await DispatchMessagesAsync(parsedMessages, clientData, connection, cancellationToken)
+                        .ConfigureAwait(false);
 
                     if (result.IsCompleted)
                     {
@@ -303,8 +393,89 @@ public sealed class MtpConnectionHandler(
             }
             catch
             {
-                // The transport may already be completed.
             }
+        }
+    }
+
+    private void ParseFrames(
+        ref ReadOnlySequence<byte> buffer,
+        ClientData clientData,
+        byte[]? mtProxySecret,
+        List<IMtpMessage> parsedMessages)
+    {
+        if (!clientData.IsFirstPacketParsed)
+        {
+            var secretSpan = mtProxySecret is { Length: > 0 } ? mtProxySecret.AsSpan() : ReadOnlySpan<byte>.Empty;
+            messageParser.ProcessFirstUnencryptedPacket(ref buffer, clientData, secretSpan);
+        }
+
+        while (messageParser.TryParse(ref buffer, clientData, out var mtpMessage))
+        {
+            parsedMessages.Add(mtpMessage);
+        }
+    }
+
+    private async Task DispatchMessagesAsync(
+        List<IMtpMessage> parsedMessages,
+        ClientData clientData,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
+    {
+        foreach (var mtpMessage in parsedMessages)
+        {
+            if (mtpMessage is EncryptedMessage { QuickAckRequested: true } encryptedMsg)
+            {
+                await SendQuickAckIfNeededAsync(clientData, encryptedMsg, connection, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            await ProcessDataAsync(mtpMessage, clientData).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SendQuickAckIfNeededAsync(
+        ClientData clientData,
+        EncryptedMessage encryptedMessage,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
+    {
+        if (encryptedMessage.MsgKey.Length < 4)
+        {
+            return;
+        }
+
+        if (!clientData.TransportState.QuickAck.OnRequested())
+        {
+            return;
+        }
+
+        var token = BinaryPrimitives.ReadUInt32LittleEndian(encryptedMessage.MsgKey.Span) | MtpQuickAckTracker.TokenFlag;
+        if (clientData.TransportState.QuickAck.TryAccept(token) != QuickAckAcceptResult.Accepted)
+        {
+            return;
+        }
+
+        var buf = ArrayPool<byte>.Shared.Rent(MtpMessageEncoder.MaxQuickAckLength);
+        try
+        {
+            await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var len = clientDataSender.EncodeQuickAck(clientData, token, buf);
+                if (len > 0)
+                {
+                    await SendFramedAsync(buf.AsMemory(0, len), clientData, connection, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                clientData.SendLock.Release();
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
         }
     }
 
@@ -338,7 +509,7 @@ public sealed class MtpConnectionHandler(
                             try
                             {
                                 var totalCount = clientDataSender.EncodeData(response, currentClientData, encodedBytes);
-                                await SendAsync(encodedBytes.AsMemory(0, totalCount), connection, cancellationToken)
+                                await SendFramedAsync(encodedBytes.AsMemory(0, totalCount), clientData, connection, cancellationToken)
                                     .ConfigureAwait(false);
                             }
                             finally
@@ -397,7 +568,7 @@ public sealed class MtpConnectionHandler(
                         try
                         {
                             var totalCount = clientDataSender.EncodeData(response, clientData, encodedBytes);
-                            await SendAsync(encodedBytes[..totalCount], connection, cancellationToken)
+                            await SendFramedAsync(encodedBytes[..totalCount], clientData, connection, cancellationToken)
                                 .ConfigureAwait(false);
                         }
                         finally
@@ -426,7 +597,24 @@ public sealed class MtpConnectionHandler(
         }
     }
 
-    private static async Task SendAsync(
+    private static async Task SendFramedAsync(
+        ReadOnlyMemory<byte> data,
+        ClientData clientData,
+        ConnectionContext connection,
+        CancellationToken cancellationToken)
+    {
+        if (clientData.FakeTlsEnabled)
+        {
+            var tlsWriter = new ArrayBufferWriter<byte>(data.Length + FakeTlsHandshake.TlsRecordHeaderLength * 2);
+            FakeTlsHandshake.WrapTlsApplicationData(data.Span, tlsWriter);
+            await SendRawAsync(tlsWriter.WrittenMemory, connection, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        await SendRawAsync(data, connection, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task SendRawAsync(
         ReadOnlyMemory<byte> data,
         ConnectionContext connection,
         CancellationToken cancellationToken)

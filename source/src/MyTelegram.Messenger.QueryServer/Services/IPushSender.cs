@@ -21,7 +21,7 @@ public enum PushSendOutcome
 
 /// <summary>
 /// Delivers an MTProto-encrypted (base64url) push payload to a specific registered device,
-/// routing by <see cref="IPushDeviceReadModel.TokenType"/> (2=FCM, 1=APNS, 9=APNS VoIP, 10=Web Push).
+/// routing by <see cref="IPushDeviceReadModel.TokenType"/> (1/9=APNS, 2=FCM, 7=Internal, 8=WNS, 10=Web Push, 13=HMS).
 /// <para>See https://corefork.telegram.org/api/push-updates .</para>
 /// </summary>
 public interface IPushDispatcher
@@ -32,6 +32,9 @@ public interface IPushDispatcher
     /// to stale tokens. Does not throw on transient failures.
     /// </summary>
     Task<PushSendOutcome> SendAsync(IPushDeviceReadModel device, string base64Payload);
+
+    Task<PushSendOutcome> SendAsync(IPushDeviceReadModel device, string base64Payload, bool isSilent)
+        => SendAsync(device, base64Payload);
 }
 
 /// <summary>Token-type constants from <c>account.registerDevice</c>.</summary>

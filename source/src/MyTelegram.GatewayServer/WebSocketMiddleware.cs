@@ -1,4 +1,6 @@
-﻿namespace MyTelegram.GatewayServer;
+﻿using System.Buffers.Binary;
+
+namespace MyTelegram.GatewayServer;
 
 public class WebSocketMiddleware(
     IMtpMessageParser messageParser,
@@ -108,6 +110,48 @@ public class WebSocketMiddleware(
                     response.MemoryOwner?.Dispose();
                 }
             }
+        }
+    }
+
+    private async Task SendQuickAckIfNeededAsync(ClientData clientData, EncryptedMessage encryptedMessage)
+    {
+        if (encryptedMessage.MsgKey.Length < 4 || clientData.WebSocket == null || !_isWebSocketConnected)
+        {
+            return;
+        }
+
+        if (!clientData.TransportState.QuickAck.OnRequested())
+        {
+            return;
+        }
+
+        var token = BinaryPrimitives.ReadUInt32LittleEndian(encryptedMessage.MsgKey.Span) | MtpQuickAckTracker.TokenFlag;
+        if (clientData.TransportState.QuickAck.TryAccept(token) != QuickAckAcceptResult.Accepted)
+        {
+            return;
+        }
+
+        var buf = ArrayPool<byte>.Shared.Rent(MtpMessageEncoder.MaxQuickAckLength);
+        try
+        {
+            await clientData.SendLock.WaitAsync();
+            try
+            {
+                var len = clientDataSender.EncodeQuickAck(clientData, token, buf);
+                if (len > 0 && clientData.WebSocket.State == WebSocketState.Open)
+                {
+                    await clientData.WebSocket.SendAsync(buf.AsMemory(0, len),
+                        WebSocketMessageType.Binary, true, CancellationToken.None);
+                }
+            }
+            finally
+            {
+                clientData.SendLock.Release();
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
         }
     }
 
@@ -226,6 +270,11 @@ public class WebSocketMiddleware(
 
                         while (messageParser.TryParse(ref buffer, clientData, out var mtpMessage))
                         {
+                            if (mtpMessage is EncryptedMessage { QuickAckRequested: true } encryptedMsg)
+                            {
+                                await SendQuickAckIfNeededAsync(clientData, encryptedMsg);
+                            }
+
                             await ProcessDataAsync(mtpMessage, clientData);
                         }
                     }

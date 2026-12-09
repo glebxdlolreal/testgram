@@ -2,19 +2,17 @@ namespace MyTelegram.Messenger.Services.Phone;
 
 internal static class GroupCallRtmpHelper
 {
-    private const string DefaultRtmpStreamUrl = "rtmp://testgram.xie.su:1935/live";
-
     public static string GetRtmpStreamUrl(MyTelegramMessengerServerOptions options)
     {
         return string.IsNullOrWhiteSpace(options.RtmpStreamUrl)
-            ? DefaultRtmpStreamUrl
+            ? string.Empty
             : options.RtmpStreamUrl.TrimEnd('/');
     }
 
     public static string GetStoredOrDefault(string? url, string defaultUrl)
     {
         return string.IsNullOrWhiteSpace(url)
-            ? defaultUrl
+            ? (defaultUrl ?? string.Empty).TrimEnd('/')
             : url.TrimEnd('/');
     }
 

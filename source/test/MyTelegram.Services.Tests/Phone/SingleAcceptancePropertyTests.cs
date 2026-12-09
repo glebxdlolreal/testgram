@@ -79,9 +79,10 @@ public class SingleAcceptancePropertyTests
         var userConverter = CreateUserConverter();
         var accessHash = new FakeAccessHashHelper2();
 
-        // The accepting device: a callee session whose temp auth key id is the value under test.
+        // The accepting device: a callee session whose permanent auth key id is the value under test.
         var acceptingInput = PhoneTestFixtures.RequestInput(CalleeId)
-            .WithSession(sessionId: CalleeId * 1000 + 1, authKeyId: scenario.AcceptingAuthKeyId)
+            .WithSession(sessionId: CalleeId * 1000 + 1, authKeyId: scenario.AcceptingAuthKeyId + 1)
+            .WithPermAuthKeyId(scenario.AcceptingAuthKeyId)
             .Build();
 
         var request = new RequestAcceptCall

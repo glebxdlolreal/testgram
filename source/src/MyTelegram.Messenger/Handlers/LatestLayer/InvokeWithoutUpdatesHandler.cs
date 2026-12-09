@@ -21,7 +21,7 @@ internal sealed class InvokeWithoutUpdatesHandler : BaseObjectHandler<MyTelegram
         // Suppress update delivery for the current connection while the inner query runs.
         // The scope must remain active for the full duration of execution, so we await
         // inside the using block and let the AsyncLocal flag reset afterward.
-        using (NoUpdatesContext.Enter())
+        using (MyTelegram.Services.Services.NoUpdatesContext.Enter(input.PermAuthKeyId, input.AuthKeyId))
         {
             return await SubQueryExecutor.ExecuteInnerAsync(_handlerHelper, input, obj.Query);
         }

@@ -1,21 +1,68 @@
-﻿namespace MyTelegram.Messenger.Handlers;
+﻿using MyTelegram.Services.Extensions;
 
-internal sealed class MsgResendReqHandler(ILogger<MsgResendReqHandler> logger) : BaseObjectHandler<TMsgResendReq, IObject>
+namespace MyTelegram.Messenger.Handlers;
+
+/// <summary>
+/// Re-sends cached responses for requested <c>msg_ids</c> when available in <see cref="IRpcAnswerStore"/>,
+/// and reports real status bytes via <see cref="TMsgsStateInfo"/> for any unavailable/unknown messages.
+/// <para><c>See <a href="https://corefork.telegram.org/mtproto/service_messages_about_messages#request-to-re-send-messages"/></c></para>
+/// </summary>
+internal sealed class MsgResendReqHandler(
+    IRpcAnswerStore rpcAnswerStore,
+    IInvokeAfterMsgProcessor invokeAfterMsgProcessor,
+    IMessageQueueProcessor<ISessionMessage> sessionMessageQueueProcessor,
+    ILogger<MsgResendReqHandler> logger) : BaseObjectHandler<TMsgResendReq, IObject>
 {
-    protected override Task<IObject> HandleCoreAsync(IRequestInput input,
+    protected override async Task<IObject> HandleCoreAsync(IRequestInput input,
         TMsgResendReq obj)
     {
-        var requestedCount = obj.MsgIds?.Count ?? 0;
-        var info = MessageStateInfoHelper.BuildProcessedWithResponseInfo(requestedCount);
+        var msgIds = obj.MsgIds;
+        var requestedCount = msgIds?.Count ?? 0;
+        if (requestedCount == 0)
+        {
+            return new TMsgsStateInfo { Info = string.Empty, ReqMsgId = input.ReqMsgId };
+        }
+
+        var resentCount = 0;
+        var statuses = new char[requestedCount];
+        for (var i = 0; i < requestedCount; i++)
+        {
+            var msgId = msgIds![i];
+            var entry = await rpcAnswerStore.TryGetAsync(input.AuthKeyId, msgId);
+            if (entry is { State: RpcAnswerState.Completed, PayloadBytes.Length: > 0 })
+            {
+                sessionMessageQueueProcessor.Enqueue(
+                    new DataResultResponseReceivedEvent(
+                        input.ConnectionId,
+                        input.AuthKeyId,
+                        input.SessionId,
+                        msgId,
+                        entry.PayloadBytes),
+                    input.PermAuthKeyId);
+                resentCount++;
+                statuses[i] = (char)MessageStateInfoHelper.ProcessedWithResponseStatus;
+            }
+            else
+            {
+                statuses[i] = (char)MessageStateInfoHelper.ComputeStatusByte(
+                    entry?.State ?? RpcAnswerState.Unknown,
+                    invokeAfterMsgProcessor.ExistsInRecentMessageId(msgId),
+                    msgId,
+                    input.ReqMsgId);
+            }
+        }
 
         logger.LogInformation(
-            "Responding to msg_resend_req with msgs_state_info: reqMsgId={ReqMsgId}, requestedCount={RequestedCount}, statusByte={StatusByte}",
+            "Processed msg_resend_req: reqMsgId={ReqMsgId}, requestedCount={RequestedCount}, resentCount={ResentCount}",
             input.ReqMsgId,
             requestedCount,
-            MessageStateInfoHelper.ProcessedWithResponseStatus);
+            resentCount);
 
-        IObject r = new TMsgsStateInfo { Info = info, ReqMsgId = input.ReqMsgId };
+        if (resentCount == requestedCount)
+        {
+            return null!;
+        }
 
-        return Task.FromResult(r);
+        return new TMsgsStateInfo { Info = new string(statuses), ReqMsgId = input.ReqMsgId };
     }
 }

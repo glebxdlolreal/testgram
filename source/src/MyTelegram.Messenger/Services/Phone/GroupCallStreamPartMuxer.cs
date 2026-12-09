@@ -22,10 +22,11 @@ public interface IGroupCallStreamPartMuxer
     /// <summary>
     /// Cuts <c>[fromMs, fromMs + durationMs)</c> out of the given HLS media (each an init section plus
     /// fragments, starting at <see cref="StreamPartInput.StartMs"/> on the stream's clock) into one MP4 of at
-    /// most <paramref name="maxBytes"/> bytes.
+    /// most <paramref name="maxBytes"/> bytes, respecting optional <paramref name="videoQuality"/>
+    /// (<c>0</c> = 360p, <c>1</c> = 720p, <c>2</c> = 1080p).
     /// </summary>
     Task<byte[]> BuildAsync(StreamPartInput? video, StreamPartInput? audio, long fromMs, int durationMs, int maxBytes,
-        CancellationToken cancellationToken = default);
+        int? videoQuality = null, CancellationToken cancellationToken = default);
 }
 
 public sealed record StreamPartInput(byte[] Media, long StartMs);
@@ -39,11 +40,20 @@ public sealed class GroupCallStreamPartMuxer(
 
     // Video bitrates to try, highest first: with a VBV buffer of a third of a second a one-second part stays
     // near the cap, which leaves room for the audio inside 128 KB.
-    private static readonly int[] VideoBitratesKbps = [700, 400, 200];
-    private const int MaxVideoHeight = 720;
+    private static readonly int[] LowQualityBitratesKbps = [350, 220, 140];
+    private static readonly int[] MediumQualityBitratesKbps = [700, 400, 200];
+    private static readonly int[] HighQualityBitratesKbps = [900, 650, 400, 200];
+
+    internal static (int MaxHeight, int[] BitratesKbps) ResolveQualityProfile(int? videoQuality) =>
+        videoQuality switch
+        {
+            0 => (360, LowQualityBitratesKbps),
+            2 => (1080, HighQualityBitratesKbps),
+            _ => (720, MediumQualityBitratesKbps)
+        };
 
     public async Task<byte[]> BuildAsync(StreamPartInput? video, StreamPartInput? audio, long fromMs, int durationMs,
-        int maxBytes, CancellationToken cancellationToken = default)
+        int maxBytes, int? videoQuality = null, CancellationToken cancellationToken = default)
     {
         if (video == null && audio == null)
         {
@@ -88,8 +98,9 @@ public sealed class GroupCallStreamPartMuxer(
             // timestamps fall in the window; output-side -t would also drop the last frame, whose duration
             // crosses the end, and the part would lose a frame every second.
             var videoSource = await WriteInputAsync(directory, "v.mp4", video!, origin, cancellationToken);
+            var (maxHeight, bitrates) = ResolveQualityProfile(videoQuality);
             byte[]? smallest = null;
-            foreach (var bitrate in VideoBitratesKbps)
+            foreach (var bitrate in bitrates)
             {
                 var arguments = new List<string> { "-v", "error", "-y" };
                 arguments.AddRange(videoSource);
@@ -103,7 +114,7 @@ public sealed class GroupCallStreamPartMuxer(
                 }
 
                 arguments.AddRange([
-                    "-filter:v", $"trim=start={from}:end={to},setpts=PTS-{from}/TB,scale=-2:'min({MaxVideoHeight},ih)'",
+                    "-filter:v", $"trim=start={from}:end={to},setpts=PTS-{from}/TB,scale=-2:'min({maxHeight},ih)'",
                     "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "600",
                     "-b:v", $"{bitrate}k", "-maxrate", $"{bitrate}k", "-bufsize", $"{bitrate / 3}k",
                     "-f", "mp4", output

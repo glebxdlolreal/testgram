@@ -49,6 +49,16 @@ else:
 DB_PATH = os.environ.get("DB_PATH", "/root/testgram/bot/codes.db")
 MAX_NUMBERS = int(os.environ.get("MAX_NUMBERS", "2"))
 
+DEFAULT_PHONE_REGEX = r"^\+?\d{7,15}$"
+ALLOWED_PHONE_REGEX = os.environ.get("ALLOWED_PHONE_REGEX", DEFAULT_PHONE_REGEX)
+try:
+    ALLOWED_PHONE_PATTERN = re.compile(ALLOWED_PHONE_REGEX)
+except re.error as exc:
+    logger.warning("Invalid ALLOWED_PHONE_REGEX=%r (%s); falling back to %r",
+                   ALLOWED_PHONE_REGEX, exc, DEFAULT_PHONE_REGEX)
+    ALLOWED_PHONE_REGEX = DEFAULT_PHONE_REGEX
+    ALLOWED_PHONE_PATTERN = re.compile(DEFAULT_PHONE_REGEX)
+
 # Queue topology. Both halves declare it, so whichever starts first creates it; the names have to match
 # TelegramBotSmsOptions on the .NET side.
 CODES_EXCHANGE = os.environ.get("BOT_CODES_EXCHANGE", "telegram-bot-codes")
@@ -67,7 +77,7 @@ STRINGS = {
         "no_numbers": "📱 No linked numbers.\nLimit: 0/{max}",
         "your_numbers": "📱 Your TestGram numbers:\n{numbers}\n\nLimit: {count}/{max}",
         "limit_alert": "Limit is {max} numbers",
-        "enter_number": "Send the number: +79XXXXXXXXX",
+        "enter_number": "Send the number in international E.164 format (e.g. +12345678900)",
         "bad_format": "Invalid format",
         "added": "✅ Added!",
         "limit": "❌ Limit {max}",
@@ -81,7 +91,7 @@ STRINGS = {
         "no_numbers": "📱 Нет привязанных номеров.\nЛимит: 0/{max}",
         "your_numbers": "📱 Ваши номера TestGram:\n{numbers}\n\nЛимит: {count}/{max}",
         "limit_alert": "Лимит {max} номера",
-        "enter_number": "Введите номер: +79XXXXXXXXX",
+        "enter_number": "Введите номер в международном формате E.164 (например, +12345678900)",
         "bad_format": "Неверный формат",
         "added": "✅ Добавлен!",
         "limit": "❌ Лимит {max}",
@@ -343,10 +353,12 @@ async def handle_phone(message: Message, bot: Bot):
     if message.from_user.id not in waiting_for_phone:
         return
     lang = await get_lang(message.from_user.id, message.from_user.language_code)
-    phone = (message.text or "").strip()
-    if not re.match(r"^\+?7\d{10}$", phone):
+    phone = re.sub(r"[\s\-()]+", "", (message.text or "").strip())
+    if not ALLOWED_PHONE_PATTERN.fullmatch(phone):
         await message.answer(t(lang, "bad_format"))
         return
+    if not phone.startswith("+"):
+        phone = f"+{phone}"
     result = await add_number(message.from_user.id, phone, bot.id)
     await message.answer({
         "ok": t(lang, "added"),

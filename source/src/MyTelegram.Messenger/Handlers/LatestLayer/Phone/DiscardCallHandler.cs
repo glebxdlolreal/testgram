@@ -174,7 +174,7 @@ internal sealed class DiscardCallHandler(
                 Chats = new TVector<IChat>(),
                 Date = currentDate
             },
-            excludeAuthKeyId: input.AuthKeyId);
+            excludeAuthKeyId: input.PermAuthKeyId);
 
         await PhoneCallServiceMessage.SendAsync(
             messageAppService,

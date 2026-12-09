@@ -14,6 +14,8 @@ Testgram поддерживает полный набор методов `phone.
 | Сервис | Образ | Назначение |
 |--------|-------|------------|
 | `coturn` | `coturn/coturn:latest` | STUN/TURN сервер для WebRTC (1:1 и групповые звонки) |
+| `sfu` | `mytelegram-sfu` | Dual-stack IPv4+IPv6 WebRTC SFU для групповых и конференц-звонков (кеш RTCP NACK + запись Ogg/Opus) |
+| `reflector` | `mytelegram-reflector` | UDP-рефлектор (+ опциональный TCP по RFC 4571) для звонков 1:1 |
 | `rtmp-server` | `bluenviron/mediamtx:latest` | Приём RTMP + воспроизведение HLS для трансляций |
 | `data-seeder` | `mytelegram-data-seeder` | Создаёт индексы MongoDB для звонков при первом запуске |
 
@@ -221,14 +223,28 @@ turnutils_uclient -v -u testgram -w testgram2024 YOUR_SERVER_IP
 - **CreateGroupCall / JoinGroupCall / LeaveGroupCall / DiscardGroupCall** управляют
   жизненным циклом группового звонка; участники отслеживаются по уникальным SSRC
   (`Source`) и монотонно растущему `Version`.
-- **EditGroupCallParticipant / ToggleGroupCallSettings / ToggleGroupCallRecord /
-  EditGroupCallTitle** управляют состоянием участников и звонка в целом.
-- **Запланированные звонки** поддерживают `schedule_date` и `StartScheduledGroupCall`.
-- **Конференц-звонки (E2E)** добавляют цепочки блоков (chain blocks), приглашения и
-  зашифрованные широковещательные сообщения.
-- **Трансляции**: `GetGroupCallStreamRtmpUrl` возвращает RTMP `url`/`key` (с ротацией
-  ключа при `revoke`); `GetGroupCallStreamChannels` перечисляет каналы; HLS-сегменты
-  отдаются через `upload.getFile` с локацией `inputGroupCallStream`.
+- **SFU (`source/sfu`)** поддерживает dual-stack IPv4+IPv6 UDP (`SFU_PUBLIC_IP` /
+  `SFU_PUBLIC_IPV6`), кеширование пакетов для RTCP NACK + пересылку PLI/FIR и
+  серверную запись Ogg/Opus (`POST /v1/calls/{id}/record/start`,
+  `POST /v1/calls/{id}/record/stop`, `GET/DELETE /v1/calls/{id}/record/{recordingId}`).
+- **Запись групповых звонков (`phone.toggleGroupCallRecord`)** записывает аудио на SFU,
+  загружает готовый Ogg/Opus в MinIO (`IStoredFileStorage` + `IMediaHelper`) и
+  отправляет его в «Избранное» (Saved Messages) администратора.
+- **Платные сообщения и донаты Stars (`phone.sendGroupCallMessage` / `phone.getGroupCallStars`)**
+  проверяют `send_paid_messages_stars`, атомарно списывают Stars, зачисляют доход
+  каналу/создателю и ведут рейтинг доноров в `group_call_donors`.
+- **Запланированные звонки** поддерживают `schedule_date`, ручной запуск через
+  `phone.startScheduledGroupCall` и автоматический старт + уведомления подписчиков
+  через `ScheduledGroupCallBackgroundService`.
+- **Рефлектор звонков 1:1 (`source/reflector`)** пересылает UDP-пакеты и опционально
+  принимает TCP-соединения с 2-байтным фреймингом RFC 4571 при заданном
+  `REFLECTOR_TCP_ADDR` (отдаётся клиентам при `App__CallReflectors__N__Tcp=True`).
+- **Конференц-звонки (E2E)** выделяют подключение на SFU при `createConferenceCall(join=true)`,
+  сохраняют сервисные сообщения приглашений/отклонений и ретранслируют блоки и шифрованные сообщения.
+- **Трансляции**: `GetGroupCallStreamRtmpUrl` возвращает настроенный RTMP `url`/`key`
+  (требует `App__RtmpStreamUrl`, ротация ключа при `revoke`); `GetGroupCallStreamChannels`
+  перечисляет каналы; HLS-сегменты отдаются через `upload.getFile` с учётом
+  `inputGroupCallStream.video_quality` (0=360p, 1=720p, 2=1080p).
 
 ## Устранение неполадок
 

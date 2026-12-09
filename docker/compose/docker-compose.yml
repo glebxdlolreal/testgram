@@ -152,10 +152,11 @@ services:
       - "${App__GroupCallSfu__UdpPort:-32000}:32000/udp"
     environment:
       SFU_PUBLIC_IP: ${App__GroupCallSfu__PublicIp:-${App__WebRtcConnections__0__Ip}}
+      SFU_PUBLIC_IPV6: ${App__GroupCallSfu__PublicIpv6:-}
       SFU_UDP_ADDR: ":32000"
       SFU_HTTP_ADDR: ":8090"
 
-  ### UDP reflector for 1:1 calls: tgcalls' relay (phoneConnection with a peer_tag), next to TURN.
+  ### UDP (+ optional TCP) reflector for 1:1 calls: tgcalls' relay (phoneConnection with a peer_tag), next to TURN.
   ### Built from source/reflector (build/docker/9.build-reflector.sh).
   reflector:
     image: ${MyTelegramRegistry}/mytelegram-reflector:${MyTelegramVersion}
@@ -165,6 +166,9 @@ services:
       - tg-net
     ports:
       - "${App__CallReflectors__0__Port:-599}:599/udp"
+      - "${App__CallReflectors__0__TcpPort:-599}:599/tcp"
+    environment:
+      REFLECTOR_TCP_ADDR: ${REFLECTOR_TCP_ADDR:-}
 
   ### RTMP server for group calls and live stories
   rtmp-server:
@@ -196,7 +200,10 @@ services:
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
+      App__AccessHashSecretKey: ${App__AccessHashSecretKey}
       App__CreateTestUsers: ${App__CreateTestUsers}
+      App__AutoSeedContent: ${App__AutoSeedContent:-False}
+      App__ContentManifestPath: ${App__ContentManifestPath:-}
       # App__LoadAllStickersIntoMemory: ${App__LoadAllStickersIntoMemory}
       RabbitMQ__Connections__Default__HostName: ${RabbitMQ__Connections__Default__HostName:-rabbitmq}
       RabbitMQ__Connections__Default__Port: ${RabbitMQ__Connections__Default__Port:-5672}
@@ -233,6 +240,13 @@ services:
       App__MediaOnly: ${App__MediaOnly:-False}
       App__UseForwardedHeaders: ${App__UseForwardedHeaders:-False}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://your.domain.com}
+      # MTProxy / FakeTLS (0xee secret) and HTTP MTProto transport (/api, /apiw1, /api_test)
+      App__MtProxy__Secret: ${App__MtProxy__Secret:-}
+      App__MtProxy__MaxClockSkewSeconds: ${App__MtProxy__MaxClockSkewSeconds:-300}
+      App__HttpTransport__Enabled: ${App__HttpTransport__Enabled:-True}
+      App__HttpTransport__MaxWaitMs: ${App__HttpTransport__MaxWaitMs:-25000}
+      App__HttpTransport__MaxDelayMs: ${App__HttpTransport__MaxDelayMs:-500}
+      App__HttpTransport__MaxAfterMs: ${App__HttpTransport__MaxAfterMs:-500}
       App__Servers__0__Enabled: ${App__Servers__0__Enabled:-True}
       # App__Servers__0__ServerType: ${App__Servers__0__ServerType}
       # App__Servers__0__Ip: ${App__Servers__0__Ip}
@@ -532,6 +546,41 @@ services:
       App__WebFiles__MaxBytes: ${App__WebFiles__MaxBytes:-8388608}
       App__WebFiles__CacheSeconds: ${App__WebFiles__CacheSeconds:-3600}
       App__WebFiles__TimeoutSeconds: ${App__WebFiles__TimeoutSeconds:-15}
+      App__WebFiles__GeoTileEnabled: ${App__WebFiles__GeoTileEnabled:-True}
+      App__WebFiles__GeoTileUrlTemplate: ${App__WebFiles__GeoTileUrlTemplate:-https://tile.openstreetmap.org/{z}/{x}/{y}.png}
+      App__WebFiles__AudioCoverLookupEnabled: ${App__WebFiles__AudioCoverLookupEnabled:-True}
+      App__WebFiles__AudioCoverSearchUrl: ${App__WebFiles__AudioCoverSearchUrl:-https://itunes.apple.com/search}
+      # WebPage preview scraper & Instant View
+      App__WebPages__Enabled: ${App__WebPages__Enabled:-True}
+      App__WebPages__TimeoutSeconds: ${App__WebPages__TimeoutSeconds:-10}
+      App__WebPages__MaxBodyBytes: ${App__WebPages__MaxBodyBytes:-2097152}
+      App__WebPages__MaxPhotoBytes: ${App__WebPages__MaxPhotoBytes:-5242880}
+      App__WebPages__CacheSeconds: ${App__WebPages__CacheSeconds:-3600}
+      App__WebPages__AllowPrivateIps: ${App__WebPages__AllowPrivateIps:-False}
+      App__WebPages__MaxRedirects: ${App__WebPages__MaxRedirects:-5}
+      App__EmojiUrl__BaseUrl: ${App__EmojiUrl__BaseUrl:-https://translations.telegram.org}
+      # AI assistant / message composition & summarization
+      App__Ai__Enabled: ${App__Ai__Enabled:-False}
+      App__Ai__BaseUrl: ${App__Ai__BaseUrl:-}
+      App__Ai__ApiKey: ${App__Ai__ApiKey:-}
+      App__Ai__Model: ${App__Ai__Model:-}
+      App__Ai__TimeoutSeconds: ${App__Ai__TimeoutSeconds:-30}
+      App__Ai__MaxInputLength: ${App__Ai__MaxInputLength:-4096}
+      # OAuth login providers (Google / Apple)
+      App__OAuth__Enabled: ${App__OAuth__Enabled:-False}
+      App__OAuth__GoogleClientId: ${App__OAuth__GoogleClientId:-}
+      App__OAuth__GoogleClientSecret: ${App__OAuth__GoogleClientSecret:-}
+      App__OAuth__AppleClientId: ${App__OAuth__AppleClientId:-}
+      App__OAuth__AppleTeamId: ${App__OAuth__AppleTeamId:-}
+      App__OAuth__AppleKeyId: ${App__OAuth__AppleKeyId:-}
+      App__OAuth__ApplePrivateKeyPem: ${App__OAuth__ApplePrivateKeyPem:-}
+      # Self-hosted CDN file serving (help.getCdnConfig, upload.getCdnFile*)
+      App__Cdn__Enabled: ${App__Cdn__Enabled:-False}
+      App__Cdn__DcId: ${App__Cdn__DcId:-203}
+      App__Cdn__PublicKeyPem: ${App__Cdn__PublicKeyPem:-}
+      App__Cdn__PrivateKeyPem: ${App__Cdn__PrivateKeyPem:-}
+      App__Cdn__SigningKey: ${App__Cdn__SigningKey:-}
+      App__Cdn__TokenTtlSeconds: ${App__Cdn__TokenTtlSeconds:-3600}
       # Voice message transcription, see https://corefork.telegram.org/api/transcribe. The recognition
       # worker runs in this container. Deepgram takes a Telegram voice note (OGG OPUS) and a round video
       # note (MP4) as they are, so nothing is transcoded; Provider=OpenAiCompatible switches to the
@@ -594,6 +643,7 @@ services:
       App__CallReflectors__0__Ipv6: ${App__CallReflectors__0__Ipv6:-}
       App__CallReflectors__0__Port: ${App__CallReflectors__0__Port:-599}
       App__CallReflectors__0__Id: ${App__CallReflectors__0__Id:-2574219217251}
+      App__CallReflectors__0__Tcp: ${App__CallReflectors__0__Tcp:-False}
       App__RtmpStreamUrl: ${App__RtmpStreamUrl}
       App__RtmpHlsUrl: ${App__RtmpHlsUrl}
       App__PasskeyRpId: ${App__PasskeyRpId}
@@ -699,6 +749,41 @@ services:
       App__WebFiles__MaxBytes: ${App__WebFiles__MaxBytes:-8388608}
       App__WebFiles__CacheSeconds: ${App__WebFiles__CacheSeconds:-3600}
       App__WebFiles__TimeoutSeconds: ${App__WebFiles__TimeoutSeconds:-15}
+      App__WebFiles__GeoTileEnabled: ${App__WebFiles__GeoTileEnabled:-True}
+      App__WebFiles__GeoTileUrlTemplate: ${App__WebFiles__GeoTileUrlTemplate:-https://tile.openstreetmap.org/{z}/{x}/{y}.png}
+      App__WebFiles__AudioCoverLookupEnabled: ${App__WebFiles__AudioCoverLookupEnabled:-True}
+      App__WebFiles__AudioCoverSearchUrl: ${App__WebFiles__AudioCoverSearchUrl:-https://itunes.apple.com/search}
+      # WebPage preview scraper & Instant View
+      App__WebPages__Enabled: ${App__WebPages__Enabled:-True}
+      App__WebPages__TimeoutSeconds: ${App__WebPages__TimeoutSeconds:-10}
+      App__WebPages__MaxBodyBytes: ${App__WebPages__MaxBodyBytes:-2097152}
+      App__WebPages__MaxPhotoBytes: ${App__WebPages__MaxPhotoBytes:-5242880}
+      App__WebPages__CacheSeconds: ${App__WebPages__CacheSeconds:-3600}
+      App__WebPages__AllowPrivateIps: ${App__WebPages__AllowPrivateIps:-False}
+      App__WebPages__MaxRedirects: ${App__WebPages__MaxRedirects:-5}
+      App__EmojiUrl__BaseUrl: ${App__EmojiUrl__BaseUrl:-https://translations.telegram.org}
+      # AI assistant / message composition & summarization
+      App__Ai__Enabled: ${App__Ai__Enabled:-False}
+      App__Ai__BaseUrl: ${App__Ai__BaseUrl:-}
+      App__Ai__ApiKey: ${App__Ai__ApiKey:-}
+      App__Ai__Model: ${App__Ai__Model:-}
+      App__Ai__TimeoutSeconds: ${App__Ai__TimeoutSeconds:-30}
+      App__Ai__MaxInputLength: ${App__Ai__MaxInputLength:-4096}
+      # OAuth login providers (Google / Apple)
+      App__OAuth__Enabled: ${App__OAuth__Enabled:-False}
+      App__OAuth__GoogleClientId: ${App__OAuth__GoogleClientId:-}
+      App__OAuth__GoogleClientSecret: ${App__OAuth__GoogleClientSecret:-}
+      App__OAuth__AppleClientId: ${App__OAuth__AppleClientId:-}
+      App__OAuth__AppleTeamId: ${App__OAuth__AppleTeamId:-}
+      App__OAuth__AppleKeyId: ${App__OAuth__AppleKeyId:-}
+      App__OAuth__ApplePrivateKeyPem: ${App__OAuth__ApplePrivateKeyPem:-}
+      # Self-hosted CDN file serving (help.getCdnConfig, upload.getCdnFile*)
+      App__Cdn__Enabled: ${App__Cdn__Enabled:-False}
+      App__Cdn__DcId: ${App__Cdn__DcId:-203}
+      App__Cdn__PublicKeyPem: ${App__Cdn__PublicKeyPem:-}
+      App__Cdn__PrivateKeyPem: ${App__Cdn__PrivateKeyPem:-}
+      App__Cdn__SigningKey: ${App__Cdn__SigningKey:-}
+      App__Cdn__TokenTtlSeconds: ${App__Cdn__TokenTtlSeconds:-3600}
       # messages.transcribeAudio may be served by either messenger queue, so this one also needs the
       # recognition settings - it queues the work and the command server's worker performs it.
       # See https://corefork.telegram.org/api/transcribe
@@ -756,6 +841,17 @@ services:
       App__Push__WebPush__VapidPrivateKey: ${App__Push__WebPush__VapidPrivateKey:-}
       App__Push__WebPush__VapidPublicKey: ${App__Push__WebPush__VapidPublicKey:-}
       App__Push__WebPush__VapidSubject: ${App__Push__WebPush__VapidSubject:-}
+      App__Push__Hms__AppId: ${App__Push__Hms__AppId:-}
+      App__Push__Hms__ClientSecret: ${App__Push__Hms__ClientSecret:-}
+      App__Push__Hms__TokenEndpoint: ${App__Push__Hms__TokenEndpoint:-https://oauth-login.cloud.huawei.com/oauth2/v3/token}
+      App__Push__Hms__SendEndpointTemplate: ${App__Push__Hms__SendEndpointTemplate:-https://push-api.cloud.huawei.com/v1/{appId}/messages:send}
+      App__Push__Wns__PackageSid: ${App__Push__Wns__PackageSid:-}
+      App__Push__Wns__ClientSecret: ${App__Push__Wns__ClientSecret:-}
+      App__Push__Wns__TokenEndpoint: ${App__Push__Wns__TokenEndpoint:-https://login.live.com/accesstoken.srf}
+      App__Push__Internal__Enabled: ${App__Push__Internal__Enabled:-False}
+      App__Push__Internal__WebhookUrl: ${App__Push__Internal__WebhookUrl:-}
+      App__Push__Internal__BearerToken: ${App__Push__Internal__BearerToken:-}
+      Portal__EncryptionKeyBase64: ${Portal__EncryptionKeyBase64:-}
       App__WebRtcConnections__0__Ip: ${App__WebRtcConnections__0__Ip}
       App__WebRtcConnections__0__Ipv6: ${App__WebRtcConnections__0__Ipv6:-}
       App__WebRtcConnections__0__Port: ${App__WebRtcConnections__0__Port}
@@ -769,6 +865,7 @@ services:
       App__CallReflectors__0__Ipv6: ${App__CallReflectors__0__Ipv6:-}
       App__CallReflectors__0__Port: ${App__CallReflectors__0__Port:-599}
       App__CallReflectors__0__Id: ${App__CallReflectors__0__Id:-2574219217251}
+      App__CallReflectors__0__Tcp: ${App__CallReflectors__0__Tcp:-False}
       App__RtmpStreamUrl: ${App__RtmpStreamUrl}
       App__RtmpHlsUrl: ${App__RtmpHlsUrl}
       App__PasskeyRpId: ${App__PasskeyRpId}
@@ -861,10 +958,10 @@ services:
       TwilioSms__AuthToken: ${TwilioSms__AuthToken:-}
       TwilioSms__FromNumber: ${TwilioSms__FromNumber:-}
       TwilioSms__MessagingServiceSId: ${TwilioSms__MessagingServiceSId:-}
-      # VonageSms__Enabled: ${VonageSms__Enabled}
-      # VonageSms__BrandName: ${VonageSms__BrandName}
-      # VonageSms__ApiKey: ${VonageSms__ApiKey}
-      # VonageSms__ApiSecret: ${VonageSms__ApiSecret}
+      VonageSms__Enabled: ${VonageSms__Enabled:-False}
+      VonageSms__BrandName: ${VonageSms__BrandName:-}
+      VonageSms__ApiKey: ${VonageSms__ApiKey:-}
+      VonageSms__ApiSecret: ${VonageSms__ApiSecret:-}
       RabbitMQ__Connections__Default__HostName: ${RabbitMQ__Connections__Default__HostName:-rabbitmq}
       RabbitMQ__Connections__Default__Port: ${RabbitMQ__Connections__Default__Port:-5672}
       RabbitMQ__Connections__Default__UserName: ${RabbitMQ__Connections__Default__UserName:-test}
@@ -899,6 +996,7 @@ services:
       ConnectionStrings__Default: ${ConnectionStrings__Default}
       App__DatabaseName: ${App__DatabaseName}
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
+      App__AccessHashSecretKey: ${App__AccessHashSecretKey}
       Redis__Configuration: ${Redis__Configuration}
       RabbitMQ__Connections__Default__HostName: ${RabbitMQ__Connections__Default__HostName:-rabbitmq}
       RabbitMQ__Connections__Default__Port: ${RabbitMQ__Connections__Default__Port:-5672}

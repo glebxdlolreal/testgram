@@ -140,7 +140,8 @@ public class PushNotificationEventHandler(
                 }
 
                 var payload = PushPayloadEncryptor.EncryptForDevice(device.Secret, deviceData, mtpHelper, authKeyIdHelper);
-                var outcome = await dispatcher.SendAsync(device, payload);
+                var isSilent = string.IsNullOrEmpty(deviceData.Sound) || deviceData.Custom?.Silent == true;
+                var outcome = await dispatcher.SendAsync(device, payload, isSilent);
 
                 if (outcome == PushSendOutcome.TokenInvalidated)
                 {

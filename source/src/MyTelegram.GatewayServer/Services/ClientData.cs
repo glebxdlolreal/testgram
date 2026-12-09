@@ -39,4 +39,7 @@ public class ClientData : IClientData
     public ulong ReceiveCount { get; set; }
     public ulong SendCount { get; set; }
     public bool QuickAckRequested { get; set; }
+    public bool FakeTlsEnabled { get; set; }
+    public bool FakeTlsHandshakeCompleted { get; set; }
+    public byte[]? MtProxySecret16 { get; set; }
 }

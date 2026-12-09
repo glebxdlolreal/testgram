@@ -4,18 +4,18 @@ public sealed class PortalOptions
 {
     public const string SectionName = "Portal";
 
-    public string PublicDomain { get; set; } = "mytestgram.xie.su";
+    public string PublicDomain { get; set; } = "my.example.com";
     public string BrandName { get; set; } = "Testgram";
     public string CoreTitle { get; set; } = "Testgram Core";
-    public string MainSiteUrl { get; set; } = "https://testgram.xie.su";
+    public string MainSiteUrl { get; set; } = "https://example.com";
     public string DocsUrl { get; set; } = "https://corefork.telegram.org/api";
     public string TdlibUrl { get; set; } = "https://corefork.telegram.org/tdlib";
     public string TermsUrl { get; set; } = "https://corefork.telegram.org/api/terms";
     public string ObtainingApiIdUrl { get; set; } = "https://corefork.telegram.org/api/obtaining_api_id";
     public string DatacenterUrl { get; set; } = "https://corefork.telegram.org/api/datacenter";
-    public string FaqLoginUrl { get; set; } = "https://testgram.xie.su/faq#login-and-sms";
-    public string FaqChangePhoneUrl { get; set; } = "https://testgram.xie.su/faq#q-how-do-i-change-my-phone-number";
-    public string FaqSpamUrl { get; set; } = "https://testgram.xie.su/faq_spam";
+    public string FaqLoginUrl { get; set; } = "https://example.com/faq#login-and-sms";
+    public string FaqChangePhoneUrl { get; set; } = "https://example.com/faq#q-how-do-i-change-my-phone-number";
+    public string FaqSpamUrl { get; set; } = "https://example.com/faq_spam";
 
     public string SessionCookieName { get; set; } = "stel_token";
     public int SessionTtlDays { get; set; } = 30;

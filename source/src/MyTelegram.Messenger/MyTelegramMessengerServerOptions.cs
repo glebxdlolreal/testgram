@@ -46,7 +46,7 @@ public class MyTelegramMessengerServerOptions
     public bool CheckPhoneNumberFormat { get; set; }
     public bool EnableSearchNonContacts { get; set; }
     public int RpcResultExpirationMinutes { get; set; }
-    public string RtmpStreamUrl { get; set; } = "rtmp://testgram.xie.su:1935/live";
+    public string RtmpStreamUrl { get; set; } = string.Empty;
     public string RtmpHlsUrl { get; set; } = "http://rtmp-server:8888/live";
     /// <summary>
     /// How long entries of the <a href="https://corefork.telegram.org/api/recent-actions">admin log</a>
@@ -76,6 +76,7 @@ public class MyTelegramMessengerServerOptions
     public TranscriptionConfig Transcription { get; set; } = new();
     public TranslationConfig Translation { get; set; } = new();
     public ApiAppsConfig ApiApps { get; set; } = new();
+    public CdnConfig Cdn { get; set; } = new();
 }
 
 /// <summary>
@@ -236,6 +237,52 @@ public class WebFilesConfig
     public int CacheSeconds { get; set; } = 3600;
 
     public int TimeoutSeconds { get; set; } = 15;
+
+    /// <summary>Enables static map tile fetching for <c>inputWebFileGeoPointLocation</c>.</summary>
+    public bool GeoTileEnabled { get; set; } = true;
+
+    /// <summary>
+    /// HTTPS URL template for static map tiles. Supports <c>{z}</c>, <c>{x}</c>, <c>{y}</c>,
+    /// <c>{lat}</c>, <c>{lon}</c>, <c>{w}</c>, <c>{h}</c>, <c>{scale}</c>.
+    /// </summary>
+    public string GeoTileUrlTemplate { get; set; } = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+    /// <summary>User-Agent sent to map tile / cover origins (required by OSM tile usage policy).</summary>
+    public string UserAgent { get; set; } = "TestGram-WebFileProxy/1.0";
+
+    /// <summary>Enables album artwork lookup for <c>inputWebFileAudioAlbumThumbLocation</c>.</summary>
+    public bool AudioCoverLookupEnabled { get; set; } = true;
+
+    /// <summary>
+    /// HTTPS endpoint used to resolve album cover artwork by track title and performer (iTunes Search API compatible).
+    /// </summary>
+    public string AudioCoverSearchUrl { get; set; } = "https://itunes.apple.com/search";
+}
+
+/// <summary>
+/// Self-hosted CDN configuration for <c>help.getCdnConfig</c>, <c>upload.getCdnFile</c>,
+/// <c>upload.getCdnFileHashes</c>, and <c>upload.reuploadCdnFile</c>.
+/// </summary>
+public class CdnConfig
+{
+    /// <summary>Enables self-hosted CDN file serving using <c>IStoredFileStorage</c> and RSA keys.</summary>
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>CDN DC ID advertised in <c>cdnPublicKey</c>.</summary>
+    public int DcId { get; set; } = 203;
+
+    /// <summary>PEM-encoded RSA public key advertised by <c>help.getCdnConfig</c>.</summary>
+    public string PublicKeyPem { get; set; } = string.Empty;
+
+    /// <summary>Optional PEM-encoded RSA private key (used to derive public key if PublicKeyPem is blank).</summary>
+    public string PrivateKeyPem { get; set; } = string.Empty;
+
+    /// <summary>Optional HMAC secret for signing CDN file tokens (falls back to AccessHashSecretKey).</summary>
+    public string SigningKey { get; set; } = string.Empty;
+
+    /// <summary>Lifetime of issued CDN file tokens in seconds.</summary>
+    [Range(60, 86400)]
+    public int TokenTtlSeconds { get; set; } = 3600;
 }
 
 /// <summary>
@@ -677,6 +724,9 @@ public class PushConfig
     public FcmConfig Fcm { get; set; } = new();
     public ApnsConfig Apns { get; set; } = new();
     public WebPushConfig WebPush { get; set; } = new();
+    public HmsConfig Hms { get; set; } = new();
+    public WnsConfig Wns { get; set; } = new();
+    public InternalPushConfig Internal { get; set; } = new();
 
     /// <summary>
     /// Firebase Cloud Messaging (token_type = 2). Uses the HTTP v1 API with a service-account JSON.
@@ -719,6 +769,40 @@ public class PushConfig
         public int PushTimeoutSec { get; set; } = 30;
         public bool Enabled => !string.IsNullOrWhiteSpace(VapidPrivateKey)
                                && !string.IsNullOrWhiteSpace(VapidPublicKey);
+    }
+
+    /// <summary>
+    /// Huawei Mobile Services Push Kit (token_type = 13).
+    /// </summary>
+    public class HmsConfig
+    {
+        public string AppId { get; set; } = string.Empty;
+        public string ClientId { get; set; } = string.Empty;
+        public string ClientSecret { get; set; } = string.Empty;
+        public int PushTimeoutSec { get; set; } = 30;
+        public bool Enabled => !string.IsNullOrWhiteSpace(AppId)
+                               && !string.IsNullOrWhiteSpace(ClientId)
+                               && !string.IsNullOrWhiteSpace(ClientSecret);
+    }
+
+    /// <summary>
+    /// Windows Push Notification Services (token_type = 8).
+    /// </summary>
+    public class WnsConfig
+    {
+        public string PackageSid { get; set; } = string.Empty;
+        public string ClientSecret { get; set; } = string.Empty;
+        public int PushTimeoutSec { get; set; } = 30;
+        public bool Enabled => !string.IsNullOrWhiteSpace(PackageSid)
+                               && !string.IsNullOrWhiteSpace(ClientSecret);
+    }
+
+    /// <summary>
+    /// Android internal MTProto push-session delivery (token_type = 7).
+    /// </summary>
+    public class InternalPushConfig
+    {
+        public bool Enabled { get; set; } = true;
     }
 }
 

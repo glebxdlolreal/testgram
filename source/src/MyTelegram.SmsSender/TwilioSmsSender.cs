@@ -17,21 +17,21 @@ public class TwilioSmsSender : ISmsSender, ITransientDependency
     {
         _options = optionsSnapshot;
         _logger = logger;
-        InitTwilioClientIfNeeded();
     }
 
     public bool Enabled => _options.CurrentValue.Enabled;
 
     public async Task SendAsync(SmsMessage smsMessage)
     {
-        if (!_options.CurrentValue.Enabled)
+        var cfg = _options.CurrentValue;
+        if (!cfg.Enabled)
         {
             _logger.LogWarning("Twilio sms sender disabled, the code will not be sent. PhoneNumber: {To} Text: {Text}",
                 smsMessage.PhoneNumber, smsMessage.Text);
             return;
         }
 
-        // InitTwilioClientIfNeed();
+        await InitTwilioClientIfNeededAsync(cfg);
         if (!_isTwilioClientInited)
         {
             return;
@@ -44,14 +44,13 @@ public class TwilioSmsSender : ISmsSender, ITransientDependency
         }
 
         var resource =
-                string.IsNullOrEmpty(_options.CurrentValue.MessagingServiceSId)
+                string.IsNullOrWhiteSpace(cfg.MessagingServiceSId)
                     ? await MessageResource.CreateAsync(new PhoneNumber(phoneNumber),
-                        from: new PhoneNumber(_options.CurrentValue.FromNumber),
+                        from: new PhoneNumber(cfg.FromNumber),
                         body: smsMessage.Text)
                     : await MessageResource.CreateAsync(new PhoneNumber(phoneNumber),
-                        messagingServiceSid: _options.CurrentValue.MessagingServiceSId,
-                        body: smsMessage.Text)
-            ;
+                        messagingServiceSid: cfg.MessagingServiceSId,
+                        body: smsMessage.Text);
 
         _logger.LogDebug("Send SMS result: {@Resource}", resource);
         _logger.LogInformation(
@@ -63,21 +62,34 @@ public class TwilioSmsSender : ISmsSender, ITransientDependency
             resource.ErrorMessage);
     }
 
-    private void InitTwilioClientIfNeeded()
+    internal static void ValidateOptions(TwilioSmsOptions cfg)
     {
-        if (!_options.CurrentValue.Enabled)
+        if (string.IsNullOrWhiteSpace(cfg.AccountSId))
+        {
+            throw new ArgumentException("AccountSId can not be null", nameof(cfg.AccountSId));
+        }
+
+        if (string.IsNullOrWhiteSpace(cfg.AuthToken))
+        {
+            throw new ArgumentException("AuthToken can not be null", nameof(cfg.AuthToken));
+        }
+
+        if (string.IsNullOrWhiteSpace(cfg.FromNumber) && string.IsNullOrWhiteSpace(cfg.MessagingServiceSId))
+        {
+            throw new ArgumentException(
+                "Either FromNumber or MessagingServiceSId must be configured for Twilio SMS.",
+                nameof(cfg.FromNumber));
+        }
+    }
+
+    private async Task InitTwilioClientIfNeededAsync(TwilioSmsOptions cfg)
+    {
+        if (!cfg.Enabled || _isTwilioClientInited)
         {
             return;
         }
 
-        if (_isTwilioClientInited)
-        {
-            return;
-        }
-
-        //await _semaphore.WaitAsync();
-        _semaphore.Wait();
-
+        await _semaphore.WaitAsync();
         try
         {
             if (_isTwilioClientInited)
@@ -85,25 +97,8 @@ public class TwilioSmsSender : ISmsSender, ITransientDependency
                 return;
             }
 
-            if (string.IsNullOrEmpty(_options.CurrentValue.AccountSId))
-            {
-                // _logger.LogWarning("AccountSId option was not configured!");
-                throw new ArgumentException("AccountSId can not be null", nameof(_options.CurrentValue.AccountSId));
-            }
-
-            if (string.IsNullOrEmpty(_options.CurrentValue.AuthToken))
-            {
-                // _logger.LogWarning("AuthToken option was not configured!");
-                throw new ArgumentException("AuthToken can not be null", nameof(_options.CurrentValue.AuthToken));
-            }
-
-            if (string.IsNullOrEmpty(_options.CurrentValue.FromNumber))
-            {
-                // _logger.LogWarning("FromNumber option was not configured!");
-                throw new ArgumentException("FromNumber can not be null", nameof(_options.CurrentValue.FromNumber));
-            }
-
-            TwilioClient.Init(_options.CurrentValue.AccountSId, _options.CurrentValue.AuthToken);
+            ValidateOptions(cfg);
+            TwilioClient.Init(cfg.AccountSId, cfg.AuthToken);
             _isTwilioClientInited = true;
         }
         finally

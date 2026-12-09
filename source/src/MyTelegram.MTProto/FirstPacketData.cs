@@ -21,4 +21,14 @@ public class FirstPacketData
     /// True when the received bytes are not enough to detect the transport yet.
     /// </summary>
     public bool NeedMoreData { get; set; }
+
+    /// <summary>
+    /// True when the first bytes match a TLS 1.3 ClientHello (<c>0x160301</c>) eligible for FakeTLS MTProxy handling.
+    /// </summary>
+    public bool IsFakeTlsClientHello { get; set; }
+
+    /// <summary>
+    /// Optional DC id field extracted from bytes 60..62 of the decrypted obfuscation nonce.
+    /// </summary>
+    public short DcId { get; set; }
 }

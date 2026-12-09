@@ -1,96 +1,213 @@
-﻿namespace MyTelegram.Services.Services;
+﻿using System.Buffers.Binary;
 
-public class SessionMessageDataProcessor(IEventBus eventBus, IGZipHelper gZipHelper) : IDataProcessor<ISessionMessage>
+namespace MyTelegram.Services.Services;
+
+public class SessionMessageDataProcessor(
+    IEventBus eventBus,
+    IGZipHelper gZipHelper,
+    IRpcAnswerStore? rpcAnswerStore = null) : IDataProcessor<ISessionMessage>
 {
-    //private static readonly IGZipHelper gZipHelper = new GZipHelper();
+    private const int RpcResultGzipThresholdBytes = 500;
+    private const int PushUpdateGzipThresholdBytes = 1024;
 
     public async Task ProcessAsync(ISessionMessage data, CancellationToken cancellationToken = default)
     {
         try
         {
             switch (data)
-        {
-            case DataResultResponseReceivedEvent dataResultResponseReceivedEvent:
+            {
+                case DataResultResponseReceivedEvent dataResultResponseReceivedEvent:
+                    await ProcessDataResultAsync(dataResultResponseReceivedEvent).ConfigureAwait(false);
+                    break;
 
-                if (dataResultResponseReceivedEvent.DataObject is TRpcResult rpcResult)
-                {
-                    using var writer = new ArrayPoolBufferWriter<byte>();
-
-                    dataResultResponseReceivedEvent.DataObject.Serialize(writer);
-                    if (writer.WrittenCount > 500)
+                case DataResultResponseWithUserIdReceivedEvent dataResultResponseWithUserIdReceivedEvent:
+                    if (rpcAnswerStore != null && dataResultResponseWithUserIdReceivedEvent.ReqMsgId != 0)
                     {
-                        //await eventBus.PublishAsync(newData);
-                        using var writer2 = new ArrayPoolBufferWriter<byte>();
-                        rpcResult.Result.Serialize(writer2);
-                        using var writer3 = new ArrayPoolBufferWriter<byte>();
-                        gZipHelper.Compress(writer2.WrittenSpan, writer3);
-                        rpcResult.Result = new TGzipPacked
+                        var shouldSend = await rpcAnswerStore.SaveAnswerAsync(
+                            dataResultResponseWithUserIdReceivedEvent.AuthKeyId,
+                            dataResultResponseWithUserIdReceivedEvent.ReqMsgId,
+                            dataResultResponseWithUserIdReceivedEvent.ReqMsgId,
+                            0,
+                            dataResultResponseWithUserIdReceivedEvent.Data).ConfigureAwait(false);
+                        if (!shouldSend)
                         {
-                            PackedData = writer3.WrittenMemory
-                        };
-                        using var writer4 = new ArrayPoolBufferWriter<byte>();
-                        rpcResult.Serialize(writer4);
-                        await eventBus.PublishAsync(dataResultResponseReceivedEvent with
-                        {
-                            DataObject = null,
-                            Data = writer4.WrittenMemory
-                        });
-
+                            break;
+                        }
                     }
-                    else
+
+                    await eventBus.PublishAsync(dataResultResponseWithUserIdReceivedEvent).ConfigureAwait(false);
+                    break;
+
+                case FileDataResultResponseReceivedEvent fileDataResultResponseReceivedEvent:
+                    await eventBus.PublishAsync(fileDataResultResponseReceivedEvent).ConfigureAwait(false);
+                    break;
+
+                case LayeredAuthKeyIdMessageCreatedIntegrationEvent layeredAuthKeyIdMessageCreatedIntegrationEvent:
+                    if (NoUpdatesContext.MatchesAuthKey(layeredAuthKeyIdMessageCreatedIntegrationEvent.AuthKeyId))
                     {
-                        await eventBus.PublishAsync(dataResultResponseReceivedEvent with
-                        {
-                            DataObject = null,
-                            Data = writer.WrittenMemory
-                        });
+                        break;
                     }
-                }
-                else
-                {
-                    if (dataResultResponseReceivedEvent.DataObject != null)
+
+                    await eventBus.PublishAsync(layeredAuthKeyIdMessageCreatedIntegrationEvent with
                     {
-                        using var writer = new ArrayPoolBufferWriter<byte>();
-                        dataResultResponseReceivedEvent.DataObject.Serialize(writer);
-                        await eventBus.PublishAsync(dataResultResponseReceivedEvent with
+                        Data = CompressIfLargePush(layeredAuthKeyIdMessageCreatedIntegrationEvent.Data)
+                    }).ConfigureAwait(false);
+                    break;
+
+                case LayeredPushMessageCreatedIntegrationEvent layeredPushMessageCreatedIntegrationEvent:
+                    if (NoUpdatesContext.IsSuppressed)
+                    {
+                        if (NoUpdatesContext.SuppressedPermAuthKeyId == 0 && NoUpdatesContext.SuppressedTempAuthKeyId == 0)
                         {
-                            DataObject = null,
-                            Data = writer.WrittenMemory
-                        });
+                            break;
+                        }
+
+                        if (layeredPushMessageCreatedIntegrationEvent.OnlySendToThisAuthKeyId.HasValue
+                            && NoUpdatesContext.MatchesAuthKey(layeredPushMessageCreatedIntegrationEvent.OnlySendToThisAuthKeyId.Value))
+                        {
+                            break;
+                        }
+
+                        if (!layeredPushMessageCreatedIntegrationEvent.ExcludeAuthKeyId.HasValue
+                            && NoUpdatesContext.SuppressedPermAuthKeyId != 0)
+                        {
+                            layeredPushMessageCreatedIntegrationEvent = layeredPushMessageCreatedIntegrationEvent with
+                            {
+                                ExcludeAuthKeyId = NoUpdatesContext.SuppressedPermAuthKeyId
+                            };
+                        }
                     }
-                }
 
-                break;
-            case DataResultResponseWithUserIdReceivedEvent dataResultResponseWithUserIdReceivedEvent:
-                await eventBus.PublishAsync(dataResultResponseWithUserIdReceivedEvent);
-                break;
-            case FileDataResultResponseReceivedEvent fileDataResultResponseReceivedEvent:
-                await eventBus.PublishAsync(fileDataResultResponseReceivedEvent);
-                break;
-            case LayeredAuthKeyIdMessageCreatedIntegrationEvent layeredAuthKeyIdMessageCreatedIntegrationEvent:
-                await eventBus.PublishAsync(layeredAuthKeyIdMessageCreatedIntegrationEvent);
-                break;
-            case LayeredPushMessageCreatedIntegrationEvent layeredPushMessageCreatedIntegrationEvent:
-                await eventBus.PublishAsync(layeredPushMessageCreatedIntegrationEvent);
-                break;
-            case PushMessageToPeerEvent pushMessageToPeerEvent:
-                await eventBus.PublishAsync(pushMessageToPeerEvent);
-                break;
-            //case PushSessionMessageToAuthKeyIdEvent pushSessionMessageToAuthKeyIdEvent:
-            //    await _eventBus.PublishAsync(pushSessionMessageToAuthKeyIdEvent);
-            //    break;
-            //case PushSessionMessageToPeerEvent pushSessionMessageToPeerEvent:
-            //    await _eventBus.PublishAsync(pushSessionMessageToPeerEvent);
-            //    break;
+                    await eventBus.PublishAsync(layeredPushMessageCreatedIntegrationEvent with
+                    {
+                        Data = CompressIfLargePush(layeredPushMessageCreatedIntegrationEvent.Data)
+                    }).ConfigureAwait(false);
+                    break;
 
+                case PushMessageToPeerEvent pushMessageToPeerEvent:
+                    if (NoUpdatesContext.IsSuppressed)
+                    {
+                        if (NoUpdatesContext.SuppressedPermAuthKeyId == 0 && NoUpdatesContext.SuppressedTempAuthKeyId == 0)
+                        {
+                            break;
+                        }
 
-            default:
-                throw new ArgumentOutOfRangeException(nameof(data));
+                        if (pushMessageToPeerEvent.ExcludeAuthKeyId == 0
+                            && NoUpdatesContext.SuppressedPermAuthKeyId != 0)
+                        {
+                            pushMessageToPeerEvent = pushMessageToPeerEvent with
+                            {
+                                ExcludeAuthKeyId = NoUpdatesContext.SuppressedPermAuthKeyId
+                            };
+                        }
+                    }
+
+                    await eventBus.PublishAsync(pushMessageToPeerEvent with
+                    {
+                        Data = CompressIfLargePush(pushMessageToPeerEvent.Data)
+                    }).ConfigureAwait(false);
+                    break;
+
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(data));
             }
         }
         finally
         {
             data.MemoryOwner?.Dispose();
         }
+    }
+
+    private async Task ProcessDataResultAsync(DataResultResponseReceivedEvent evt)
+    {
+        if (evt.DataObject is TRpcResult rpcResult)
+        {
+            using var writer = new ArrayPoolBufferWriter<byte>();
+            evt.DataObject.Serialize(writer);
+            ReadOnlyMemory<byte> payloadBytes;
+
+            if (writer.WrittenCount > RpcResultGzipThresholdBytes)
+            {
+                using var writer2 = new ArrayPoolBufferWriter<byte>();
+                rpcResult.Result.Serialize(writer2);
+                using var writer3 = new ArrayPoolBufferWriter<byte>();
+                gZipHelper.Compress(writer2.WrittenSpan, writer3);
+                rpcResult.Result = new TGzipPacked
+                {
+                    PackedData = writer3.WrittenMemory
+                };
+                using var writer4 = new ArrayPoolBufferWriter<byte>();
+                rpcResult.Serialize(writer4);
+                payloadBytes = writer4.WrittenMemory.ToArray();
+            }
+            else
+            {
+                payloadBytes = writer.WrittenMemory.ToArray();
+            }
+
+            if (rpcAnswerStore != null && evt.ReqMsgId != 0)
+            {
+                var shouldSend = await rpcAnswerStore.SaveAnswerAsync(
+                    evt.TempAuthKeyId,
+                    evt.ReqMsgId,
+                    evt.ReqMsgId,
+                    0,
+                    payloadBytes).ConfigureAwait(false);
+                if (!shouldSend)
+                {
+                    return;
+                }
+            }
+
+            await eventBus.PublishAsync(evt with
+            {
+                DataObject = null,
+                Data = payloadBytes
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        if (evt.DataObject != null)
+        {
+            using var writer = new ArrayPoolBufferWriter<byte>();
+            evt.DataObject.Serialize(writer);
+            var payloadBytes = writer.WrittenMemory.ToArray();
+            await eventBus.PublishAsync(evt with
+            {
+                DataObject = null,
+                Data = payloadBytes
+            }).ConfigureAwait(false);
+            return;
+        }
+
+        // Pre-serialized payload (e.g. re-sent cached response from msg_resend_req).
+        if (!evt.Data.IsEmpty)
+        {
+            await eventBus.PublishAsync(evt).ConfigureAwait(false);
+        }
+    }
+
+    internal ReadOnlyMemory<byte> CompressIfLargePush(ReadOnlyMemory<byte> data)
+    {
+        if (data.Length <= PushUpdateGzipThresholdBytes)
+        {
+            return data;
+        }
+
+        // Avoid double-wrapping already gzip_packed payloads.
+        if (data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(data.Span) == ObjectIdConsts.GzipPackedId)
+        {
+            return data;
+        }
+
+        using var compressedWriter = new ArrayPoolBufferWriter<byte>();
+        gZipHelper.Compress(data.Span, compressedWriter);
+        var packed = new TGzipPacked { PackedData = compressedWriter.WrittenMemory };
+        using var packedWriter = new ArrayPoolBufferWriter<byte>();
+        packed.Serialize(packedWriter);
+
+        return packedWriter.WrittenCount < data.Length
+            ? packedWriter.WrittenMemory.ToArray()
+            : data;
     }
 }

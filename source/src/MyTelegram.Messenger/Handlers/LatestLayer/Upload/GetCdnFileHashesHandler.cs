@@ -1,25 +1,19 @@
+using MyTelegram.Messenger.Services.Upload;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
-/// Get SHA256 hashes for verifying downloaded CDN files
+/// Get SHA256 hashes for verifying downloaded CDN files.
 /// See https://core.telegram.org/method/upload.getCdnFileHashes
 /// </summary>
-internal sealed class GetCdnFileHashesHandler : RpcResultObjectHandler<MyTelegram.Schema.Upload.RequestGetCdnFileHashes, TVector<MyTelegram.Schema.IFileHash>>
+internal sealed class GetCdnFileHashesHandler(
+    ICdnFileService cdnFileService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Upload.RequestGetCdnFileHashes, TVector<MyTelegram.Schema.IFileHash>>
 {
-    private readonly ILogger<GetCdnFileHashesHandler> _logger;
-
-    public GetCdnFileHashesHandler(ILogger<GetCdnFileHashesHandler> logger)
+    protected override Task<TVector<MyTelegram.Schema.IFileHash>> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Upload.RequestGetCdnFileHashes obj)
     {
-        _logger = logger;
-    }
-
-    protected override Task<TVector<MyTelegram.Schema.IFileHash>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Upload.RequestGetCdnFileHashes obj)
-    {
-        // CDN infrastructure not implemented
-        // Return empty hashes
-
-        _logger.LogWarning("GetCdnFileHashes called but CDN not implemented. FileToken: {FileToken}", Convert.ToBase64String(obj.FileToken.ToArray()));
-
-        return Task.FromResult(new TVector<MyTelegram.Schema.IFileHash>());
+        return cdnFileService.GetCdnFileHashesAsync(obj.FileToken, obj.Offset);
     }
 }

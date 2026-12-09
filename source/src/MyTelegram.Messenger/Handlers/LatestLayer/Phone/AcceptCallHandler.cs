@@ -141,7 +141,7 @@ internal sealed class AcceptCallHandler(
                 Chats = new TVector<IChat>(),
                 Date = currentDate
             },
-            excludeAuthKeyId: input.AuthKeyId);
+            excludeAuthKeyId: input.PermAuthKeyId);
 
         return new MyTelegram.Schema.Phone.TPhoneCall
         {

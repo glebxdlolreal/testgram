@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -26,11 +27,17 @@ import (
 // each viewer gets one of them, rewritten onto the first SSRC of the camera's SIM group, which is
 // the only SSRC tgcalls renders for a participant.
 type SFU struct {
-	api              *webrtc.API
-	keyframeInterval time.Duration
+	api               *webrtc.API
+	keyframeInterval  time.Duration
+	recordingDir      string
+	recordingMaxBytes int64
+	recordingTTL      time.Duration
 
 	mu    sync.Mutex
 	calls map[int64]*Call
+
+	recordingsMu sync.Mutex
+	recordings   map[recordingKey]*finishedRecording
 }
 
 type Call struct {
@@ -38,6 +45,7 @@ type Call struct {
 
 	mu           sync.RWMutex
 	participants map[string]*Participant
+	recorder     *callRecorder
 }
 
 type Participant struct {
@@ -62,11 +70,12 @@ type Participant struct {
 	constraints     atomic.Pointer[receiverConstraints]
 	sentIdealHeight int // guarded by mu; -1 until the first SenderVideoConstraints
 
-	connected atomic.Bool
-	received  atomic.Uint64
-	forwarded atomic.Uint64
-	keyframes atomic.Uint64
-	layerPLIs [8]atomic.Uint64
+	connected         atomic.Bool
+	received          atomic.Uint64
+	forwarded         atomic.Uint64
+	keyframes         atomic.Uint64
+	nackRetransmitted atomic.Uint64
+	layerPLIs         [8]atomic.Uint64
 
 	mu      sync.Mutex
 	sources map[uint32]struct{}
@@ -83,12 +92,18 @@ type JoinResult struct {
 type Config struct {
 	PublicIPs []string
 	UDP       net.PacketConn
-	// IncludeLoopback lets tests reach the SFU over 127.0.0.1.
+	// IncludeLoopback lets tests reach the SFU over 127.0.0.1 / ::1.
 	IncludeLoopback bool
 	// KeyframeInterval is how often a camera somebody watches is asked for a keyframe
 	// (default 3s). A viewer's own picture-loss requests name the camera's SSRC, which pion
-	// never hands to the SFU, so the SFU asks on a schedule instead of relaying them.
+	// may not route to the sender, so the SFU also asks on a schedule.
 	KeyframeInterval time.Duration
+	// RecordingDir stores recordings on disk when non-empty; otherwise bounded in-memory buffers are used.
+	RecordingDir string
+	// RecordingMaxBytes caps a single recording's size (default 128 MB).
+	RecordingMaxBytes int64
+	// RecordingTTL is how long finished recordings stay downloadable before cleanup (default 15m).
+	RecordingTTL time.Duration
 }
 
 var videoRTCPFeedback = []webrtc.RTCPFeedback{
@@ -154,9 +169,9 @@ func NewSFU(cfg Config) (*SFU, error) {
 
 	se := webrtc.SettingEngine{}
 	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, cfg.UDP))
-	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	if len(cfg.PublicIPs) > 0 {
-		se.SetNAT1To1IPs(cfg.PublicIPs, webrtc.ICECandidateTypeHost)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+	if publicIPs := normalizePublicIPs(cfg.PublicIPs); len(publicIPs) > 0 {
+		se.SetNAT1To1IPs(publicIPs, webrtc.ICECandidateTypeHost)
 	}
 	se.SetIncludeLoopbackCandidate(cfg.IncludeLoopback)
 	// Telegram clients never send their candidates; the SFU learns them from
@@ -167,12 +182,25 @@ func NewSFU(cfg Config) (*SFU, error) {
 	if interval <= 0 {
 		interval = 3 * time.Second
 	}
+	recMaxBytes := cfg.RecordingMaxBytes
+	if recMaxBytes <= 0 {
+		recMaxBytes = defaultRecordingMaxBytes
+	}
+	recTTL := cfg.RecordingTTL
+	if recTTL <= 0 {
+		recTTL = defaultRecordingTTL
+	}
 	s := &SFU{
-		api:              webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se), webrtc.WithInterceptorRegistry(registry)),
-		keyframeInterval: interval,
-		calls:            map[int64]*Call{},
+		api:               webrtc.NewAPI(webrtc.WithMediaEngine(me), webrtc.WithSettingEngine(se), webrtc.WithInterceptorRegistry(registry)),
+		keyframeInterval:  interval,
+		recordingDir:      cfg.RecordingDir,
+		recordingMaxBytes: recMaxBytes,
+		recordingTTL:      recTTL,
+		calls:             map[int64]*Call{},
+		recordings:        map[recordingKey]*finishedRecording{},
 	}
 	go s.keyframeLoop()
+	go s.recordingSweepLoop()
 	return s, nil
 }
 
@@ -253,21 +281,21 @@ func (s *SFU) Join(callID int64, key string, params *JoinParams) (*JoinResult, e
 			p.sources[l.ssrc] = struct{}{}
 		}
 	}
-	p.audioOut = &forwardTrack{id: fmt.Sprintf("audio-%d-%s", callID, key), kind: webrtc.RTPCodecTypeAudio}
-	p.videoOut = &forwardTrack{id: fmt.Sprintf("video-%d-%s", callID, key), kind: webrtc.RTPCodecTypeVideo}
+	p.audioOut = newForwardTrack(fmt.Sprintf("audio-%d-%s", callID, key), webrtc.RTPCodecTypeAudio)
+	p.videoOut = newForwardTrack(fmt.Sprintf("video-%d-%s", callID, key), webrtc.RTPCodecTypeVideo)
 
 	audioSender, err := pc.AddTrack(p.audioOut)
 	if err != nil {
 		pc.Close()
 		return nil, err
 	}
-	go drainRTCP(audioSender)
+	go p.handleRTCP(audioSender, p.audioOut)
 	videoSender, err := pc.AddTrack(p.videoOut)
 	if err != nil {
 		pc.Close()
 		return nil, err
 	}
-	go drainRTCP(videoSender)
+	go p.handleRTCP(videoSender, p.videoOut)
 
 	if err := p.openDataChannel(); err != nil {
 		pc.Close()
@@ -385,6 +413,7 @@ func (p *Participant) receive(track *webrtc.TrackRemote) {
 		}
 
 		p.call.mu.RLock()
+		rec := p.call.recorder
 		for _, other := range p.call.participants {
 			if other == p {
 				continue
@@ -407,6 +436,10 @@ func (p *Participant) receive(track *webrtc.TrackRemote) {
 			}
 		}
 		p.call.mu.RUnlock()
+
+		if !video && rec != nil {
+			rec.writeAudioRTP(&pkt.Header, pkt.Payload, now)
+		}
 	}
 }
 
@@ -511,17 +544,21 @@ func (s *SFU) Leave(callID int64, key string) bool {
 		p.close()
 	}
 	if empty {
-		s.mu.Lock()
-		if cur := s.calls[callID]; cur == c {
-			c.mu.RLock()
-			if len(c.participants) == 0 {
-				delete(s.calls, callID)
-			}
-			c.mu.RUnlock()
-		}
-		s.mu.Unlock()
+		s.cleanupCallIfEmpty(callID, c)
 	}
 	return p != nil
+}
+
+func (s *SFU) cleanupCallIfEmpty(callID int64, c *Call) {
+	s.mu.Lock()
+	if cur := s.calls[callID]; cur == c {
+		c.mu.RLock()
+		if len(c.participants) == 0 && c.recorder == nil {
+			delete(s.calls, callID)
+		}
+		c.mu.RUnlock()
+	}
+	s.mu.Unlock()
 }
 
 func (p *Participant) forgetViewer(viewer *Participant) {
@@ -555,9 +592,18 @@ func (s *SFU) End(callID int64) {
 	c.mu.Lock()
 	ps := c.participants
 	c.participants = map[string]*Participant{}
+	rec := c.recorder
+	c.recorder = nil
 	c.mu.Unlock()
 	for _, p := range ps {
 		p.close()
+	}
+	if rec != nil {
+		if finished, _, err := rec.finish(s.recordingTTL); err == nil {
+			s.storeFinishedRecording(finished)
+		} else if finished != nil && finished.filePath != "" {
+			_ = os.Remove(finished.filePath)
+		}
 	}
 }
 
@@ -584,13 +630,14 @@ func (s *SFU) Sources(callID int64) []int32 {
 }
 
 type ParticipantStats struct {
-	Key       string `json:"key"`
-	Source    int32  `json:"source"`
-	Endpoint  string `json:"endpoint"`
-	Connected bool   `json:"connected"`
-	Received  uint64 `json:"received_packets"`
-	Forwarded uint64 `json:"forwarded_packets"`
-	Keyframes uint64 `json:"keyframe_requests"`
+	Key               string `json:"key"`
+	Source            int32  `json:"source"`
+	Endpoint          string `json:"endpoint"`
+	Connected         bool   `json:"connected"`
+	Received          uint64 `json:"received_packets"`
+	Forwarded         uint64 `json:"forwarded_packets"`
+	Keyframes         uint64 `json:"keyframe_requests"`
+	NackRetransmitted uint64 `json:"nack_retransmitted"`
 	// Layers is the simulcast layer of this participant's camera each viewer gets, by viewer key.
 	Layers map[string]int `json:"layers,omitempty"`
 	// LayerKeyframes counts the keyframe requests sent for each of the camera's layers.
@@ -609,9 +656,12 @@ func (s *SFU) Stats(callID int64) []ParticipantStats {
 	defer c.mu.RUnlock()
 	out := []ParticipantStats{}
 	for _, p := range c.participants {
-		st := ParticipantStats{Key: p.Key, Source: int32(p.Source), Endpoint: p.Endpoint, Connected: p.connected.Load(),
+		st := ParticipantStats{
+			Key: p.Key, Source: int32(p.Source), Endpoint: p.Endpoint, Connected: p.connected.Load(),
 			Received: p.received.Load(), Forwarded: p.forwarded.Load(), Keyframes: p.keyframes.Load(),
-			DataChannel: p.dc.Load() != nil}
+			NackRetransmitted: p.nackRetransmitted.Load(),
+			DataChannel:       p.dc.Load() != nil,
+		}
 		p.mu.Lock()
 		st.IdealHeight = p.sentIdealHeight
 		p.mu.Unlock()
@@ -636,12 +686,86 @@ func (s *SFU) Stats(callID int64) []ParticipantStats {
 	return out
 }
 
-func drainRTCP(sender *webrtc.RTPSender) {
+// handleRTCP reads incoming RTCP feedback on an outgoing sender, serving NACK
+// retransmissions from the track's per-SSRC packet cache and relaying PLI/FIR
+// keyframe requests to the owning camera.
+func (p *Participant) handleRTCP(sender *webrtc.RTPSender, out *forwardTrack) {
 	buf := make([]byte, 1500)
 	for {
-		if _, _, err := sender.Read(buf); err != nil {
+		n, _, err := sender.Read(buf)
+		if err != nil {
 			return
 		}
+		pkts, err := rtcp.Unmarshal(buf[:n])
+		if err != nil {
+			continue
+		}
+		p.processRTCP(pkts, out)
+	}
+}
+
+func (p *Participant) processRTCP(pkts []rtcp.Packet, out *forwardTrack) {
+	for _, pkt := range pkts {
+		switch fb := pkt.(type) {
+		case *rtcp.TransportLayerNack:
+			if out == nil {
+				continue
+			}
+			for _, pair := range fb.Nacks {
+				pair.Range(func(seq uint16) bool {
+					if out.retransmit(fb.MediaSSRC, seq) {
+						p.nackRetransmitted.Add(1)
+					}
+					return true
+				})
+			}
+		case *rtcp.PictureLossIndication:
+			p.requestKeyframeForSSRC(fb.MediaSSRC)
+		case *rtcp.FullIntraRequest:
+			triggered := map[uint32]bool{}
+			for _, entry := range fb.FIR {
+				if entry.SSRC != 0 && !triggered[entry.SSRC] {
+					triggered[entry.SSRC] = true
+					p.requestKeyframeForSSRC(entry.SSRC)
+				}
+			}
+			if fb.MediaSSRC != 0 && !triggered[fb.MediaSSRC] {
+				p.requestKeyframeForSSRC(fb.MediaSSRC)
+			}
+		}
+	}
+}
+
+func (p *Participant) requestKeyframeForSSRC(mediaSSRC uint32) {
+	if mediaSSRC == 0 || p.call == nil {
+		return
+	}
+	var camera *Participant
+	layer := 0
+
+	p.call.mu.RLock()
+	for _, other := range p.call.participants {
+		if other.videoMain == mediaSSRC {
+			camera = other
+			other.selMu.Lock()
+			if sel := other.selectors[p]; sel != nil {
+				if l := sel.layer(); l >= 0 {
+					layer = l
+				}
+			}
+			other.selMu.Unlock()
+			break
+		}
+		if l, ok := other.layerOf[mediaSSRC]; ok {
+			camera = other
+			layer = l
+			break
+		}
+	}
+	p.call.mu.RUnlock()
+
+	if camera != nil {
+		camera.requestKeyframe(layer)
 	}
 }
 
@@ -659,15 +783,125 @@ func probingSsrc() int32 {
 	return int32(binary.BigEndian.Uint32(b[:]) | 0x80000000)
 }
 
+const (
+	nackCacheSize = 512
+	nackMaxSSRCs  = 64
+)
+
+type cachedRTPPacket struct {
+	valid   bool
+	seq     uint16
+	header  rtp.Header
+	payload []byte
+}
+
+type ssrcRing struct {
+	slots    []cachedRTPPacket
+	lastUsed uint64
+}
+
+// rtpPacketCache is a thread-safe per-SSRC ring buffer of forwarded RTP packets
+// used to answer RTCP NACK retransmission requests.
+type rtpPacketCache struct {
+	mu       sync.RWMutex
+	size     int
+	maxSSRCs int
+	clock    uint64
+	bySSRC   map[uint32]*ssrcRing
+}
+
+func newRTPPacketCache(size, maxSSRCs int) *rtpPacketCache {
+	if size <= 0 {
+		size = nackCacheSize
+	}
+	if maxSSRCs <= 0 {
+		maxSSRCs = nackMaxSSRCs
+	}
+	return &rtpPacketCache{
+		size:     size,
+		maxSSRCs: maxSSRCs,
+		bySSRC:   map[uint32]*ssrcRing{},
+	}
+}
+
+func (c *rtpPacketCache) put(h *rtp.Header, payload []byte) {
+	if h == nil {
+		return
+	}
+	clonedHeader := h.Clone()
+	clonedPayload := append([]byte(nil), payload...)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.size <= 0 {
+		c.size = nackCacheSize
+	}
+	if c.maxSSRCs <= 0 {
+		c.maxSSRCs = nackMaxSSRCs
+	}
+	if c.bySSRC == nil {
+		c.bySSRC = map[uint32]*ssrcRing{}
+	}
+
+	c.clock++
+	ring := c.bySSRC[h.SSRC]
+	if ring == nil {
+		if len(c.bySSRC) >= c.maxSSRCs {
+			var oldestSSRC uint32
+			var oldestTick uint64
+			first := true
+			for ssrc, r := range c.bySSRC {
+				if first || r.lastUsed < oldestTick {
+					oldestSSRC = ssrc
+					oldestTick = r.lastUsed
+					first = false
+				}
+			}
+			delete(c.bySSRC, oldestSSRC)
+		}
+		ring = &ssrcRing{slots: make([]cachedRTPPacket, c.size)}
+		c.bySSRC[h.SSRC] = ring
+	}
+	ring.lastUsed = c.clock
+	slot := &ring.slots[int(h.SequenceNumber)%len(ring.slots)]
+	slot.valid = true
+	slot.seq = h.SequenceNumber
+	slot.header = clonedHeader
+	slot.payload = clonedPayload
+}
+
+func (c *rtpPacketCache) get(ssrc uint32, seq uint16) (rtp.Header, []byte, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	ring := c.bySSRC[ssrc]
+	if ring == nil || len(ring.slots) == 0 {
+		return rtp.Header{}, nil, false
+	}
+	slot := &ring.slots[int(seq)%len(ring.slots)]
+	if !slot.valid || slot.seq != seq {
+		return rtp.Header{}, nil, false
+	}
+	return slot.header.Clone(), append([]byte(nil), slot.payload...), true
+}
+
 // forwardTrack is the one outgoing track per participant and kind. Unlike pion's
 // static tracks it keeps each packet's own SSRC, so every speaker and camera reaches
 // the listener as a separate stream, as from Telegram's SFU.
 type forwardTrack struct {
-	id   string
-	kind webrtc.RTPCodecType
+	id    string
+	kind  webrtc.RTPCodecType
+	cache *rtpPacketCache
 
 	mu     sync.RWMutex
 	writer webrtc.TrackLocalWriter
+}
+
+func newForwardTrack(id string, kind webrtc.RTPCodecType) *forwardTrack {
+	return &forwardTrack{
+		id:    id,
+		kind:  kind,
+		cache: newRTPPacketCache(nackCacheSize, nackMaxSSRCs),
+	}
 }
 
 func (t *forwardTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParameters, error) {
@@ -702,7 +936,29 @@ func (t *forwardTrack) write(h *rtp.Header, payload []byte) bool {
 	if w == nil {
 		return false
 	}
-	header := *h
+	if t.cache != nil {
+		t.cache.put(h, payload)
+	}
+	header := h.Clone()
+	_, err := w.WriteRTP(&header, payload)
+	return err == nil
+}
+
+// retransmit resends a cached RTP packet matching (ssrc, seq) without re-caching it.
+func (t *forwardTrack) retransmit(ssrc uint32, seq uint16) bool {
+	if t.cache == nil {
+		return false
+	}
+	header, payload, ok := t.cache.get(ssrc, seq)
+	if !ok {
+		return false
+	}
+	t.mu.RLock()
+	w := t.writer
+	t.mu.RUnlock()
+	if w == nil {
+		return false
+	}
 	_, err := w.WriteRTP(&header, payload)
 	return err == nil
 }

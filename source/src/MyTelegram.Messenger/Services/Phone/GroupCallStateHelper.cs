@@ -166,8 +166,17 @@ internal static class GroupCallStateHelper
         };
     }
 
-    public static TGroupCall ToGroupCall(GroupCallDocument call, long selfUserId, long? accessHash = null)
+    public static TGroupCall ToGroupCall(
+        GroupCallDocument call,
+        long selfUserId,
+        long? accessHash = null,
+        IPeer? defaultSendAs = null)
     {
+        var effectiveSendAs = defaultSendAs ??
+            (call.DefaultSendAsPeerId.HasValue && call.DefaultSendAsPeerType.HasValue
+                ? ToPeer((PeerType)call.DefaultSendAsPeerType.Value, call.DefaultSendAsPeerId.Value)
+                : null);
+
         return new TGroupCall
         {
             Id = call.CallId,
@@ -195,9 +204,7 @@ internal static class GroupCallStateHelper
             UnmutedVideoLimit = 100,
             InviteLink = call.Conference ? call.InviteLink : null,
             SendPaidMessagesStars = call.SendPaidMessagesStars,
-            DefaultSendAs = call.DefaultSendAsPeerId.HasValue && call.DefaultSendAsPeerType.HasValue
-                ? ToPeer((PeerType)call.DefaultSendAsPeerType.Value, call.DefaultSendAsPeerId.Value)
-                : null
+            DefaultSendAs = effectiveSendAs
         };
     }
 
@@ -269,6 +276,243 @@ internal static class GroupCallStateHelper
             .FirstOrDefaultAsync();
 
         return saved == null ? null : ToPeer((PeerType)saved.JoinAsPeerType, saved.JoinAsPeerId);
+    }
+
+    /// <summary>Per-user default <c>send_as</c> saved via <c>phone.saveDefaultSendAs</c> for a group call.</summary>
+    public static async Task<IPeer?> GetSavedDefaultSendAsAsync(
+        IMongoDatabase database,
+        long callId,
+        long userId)
+    {
+        var saved = await database.GetCollection<GroupCallUserSendAsDocument>("group_call_user_send_as")
+            .Find(document => document.Id == $"{callId}:{userId}")
+            .FirstOrDefaultAsync();
+
+        return saved == null ? null : ToPeer((PeerType)saved.SendAsPeerType, saved.SendAsPeerId);
+    }
+
+    /// <summary>
+    /// Verifies that <paramref name="userId"/> is authorized to act as <paramref name="peer"/>
+    /// (either themselves or a channel they administer).
+    /// </summary>
+    public static async Task EnsureAuthorizedPeerIdentityAsync(
+        Peer? peer,
+        long userId,
+        IChannelAdminRightsChecker channelAdminRightsChecker,
+        RpcError invalidError)
+    {
+        var normalized = NormalizeSelf(peer);
+        if (normalized == null)
+        {
+            invalidError.ThrowRpcError();
+            return;
+        }
+
+        if (normalized.PeerType == PeerType.User)
+        {
+            if (normalized.PeerId != userId)
+            {
+                invalidError.ThrowRpcError();
+            }
+
+            return;
+        }
+
+        if (normalized.PeerType == PeerType.Channel &&
+            await channelAdminRightsChecker.HasChatAdminRightAsync(normalized.PeerId, userId, _ => true))
+        {
+            return;
+        }
+
+        invalidError.ThrowRpcError();
+    }
+
+    /// <summary>
+    /// Validates the E2E conference blockchain block &amp; public key passed to <c>phone.createConferenceCall</c>.
+    /// </summary>
+    public static void ValidateConferenceJoinMaterial(ReadOnlyMemory<byte>? publicKey, ReadOnlyMemory<byte>? block)
+    {
+        if (publicKey.HasValue && publicKey.Value.Length != 32)
+        {
+            RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
+        }
+
+        if (block.HasValue)
+        {
+            var span = block.Value.Span;
+            if (span.IsEmpty || span.Length > 1_048_576)
+            {
+                RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
+            }
+
+            if (span.Length >= 32)
+            {
+                var allZero = true;
+                for (var i = 0; i < span.Length; i++)
+                {
+                    if (span[i] != 0)
+                    {
+                        allZero = false;
+                        break;
+                    }
+                }
+
+                if (allZero)
+                {
+                    RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Aggregates paid group-call Star donations for <paramref name="call"/> from <c>group_call_donors</c>
+    /// (and falls back to <c>group_call_messages</c> / embedded messages if no donor ledger rows exist yet).
+    /// </summary>
+    public static async Task<MyTelegram.Schema.Phone.TGroupCallStars> BuildGroupCallStarsAsync(
+        IMongoDatabase database,
+        GroupCallDocument call,
+        IRequestInput input,
+        IUserConverterService? userConverterService,
+        IChatConverterService? chatConverterService)
+    {
+        var donorsCollection = database.GetCollection<GroupCallDonorDocument>("group_call_donors");
+        var donors = await donorsCollection
+            .Find(d => d.CallId == call.CallId && d.Stars > 0)
+            .ToListAsync();
+
+        if (donors.Count == 0)
+        {
+            var storedMessages = await database.GetCollection<GroupCallStoredMessageDocument>("group_call_messages")
+                .Find(m => m.CallId == call.CallId && !m.Deleted && m.PaidMessageStars > 0)
+                .ToListAsync();
+
+            var grouped = new Dictionary<string, GroupCallDonorDocument>(StringComparer.Ordinal);
+            if (storedMessages.Count > 0)
+            {
+                foreach (var msg in storedMessages)
+                {
+                    var stars = msg.PaidMessageStars.GetValueOrDefault();
+                    if (stars <= 0) continue;
+                    var key = $"{msg.FromPeerType}:{msg.FromPeerId}";
+                    if (!grouped.TryGetValue(key, out var entry))
+                    {
+                        entry = new GroupCallDonorDocument
+                        {
+                            Id = $"{call.CallId}:{key}",
+                            CallId = call.CallId,
+                            UserId = msg.SenderUserId > 0 ? msg.SenderUserId : (msg.FromPeerType == (int)PeerType.User ? msg.FromPeerId : 0),
+                            PeerId = msg.FromPeerId,
+                            PeerType = msg.FromPeerType,
+                            Anonymous = false,
+                            Stars = 0,
+                            LastDate = msg.Date
+                        };
+                        grouped[key] = entry;
+                    }
+
+                    entry.Stars += stars;
+                    if (msg.Date > entry.LastDate) entry.LastDate = msg.Date;
+                }
+            }
+            else
+            {
+                foreach (var msg in call.Messages)
+                {
+                    var stars = msg.PaidMessageStars.GetValueOrDefault();
+                    if (msg.Deleted || stars <= 0) continue;
+                    var key = $"{msg.FromPeerType}:{msg.FromPeerId}";
+                    if (!grouped.TryGetValue(key, out var entry))
+                    {
+                        entry = new GroupCallDonorDocument
+                        {
+                            Id = $"{call.CallId}:{key}",
+                            CallId = call.CallId,
+                            UserId = msg.FromPeerType == (int)PeerType.User ? msg.FromPeerId : 0,
+                            PeerId = msg.FromPeerId,
+                            PeerType = msg.FromPeerType,
+                            Anonymous = false,
+                            Stars = 0,
+                            LastDate = msg.Date
+                        };
+                        grouped[key] = entry;
+                    }
+
+                    entry.Stars += stars;
+                    if (msg.Date > entry.LastDate) entry.LastDate = msg.Date;
+                }
+            }
+
+            donors = grouped.Values.ToList();
+        }
+
+        var ordered = donors
+            .Where(d => d.Stars > 0)
+            .OrderByDescending(d => d.Stars)
+            .ThenByDescending(d => d.LastDate)
+            .ToList();
+
+        var totalStars = ordered.Sum(d => d.Stars);
+        var topList = ordered.Take(100).ToList();
+        var myDonor = ordered.FirstOrDefault(d => d.UserId == input.UserId ||
+                                                  (!d.Anonymous && d.PeerType == (int)PeerType.User && d.PeerId == input.UserId));
+        if (myDonor != null && !topList.Contains(myDonor))
+        {
+            topList.Add(myDonor);
+        }
+
+        var topDonors = new TVector<IGroupCallDonor>();
+        var userIds = new List<long>();
+        var channelIds = new List<long>();
+
+        for (var i = 0; i < topList.Count; i++)
+        {
+            var donor = topList[i];
+            var isMy = donor.UserId == input.UserId ||
+                       (!donor.Anonymous && donor.PeerType == (int)PeerType.User && donor.PeerId == input.UserId);
+            IPeer? peerId = null;
+            if (!donor.Anonymous && donor.PeerId.HasValue && donor.PeerType.HasValue)
+            {
+                var pt = (PeerType)donor.PeerType.Value;
+                peerId = ToPeer(pt, donor.PeerId.Value);
+                if (pt == PeerType.User)
+                {
+                    userIds.Add(donor.PeerId.Value);
+                }
+                else if (pt == PeerType.Channel)
+                {
+                    channelIds.Add(donor.PeerId.Value);
+                }
+            }
+
+            topDonors.Add(new TGroupCallDonor
+            {
+                Top = i < 3,
+                My = isMy,
+                PeerId = peerId,
+                Stars = donor.Stars
+            });
+        }
+
+        TVector<IUser> users;
+        TVector<IChat> chats;
+        if (userConverterService != null && chatConverterService != null)
+        {
+            (users, chats) = await LoadUsersAndChatsAsync(input, userConverterService, chatConverterService, userIds, channelIds);
+        }
+        else
+        {
+            users = new TVector<IUser>();
+            chats = new TVector<IChat>();
+        }
+
+        return new MyTelegram.Schema.Phone.TGroupCallStars
+        {
+            TotalStars = totalStars,
+            TopDonors = topDonors,
+            Chats = chats,
+            Users = users
+        };
     }
 
     public static async Task SendGroupCallServiceMessageAsync(

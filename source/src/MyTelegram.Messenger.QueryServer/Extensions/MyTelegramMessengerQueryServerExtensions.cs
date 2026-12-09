@@ -36,8 +36,11 @@ public static class MyTelegramMessengerQueryServerExtensions
 
         // PUSH notification delivery: consume the LayeredPushMessageCreatedIntegrationEvent that
         // DomainEventHandlerBase already publishes with a PushData payload, and dispatch it to
-        // FCM/APNS/Web-Push. See https://corefork.telegram.org/api/push-updates
+        // FCM/APNS/Web-Push/HMS/WNS/Internal. See https://corefork.telegram.org/api/push-updates
         services.AddSubscription<LayeredPushMessageCreatedIntegrationEvent, PushNotificationEventHandler>();
+        // Refresh the Redis online marker on incoming QueryServer traffic & online presence events.
+        services.AddSubscription<MessengerQueryDataReceivedEvent, PushSessionActivityHandler>();
+        services.AddSubscription<UserIsOnlineEvent, PushSessionActivityHandler>();
     }
 
     public static void AddMyTelegramMessengerQueryServer(this IServiceCollection services, Action<IEventFlowOptions>? configure = null)

@@ -12,7 +12,8 @@ public class DefaultDataProcessor<TData>(
     IInvokeAfterMsgProcessor invokeAfterMsgProcessor,
     // Injected as a collection so hosts that serve requests without the messenger services
     // registered (which is where the validator lives) still resolve this processor.
-    IEnumerable<IFromMessageContextValidator>? fromMessageContextValidators = null)
+    IEnumerable<IFromMessageContextValidator>? fromMessageContextValidators = null,
+    IRpcAnswerStore? rpcAnswerStore = null)
     : IDataProcessor<TData>
     where TData : DataReceivedEvent
 {
@@ -28,6 +29,11 @@ public class DefaultDataProcessor<TData>(
                 var req = GetRequestInput(obj);
                 try
                 {
+                    if (rpcAnswerStore != null && req.ReqMsgId != 0)
+                    {
+                        await rpcAnswerStore.MarkRunningAsync(req.AuthKeyId, req.ReqMsgId);
+                    }
+
                     data = GetData(obj);
 
                     if (BotMethodPolicy.IsForbiddenForBot(req.UserId, data))

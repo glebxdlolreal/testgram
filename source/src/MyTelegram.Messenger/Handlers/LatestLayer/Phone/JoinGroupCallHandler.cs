@@ -33,7 +33,15 @@ internal sealed class JoinGroupCallHandler(
         var groupCall = await _groupCallCollection.Find(filter).FirstOrDefaultAsync();
         if (groupCall == null || !groupCall.Active)
         {
-            RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
+            if (obj.Call is TInputGroupCallSlug)
+            {
+                RpcErrors.RpcErrors400.InviteHashExpired.ThrowRpcError();
+            }
+            else
+            {
+                RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
+            }
+
             return null!;
         }
 
@@ -195,6 +203,7 @@ internal sealed class JoinGroupCallHandler(
         // A conference that reached this point carries no invite for the caller.
         if (groupCall.Conference)
         {
+            RpcErrors.RpcErrors403.GroupcallForbidden.ThrowRpcError();
             return false;
         }
 

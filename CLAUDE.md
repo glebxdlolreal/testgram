@@ -1,6 +1,6 @@
 # Testgram Development Guide
 
-Self-hosted C# Telegram server (MyTelegram fork): MTProto 2.0, API Layer 222.
+Self-hosted C# Telegram server (MyTelegram fork): MTProto 2.0, API Layer 224.
 Stack: .NET 10, CQRS/Event Sourcing (EventFlow), MongoDB, RabbitMQ, Redis, MinIO, Coturn.
 Solution: `source/MyTelegram.slnx`. Tests: `source/test/*`.
 

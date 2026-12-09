@@ -22,8 +22,11 @@ public class GroupCallDocument
     public bool MessagesEnabled { get; set; } = true;
     public bool RecordVideoActive { get; set; }
     public string? RecordTitle { get; set; }
+    public string? ActiveRecordingId { get; set; }
+    public long? RecordAdminUserId { get; set; }
     public string? Title { get; set; }
     public int? ScheduleDate { get; set; }
+    public bool ScheduleReminderSent { get; set; }
     public int? RecordStartDate { get; set; }
     public long? SendPaidMessagesStars { get; set; }
     public string? InviteHash { get; set; }
@@ -119,5 +122,58 @@ public class GroupCallRtmpStreamDocument
     public int PeerType { get; set; }
     public string Url { get; set; } = string.Empty;
     public string Key { get; set; } = string.Empty;
+    public int Date { get; set; }
+}
+
+public class GroupCallDonorDocument
+{
+    public string Id { get; set; } = string.Empty;
+    public long CallId { get; set; }
+    public long UserId { get; set; }
+    public long? PeerId { get; set; }
+    public int? PeerType { get; set; }
+    public bool Anonymous { get; set; }
+    public long Stars { get; set; }
+    public int LastDate { get; set; }
+}
+
+public class GroupCallStoredMessageDocument
+{
+    public string Id { get; set; } = string.Empty;
+    public long CallId { get; set; }
+    public int MessageId { get; set; }
+    public long RandomId { get; set; }
+    public long SenderUserId { get; set; }
+    public long FromPeerId { get; set; }
+    public int FromPeerType { get; set; }
+    public int Date { get; set; }
+    public string Text { get; set; } = string.Empty;
+    public byte[] MessageBytes { get; set; } = [];
+    public long? PaidMessageStars { get; set; }
+    public bool FromAdmin { get; set; }
+    public bool Deleted { get; set; }
+}
+
+public class GroupCallUserSendAsDocument
+{
+    public string Id { get; set; } = string.Empty;
+    public long CallId { get; set; }
+    public long UserId { get; set; }
+    public long SendAsPeerId { get; set; }
+    public int SendAsPeerType { get; set; }
+    public int Date { get; set; }
+}
+
+public class CallLogDocument
+{
+    public string Id { get; set; } = string.Empty;
+    public long CallId { get; set; }
+    public long UserId { get; set; }
+    public long FileId { get; set; }
+    public string? FileName { get; set; }
+    public string? Md5Checksum { get; set; }
+    public long Size { get; set; }
+    public bool StoredInObjectStore { get; set; }
+    public byte[]? Bytes { get; set; }
     public int Date { get; set; }
 }

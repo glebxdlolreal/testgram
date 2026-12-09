@@ -28,6 +28,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\MyTelegram.DataSeeder\MyTelegram.DataSeeder.csproj" Aliases="DataSeeder" />
     <ProjectReference Include="..\..\src\MyTelegram.MyPortal\MyTelegram.MyPortal.csproj" Aliases="MyPortal" />
+    <ProjectReference Include="..\..\src\MyTelegram.SmsSender\MyTelegram.SmsSender.csproj" Aliases="SmsSender" />
     <ProjectReference Include="..\..\src\MyTelegram.Messenger\MyTelegram.Messenger.csproj" />
     <ProjectReference Include="..\..\src\MyTelegram.Messenger.QueryServer\MyTelegram.Messenger.QueryServer.csproj" />
     <ProjectReference Include="..\..\src\MyTelegram.Schema\MyTelegram.Schema.csproj" />

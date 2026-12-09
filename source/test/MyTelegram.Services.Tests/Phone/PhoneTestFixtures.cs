@@ -150,6 +150,12 @@ public static class PhoneTestFixtures
                 continue;
             }
 
+            if (parameters[i].HasDefaultValue)
+            {
+                filled[i] = parameters[i].DefaultValue!;
+                continue;
+            }
+
             throw new InvalidOperationException(
                 $"{handlerType.Name} needs a {parameterType.Name} that the test did not supply.");
         }
@@ -868,4 +874,50 @@ public sealed class FakeGroupCallMediaServer : IGroupCallMediaServer
 
     public Task<IReadOnlySet<int>?> GetSourcesAsync(long callId, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlySet<int>?>(IsConfigured ? Sources : null);
+
+    public Dictionary<string, byte[]> Recordings { get; } = new();
+    public List<(long CallId, string? Title, bool Video, bool Portrait)> RecordingStarts { get; } = new();
+    public List<long> RecordingStops { get; } = new();
+    public List<(long CallId, string RecordingId)> RecordingDeletes { get; } = new();
+
+    public Task<GroupCallRecordingStartResult?> StartRecordingAsync(
+        long callId,
+        string? title = null,
+        bool video = false,
+        bool portrait = false,
+        CancellationToken cancellationToken = default)
+    {
+        RecordingStarts.Add((callId, title, video, portrait));
+        var id = $"rec-{callId}-{RecordingStarts.Count}";
+        return Task.FromResult<GroupCallRecordingStartResult?>(
+            new GroupCallRecordingStartResult(id, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), title));
+    }
+
+    public Task<GroupCallRecordingStopResult?> StopRecordingAsync(
+        long callId,
+        CancellationToken cancellationToken = default)
+    {
+        RecordingStops.Add(callId);
+        var id = Recordings.Keys.FirstOrDefault() ?? $"rec-{callId}-1";
+        var size = Recordings.TryGetValue(id, out var data) ? data.Length : 0;
+        return Task.FromResult<GroupCallRecordingStopResult?>(
+            new GroupCallRecordingStopResult(id, "audio/ogg", 12, size, 100, "Recording", $"/v1/calls/{callId}/record/{id}"));
+    }
+
+    public Task<byte[]?> DownloadRecordingAsync(
+        long callId,
+        string recordingId,
+        CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(Recordings.TryGetValue(recordingId, out var bytes) ? bytes : null);
+    }
+
+    public Task DeleteRecordingAsync(
+        long callId,
+        string recordingId,
+        CancellationToken cancellationToken = default)
+    {
+        RecordingDeletes.Add((callId, recordingId));
+        return Task.CompletedTask;
+    }
 }

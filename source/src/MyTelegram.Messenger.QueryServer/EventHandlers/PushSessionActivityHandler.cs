@@ -7,7 +7,7 @@
 /// connected (matching upstream Telegram behaviour).
 /// </summary>
 public class PushSessionActivityHandler(IPushOnlineFilter onlineFilter, ILogger<PushSessionActivityHandler> logger)
-    : IEventHandler<MessengerQueryDataReceivedEvent>, ITransientDependency
+    : IEventHandler<MessengerQueryDataReceivedEvent>, IEventHandler<UserIsOnlineEvent>, ITransientDependency
 {
     public async Task HandleEventAsync(MessengerQueryDataReceivedEvent eventData)
     {
@@ -17,14 +17,28 @@ public class PushSessionActivityHandler(IPushOnlineFilter onlineFilter, ILogger<
             return;
         }
 
+        await MarkOnlineSafeAsync(eventData.PermAuthKeyId);
+    }
+
+    public async Task HandleEventAsync(UserIsOnlineEvent eventData)
+    {
+        if (eventData.PermAuthKeyId == 0 || eventData.UserId == 0)
+        {
+            return;
+        }
+
+        await MarkOnlineSafeAsync(eventData.PermAuthKeyId);
+    }
+
+    private async Task MarkOnlineSafeAsync(long permAuthKeyId)
+    {
         try
         {
-            await onlineFilter.MarkOnlineAsync(eventData.PermAuthKeyId);
+            await onlineFilter.MarkOnlineAsync(permAuthKeyId);
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Failed to refresh online marker for permAuthKeyId={PermAuthKeyId}",
-                eventData.PermAuthKeyId);
+            logger.LogDebug(ex, "Failed to refresh online marker for permAuthKeyId={PermAuthKeyId}", permAuthKeyId);
         }
     }
 }

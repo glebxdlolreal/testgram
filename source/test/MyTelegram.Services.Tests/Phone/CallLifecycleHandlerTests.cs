@@ -86,10 +86,10 @@ public class CallLifecycleHandlerTests
         accepted.GB.ShouldBe(harness.GbBytes);
 
         // R4.3: the accepting callee's OTHER devices receive updatePhoneCall{ phoneCallDiscarded },
-        // and that push excludes the accepting device (excludeAuthKeyId).
+        // and that push excludes the accepting device via PermAuthKeyId (PFS-safe).
         var otherDevicePush = harness.Sender.PushesToUser(CalleeId).ShouldHaveSingleItem();
         PhoneCallOf(otherDevicePush).ShouldBeOfType<TPhoneCallDiscarded>();
-        otherDevicePush.ExcludeAuthKeyId.ShouldBe(harness.CalleeInput.AuthKeyId);
+        otherDevicePush.ExcludeAuthKeyId.ShouldBe(harness.CalleeInput.PermAuthKeyId);
 
         // -- confirm (caller, g_a) → state 'confirmed' ----------------------------------------------
         harness.Sender.Clear();

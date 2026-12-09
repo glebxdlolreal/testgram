@@ -1,5 +1,6 @@
 ﻿using MyTelegram.Domain.Aggregates.Device;
 using MyTelegram.Messenger.Services.Phone;
+using StackExchange.Redis;
 
 namespace MyTelegram.Messenger.CommandServer.EventHandlers;
 
@@ -8,7 +9,9 @@ public class MessengerEventHandler(
     IMessageQueueProcessor<MessengerCommandDataReceivedEvent> processor,
     IObjectMessageSender objectMessageSender,
     IMessageQueueProcessor<NewDeviceCreatedEvent> newDeviceCreatedProcessor,
-    IUserAccessHashKeyCache userAccessHashKeyCache)
+    IUserAccessHashKeyCache userAccessHashKeyCache,
+    IConnectionMultiplexer? redis = null,
+    ILogger<MessengerEventHandler>? logger = null)
     :
         IEventHandler<MessengerCommandDataReceivedEvent>,
         IEventHandler<NewDeviceCreatedEvent>,
@@ -16,6 +19,9 @@ public class MessengerEventHandler(
         IEventHandler<AuthKeyUnRegisteredIntegrationEvent>,
         IEventHandler<UserIsOnlineEvent>, ITransientDependency
 {
+    private const int PushOnlineTtlSeconds = 90;
+    private const string PushOnlineKeyPrefix = "push:online:";
+
     public Task HandleEventAsync(AuthKeyUnRegisteredIntegrationEvent eventData)
     {
         var command = new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(eventData.PermAuthKeyId),
@@ -35,6 +41,11 @@ public class MessengerEventHandler(
     public async Task HandleEventAsync(MessengerCommandDataReceivedEvent eventData)
     {
         await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
+        if (eventData.PermAuthKeyId != 0 && eventData.UserId != 0)
+        {
+            await MarkPushOnlineSafeAsync(eventData.PermAuthKeyId);
+        }
+
         processor.Enqueue(eventData, eventData.PermAuthKeyId);
     }
 
@@ -44,9 +55,35 @@ public class MessengerEventHandler(
         return Task.CompletedTask;
     }
 
-    public Task HandleEventAsync(UserIsOnlineEvent eventData)
+    public async Task HandleEventAsync(UserIsOnlineEvent eventData)
     {
+        if (eventData.PermAuthKeyId != 0 && eventData.UserId != 0)
+        {
+            await MarkPushOnlineSafeAsync(eventData.PermAuthKeyId);
+        }
+
         var updatesTooLong = new TUpdatesTooLong();
-        return objectMessageSender.PushSessionMessageToAuthKeyIdAsync(eventData.TempAuthKeyId, updatesTooLong);
+        await objectMessageSender.PushSessionMessageToAuthKeyIdAsync(eventData.TempAuthKeyId, updatesTooLong);
+    }
+
+    private async Task MarkPushOnlineSafeAsync(long permAuthKeyId)
+    {
+        if (redis == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await redis.GetDatabase().StringSetAsync(
+                PushOnlineKeyPrefix + permAuthKeyId.ToString("x"),
+                "1",
+                TimeSpan.FromSeconds(PushOnlineTtlSeconds));
+        }
+        catch (Exception ex)
+        {
+            logger?.LogDebug(ex, "Failed to refresh push online marker from CommandServer for permAuthKeyId={PermAuthKeyId}",
+                permAuthKeyId);
+        }
     }
 }

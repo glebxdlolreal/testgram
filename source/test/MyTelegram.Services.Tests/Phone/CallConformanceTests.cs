@@ -79,9 +79,9 @@ public class CallConformanceTests
         pushes[2].ExcludeAuthKeyId.ShouldBeNull();
 
         // 3b. acceptCall → the accepting callee's OTHER devices receive updatePhoneCall{ phoneCallDiscarded },
-        //     excluding the accepting device via excludeAuthKeyId (R30.2 - single-device acceptance).
+        //     excluding the accepting device via permanent auth key id (R30.2 - single-device acceptance / PFS).
         AssertPhoneCallPush(pushes[3], CalleeId, typeof(TPhoneCallDiscarded));
-        pushes[3].ExcludeAuthKeyId.ShouldBe(harness.CalleeInput.AuthKeyId);
+        pushes[3].ExcludeAuthKeyId.ShouldBe(harness.CalleeInput.PermAuthKeyId);
 
         // 4. confirmCall → callee receives updatePhoneCall{ phoneCall } with connections.
         AssertPhoneCallPush(pushes[4], CalleeId, typeof(MyTelegram.Schema.TPhoneCall));
@@ -92,9 +92,9 @@ public class CallConformanceTests
         pushes[5].ExcludeAuthKeyId.ShouldBeNull();
 
         // 5b. discardCall → the discarding user's OWN other devices also receive phoneCallDiscarded so
-        //     they stop ringing, excluding the device that issued the request (it has the RPC result).
+        //     they stop ringing, excluding the device that issued the request via PermAuthKeyId.
         AssertPhoneCallPush(pushes[6], CallerId, typeof(TPhoneCallDiscarded));
-        pushes[6].ExcludeAuthKeyId.ShouldBe(harness.CallerInput.AuthKeyId);
+        pushes[6].ExcludeAuthKeyId.ShouldBe(harness.CallerInput.PermAuthKeyId);
     }
 
     // ---- group-call full flow -------------------------------------------------------------------

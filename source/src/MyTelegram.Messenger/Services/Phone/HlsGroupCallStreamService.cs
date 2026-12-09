@@ -125,7 +125,14 @@ public sealed class HlsGroupCallStreamService(
         {
             try
             {
-                var result = await ReadCachedPartAsync(groupCall, video, channel, location.TimeMs, durationMs, refresh: attempt > 0);
+                var result = await ReadCachedPartAsync(
+                    groupCall,
+                    video,
+                    channel,
+                    location.VideoQuality,
+                    location.TimeMs,
+                    durationMs,
+                    refresh: attempt > 0);
 
                 logger.LogInformation(
                     "Returning group call HLS chunk: CallId={CallId}, TimeMs={TimeMs}, Scale={Scale}, VideoChannel={VideoChannel}, VideoQuality={VideoQuality}, Bytes={Bytes}",
@@ -165,6 +172,7 @@ public sealed class HlsGroupCallStreamService(
         GroupCallDocument groupCall,
         bool video,
         int channel,
+        int? videoQuality,
         long fromMs,
         int durationMs,
         bool refresh)
@@ -195,9 +203,9 @@ public sealed class HlsGroupCallStreamService(
             _partCache.TryRemove(expired, out _);
         }
 
-        var key = $"{groupCall.CallId}:{video}:{channel}:{fromMs}:{durationMs}";
+        var key = $"{groupCall.CallId}:{video}:{channel}:{videoQuality ?? -1}:{fromMs}:{durationMs}";
         var entry = _partCache.GetOrAdd(key, _ => (
-            new Lazy<Task<byte[]>>(() => BuildPartAsync(groupCall, video, manifest, fragments, audioManifest, audioFragments, fromMs, durationMs)),
+            new Lazy<Task<byte[]>>(() => BuildPartAsync(groupCall, video, videoQuality, manifest, fragments, audioManifest, audioFragments, fromMs, durationMs)),
             now.Add(PartCacheTtl)));
         try
         {
@@ -217,6 +225,7 @@ public sealed class HlsGroupCallStreamService(
     private async Task<byte[]> BuildPartAsync(
         GroupCallDocument groupCall,
         bool video,
+        int? videoQuality,
         MediaManifest manifest,
         List<HlsFragment> fragments,
         MediaManifest? audioManifest,
@@ -232,8 +241,8 @@ public sealed class HlsGroupCallStreamService(
         }
 
         var media = video
-            ? await muxer.BuildAsync(main, audio, fromMs, durationMs, MaxPartBytes - TelegramPartHeaderBytes)
-            : await muxer.BuildAsync(null, main, fromMs, durationMs, MaxPartBytes - TelegramPartHeaderBytes);
+            ? await muxer.BuildAsync(main, audio, fromMs, durationMs, MaxPartBytes - TelegramPartHeaderBytes, videoQuality)
+            : await muxer.BuildAsync(null, main, fromMs, durationMs, MaxPartBytes - TelegramPartHeaderBytes, videoQuality: null);
         return WrapTelegramVideoStreamPart(media, DefaultTelegramStreamContainer);
     }
 

@@ -14,6 +14,11 @@ public class QueuedObjectMessageSender(
         int? qts = null,
         long globalSeqNo = 0) where TData : IObject
     {
+        if (NoUpdatesContext.MatchesAuthKey(authKeyId))
+        {
+            return Task.CompletedTask;
+        }
+
         // Push updates are serialized here and never pass through RpcResultObjectHandler,
         // so normalize any invalid media DcId (<=0) before it reaches the client. Otherwise
         // the client hot-loops help.getConfig and floods the log with "skip queue: unknown dc".
@@ -44,6 +49,24 @@ public class QueuedObjectMessageSender(
         List<long>? excludeUserIds = null
         ) where TData : IObject
     {
+        if (NoUpdatesContext.IsSuppressed)
+        {
+            if (NoUpdatesContext.SuppressedPermAuthKeyId == 0 && NoUpdatesContext.SuppressedTempAuthKeyId == 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (onlySendToThisAuthKeyId.HasValue && NoUpdatesContext.MatchesAuthKey(onlySendToThisAuthKeyId.Value))
+            {
+                return Task.CompletedTask;
+            }
+
+            if (!excludeAuthKeyId.HasValue && NoUpdatesContext.SuppressedPermAuthKeyId != 0)
+            {
+                excludeAuthKeyId = NoUpdatesContext.SuppressedPermAuthKeyId;
+            }
+        }
+
         // See PushSessionMessageToAuthKeyIdAsync: updates pushed to peers bypass the
         // RpcResultObjectHandler safety net, so normalize invalid media DcId here too.
         DcIdNormalizer.Normalize(data, nameof(PushMessageToPeerAsync));

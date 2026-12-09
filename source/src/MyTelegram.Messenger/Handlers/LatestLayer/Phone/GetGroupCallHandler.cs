@@ -45,7 +45,11 @@ internal sealed class GetGroupCallHandler(
             input.AccessHashKeyId,
             groupCall.CallId,
             AccessHashType.GroupCall);
-        var call = GroupCallStateHelper.ToGroupCall(groupCall, input.UserId, accessHash);
+        var savedDefaultSendAs = await GroupCallStateHelper.GetSavedDefaultSendAsAsync(
+            mongoDatabase,
+            groupCall.CallId,
+            input.UserId);
+        var call = GroupCallStateHelper.ToGroupCall(groupCall, input.UserId, accessHash, savedDefaultSendAs);
 
         logger.LogInformation(
             "GetGroupCall response: CallId={CallId}, RtmpStream={RtmpStream}, Active={Active}, ParticipantsCount={ParticipantsCount}",
@@ -54,12 +58,18 @@ internal sealed class GetGroupCallHandler(
             groupCall.Active,
             participants.Count);
 
+        var channelIds = GroupCallStateHelper.GetParticipantChannelIds(participantPage).ToList();
+        if (savedDefaultSendAs is TPeerChannel sendAsChannel)
+        {
+            channelIds.Add(sendAsChannel.ChannelId);
+        }
+
         var (users, chats) = await GroupCallStateHelper.LoadUsersAndChatsAsync(
             input,
             userConverterService,
             chatConverterService,
             GroupCallStateHelper.GetParticipantPeerUserIds(participantPage),
-            GroupCallStateHelper.GetParticipantChannelIds(participantPage));
+            channelIds);
 
         return new MyTelegram.Schema.Phone.TGroupCall
         {

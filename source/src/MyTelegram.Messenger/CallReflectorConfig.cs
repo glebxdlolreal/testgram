@@ -17,4 +17,9 @@ public class CallReflectorConfig
     /// must agree on the numbering, so it has to stay the same for every call.
     /// </summary>
     public long Id { get; set; }
+
+    /// <summary>
+    /// Set to true when this reflector listens over TCP (RFC 4571 framed) in addition to or instead of UDP.
+    /// </summary>
+    public bool Tcp { get; set; }
 }

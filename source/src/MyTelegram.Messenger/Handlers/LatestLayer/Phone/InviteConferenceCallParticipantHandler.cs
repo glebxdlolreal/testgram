@@ -1,6 +1,10 @@
-using MyTelegram.Services.Services;
+using EventFlow;
 using MongoDB.Driver;
+using MyTelegram.Domain.Aggregates.Pts;
+using MyTelegram.Domain.Aggregates.Updates;
+using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Phone;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Phone;
 /// <summary>
@@ -18,13 +22,18 @@ internal sealed class InviteConferenceCallParticipantHandler(
     IAccessHashHelper2 accessHashHelper2,
     IPeerHelper peerHelper,
     IIdGenerator idGenerator,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IMessageAppService? messageAppService = null,
+    IPtsHelper? ptsHelper = null,
+    ICommandBus? commandBus = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Phone.RequestInviteConferenceCallParticipant, MyTelegram.Schema.IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
         mongoDatabase.GetCollection<GroupCallDocument>("group_calls");
 
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Phone.RequestInviteConferenceCallParticipant obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Phone.RequestInviteConferenceCallParticipant obj)
     {
         var filter = GroupCallStateHelper.Filter(obj.Call, input, accessHashHelper2);
         var groupCall = await _groupCallCollection.Find(filter).FirstOrDefaultAsync();
@@ -74,10 +83,35 @@ internal sealed class InviteConferenceCallParticipantHandler(
             OtherParticipants = otherParticipants.Count > 0 ? otherParticipants : null
         };
 
-        var targetUpdates = GroupCallStateHelper.Updates(new MyTelegram.Schema.TUpdateNewMessage
+        // Persist the conference-call invite service message in MessageAggregate so both users'
+        // chat history and updates.getDifference preserve the invite across reconnects.
+        if (messageAppService != null)
         {
-            Pts = 0,
-            PtsCount = 0,
+            var sendInput = new SendMessageInput(
+                input.ToRequestInfo() with { ReqMsgId = 0 },
+                input.UserId,
+                new Peer(PeerType.User, userId),
+                string.Empty,
+                Random.Shared.NextInt64(),
+                sendMessageType: SendMessageType.MessageService,
+                messageType: MessageType.PhoneCall,
+                messageAction: action,
+                messageId: (int)messageId,
+                date: date);
+            await messageAppService.SendMessageAsync([sendInput]);
+        }
+
+        var targetPts = ptsHelper != null
+            ? await ptsHelper.IncrementPtsAsync(userId, ptsHelper.GetCachedPts(userId))
+            : 0;
+        var selfPts = ptsHelper != null
+            ? await ptsHelper.IncrementPtsAsync(input.UserId, ptsHelper.GetCachedPts(input.UserId))
+            : 0;
+
+        var targetUpdate = new MyTelegram.Schema.TUpdateNewMessage
+        {
+            Pts = targetPts,
+            PtsCount = targetPts > 0 ? 1 : 0,
             Message = new MyTelegram.Schema.TMessageService
             {
                 Id = (int)messageId,
@@ -87,13 +121,12 @@ internal sealed class InviteConferenceCallParticipantHandler(
                 Action = action,
                 Out = false
             }
-        });
-        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), targetUpdates);
+        };
 
-        return GroupCallStateHelper.Updates(new MyTelegram.Schema.TUpdateNewMessage
+        var selfUpdate = new MyTelegram.Schema.TUpdateNewMessage
         {
-            Pts = 0,
-            PtsCount = 0,
+            Pts = selfPts,
+            PtsCount = selfPts > 0 ? 1 : 0,
             Message = new MyTelegram.Schema.TMessageService
             {
                 Id = (int)messageId,
@@ -103,6 +136,55 @@ internal sealed class InviteConferenceCallParticipantHandler(
                 Action = action,
                 Out = true
             }
-        });
+        };
+
+        if (commandBus != null)
+        {
+            await PersistUpdateAsync(commandBus, userId, (int)messageId, targetPts, date, targetUpdate, [input.UserId, userId]);
+            await PersistUpdateAsync(commandBus, input.UserId, (int)messageId, selfPts, date, selfUpdate, [input.UserId, userId]);
+        }
+
+        var targetUpdates = GroupCallStateHelper.Updates(targetUpdate);
+        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), targetUpdates);
+
+        return GroupCallStateHelper.Updates(selfUpdate);
+    }
+
+    private static async Task PersistUpdateAsync(
+        ICommandBus commandBus,
+        long ownerPeerId,
+        int messageId,
+        int pts,
+        int date,
+        MyTelegram.Schema.IUpdate update,
+        List<long> users)
+    {
+        await commandBus.PublishAsync(new CreateUpdatesCommand(
+            UpdatesId.New,
+            ownerPeerId,
+            excludeAuthKeyId: null,
+            excludeUserId: null,
+            onlySendToUserId: null,
+            onlySendToThisAuthKeyId: null,
+            UpdatesType.Updates,
+            pts,
+            messageId,
+            date,
+            0,
+            [update],
+            users: users,
+            chats: null));
+
+        if (pts > 0)
+        {
+            await commandBus.PublishAsync(new UpdatePtsCommand(
+                PtsId.Create(ownerPeerId),
+                ownerPeerId,
+                0,
+                pts,
+                0,
+                0,
+                messageId));
+        }
     }
 }

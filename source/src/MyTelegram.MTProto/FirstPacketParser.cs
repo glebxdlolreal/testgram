@@ -1,7 +1,11 @@
-﻿namespace MyTelegram.MTProto;
+﻿using System.Security.Cryptography;
+
+namespace MyTelegram.MTProto;
 
 /// <summary>
 /// Detects the MTProto transport from the first bytes of a TCP/WebSocket connection.
+/// Supports Abridged, Intermediate, Padded Intermediate, Full (both plain and obfuscated2),
+/// MTProxy secret-derived obfuscation, and FakeTLS ClientHello detection (<c>0x160301</c>).
 /// https://core.telegram.org/mtproto/mtproto-transports
 /// </summary>
 public class FirstPacketParser(
@@ -15,20 +19,34 @@ public class FirstPacketParser(
     private const uint AbridgedTag = 0xefefefef;
     private const uint IntermediateTag = 0xeeeeeeee;
     private const uint PaddedIntermediateTag = 0xdddddddd;
+    private const uint FullTag = 0x00000000;
 
     // Identifiers that tdlib refuses to generate as the first int of an obfuscation header,
     // because the server uses them to recognize other protocols (HTTP methods and TLS).
     private const uint HttpHead = 0x44414548; // "HEAD"
     private const uint HttpPost = 0x54534f50; // "POST"
-    private const uint HttpGet = 0x20544547; // "GET"
+    private const uint HttpGet = 0x20544547; // "GET "
     private const uint HttpOptions = 0x4954504f; // "OPTI"
     private const uint TlsClientHello = 0x02010316;
 
     public FirstPacketData Parse(ReadOnlySpan<byte> firstPacket)
+        => Parse(firstPacket, ReadOnlySpan<byte>.Empty);
+
+    public FirstPacketData Parse(ReadOnlySpan<byte> firstPacket, ReadOnlySpan<byte> mtProxySecret)
     {
         if (firstPacket.IsEmpty)
         {
             return NeedMoreData();
+        }
+
+        // Detect TLS 1.3 ClientHello (0x16 0x03 0x01) for FakeTLS MTProxy connections.
+        if (firstPacket.Length >= 3 && FakeTlsHandshake.IsTlsClientHelloPrefix(firstPacket))
+        {
+            return new FirstPacketData
+            {
+                ProtocolType = ProtocolType.Unknown,
+                IsFakeTlsClientHello = true
+            };
         }
 
         if (firstPacket[0] == AbridgedFlag)
@@ -69,19 +87,36 @@ public class FirstPacketParser(
             return NeedMoreData();
         }
 
-        return ParseObfuscated(firstPacket[..ConnectionPrefixBytes]);
+        return ParseObfuscated(firstPacket[..ConnectionPrefixBytes], mtProxySecret);
     }
 
-    private FirstPacketData ParseObfuscated(ReadOnlySpan<byte> nonce)
+    private FirstPacketData ParseObfuscated(ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> mtProxySecret)
     {
-        var sendKey = nonce.Slice(8, 32).ToArray();
+        // When an MTProxy 16-byte secret is configured, try secret-derived keys first:
+        //   key = SHA256(rawKey || secret16) (per TDLib TcpTransport::ObfuscatedTransport::init).
+        if (mtProxySecret.Length == 16)
+        {
+            var proxyResult = TryParseObfuscatedWithSecret(nonce, mtProxySecret);
+            if (proxyResult.ProtocolType != ProtocolType.Unknown)
+            {
+                return proxyResult;
+            }
+        }
+
+        // Standard direct obfuscated2 (no proxy secret).
+        return TryParseObfuscatedWithSecret(nonce, ReadOnlySpan<byte>.Empty);
+    }
+
+    private FirstPacketData TryParseObfuscatedWithSecret(ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> secret16)
+    {
+        var sendKey = DeriveKey(nonce.Slice(8, 32), secret16);
         var sendIv = nonce.Slice(40, 16).ToArray();
 
         Span<byte> reversedBytes = stackalloc byte[48];
         nonce.Slice(8, 48).CopyTo(reversedBytes);
         reversedBytes.Reverse();
 
-        var receiveKey = reversedBytes[..32].ToArray();
+        var receiveKey = DeriveKey(reversedBytes[..32], secret16);
         var receiveIv = reversedBytes.Slice(32, 16).ToArray();
 
         Span<byte> decryptedNonce = stackalloc byte[ConnectionPrefixBytes];
@@ -100,12 +135,17 @@ public class FirstPacketParser(
             AbridgedTag => ProtocolType.Abridge,
             IntermediateTag => ProtocolType.Intermediate,
             PaddedIntermediateTag => ProtocolType.PaddedIntermediate,
+            FullTag => ProtocolType.Full,
             _ => ProtocolType.Unknown
         };
 
         if (data.ProtocolType == ProtocolType.Unknown)
         {
-            logger.LogWarning("Unknown obfuscated protocol tag: {ProtocolTag:x8}", protocolTag);
+            if (secret16.IsEmpty)
+            {
+                logger.LogWarning("Unknown obfuscated protocol tag: {ProtocolTag:x8}", protocolTag);
+            }
+
             return data;
         }
 
@@ -113,12 +153,27 @@ public class FirstPacketParser(
         data.SendIv = sendIv;
         data.ReceiveKey = receiveKey;
         data.ReceiveIv = receiveIv;
+        data.DcId = BinaryPrimitives.ReadInt16LittleEndian(decryptedNonce.Slice(60, 2));
 
-        logger.LogDebug("[{ProtocolType}](Obfuscated) detected, dc id field: {DcId}",
+        logger.LogDebug("[{ProtocolType}](Obfuscated, mtproxy={HasSecret}) detected, dc id field: {DcId}",
             data.ProtocolType,
-            BinaryPrimitives.ReadInt16LittleEndian(decryptedNonce.Slice(60, 2)));
+            !secret16.IsEmpty,
+            data.DcId);
 
         return data;
+    }
+
+    private static byte[] DeriveKey(ReadOnlySpan<byte> rawKey32, ReadOnlySpan<byte> secret16)
+    {
+        if (secret16.IsEmpty)
+        {
+            return rawKey32.ToArray();
+        }
+
+        Span<byte> combined = stackalloc byte[48];
+        rawKey32.CopyTo(combined[..32]);
+        secret16.CopyTo(combined[32..]);
+        return SHA256.HashData(combined);
     }
 
     private FirstPacketData CreateUnobfuscated(ProtocolType protocolType, int prefixLength)

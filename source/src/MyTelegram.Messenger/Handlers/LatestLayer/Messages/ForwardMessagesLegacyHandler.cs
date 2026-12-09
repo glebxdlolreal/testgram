@@ -2,11 +2,18 @@ using MyTelegram.Schema.Messages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-public class ForwardMessagesLegacyHandler(ForwardMessagesHandler forwardMessagesHandler) : RpcResultObjectHandler<RequestForwardMessagesLegacy, IUpdates>
+/// <summary>
+/// Maps legacy <see cref="RequestForwardMessagesLegacy"/> (constructor <c>0x41d41ade</c>) into
+/// the latest <see cref="RequestForwardMessages"/> without registering a duplicate
+/// <see cref="IObjectHandler"/> for <c>0x41d41ade</c> (which is solely owned by
+/// <see cref="MyTelegram.Messenger.Handlers.LatestLayer.LayerN.Messages.ForwardMessagesHandler"/>)
+/// and without double-wrapping <see cref="TRpcResult"/>.
+/// </summary>
+public static class ForwardMessagesLegacyMapper
 {
-    protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestForwardMessagesLegacy obj)
+    public static RequestForwardMessages ToLatestRequest(RequestForwardMessagesLegacy obj)
     {
-        var newRequest = new RequestForwardMessages
+        return new RequestForwardMessages
         {
             Flags = obj.Flags,
             Silent = obj.Silent,
@@ -29,7 +36,5 @@ public class ForwardMessagesLegacyHandler(ForwardMessagesHandler forwardMessages
             AllowPaidStars = obj.AllowPaidStars,
             SuggestedPost = obj.SuggestedPost
         };
-
-        return await forwardMessagesHandler.HandleAsync(input, newRequest);
     }
 }

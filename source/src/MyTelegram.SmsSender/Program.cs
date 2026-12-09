@@ -42,6 +42,7 @@ builder.ConfigureServices((context,
     services) =>
 {
     services.Configure<TwilioSmsOptions>(context.Configuration.GetRequiredSection("TwilioSms"));
+    services.Configure<VonageSmsOptions>(context.Configuration.GetSection("VonageSms"));
     services.Configure<BotCodeQueueOptions>(context.Configuration.GetSection("TelegramBotSms"));
     services.Configure<EventBusRabbitMqOptions>(context.Configuration.GetRequiredSection("RabbitMQ:EventBus"));
     services.Configure<RabbitMqOptions>(context.Configuration.GetRequiredSection("RabbitMQ:Connections:Default"));

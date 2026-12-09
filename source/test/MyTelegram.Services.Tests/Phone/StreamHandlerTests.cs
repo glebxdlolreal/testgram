@@ -206,10 +206,13 @@ public class StreamHandlerTests
         return BsonSerializer.Deserialize<GroupCallDocument>(doc);
     }
 
-    private static object CreateRtmpHandler(IMongoDatabase database)
+    private static object CreateRtmpHandler(IMongoDatabase database, string? rtmpStreamUrl = "rtmp://rtmp.example.test:1935/live")
     {
         var options = new Mock<IOptionsMonitor<MyTelegramMessengerServerOptions>>();
-        options.Setup(o => o.CurrentValue).Returns(new MyTelegramMessengerServerOptions());
+        options.Setup(o => o.CurrentValue).Returns(new MyTelegramMessengerServerOptions
+        {
+            RtmpStreamUrl = rtmpStreamUrl
+        });
 
         var adminRightsChecker = new Mock<IChannelAdminRightsChecker>();
         adminRightsChecker

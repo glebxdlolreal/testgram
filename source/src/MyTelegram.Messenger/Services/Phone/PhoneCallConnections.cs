@@ -85,7 +85,7 @@ public static class PhoneCallConnections
                 Ipv6 = reflector.Ipv6 ?? string.Empty,
                 Port = reflector.Port,
                 PeerTag = peerTag,
-                Tcp = false
+                Tcp = reflector.Tcp
             });
         }
     }

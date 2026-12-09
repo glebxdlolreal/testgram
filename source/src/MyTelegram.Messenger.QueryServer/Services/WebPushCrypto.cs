@@ -6,72 +6,215 @@ using System.Text.Json;
 namespace MyTelegram.Messenger.QueryServer.Services;
 
 /// <summary>
-/// Web Push encryption (RFC 8291 "aes128gcm") and VAPID signing (RFC 8292).
+/// Web Push encryption (RFC 8291 / RFC 8188 "aes128gcm") and VAPID signing (RFC 8292).
 /// All keys are base64url-encoded, per the Web Push API.
 /// </summary>
-internal static class WebPushCrypto
+public static class WebPushCrypto
 {
     private const int KeyIdLength = 65; // uncompressed P-256 public key (0x04 || X || Y)
+    private const int SaltLength = 16;
     private const int TagSize = 16;     // AES-GCM authentication tag length
-    private const int MaxRecordSize = 4096;
+    private const int DefaultRecordSize = 4096;
+
+    private static readonly byte[] WebPushInfoPrefix = Encoding.ASCII.GetBytes("WebPush: info\0");
+    private static readonly byte[] CekInfo = Encoding.ASCII.GetBytes("Content-Encoding: aes128gcm\0");
+    private static readonly byte[] NonceInfo = Encoding.ASCII.GetBytes("Content-Encoding: nonce\0");
 
     /// <summary>
     /// Encrypts <paramref name="plaintext"/> for a subscriber using their p256dh/auth secrets,
-    /// producing the complete aes128gcm HTTP body (RFC 8291 with a single record).
+    /// producing the complete aes128gcm HTTP body (RFC 8291 §3.4 / RFC 8188).
     /// </summary>
     public static byte[] Encrypt(string p256DhB64, string authB64, byte[] plaintext)
     {
         var userPublicKey = Base64UrlDecode(p256DhB64);
         var userAuthSecret = Base64UrlDecode(authB64);
 
-        // Ephemeral server key pair for this message.
-        using var ecdh = ECDiffieHellman.Create(ECCurve.CreateFromFriendlyName("nistP256"));
-        var ephemeralParams = ecdh.ExportParameters(includePrivateParameters: true);
-        var ephemeralPublicUncompressed = UncompressedPoint(ephemeralParams);
+        using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var salt = new byte[SaltLength];
+        RandomNumberGenerator.Fill(salt);
 
-        // ECDH shared secret with the subscriber's public key.
-        using var userEcdh = ECDiffieHellman.Create();
-        userEcdh.ImportParameters(new ECParameters
+        return EncryptCore(userPublicKey, userAuthSecret, plaintext, ecdh, salt);
+    }
+
+    /// <summary>
+    /// Deterministic RFC 8291 §3.4 encryption overload using caller-supplied ephemeral private key
+    /// (32-byte big-endian P-256 scalar) and 16-byte salt. Useful for verifying RFC 8291 Appendix A vectors.
+    /// </summary>
+    internal static byte[] EncryptDeterministic(
+        byte[] userPublicKey,
+        byte[] userAuthSecret,
+        byte[] plaintext,
+        byte[] ephemeralPrivateKeyD,
+        byte[] salt)
+    {
+        if (salt.Length != SaltLength)
         {
-            Curve = ECCurve.CreateFromFriendlyName("nistP256"),
-            Q = new ECPoint
-            {
-                X = userPublicKey[1..33].ToArray(),
-                Y = userPublicKey[33..65].ToArray()
-            }
+            throw new ArgumentException($"Salt must be {SaltLength} bytes.", nameof(salt));
+        }
+
+        if (ephemeralPrivateKeyD.Length != 32)
+        {
+            throw new ArgumentException("Ephemeral P-256 private scalar must be 32 bytes.", nameof(ephemeralPrivateKeyD));
+        }
+
+        using var ecdh = ECDiffieHellman.Create();
+        ecdh.ImportParameters(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            D = ephemeralPrivateKeyD
         });
-        var sharedSecret = ecdh.DeriveKeyMaterial(userEcdh.PublicKey);
 
-        // IKM = HKDF-Expand(HKDF-Extract(auth_secret, sharedSecret),
-        //                   "WebPush: info\0" || eph_pub || user_pub, 32)
-        var keyInfo = Concat(Encoding.ASCII.GetBytes("WebPush: info\0"), ephemeralPublicUncompressed, userPublicKey);
-        var ikm = HkdfExpand(HkdfExtract(userAuthSecret, sharedSecret), keyInfo, 32);
+        return EncryptCore(userPublicKey, userAuthSecret, plaintext, ecdh, salt);
+    }
 
-        // Content encryption key + nonce.
-        var cek = HkdfExpand(ikm, Encoding.ASCII.GetBytes("Content-Encoding: aes128gcm\0"), 16);
-        var nonce = HkdfExpand(ikm, Encoding.ASCII.GetBytes("Content-Encoding: nonce\0"), 12);
+    /// <summary>
+    /// Standard RFC 8291 §3.4 / RFC 8188 decryptor for single-record aes128gcm Web Push payloads.
+    /// </summary>
+    public static byte[] Decrypt(byte[] userPrivateKeyD, byte[] userAuthSecret, ReadOnlySpan<byte> encrypted)
+    {
+        const int minHeader = SaltLength + 4 + 1;
+        if (encrypted.Length < minHeader + KeyIdLength + TagSize + 1)
+        {
+            throw new CryptographicException("Encrypted Web Push payload is too short.");
+        }
 
-        // Single record: plaintext || delimiter 0x02 (padded with zeros up to MaxRecordSize).
-        var record = new byte[Math.Min(MaxRecordSize, plaintext.Length + 1)];
+        var salt = encrypted[..SaltLength].ToArray();
+        var recordSize = BinaryPrimitives.ReadUInt32BigEndian(encrypted.Slice(SaltLength, 4));
+        var idLen = encrypted[SaltLength + 4];
+        if (idLen != KeyIdLength)
+        {
+            throw new CryptographicException($"Unexpected keyid length {idLen} (expected {KeyIdLength}).");
+        }
+
+        var asPublic = encrypted.Slice(minHeader, idLen).ToArray();
+        var body = encrypted[(minHeader + idLen)..];
+        if (body.Length < TagSize + 1 || body.Length > recordSize)
+        {
+            throw new CryptographicException("Invalid aes128gcm record length.");
+        }
+
+        using var uaEcdh = ECDiffieHellman.Create();
+        uaEcdh.ImportParameters(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            D = userPrivateKeyD
+        });
+        var uaPublic = UncompressedPoint(uaEcdh.ExportParameters(includePrivateParameters: false));
+
+        using var asEcdh = ImportUncompressedPublicKey(asPublic);
+        var sharedSecret = uaEcdh.DeriveRawSecretAgreement(asEcdh.PublicKey);
+
+        DeriveContentKeys(sharedSecret, userAuthSecret, uaPublic, asPublic, salt, out var cek, out var nonce);
+
+        var cipherLen = body.Length - TagSize;
+        var ciphertext = body[..cipherLen];
+        var tag = body[cipherLen..];
+        var paddedPlaintext = new byte[cipherLen];
+
+        using var aesGcm = new AesGcm(cek, TagSize);
+        aesGcm.Decrypt(nonce, ciphertext, tag, paddedPlaintext);
+
+        // RFC 8188 §2: strip trailing 0x00 padding bytes and expect final record delimiter 0x02.
+        var end = paddedPlaintext.Length - 1;
+        while (end >= 0 && paddedPlaintext[end] == 0x00)
+        {
+            end--;
+        }
+
+        if (end < 0 || paddedPlaintext[end] != 0x02)
+        {
+            throw new CryptographicException("Missing RFC 8188 final record delimiter (0x02).");
+        }
+
+        return paddedPlaintext[..end];
+    }
+
+    private static byte[] EncryptCore(
+        byte[] userPublicKey,
+        byte[] userAuthSecret,
+        byte[] plaintext,
+        ECDiffieHellman asEcdh,
+        byte[] salt)
+    {
+        if (userPublicKey.Length != KeyIdLength || userPublicKey[0] != 0x04)
+        {
+            throw new ArgumentException("Subscriber p256dh key must be a 65-byte uncompressed P-256 point.", nameof(userPublicKey));
+        }
+
+        var ephemeralPublicUncompressed = UncompressedPoint(asEcdh.ExportParameters(includePrivateParameters: false));
+        using var userEcdh = ImportUncompressedPublicKey(userPublicKey);
+
+        // RFC 8291 §3.3: raw ECDH shared secret (X-coordinate, 32 bytes), NOT SHA-256 hashed.
+        var sharedSecret = asEcdh.DeriveRawSecretAgreement(userEcdh.PublicKey);
+
+        // RFC 8291 §3.4:
+        //   PRK_key = HKDF-Extract(salt=auth_secret, IKM=ecdh_secret)
+        //   key_info = "WebPush: info\0" || ua_public || as_public
+        //   IKM = HKDF-Expand(PRK_key, key_info, 32)
+        //   PRK = HKDF-Extract(salt=salt, IKM=IKM)
+        //   CEK = HKDF-Expand(PRK, "Content-Encoding: aes128gcm\0", 16)
+        //   NONCE = HKDF-Expand(PRK, "Content-Encoding: nonce\0", 12)
+        DeriveContentKeys(sharedSecret, userAuthSecret, userPublicKey, ephemeralPublicUncompressed, salt, out var cek, out var nonce);
+
+        // Single record: plaintext || delimiter 0x02.
+        var record = new byte[plaintext.Length + 1];
         Buffer.BlockCopy(plaintext, 0, record, 0, plaintext.Length);
-        record[plaintext.Length] = 0x02; // last-record delimiter
+        record[plaintext.Length] = 0x02;
 
-        using var aesGcm = new AesGcm(cek);
+        // Ensure record size (rs) in header is strictly large enough for record + tag (RFC 8188 §2.1).
+        var recordSize = (uint)Math.Max(DefaultRecordSize, record.Length + TagSize + 1);
+
+        using var aesGcm = new AesGcm(cek, TagSize);
         var ciphertext = new byte[record.Length];
         var tag = new byte[TagSize];
         aesGcm.Encrypt(nonce, record, ciphertext, tag);
 
-        // Header: salt(16) || rs(4 big-endian) || idlen(1) || keyid(ephemeral public)
-        var salt = new byte[16];
-        RandomNumberGenerator.Fill(salt);
-
-        var header = new byte[16 + 4 + 1 + KeyIdLength];
-        Buffer.BlockCopy(salt, 0, header, 0, 16);
-        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(16), (uint)MaxRecordSize);
-        header[20] = (byte)KeyIdLength;
-        Buffer.BlockCopy(ephemeralPublicUncompressed, 0, header, 21, KeyIdLength);
+        // Header: salt(16) || rs(4 big-endian) || idlen(1) || keyid(65-byte ephemeral public key)
+        var header = new byte[SaltLength + 4 + 1 + KeyIdLength];
+        Buffer.BlockCopy(salt, 0, header, 0, SaltLength);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(SaltLength), recordSize);
+        header[SaltLength + 4] = (byte)KeyIdLength;
+        Buffer.BlockCopy(ephemeralPublicUncompressed, 0, header, SaltLength + 5, KeyIdLength);
 
         return Concat(header, ciphertext, tag);
+    }
+
+    private static void DeriveContentKeys(
+        byte[] sharedSecret,
+        byte[] userAuthSecret,
+        byte[] uaPublic,
+        byte[] asPublic,
+        byte[] salt,
+        out byte[] cek,
+        out byte[] nonce)
+    {
+        var prkKey = HkdfExtract(userAuthSecret, sharedSecret);
+        var keyInfo = Concat(WebPushInfoPrefix, uaPublic, asPublic);
+        var ikm = HkdfExpand(prkKey, keyInfo, 32);
+
+        var prk = HkdfExtract(salt, ikm);
+        cek = HkdfExpand(prk, CekInfo, 16);
+        nonce = HkdfExpand(prk, NonceInfo, 12);
+    }
+
+    private static ECDiffieHellman ImportUncompressedPublicKey(byte[] uncompressedPoint)
+    {
+        if (uncompressedPoint.Length != KeyIdLength || uncompressedPoint[0] != 0x04)
+        {
+            throw new CryptographicException("Invalid uncompressed P-256 public key.");
+        }
+
+        var ecdh = ECDiffieHellman.Create();
+        ecdh.ImportParameters(new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            Q = new ECPoint
+            {
+                X = uncompressedPoint[1..33].ToArray(),
+                Y = uncompressedPoint[33..65].ToArray()
+            }
+        });
+        return ecdh;
     }
 
     /// <summary>Builds the VAPID ES256 JWT (Authorization: vapid t=...).</summary>
@@ -91,10 +234,8 @@ internal static class WebPushCrypto
         var payloadB64 = PushPayloadEncryptor.Base64UrlEncode(Encoding.UTF8.GetBytes(payload));
         var signingInput = Encoding.UTF8.GetBytes($"{headerB64}.{payloadB64}");
 
-        using var ecdsa = ECDsa.Create();
-        ecdsa.ImportECPrivateKey(Base64UrlDecode(privateKeyB64), out _);
-        var rawSig = ecdsa.SignData(signingInput, HashAlgorithmName.SHA256);
-        var joseSig = EcdsaDerToJose(rawSig);
+        using var ecdsa = ImportVapidPrivateKey(privateKeyB64);
+        var joseSig = ecdsa.SignData(signingInput, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         var sigB64 = PushPayloadEncryptor.Base64UrlEncode(joseSig);
 
         return $"{headerB64}.{payloadB64}.{sigB64}";
@@ -103,18 +244,52 @@ internal static class WebPushCrypto
     /// <summary>Returns the uncompressed P-256 public key (base64url) for the given private key.</summary>
     public static string PublicKeyFromPrivate(string privateKeyB64)
     {
-        using var ecdsa = ECDsa.Create();
-        ecdsa.ImportECPrivateKey(Base64UrlDecode(privateKeyB64), out _);
+        using var ecdsa = ImportVapidPrivateKey(privateKeyB64);
         var pub = ecdsa.ExportParameters(includePrivateParameters: false);
         return PushPayloadEncryptor.Base64UrlEncode(UncompressedPoint(pub));
     }
 
-    private static byte[] UncompressedPoint(ECParameters p)
+    private static ECDsa ImportVapidPrivateKey(string privateKeyB64)
+    {
+        var ecdsa = ECDsa.Create();
+        var trimmed = privateKeyB64.Trim();
+        if (trimmed.Contains("BEGIN", StringComparison.Ordinal))
+        {
+            ecdsa.ImportFromPem(trimmed.Replace("\\n", "\n"));
+            return ecdsa;
+        }
+
+        var raw = Base64UrlDecode(trimmed);
+        if (raw.Length == 32)
+        {
+            ecdsa.ImportParameters(new ECParameters
+            {
+                Curve = ECCurve.NamedCurves.nistP256,
+                D = raw
+            });
+            return ecdsa;
+        }
+
+        try
+        {
+            ecdsa.ImportECPrivateKey(raw, out _);
+            return ecdsa;
+        }
+        catch (CryptographicException)
+        {
+            ecdsa.ImportPkcs8PrivateKey(raw, out _);
+            return ecdsa;
+        }
+    }
+
+    internal static byte[] UncompressedPoint(ECParameters p)
     {
         var bytes = new byte[KeyIdLength];
         bytes[0] = 0x04;
-        p.Q.X!.CopyTo(bytes, 1);
-        p.Q.Y!.CopyTo(bytes, 33);
+        var x = p.Q.X!;
+        var y = p.Q.Y!;
+        Buffer.BlockCopy(x, 0, bytes, 1 + (32 - x.Length), x.Length);
+        Buffer.BlockCopy(y, 0, bytes, 33 + (32 - y.Length), y.Length);
         return bytes;
     }
 
@@ -157,7 +332,7 @@ internal static class WebPushCrypto
         return result;
     }
 
-    private static byte[] Base64UrlDecode(string s)
+    internal static byte[] Base64UrlDecode(string s)
     {
         var padded = s.Replace('-', '+').Replace('_', '/');
         padded = (padded.Length % 4) switch
@@ -167,43 +342,5 @@ internal static class WebPushCrypto
             _ => padded
         };
         return Convert.FromBase64String(padded);
-    }
-
-    private static byte[] EcdsaDerToJose(byte[] der)
-    {
-        if (der.Length < 8 || der[0] != 0x30)
-        {
-            return der;
-        }
-        var r = ReadDerInt(der, 1, out var offset);
-        var s = ReadDerInt(der, offset, out _);
-        var raw = new byte[64];
-        var rPadded = new byte[32];
-        Buffer.BlockCopy(r, 0, rPadded, 32 - r.Length, r.Length);
-        var sPadded = new byte[32];
-        Buffer.BlockCopy(s, 0, sPadded, 32 - s.Length, s.Length);
-        Buffer.BlockCopy(rPadded, 0, raw, 0, 32);
-        Buffer.BlockCopy(sPadded, 0, raw, 32, 32);
-        return raw;
-    }
-
-    private static byte[] ReadDerInt(byte[] data, int offset, out int next)
-    {
-        if (data[offset] != 0x02)
-        {
-            throw new FormatException("Invalid DER ECDSA signature");
-        }
-        offset++;
-        var len = data[offset];
-        offset++;
-        var val = new byte[len];
-        Buffer.BlockCopy(data, offset, val, 0, len);
-        offset += len;
-        if (val.Length > 1 && val[0] == 0)
-        {
-            val = val[1..];
-        }
-        next = offset;
-        return val;
     }
 }

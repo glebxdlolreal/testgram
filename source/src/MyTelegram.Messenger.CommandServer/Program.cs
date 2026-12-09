@@ -151,6 +151,8 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<BoostExpiryBackgroundService>();
     services.AddSingleton<MyTelegram.Messenger.Services.Phone.CallSessionExpiryService>();
     services.AddHostedService<CallSessionExpiryBackgroundService>();
+    services.AddSingleton<MyTelegram.Messenger.Services.Phone.ScheduledGroupCallService>();
+    services.AddHostedService<ScheduledGroupCallBackgroundService>();
     services.AddHostedService<AccountDeletionBackgroundService>();
     services.AddHostedService<MyTelegram.Messenger.Services.ScheduledMessageSender>();
     services.AddHostedService<MyTelegram.Messenger.Services.VideoProcessing.VideoProcessingBackgroundService>();

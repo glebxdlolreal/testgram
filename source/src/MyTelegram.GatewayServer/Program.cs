@@ -2,6 +2,7 @@
 
 using Microsoft.AspNetCore.HttpOverrides;
 using MyTelegram.EventBus.RabbitMQ.Extensions;
+using MyTelegram.GatewayServer.Middlewares;
 
 Console.Title = "MyTelegram gateway server";
 
@@ -89,6 +90,7 @@ builder.Services.AddCors(options =>
 });
 
 builder.Services.AddTransient<WebSocketMiddleware>();
+builder.Services.AddTransient<MtProtoHttpMiddleware>();
 
 builder.WebHost.ConfigureKestrel(options =>
 {
@@ -202,10 +204,11 @@ if (appConfig?.UseForwardedHeaders == true)
 
 app.UseWebSockets();
 app.UseRouting();
-app.UseMiddleware<WebSocketMiddleware>();
 app.UseCors();
+app.UseMiddleware<WebSocketMiddleware>();
+app.UseMiddleware<MtProtoHttpMiddleware>();
 
-app.MapGet("/", () => "Only websocket requests are supported.");
+app.MapGet("/", () => "MTProto Gateway (TCP, WebSocket, HTTP).");
 
 
 _ = app.RunAsync();

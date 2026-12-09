@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MyTelegram.MTProto.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <RdXmlFile Include="rd.xml" />
   </ItemGroup>
 

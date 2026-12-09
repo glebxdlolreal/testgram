@@ -13,13 +13,17 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Phone;
 internal sealed class CreateConferenceCallHandler(
     IIdGenerator idGenerator,
     IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper)
+    IPeerHelper peerHelper,
+    IGroupCallMediaServer mediaServer,
+    ILogger<CreateConferenceCallHandler> logger)
     : RpcResultObjectHandler<MyTelegram.Schema.Phone.RequestCreateConferenceCall, MyTelegram.Schema.IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
         mongoDatabase.GetCollection<GroupCallDocument>("group_calls");
 
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Phone.RequestCreateConferenceCall obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Phone.RequestCreateConferenceCall obj)
     {
         var existing = await _groupCallCollection
             .Find(g => g.CreatorId == input.UserId && g.RandomId == obj.RandomId && g.Conference)
@@ -27,6 +31,11 @@ internal sealed class CreateConferenceCallHandler(
         if (existing != null)
         {
             return GroupCallStateHelper.Updates(GroupCallStateHelper.CreateCallUpdate(existing, input.UserId, peerHelper));
+        }
+
+        if (obj.Join)
+        {
+            GroupCallStateHelper.ValidateConferenceJoinMaterial(obj.PublicKey, obj.Block);
         }
 
         var callId = await idGenerator.NextIdAsync(IdType.MessageId, input.UserId);
@@ -46,17 +55,31 @@ internal sealed class CreateConferenceCallHandler(
         call.InviteLink = TelegramDeepLinkHelper.GetConferenceCallLink(call.InviteHash);
 
         GroupCallParticipantDoc? participant = null;
+        GroupCallMediaJoinResult? media = null;
         if (obj.Join)
         {
+            var ssrc = GroupCallStateHelper.CreateParticipantSource(obj.Params?.Data, call, input.UserId);
+            if (mediaServer.IsConfigured)
+            {
+                media = await GroupCallMediaAllocation.AllocateAsync(
+                    mediaServer,
+                    logger,
+                    call.CallId,
+                    GroupCallMediaAllocation.CallKey(input.UserId),
+                    obj.Params?.Data);
+            }
+
             participant = new GroupCallParticipantDoc
             {
+                UserId = input.UserId,
                 PeerId = input.UserId,
                 PeerType = (int)PeerType.User,
-                Source = Random.Shared.Next(100000, 999999),
+                Source = ssrc,
                 Muted = obj.Muted,
                 VideoStopped = obj.VideoStopped,
                 Date = call.Date,
                 ParamsJson = obj.Params?.Data,
+                VideoEndpoint = media?.Endpoint,
                 PublicKey = obj.PublicKey?.ToArray()
             };
             call.Participants.Add(participant);
@@ -71,11 +94,21 @@ internal sealed class CreateConferenceCallHandler(
         var updates = new List<IUpdate> { GroupCallStateHelper.CreateCallUpdate(call, input.UserId, peerHelper) };
         if (participant != null)
         {
-            updates.Add(GroupCallStateHelper.CreateParticipantsUpdate(call, input.UserId, peerHelper, [participant]));
+            updates.Add(GroupCallStateHelper.CreateParticipantsUpdate(call, input.UserId, peerHelper, [participant], justJoined: true));
         }
+
         if (obj.Join && obj.Block is { } chainBlock)
         {
-            updates.Add(GroupCallStateHelper.CreateChainBlocksUpdate(call, 0, [chainBlock.ToArray()], call.ChainBlocks.Count(block => block.SubChainId == 0)));
+            updates.Add(GroupCallStateHelper.CreateChainBlocksUpdate(
+                call,
+                0,
+                [chainBlock.ToArray()],
+                call.ChainBlocks.Count(block => block.SubChainId == 0)));
+        }
+
+        if (media != null)
+        {
+            updates.Add(GroupCallStateHelper.CreateSfuConnectionUpdate(media));
         }
 
         return GroupCallStateHelper.Updates(updates.ToArray());

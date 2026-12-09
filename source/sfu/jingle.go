@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -263,6 +264,12 @@ func TransportFromOffer(offer string) (*Transport, []string, error) {
 			t.Fingerprints = []Fingerprint{{Fingerprint: strings.ToUpper(parts[1]), Setup: "passive", Hash: strings.ToLower(parts[0])}}
 		}
 	}
+	type candKey struct {
+		ip   string
+		port string
+		typ  string
+	}
+	seen := map[candKey]bool{}
 	n := 0
 	for _, a := range m.Attributes {
 		if a.Key != "candidate" {
@@ -274,13 +281,22 @@ func TransportFromOffer(offer string) (*Transport, []string, error) {
 		if len(f) < 8 || f[1] != "1" || !strings.EqualFold(f[2], "udp") {
 			continue
 		}
+		ip, ok := normalizeCandidateIP(f[4])
+		if !ok {
+			continue
+		}
+		key := candKey{ip: ip, port: f[5], typ: f[7]}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		n++
 		t.Candidates = append(t.Candidates, Candidate{
 			Generation: "0",
 			Component:  f[1],
 			Protocol:   "udp",
 			Port:       f[5],
-			IP:         f[4],
+			IP:         ip,
 			Foundation: strconv.Itoa(n),
 			ID:         fmt.Sprintf("%x", n),
 			Priority:   f[3],
@@ -298,4 +314,63 @@ func TransportFromOffer(offer string) (*Transport, []string, error) {
 		return nil, nil, errors.New("offer lacks ICE credentials, fingerprint or candidates")
 	}
 	return t, mids, nil
+}
+
+// normalizeCandidateIP canonicalizes IPv4 and IPv6 candidate addresses (stripping brackets,
+// zones and IPv4-in-IPv6 mapping) and filters out unspecified or link-local IPv6 addresses.
+func normalizeCandidateIP(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		s = s[1 : len(s)-1]
+	}
+	if s == "" {
+		return "", false
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return s, true
+	}
+	addr = addr.Unmap()
+	if addr.IsUnspecified() {
+		return "", false
+	}
+	if addr.Is6() && (addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast()) {
+		return "", false
+	}
+	return addr.WithZone("").String(), true
+}
+
+// normalizePublicIPs trims whitespace, strips optional IPv6 brackets, and canonicalizes IP
+// tokens (including pion's external/local mapping syntax) for SetNAT1To1IPs.
+func normalizePublicIPs(ips []string) []string {
+	out := make([]string, 0, len(ips))
+	for _, raw := range ips {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if idx := strings.IndexByte(s, '/'); idx >= 0 {
+			ext := normalizeIPToken(s[:idx])
+			loc := normalizeIPToken(s[idx+1:])
+			if ext != "" && loc != "" {
+				out = append(out, ext+"/"+loc)
+			}
+			continue
+		}
+		if ip := normalizeIPToken(s); ip != "" {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+func normalizeIPToken(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		s = s[1 : len(s)-1]
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		return addr.Unmap().WithZone("").String()
+	}
+	return s
 }

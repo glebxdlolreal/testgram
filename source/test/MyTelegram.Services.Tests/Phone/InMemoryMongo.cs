@@ -209,7 +209,7 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
     public CollectionNamespace CollectionNamespace { get; }
     public IMongoDatabase Database { get; }
     public IBsonSerializer<TDocument> DocumentSerializer => BsonSerializer.SerializerRegistry.GetSerializer<TDocument>();
-    public IMongoIndexManager<TDocument> Indexes => throw NotUsed();
+    public IMongoIndexManager<TDocument> Indexes { get; } = new Moq.Mock<IMongoIndexManager<TDocument>>().Object;
     public IMongoSearchIndexManager SearchIndexes => throw NotUsed();
     public MongoCollectionSettings Settings { get; } = new();
 
@@ -255,7 +255,7 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
         return ordered.Count == 0 ? -1 : ordered[0].index;
     }
 
-    private long UpdateCore(FilterDefinition<TDocument> filter, UpdateDefinition<TDocument> update, bool many)
+    private long UpdateCore(FilterDefinition<TDocument> filter, UpdateDefinition<TDocument> update, bool many, bool isUpsert = false)
     {
         var filterDoc = BsonQueryEngine.RenderFilter(filter);
         var rendered = BsonQueryEngine.RenderUpdate(update);
@@ -270,7 +270,7 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
                 }
 
                 var clone = (BsonDocument)Docs[i].DeepClone();
-                BsonQueryEngine.ApplyUpdate(clone, rendered);
+                BsonQueryEngine.ApplyUpdate(clone, rendered, isInsert: false);
                 Docs[i] = clone;
                 modified++;
                 if (!many)
@@ -279,11 +279,19 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
                 }
             }
 
+            if (modified == 0 && isUpsert)
+            {
+                var created = UpsertSeed(filterDoc);
+                BsonQueryEngine.ApplyUpdate(created, rendered, isInsert: true);
+                Docs.Add(created);
+                return 1;
+            }
+
             return modified;
         }
     }
 
-    private long ReplaceCore(FilterDefinition<TDocument> filter, object replacement)
+    private long ReplaceCore(FilterDefinition<TDocument> filter, object replacement, bool isUpsert = false)
     {
         var filterDoc = BsonQueryEngine.RenderFilter(filter);
         var replacementDoc = BsonQueryEngine.ToBsonDocument(replacement);
@@ -303,6 +311,12 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
                 }
 
                 Docs[i] = (BsonDocument)replacementDoc.DeepClone();
+                return 1;
+            }
+
+            if (isUpsert)
+            {
+                Docs.Add((BsonDocument)replacementDoc.DeepClone());
                 return 1;
             }
 
@@ -368,7 +382,7 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
                 // and then applies the update to it. Counters (findOneAndUpdate + $inc + upsert)
                 // depend on this, and on getting the new document back.
                 var created = UpsertSeed(filterDoc);
-                BsonQueryEngine.ApplyUpdate(created, renderedUpdate!);
+                BsonQueryEngine.ApplyUpdate(created, renderedUpdate!, isInsert: true);
                 Docs.Add(created);
 
                 return returnDocument == ReturnDocument.After
@@ -513,7 +527,7 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
 
     public ReplaceOneResult ReplaceOne(FilterDefinition<TDocument> filter, TDocument replacement, ReplaceOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var matched = ReplaceCore(filter, replacement!);
+        var matched = ReplaceCore(filter, replacement!, options?.IsUpsert ?? false);
         return new ReplaceOneResult.Acknowledged(matched, matched, null);
     }
 
@@ -542,7 +556,7 @@ public sealed class InMemoryMongoCollection<TDocument> : IMongoCollection<TDocum
 
     public UpdateResult UpdateOne(FilterDefinition<TDocument> filter, UpdateDefinition<TDocument> update, UpdateOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var modified = UpdateCore(filter, update, many: false);
+        var modified = UpdateCore(filter, update, many: false, isUpsert: options?.IsUpsert ?? false);
         return new UpdateResult.Acknowledged(modified, modified, null);
     }
 
@@ -967,7 +981,7 @@ internal static class BsonQueryEngine
 
     // ---- updates ---------------------------------------------------------------------------------
 
-    public static void ApplyUpdate(BsonDocument doc, BsonValue rendered)
+    public static void ApplyUpdate(BsonDocument doc, BsonValue rendered, bool isInsert = false)
     {
         switch (rendered)
         {
@@ -975,14 +989,14 @@ internal static class BsonQueryEngine
                 ApplyPipeline(doc, pipeline);
                 break;
             case BsonDocument operators:
-                ApplyOperators(doc, operators);
+                ApplyOperators(doc, operators, isInsert);
                 break;
             default:
                 throw new NotSupportedException($"Unsupported update shape '{rendered.BsonType}'.");
         }
     }
 
-    private static void ApplyOperators(BsonDocument doc, BsonDocument operators)
+    private static void ApplyOperators(BsonDocument doc, BsonDocument operators, bool isInsert)
     {
         foreach (var op in operators)
         {
@@ -997,6 +1011,14 @@ internal static class BsonQueryEngine
 
                     break;
                 case "$setOnInsert":
+                    if (isInsert)
+                    {
+                        foreach (var field in spec)
+                        {
+                            SetPath(doc, field.Name, field.Value.DeepClone());
+                        }
+                    }
+
                     break;
                 case "$unset":
                     foreach (var field in spec)

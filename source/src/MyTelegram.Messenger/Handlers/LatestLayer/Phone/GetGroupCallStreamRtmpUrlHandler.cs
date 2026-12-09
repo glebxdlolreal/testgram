@@ -199,6 +199,12 @@ internal sealed class GetGroupCallStreamRtmpUrlHandler(
         }
 
         var rtmpUrl = GroupCallRtmpHelper.GetStoredOrDefault(saved?.Url, defaultRtmpUrl);
+        if (string.IsNullOrWhiteSpace(rtmpUrl))
+        {
+            RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
+            return null!;
+        }
+
         var key = revoke ? null : preferredKey;
         var stream = GroupCallRtmpHelper.CreateStreamDocument(id, peerId, peerType, rtmpUrl, key, date);
         await _rtmpStreamCollection.ReplaceOneAsync(

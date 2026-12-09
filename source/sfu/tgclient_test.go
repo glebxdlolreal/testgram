@@ -102,7 +102,14 @@ func newTGClientWith(t *testing.T, withVideo bool) *tgClient {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go drainRTCP(sender)
+	go func(s *webrtc.RTPSender) {
+		buf := make([]byte, 1500)
+		for {
+			if _, _, err := s.Read(buf); err != nil {
+				return
+			}
+		}
+	}(sender)
 	ssrc := uint32(sender.GetParameters().Encodings[0].SSRC)
 
 	c.pc, c.track, c.ssrc = pc, track, ssrc

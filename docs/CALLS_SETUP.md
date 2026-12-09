@@ -15,6 +15,8 @@ this for you:
 | Service | Image | Purpose |
 |---------|-------|---------|
 | `coturn` | `coturn/coturn:latest` | STUN/TURN server for WebRTC (1:1 and group calls) |
+| `sfu` | `mytelegram-sfu` | Dual-stack IPv4+IPv6 WebRTC SFU for group & conference calls (NACK packet cache + Ogg/Opus recording) |
+| `reflector` | `mytelegram-reflector` | UDP (+ optional RFC 4571 TCP) reflector for 1:1 calls |
 | `rtmp-server` | `bluenviron/mediamtx:latest` | RTMP ingest + HLS playback for live streams |
 | `data-seeder` | `mytelegram-data-seeder` | Creates the MongoDB call indexes on first start |
 
@@ -216,13 +218,27 @@ viewer to confirm HLS playback.
 - **CreateGroupCall / JoinGroupCall / LeaveGroupCall / DiscardGroupCall** manage the
   group-call lifecycle; participants are tracked with unique SSRC (`Source`) values and
   a monotonically increasing `Version`.
-- **EditGroupCallParticipant / ToggleGroupCallSettings / ToggleGroupCallRecord /
-  EditGroupCallTitle** manage per-participant and call-wide state.
-- **Scheduled calls** support `schedule_date` and `StartScheduledGroupCall`.
-- **Conference (E2E) calls** add chain blocks, invites, and encrypted broadcasts.
-- **Live streams**: `GetGroupCallStreamRtmpUrl` returns the RTMP `url`/`key` (with key
-  rotation on `revoke`); `GetGroupCallStreamChannels` lists channels; HLS segments are
-  served through `upload.getFile` with an `inputGroupCallStream` location.
+- **SFU (`source/sfu`)** supports dual-stack IPv4+IPv6 UDP (`SFU_PUBLIC_IP` /
+  `SFU_PUBLIC_IPV6`), RTCP NACK packet retransmission caching + PLI/FIR relay, and
+  server-side Ogg/Opus recording (`POST /v1/calls/{id}/record/start`,
+  `POST /v1/calls/{id}/record/stop`, `GET/DELETE /v1/calls/{id}/record/{recordingId}`).
+- **Group Call Recording (`phone.toggleGroupCallRecord`)** captures audio on the SFU,
+  uploads the finalized Ogg/Opus file to MinIO (`IStoredFileStorage` + `IMediaHelper`),
+  and delivers it to the recording admin's Saved Messages.
+- **Paid Group Call Messages & Stars (`phone.sendGroupCallMessage` / `phone.getGroupCallStars`)**
+  enforce `send_paid_messages_stars`, atomically debit payer Stars, credit channel/owner
+  revenue, and aggregate top donors in `group_call_donors`.
+- **Scheduled Group Calls** support `schedule_date`, manual `phone.startScheduledGroupCall`,
+  and automatic start + subscriber notifications via `ScheduledGroupCallBackgroundService`.
+- **1:1 Call Reflector (`source/reflector`)** relays UDP packets and optionally accepts
+  RFC 4571 2-byte length-framed TCP connections when `REFLECTOR_TCP_ADDR` is set
+  (advertised to clients when `App__CallReflectors__N__Tcp=True`).
+- **Conference (E2E) calls** allocate SFU connections on `createConferenceCall(join=true)`,
+  persist invite/decline service messages, and relay chain blocks + encrypted broadcasts.
+- **Live streams**: `GetGroupCallStreamRtmpUrl` returns the configured RTMP `url`/`key`
+  (requires `App__RtmpStreamUrl`, with key rotation on `revoke`); `GetGroupCallStreamChannels`
+  lists channels; HLS segments are served through `upload.getFile` with quality-aware
+  `inputGroupCallStream` (`video_quality`: 0=360p, 1=720p, 2=1080p).
 
 ## Troubleshooting
 

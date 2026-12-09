@@ -1,14 +1,15 @@
-using MyTelegram.Services.Services;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.Phone;
-using MyTelegram.Schema;
 using MyTelegram.Schema.Phone;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Phone;
 
 internal sealed class GetGroupCallStarsHandler(
     IMongoDatabase mongoDatabase,
-    IAccessHashHelper2 accessHashHelper2)
+    IAccessHashHelper2 accessHashHelper2,
+    IUserConverterService? userConverterService = null,
+    IChatConverterService? chatConverterService = null)
     : RpcResultObjectHandler<RequestGetGroupCallStars, IGroupCallStars>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -16,19 +17,20 @@ internal sealed class GetGroupCallStarsHandler(
 
     protected override async Task<IGroupCallStars> HandleCoreAsync(IRequestInput input, RequestGetGroupCallStars obj)
     {
-        var groupCall = await _groupCallCollection.Find(GroupCallStateHelper.Filter(obj.Call, input, accessHashHelper2)).FirstOrDefaultAsync();
+        var groupCall = await _groupCallCollection
+            .Find(GroupCallStateHelper.Filter(obj.Call, input, accessHashHelper2))
+            .FirstOrDefaultAsync();
         if (groupCall == null)
         {
             RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
             return null!;
         }
 
-        return new TGroupCallStars
-        {
-            TotalStars = 0,
-            TopDonors = new TVector<IGroupCallDonor>(),
-            Chats = new TVector<IChat>(),
-            Users = new TVector<IUser>()
-        };
+        return await GroupCallStateHelper.BuildGroupCallStarsAsync(
+            mongoDatabase,
+            groupCall,
+            input,
+            userConverterService,
+            chatConverterService);
     }
 }

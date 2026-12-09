@@ -25,6 +25,11 @@ public class MtpMessageParser(
 
     public void ProcessFirstUnencryptedPacket(ref ReadOnlySequence<byte> buffer,
         IClientData d)
+        => ProcessFirstUnencryptedPacket(ref buffer, d, ReadOnlySpan<byte>.Empty);
+
+    public void ProcessFirstUnencryptedPacket(ref ReadOnlySequence<byte> buffer,
+        IClientData d,
+        ReadOnlySpan<byte> mtProxySecret)
     {
         if (d.IsFirstPacketParsed)
         {
@@ -36,7 +41,7 @@ public class MtpMessageParser(
         firstPacket = firstPacket[..length];
         buffer.Slice(0, length).CopyTo(firstPacket);
 
-        var data = firstPacketParser.Parse(firstPacket);
+        var data = firstPacketParser.Parse(firstPacket, mtProxySecret);
         if (data.NeedMoreData)
         {
             logger.LogDebug("[ConnectionId: {ConnectionId}] Waiting for more bytes to detect the transport, received: {Length}",
