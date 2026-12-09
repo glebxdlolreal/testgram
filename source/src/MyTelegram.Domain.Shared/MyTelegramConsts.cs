@@ -109,6 +109,9 @@ public class MyTelegramConsts
 
     /// <summary>How many recent voters are exposed in <c>pollResults.recent_voters</c>.</summary>
     public const int MaxPollRecentVoters = 3;
+
+    /// <summary>Window in seconds during which a non-creator may delete a poll answer they contributed.</summary>
+    public const int PollAnswerDeletePeriod = 300;
     public const int ChatMemberMaxCount = 50;
     public const int ChannelBotMaxCount = 20;
 

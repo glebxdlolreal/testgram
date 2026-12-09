@@ -48,7 +48,8 @@ internal sealed class AddPollAnswerHandler(
             }
         }
 
-        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId));
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId, ownerPeerId));
         if (pollId == null)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
@@ -87,7 +88,8 @@ internal sealed class AddPollAnswerHandler(
             input.UserId,
             CurrentDate);
 
-        // The aggregate enforces open_answers, the closed state, the option cap and duplicates.
+        // The aggregate enforces open_answers, the closed state, the option cap and duplicates,
+        // and assigns the monotonic option id from PollState.NextOptionIndex.
         await commandBus.PublishAsync(new AddAnswerCommand(
             PollId.Create(pollReadModel.PollId),
             input.ToRequestInfo(),
@@ -95,15 +97,21 @@ internal sealed class AddPollAnswerHandler(
             answer,
             CurrentDate));
 
+        var updatedPollReadModel = await queryProcessor.ProcessAsync(new GetPollQuery(pollReadModel.PollId));
+        var assignedAnswer = updatedPollReadModel?.Answers
+            .LastOrDefault(p => p.AddedByPeerId == input.UserId &&
+                                string.Equals(p.Text.Trim(), text.Text.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? answer;
+
         // Service message announcing the contribution, mirroring how todo list appends work.
         var action = new TMessageActionPollAppendAnswer
         {
             Answer = new TPollAnswer
             {
-                Option = answer.Option,
+                Option = assignedAnswer.Option,
                 Text = new TTextWithEntities
                 {
-                    Text = answer.Text,
+                    Text = assignedAnswer.Text,
                     Entities = text.Entities ?? []
                 },
                 AddedBy = new TPeerUser { UserId = input.UserId },

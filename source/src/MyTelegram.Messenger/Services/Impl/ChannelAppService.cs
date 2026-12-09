@@ -52,7 +52,13 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
 
     public async Task<bool> SendRpcErrorIfNotChannelMemberAsync(IRequestInput input, long channelId)
     {
-        var channelReadModel = await GetAsync(channelId);
+        var channelReadModel = await GetAsync((long?)channelId);
+        if (channelReadModel == null)
+        {
+            await rpcErrorHelper.ThrowRpcErrorAsync(input, RpcErrors.RpcErrors400.ChannelInvalid);
+            return true;
+        }
+
         return await SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel);
     }
 
@@ -64,7 +70,7 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
             return true;
         }
 
-        if (RequiresMembership(channelReadModel))
+        if (await RequiresMembershipAsync(channelReadModel))
         {
             if (!await IsChannelMemberAsync(input.UserId, channelReadModel.ChannelId))
             {
@@ -75,6 +81,29 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
         }
 
         return false;
+    }
+
+    public async Task CheckPrivateChannelAccessAsync(long userId, long channelId, bool allowPeek = false)
+    {
+        var channelReadModel = await GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+
+        if (!await RequiresMembershipAsync(channelReadModel!))
+        {
+            return;
+        }
+
+        if (await IsChannelMemberAsync(userId, channelReadModel!.ChannelId))
+        {
+            return;
+        }
+
+        if (allowPeek && await chatInvitePeekService.HasActivePeekAsync(userId, channelReadModel.ChannelId))
+        {
+            return;
+        }
+
+        RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
     }
 
     public async Task<bool> SendRpcErrorIfNoReadAccessAsync(IRequestInput input, IChannelReadModel channelReadModel)
@@ -96,7 +125,7 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
             return false;
         }
 
-        if (!RequiresMembership(channelReadModel))
+        if (!await RequiresMembershipAsync(channelReadModel))
         {
             return true;
         }
@@ -112,13 +141,29 @@ public class ChannelAppService(IQueryProcessor queryProcessor,
     }
 
     /// <summary>
-    /// Only private chats keep non-members out: a public one, a discussion group of a channel and a
-    /// broadcast channel can all be read by anybody who has the peer.
+    /// Private broadcast channels, private supergroups, and discussion groups linked to a private
+    /// broadcast channel all require active membership. Only public channels/groups, discussion
+    /// groups linked to a public broadcast channel, and monoforums can be read without membership.
     /// </summary>
-    private static bool RequiresMembership(IChannelReadModel channelReadModel)
+    private async Task<bool> RequiresMembershipAsync(IChannelReadModel channelReadModel)
     {
-        return string.IsNullOrEmpty(channelReadModel.UserName) &&
-               channelReadModel is { Broadcast: false, LinkedChatId: null } &&
-               !channelReadModel.IsMonoforum;
+        if (channelReadModel.IsMonoforum || !string.IsNullOrEmpty(channelReadModel.UserName))
+        {
+            return false;
+        }
+
+        if (channelReadModel.Broadcast)
+        {
+            return true;
+        }
+
+        if (channelReadModel.LinkedChatId is > 0)
+        {
+            var linkedChannelReadModel = await GetAsync((long?)channelReadModel.LinkedChatId.Value);
+            return linkedChannelReadModel is null or { IsDeleted: true } ||
+                   string.IsNullOrEmpty(linkedChannelReadModel.UserName);
+        }
+
+        return true;
     }
 }

@@ -262,8 +262,9 @@ public class GatewayAndTransportFeaturesTests
         {
             msg.ShouldBeOfType<UnencryptedMessage>();
             clientManager.TryGetClientData(msg.ConnectionId, out var cd).ShouldBeTrue();
-            cd!.UnencryptedMessageResponseQueue.Writer.TryWrite(
-                new UnencryptedMessageResponse(0, new byte[] { 1, 2, 3, 4 }, msg.ConnectionId, 0));
+            cd!.TryEnqueueOutbound(
+                new OutboundMessageItem(new UnencryptedMessageResponse(0, new byte[] { 1, 2, 3, 4 }, msg.ConnectionId, 0)),
+                out _).ShouldBeTrue();
             return Task.CompletedTask;
         });
 

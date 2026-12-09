@@ -19,42 +19,87 @@ internal sealed class ReadHistoryHandler(ICommandBus commandBus, IPeerHelper pee
 {
     protected override async Task<IAffectedMessages> HandleCoreAsync(IRequestInput input, RequestReadHistory obj)
     {
+        var userId = input.UserId;
+        var peer = peerHelper.GetPeer(obj.Peer, userId);
+
         if (obj.MaxId < 0)
         {
-            return new TAffectedMessages
-            {
-                Pts = ptsHelper.GetCachedPts(input.UserId),
-                PtsCount = 0
-            };
+            return NotAffected(userId);
         }
 
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         // Channels and supergroups are read with channels.readHistory; Telegram refuses a channel peer here.
         if (peer.PeerType == PeerType.Channel)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(input.UserId, obj.MaxId).Value));
+        var selfDialogId = DialogId.Create(userId, peer);
+        var dialogReadModel = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(selfDialogId.Value));
+        if (dialogReadModel == null)
+        {
+            if (obj.MaxId > 0)
+            {
+                await EnsureMessageExistsAsync(userId, obj.MaxId);
+            }
+
+            return NotAffected(userId);
+        }
+
+        // max_id == 0 reads the whole dialog history.
+        var maxId = obj.MaxId == 0 ? dialogReadModel.TopMessage : obj.MaxId;
+        if (maxId <= dialogReadModel.ReadInboxMaxId)
+        {
+            return NotAffected(userId);
+        }
+
+        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(userId, maxId).Value));
+        if (messageReadModel == null)
+        {
+            if (obj.MaxId == 0)
+            {
+                return NotAffected(userId);
+            }
+
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        // max_id may point at an outgoing message; still find and mark the latest incoming message up to maxId.
+        var incomingMessageReadModel = messageReadModel!.Out
+            ? await queryProcessor.ProcessAsync(new GetLatestIncomingMessageQuery(
+                userId,
+                peer.PeerId,
+                dialogReadModel.ReadInboxMaxId,
+                maxId))
+            : messageReadModel;
+        if (incomingMessageReadModel == null)
+        {
+            return NotAffected(userId);
+        }
+
+        var unreadCount = await queryProcessor.ProcessAsync(new GetUnreadCountQuery(userId, peer.PeerId, maxId));
+        var command = new UpdateReadInboxMaxIdCommand(
+            selfDialogId,
+            input.ToRequestInfo(),
+            maxId,
+            incomingMessageReadModel.SenderUserId,
+            incomingMessageReadModel.SenderMessageId,
+            unreadCount);
+        await commandBus.PublishAsync(command);
+        return null!;
+    }
+
+    private async Task EnsureMessageExistsAsync(long userId, int messageId)
+    {
+        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(userId, messageId).Value));
         if (messageReadModel == null)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
-
-        var selfDialogId = DialogId.Create(input.UserId, peer);
-        var dialogReadModel = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(selfDialogId.Value));
-        if (dialogReadModel == null || dialogReadModel.ReadInboxMaxId >= obj.MaxId)
-        {
-            return new TAffectedMessages
-            {
-                Pts = ptsHelper.GetCachedPts(input.UserId),
-                PtsCount = 0
-            };
-        }
-
-        var unreadCount = await queryProcessor.ProcessAsync(new GetUnreadCountQuery(input.UserId, peer.PeerId, obj.MaxId));
-        var command = new UpdateReadInboxMaxIdCommand(selfDialogId, input.ToRequestInfo(), obj.MaxId, messageReadModel!.SenderUserId, messageReadModel.SenderMessageId, unreadCount);
-        await commandBus.PublishAsync(command);
-        return null!;
     }
+
+    private TAffectedMessages NotAffected(long userId) => new()
+    {
+        Pts = ptsHelper.GetCachedPts(userId),
+        PtsCount = 0
+    };
 }

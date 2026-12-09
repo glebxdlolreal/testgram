@@ -71,5 +71,108 @@ public static partial class LoggerExtensions
         IPAddress? remoteAddress,
         int? remotePort);
 
+    [LoggerMessage(
+        2007,
+        LogLevel.Warning,
+        "PROXY protocol v2 is enabled on port {Port} without TrustedProxies: every client can send a PROXY header and choose its IP address",
+        EventName = "ProxyProtocolTrustsAllConnections")]
+    public static partial void ProxyProtocolTrustsAllConnections(this ILogger logger, int port);
 
+    [LoggerMessage(
+        2008,
+        LogLevel.Information,
+        "Request path is not allowed: {Path}",
+        EventName = "RequestPathNotAllowed")]
+    public static partial void RequestPathNotAllowed(this ILogger logger, string path);
+
+    [LoggerMessage(
+        2009,
+        LogLevel.Warning,
+        "Outgoing queue of the connection is full, closing the connection. ConnectionId: {ConnectionId}",
+        EventName = "OutgoingQueueFull")]
+    public static partial void OutgoingQueueFull(this ILogger logger, string? connectionId);
+
+    [LoggerMessage(
+        2010,
+        LogLevel.Warning,
+        "Outgoing queue of the connection is full, closing the connection. ConnectionId: {ConnectionId}, AuthKeyId: {AuthKeyId}",
+        EventName = "OutgoingQueueFullWithAuthKey")]
+    public static partial void OutgoingQueueFullWithAuthKey(this ILogger logger, string? connectionId, long authKeyId);
+
+    [LoggerMessage(
+        2011,
+        LogLevel.Debug,
+        "Pending quick ack requests discarded on close. ConnectionId: {ConnectionId}, Count: {Count}",
+        EventName = "PendingQuickAcksDiscarded")]
+    public static partial void PendingQuickAcksDiscarded(this ILogger logger, string? connectionId, int count);
+
+    [LoggerMessage(
+        2012,
+        LogLevel.Error,
+        "Connection worker failed. ConnectionId: {ConnectionId}",
+        EventName = "ConnectionWorkerFailed")]
+    public static partial void ConnectionWorkerFailed(this ILogger logger, Exception exception, string? connectionId);
+
+    [LoggerMessage(
+        2013,
+        LogLevel.Debug,
+        "Connection closed by the client with unprocessed bytes. ConnectionId: {ConnectionId}, Count: {Count}",
+        EventName = "ConnectionClosedWithUnprocessedBytes")]
+    public static partial void ConnectionClosedWithUnprocessedBytes(this ILogger logger, string? connectionId, long count);
+
+    [LoggerMessage(
+        2014,
+        LogLevel.Information,
+        "Closing the connection because of an MTProto transport error. ConnectionId: {ConnectionId}, Error: {Message}",
+        EventName = "ConnectionClosedOnTransportError")]
+    public static partial void ConnectionClosedOnTransportError(this ILogger logger, string? connectionId, string? message);
+
+    [LoggerMessage(
+        2015,
+        LogLevel.Error,
+        "Failed to process received data, closing the connection. ConnectionId: {ConnectionId}",
+        EventName = "ReceivedDataProcessingFailed")]
+    public static partial void ReceivedDataProcessingFailed(this ILogger logger, Exception exception, string? connectionId);
+
+    [LoggerMessage(
+        2016,
+        LogLevel.Debug,
+        "Quick ack sent. ConnectionId: {ConnectionId}, QuickAckToken: {QuickAckToken:x8}",
+        EventName = "QuickAckSent")]
+    public static partial void QuickAckSent(this ILogger logger, string? connectionId, uint quickAckToken);
+
+    [LoggerMessage(
+        2017,
+        LogLevel.Debug,
+        "Too many pending quick ack requests, the request is ignored. ConnectionId: {ConnectionId}",
+        EventName = "TooManyPendingQuickAcks")]
+    public static partial void TooManyPendingQuickAcks(this ILogger logger, string? connectionId);
+
+    [LoggerMessage(
+        2018,
+        LogLevel.Debug,
+        "WebSocket receive loop ended with an error. ConnectionId: {ConnectionId}",
+        EventName = "WebSocketReceiveLoopFailed")]
+    public static partial void WebSocketReceiveLoopFailed(this ILogger logger, Exception exception, string? connectionId);
+
+    [LoggerMessage(
+        2019,
+        LogLevel.Debug,
+        "WebSocket send loop ended with an error. ConnectionId: {ConnectionId}",
+        EventName = "WebSocketSendLoopFailed")]
+    public static partial void WebSocketSendLoopFailed(this ILogger logger, Exception exception, string? connectionId);
+
+    [LoggerMessage(
+        2020,
+        LogLevel.Information,
+        "Closing the WebSocket because of an MTProto transport error. ConnectionId: {ConnectionId}, Error: {Message}",
+        EventName = "WebSocketClosedOnTransportError")]
+    public static partial void WebSocketClosedOnTransportError(this ILogger logger, string? connectionId, string? message);
+
+    [LoggerMessage(
+        2021,
+        LogLevel.Error,
+        "Failed to process WebSocket data, closing the connection. ConnectionId: {ConnectionId}",
+        EventName = "WebSocketDataProcessingFailed")]
+    public static partial void WebSocketDataProcessingFailed(this ILogger logger, Exception exception, string? connectionId);
 }

@@ -28,10 +28,14 @@ internal static class MessageLengthHelper
         Validate(message, MessageLengthMax);
     }
 
-    /// <summary>Throws <c>MESSAGE_TOO_LONG</c> when a media caption is over the limit.</summary>
+    /// <summary>Throws <c>MEDIA_CAPTION_TOO_LONG</c> when a media caption is over the limit.</summary>
     public static void ValidateCaption(string? caption, bool isPremium)
     {
-        Validate(caption, isPremium ? CaptionLengthLimitPremium : CaptionLengthLimitDefault);
+        var limit = isPremium ? CaptionLengthLimitPremium : CaptionLengthLimitDefault;
+        if (caption != null && caption.Length > limit)
+        {
+            RpcErrors.RpcErrors400.MediaCaptionTooLong.ThrowRpcError();
+        }
     }
 
     public static void Validate(string? text, int limit)

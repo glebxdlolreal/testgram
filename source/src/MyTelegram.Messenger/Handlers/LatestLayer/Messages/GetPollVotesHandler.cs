@@ -18,7 +18,7 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
     protected override async Task<MyTelegram.Schema.Messages.IVotesList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetPollVotes obj)
     {
         var peer = obj.Peer.ToPeer();
-        var ownerPeerId = peer.PeerId;
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         if (peer.PeerType == PeerType.Channel)
         {
             var channelReadModel = await channelAppService.GetAsync((long?)peer.PeerId);

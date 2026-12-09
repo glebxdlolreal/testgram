@@ -24,7 +24,8 @@ internal sealed class GetPeerDialogsHandler(
     IUserConverterService userConverterService,
     IDialogConverterService dialogConverterService,
     IChannelAppService channelAppService,
-    IChatConverterService chatConverterService) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
+    IChatConverterService chatConverterService,
+    ILayeredService<IPeerNotifySettingsConverter>? peerNotifySettingsLayeredService = null) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
 {
     protected override async Task<IPeerDialogs> HandleCoreAsync(IRequestInput input, RequestGetPeerDialogs obj)
     {
@@ -124,14 +125,22 @@ internal sealed class GetPeerDialogsHandler(
             var userIds = activePeerList.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).Distinct().ToList();
             var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
             var channels = output.ChannelList.ToDictionary(k => k.ChannelId, v => v);
-            peerDialogs.Dialogs = [..activePeerList
-                .Where(p => p.PeerType != PeerType.Channel || channels.ContainsKey(p.PeerId))
-                .Select(p =>
+            var notifySettingsConverter = peerNotifySettingsLayeredService?.GetConverter(input.Layer);
+            var dialogs = new TVector<IDialog>();
+            foreach (var p in activePeerList.Where(p => p.PeerType != PeerType.Channel || channels.ContainsKey(p.PeerId)))
             {
+                IPeerNotifySettings notifySettings = new TPeerNotifySettings();
+                if (notifySettingsConverter != null)
+                {
+                    var notifyId = PeerNotifySettingsId.Create(userId, p.PeerType, p.PeerId);
+                    var notifyReadModel = await queryProcessor.ProcessAsync(new GetPeerNotifySettingsByIdQuery(notifyId.Value));
+                    notifySettings = notifySettingsConverter.ToPeerNotifySettings(notifyReadModel);
+                }
+
                 var d = new TDialog
                 {
                     Peer = p.ToPeer(),
-                    NotifySettings = new TPeerNotifySettings(),
+                    NotifySettings = notifySettings,
                 };
                 if (p.PeerType == PeerType.Channel)
                 {
@@ -145,8 +154,10 @@ internal sealed class GetPeerDialogsHandler(
                     }
                 }
 
-                return d;
-            })];
+                dialogs.Add(d);
+            }
+
+            peerDialogs.Dialogs = dialogs;
             if (peerDialogs.Users == null)
             {
                 peerDialogs.Users = new TVector<IUser>();

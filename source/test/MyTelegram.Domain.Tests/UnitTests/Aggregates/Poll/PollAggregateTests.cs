@@ -196,16 +196,109 @@ public class PollAggregateTests : TestsFor<PollAggregate>
     public void DeleteAnswer_Reports_Only_Voters_Left_Without_Any_Pick()
     {
         CreatePoll(openAnswers: true, multipleChoice: true);
+        ApplyEvent(new PollAnswerAddedEvent(A<RequestInfo>(), 1001, APeer(), VoterUserId,
+            new PollAnswer("contributed", "2", null, VoterUserId, DateTime.UtcNow.ToTimestamp()),
+            DateTime.UtcNow.ToTimestamp()));
 
-        // 222 picked both options, 333 only the one being removed.
-        Vote(VoterUserId, "0", "1");
-        Vote(333, "1");
+        // 222 picked both options, 333 only the contributed one being removed.
+        Vote(VoterUserId, "0", "2");
+        Vote(333, "2");
 
-        Sut.DeleteAnswer(A<RequestInfo>(), CreatorUserId, "1");
+        Sut.DeleteAnswer(A<RequestInfo>(), CreatorUserId, "2");
 
         var @event = Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<PollAnswerRemovedEvent>();
         @event.AllVoterPeerIds.OrderBy(p => p).ShouldBe([VoterUserId, 333]);
         @event.VoterPeerIds.ShouldBe([333L]);
+    }
+
+    [Fact]
+    public void DeleteAnswer_For_Original_Option_Throws()
+    {
+        CreatePoll(openAnswers: true);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.DeleteAnswer(A<RequestInfo>(), CreatorUserId, "0"));
+
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.PollOptionInvalid.Message);
+    }
+
+    [Fact]
+    public void DeleteAnswer_By_Contributor_After_Window_Expires_Throws()
+    {
+        CreatePoll(openAnswers: true);
+        var expiredDate = DateTime.UtcNow.ToTimestamp() - MyTelegramConsts.PollAnswerDeletePeriod - 10;
+        ApplyEvent(new PollAnswerAddedEvent(A<RequestInfo>(), 1001, APeer(), VoterUserId,
+            new PollAnswer("contributed", "2", null, VoterUserId, expiredDate), expiredDate));
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.DeleteAnswer(A<RequestInfo>(), VoterUserId, "2"));
+
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.MessageEditTimeExpired.Message);
+
+        // Poll creator may still remove it after the contributor window expires.
+        Sut.DeleteAnswer(A<RequestInfo>(), CreatorUserId, "2");
+        Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<PollAnswerRemovedEvent>();
+    }
+
+    [Fact]
+    public void AddAnswer_Assigns_Monotonic_Option_Ids_Across_Deletions()
+    {
+        CreatePoll(openAnswers: true);
+        var now = DateTime.UtcNow.ToTimestamp();
+        Sut.AddAnswer(A<RequestInfo>(), VoterUserId, new PollAnswer("third", "0", null, VoterUserId, now), now);
+        var firstAdded = Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<PollAnswerAddedEvent>();
+        firstAdded.Answer.Option.ShouldBe("2");
+
+        Sut.DeleteAnswer(A<RequestInfo>(), CreatorUserId, "2");
+        Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<PollAnswerRemovedEvent>();
+
+        Sut.AddAnswer(A<RequestInfo>(), VoterUserId, new PollAnswer("fourth", "0", null, VoterUserId, now), now);
+        var secondAdded = Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<PollAnswerAddedEvent>();
+        secondAdded.Answer.Option.ShouldBe("3");
+    }
+
+    [Fact]
+    public void AddAnswer_Duplicate_Text_CaseInsensitive_And_Trimmed_Throws()
+    {
+        CreatePoll(openAnswers: true);
+
+        var exception = Assert.Throws<RpcException>(() => Sut.AddAnswer(
+            A<RequestInfo>(), VoterUserId, new PollAnswer("  A  ", "2", null, VoterUserId, 500), 500));
+
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.PollOptionDuplicate.Message);
+    }
+
+    [Fact]
+    public void Vote_On_Poll_With_Expired_CloseDate_Throws()
+    {
+        var expiredCloseDate = DateTime.UtcNow.ToTimestamp() - 10;
+        CreatePoll(closeDate: expiredCloseDate);
+
+        var exception = Assert.Throws<RpcException>(() => Sut.Vote(A<RequestInfo>(), VoterUserId, ["0"]));
+
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.MessagePollClosed.Message);
+    }
+
+    [Fact]
+    public void CreatePoll_Quiz_Validation_Checks_CorrectAnswers()
+    {
+        var emptyCorrect = Assert.Throws<RpcException>(() => Sut.CreatePoll(
+            APeer(), 1001, false, true, false, "q",
+            [new PollAnswer("a", "0", null), new PollAnswer("b", "1", null)],
+            [], null, null, null, CreatorUserId));
+        emptyCorrect.Message.ShouldBe(RpcErrors.RpcErrors400.QuizCorrectAnswersEmpty.Message);
+
+        var tooMany = Assert.Throws<RpcException>(() => Sut.CreatePoll(
+            APeer(), 1001, false, true, false, "q",
+            [new PollAnswer("a", "0", null), new PollAnswer("b", "1", null)],
+            ["0", "1"], null, null, null, CreatorUserId));
+        tooMany.Message.ShouldBe(RpcErrors.RpcErrors400.QuizCorrectAnswersTooMuch.Message);
+
+        var invalidCorrect = Assert.Throws<RpcException>(() => Sut.CreatePoll(
+            APeer(), 1001, false, true, false, "q",
+            [new PollAnswer("a", "0", null), new PollAnswer("b", "1", null)],
+            ["9"], null, null, null, CreatorUserId));
+        invalidCorrect.Message.ShouldBe(RpcErrors.RpcErrors400.QuizCorrectAnswerInvalid.Message);
     }
 
     [Fact]
@@ -241,7 +334,8 @@ public class PollAggregateTests : TestsFor<PollAggregate>
         bool multipleChoice = false,
         bool quiz = false,
         bool openAnswers = false,
-        bool revotingDisabled = false)
+        bool revotingDisabled = false,
+        int? closeDate = null)
     {
         ApplyEvent(new PollCreatedEvent(
             APeer(),
@@ -257,7 +351,7 @@ public class PollAggregateTests : TestsFor<PollAggregate>
             null,
             CreatorUserId,
             null,
-            null,
+            closeDate,
             openAnswers,
             revotingDisabled,
             false,

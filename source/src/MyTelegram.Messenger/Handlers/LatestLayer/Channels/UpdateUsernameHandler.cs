@@ -39,57 +39,76 @@ internal sealed class UpdateUsernameHandler(
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdateUsername obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
 
-        if (!string.IsNullOrEmpty(obj.Username))
+        var newUserName = obj.Username ?? string.Empty;
+        var oldUserName = channelReadModel!.UserName ?? string.Empty;
+        if (string.Equals(newUserName, oldUserName, StringComparison.OrdinalIgnoreCase))
         {
-            if (!usernameHelper.IsValidUsername(obj.Username))
+            RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
+        }
+
+        if (newUserName.Length > 0)
+        {
+            // Making a private channel public counts against channels_public_limit_default / _premium.
+            if (oldUserName.Length == 0)
+            {
+                await premiumLimitGuard.EnsureCanOwnPublicChannelAsync(input.UserId);
+            }
+
+            if (!usernameHelper.IsValidUsername(newUserName))
             {
                 RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
             }
 
             // A username listed on Fragment that nobody holds can only be bought there.
-            if (await collectibleCatalog.IsUsernameForSaleAsync(obj.Username))
+            if (await collectibleCatalog.IsUsernameForSaleAsync(newUserName))
             {
                 RpcErrors.RpcErrors400.UsernamePurchaseAvailable.ThrowRpcError();
             }
-        }
 
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
-        var channelReadModel = await channelAppService.GetAsync(channelId);
-        var oldUserName = channelReadModel.UserName;
-        if (string.Equals(obj.Username ?? string.Empty, oldUserName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
-        {
-            RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
-        }
-
-        // Making a private channel public counts against channels_public_limit_default / _premium.
-        if (string.IsNullOrEmpty(oldUserName) && !string.IsNullOrEmpty(obj.Username))
-        {
-            await premiumLimitGuard.EnsureCanOwnPublicChannelAsync(input.UserId);
-        }
-
-        var userNameForId = string.IsNullOrEmpty(obj.Username) ? oldUserName : obj.Username;
-
-        // Self-heal orphaned usernames still pointing to already-deleted channels.
-        if (!string.IsNullOrEmpty(obj.Username))
-        {
-            var normalizedNew = obj.Username.ToLowerInvariant();
+            // Self-heal orphaned usernames still pointing to already-deleted channels,
+            // and reject usernames actively held by another peer before writing admin logs.
+            var normalizedNew = newUserName.ToLowerInvariant();
             var existingUserName = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(normalizedNew));
-            if (existingUserName is { PeerType: PeerType.Channel } && existingUserName.PeerId != channelId)
+            if (existingUserName != null &&
+                !(existingUserName.PeerType == PeerType.Channel && existingUserName.PeerId == channelId))
             {
-                var existingOwner = await channelAppService.GetAsync(existingUserName.PeerId);
-                if (existingOwner == null || existingOwner.IsDeleted)
+                if (existingUserName.PeerType == PeerType.Channel)
                 {
-                    await commandBus.PublishAsync(new DeleteUserNameCommand(UserNameId.Create(normalizedNew)));
+                    var existingOwner = await channelAppService.GetAsync((long?)existingUserName.PeerId);
+                    if (existingOwner == null || existingOwner.IsDeleted)
+                    {
+                        await commandBus.PublishAsync(new DeleteUserNameCommand(UserNameId.Create(normalizedNew)));
+                    }
+                    else
+                    {
+                        RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
+                    }
+                }
+                else
+                {
+                    RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
                 }
             }
         }
 
-        // Log username change in admin log
-        await AdminLogHelper.LogChangeUsername(mongoDatabase, channelId, input.UserId, oldUserName ?? string.Empty, obj.Username ?? string.Empty);
-
-        var command = new UpdateUserNameCommand(UserNameId.Create(userNameForId?.ToLower() ?? string.Empty), input.ToRequestInfo(), channelId.ToChannelPeer(), obj.Username, oldUserName);
+        // Removing the username targets the aggregate of the old username instead of a shared empty aggregate.
+        var userNameForId = newUserName.Length > 0 ? newUserName : oldUserName;
+        var command = new UpdateUserNameCommand(
+            UserNameId.Create(userNameForId.ToLowerInvariant()),
+            input.ToRequestInfo(),
+            channelId.ToChannelPeer(),
+            newUserName,
+            oldUserName);
         await commandBus.PublishAsync(command);
-        return new TBoolTrue();
+
+        // Log username change in admin log
+        await AdminLogHelper.LogChangeUsername(mongoDatabase, channelId, input.UserId, oldUserName, newUserName);
+
+        // The RPC result (TBoolTrue) is sent by ChannelDomainEventHandler after ChannelUserNameChangedEvent.
+        return null!;
     }
 }

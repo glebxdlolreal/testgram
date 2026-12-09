@@ -11,13 +11,38 @@ public class UserNameAggregate : SnapshotAggregateRoot<UserNameAggregate, UserNa
 
     public void CreateUserName(Peer peer, string userName, int date)
     {
+        if (IsActive)
+        {
+            if (_state.Peer == peer)
+            {
+                // Already registered for this peer (e.g. migration or seeder ran twice)
+                return;
+            }
+
+            RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
+        }
+
         Emit(new UserNameCreatedEvent(peer, userName, date));
     }
 
-    public void DeleteUserName()
+    /// <summary>
+    /// Releases the username. When <paramref name="ownerPeer"/> is supplied, only releases if
+    /// it is still registered for that peer so stale releases do not drop a name claimed by another peer.
+    /// </summary>
+    public void DeleteUserName(Peer? ownerPeer = null)
     {
-        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        Emit(new UserNameDeletedEvent(_state.Peer));
+        if (!IsActive)
+        {
+            return;
+        }
+
+        if (ownerPeer != null && !IsOwnedBy(ownerPeer))
+        {
+            return;
+        }
+
+        var peer = _state.Peer ?? ownerPeer;
+        Emit(new UserNameDeletedEvent(peer));
     }
 
     [DoNotInheritRequestCommand]
@@ -30,6 +55,12 @@ public class UserNameAggregate : SnapshotAggregateRoot<UserNameAggregate, UserNa
         var date = DateTime.UtcNow.ToTimestamp();
         if (string.IsNullOrEmpty(userName))
         {
+            // Removing the username: this aggregate is the one of the old username, it must belong to the peer
+            if (!IsActive || !IsOwnedBy(peer))
+            {
+                RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
+            }
+
             Emit(new UserNameChangedEvent(requestInfo, peer, userName, oldUserName, date));
             return;
         }
@@ -45,26 +76,23 @@ public class UserNameAggregate : SnapshotAggregateRoot<UserNameAggregate, UserNa
         {
             RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
-        if (IsNew)
+
+        if (IsActive)
         {
-            Emit(new UserNameChangedEvent(requestInfo, peer, userName, oldUserName, date));
+            RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
         }
-        else
-        {
-            if (_state.IsDeleted)
-            {
-                Emit(new UserNameChangedEvent(requestInfo, peer, userName, oldUserName, date));
-            }
-            else
-            {
-                RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
-            }
-        }
+
+        Emit(new UserNameChangedEvent(requestInfo, peer, userName, oldUserName, date));
     }
+
+    private bool IsActive => !IsNew && !_state.IsDeleted;
+
+    // Legacy snapshots did not store the peer; treat them as owned by the caller.
+    private bool IsOwnedBy(Peer peer) => _state.Peer == null || _state.Peer == peer;
 
     protected override Task<UserNameSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)
     {
-        return Task.FromResult(new UserNameSnapshot(_state.UserName, _state.IsDeleted));
+        return Task.FromResult(new UserNameSnapshot(_state.UserName, _state.IsDeleted, _state.Peer));
     }
     protected override Task LoadSnapshotAsync(UserNameSnapshot snapshot,
         ISnapshotMetadata metadata,

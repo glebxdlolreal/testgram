@@ -13,7 +13,13 @@ internal sealed class GetGroupsForDiscussionHandler(IQueryProcessor queryProcess
 {
     protected override async Task<IChats> HandleCoreAsync(IRequestInput input, RequestGetGroupsForDiscussion obj)
     {
+        // Supergroups the user owns or can change the info of, that can become a discussion group
         var channelReadModels = await queryProcessor.ProcessAsync(new GetMegaGroupByUserIdQuery(input.UserId));
+        if (channelReadModels.Count == 0)
+        {
+            return new TChats { Chats = [] };
+        }
+
         var photoReadModels = await photoAppService.GetPhotosAsync(channelReadModels);
         var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, [..channelReadModels.Select(p => p.ChannelId)]));
         var channelList = chatConverterService.ToChannelList(input, channelReadModels, photoReadModels, channelMemberReadModel, layer: input.Layer);

@@ -23,7 +23,7 @@ internal sealed class ToggleJoinRequestHandler(
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleJoinRequest obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
-        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.ChangeInfo, RpcErrors.RpcErrors403.ChatAdminRequired);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.ChangeInfo);
         var command = new ToggleJoinRequestCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Enabled);
         await commandBus.PublishAsync(command);
         return null!;

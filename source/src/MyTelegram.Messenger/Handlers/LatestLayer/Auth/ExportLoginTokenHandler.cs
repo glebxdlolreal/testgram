@@ -36,7 +36,8 @@ internal sealed class ExportLoginTokenHandler(
         await apiAppService.ValidateAuthAppAsync(obj.ApiId, obj.ApiHash, checkPublishedFlood: true);
 
         var now = DateTime.UtcNow.ToTimestamp();
-        var loginToken = await loginTokenStore.ConsumeByAuthKeyIdAsync(input.AuthKeyId);
+        var keyAuthKeyId = input.PermAuthKeyId != 0 ? input.PermAuthKeyId : input.AuthKeyId;
+        var loginToken = await loginTokenStore.ConsumeByAuthKeyIdAsync(keyAuthKeyId);
         if (loginToken != null && (loginToken.ExpireDate == 0 || loginToken.ExpireDate >= now))
         {
             var thisDcId = options?.CurrentValue.ThisDcId ?? 0;

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using MyTelegram.Converters;
 using MyTelegram.Messenger.Services.Notifications;
 
@@ -17,15 +18,49 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class UpdateNotifySettingsHandler(
-    ICommandBus commandBus,
-    IPeerHelper peerHelper,
-    ILogger<UpdateNotifySettingsHandler> logger,
-    IPeerTopicNotifySettingsStore? topicNotifySettingsStore = null,
-    ILayeredService<IPeerNotifySettingsConverter>? layeredService = null,
-    IObjectMessageSender? objectMessageSender = null)
-    : RpcResultObjectHandler<RequestUpdateNotifySettings, IBool>
+internal sealed class UpdateNotifySettingsHandler : RpcResultObjectHandler<RequestUpdateNotifySettings, IBool>
 {
+    private readonly ICommandBus _commandBus;
+    private readonly IPeerHelper _peerHelper;
+    private readonly ILogger<UpdateNotifySettingsHandler> _logger;
+    private readonly IChannelAppService? _channelAppService;
+    private readonly IUserAppService? _userAppService;
+    private readonly IPeerTopicNotifySettingsStore? _topicNotifySettingsStore;
+    private readonly ILayeredService<IPeerNotifySettingsConverter>? _layeredService;
+    private readonly IObjectMessageSender? _objectMessageSender;
+
+    [ActivatorUtilitiesConstructor]
+    public UpdateNotifySettingsHandler(
+        ICommandBus commandBus,
+        IPeerHelper peerHelper,
+        ILogger<UpdateNotifySettingsHandler> logger,
+        IChannelAppService? channelAppService,
+        IUserAppService? userAppService,
+        IPeerTopicNotifySettingsStore? topicNotifySettingsStore = null,
+        ILayeredService<IPeerNotifySettingsConverter>? layeredService = null,
+        IObjectMessageSender? objectMessageSender = null)
+    {
+        _commandBus = commandBus;
+        _peerHelper = peerHelper;
+        _logger = logger;
+        _channelAppService = channelAppService;
+        _userAppService = userAppService;
+        _topicNotifySettingsStore = topicNotifySettingsStore;
+        _layeredService = layeredService;
+        _objectMessageSender = objectMessageSender;
+    }
+
+    public UpdateNotifySettingsHandler(
+        ICommandBus commandBus,
+        IPeerHelper peerHelper,
+        ILogger<UpdateNotifySettingsHandler> logger,
+        IPeerTopicNotifySettingsStore? topicNotifySettingsStore = null,
+        ILayeredService<IPeerNotifySettingsConverter>? layeredService = null,
+        IObjectMessageSender? objectMessageSender = null)
+        : this(commandBus, peerHelper, logger, null, null, topicNotifySettingsStore, layeredService, objectMessageSender)
+    {
+    }
+
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestUpdateNotifySettings obj)
     {
         var userId = input.UserId;
@@ -45,15 +80,20 @@ internal sealed class UpdateNotifySettingsHandler(
                 RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
             }
 
-            if (topicNotifySettingsStore == null)
+            var topicPeer = _peerHelper.GetPeer(forumTopic.Peer, userId);
+            if (await ValidatePeerAsync(input, topicPeer))
+            {
+                return null!;
+            }
+
+            if (_topicNotifySettingsStore == null)
             {
                 RpcErrors.RpcErrors400.SettingsInvalid.ThrowRpcError();
             }
 
-            var topicPeer = peerHelper.GetPeer(forumTopic.Peer, userId);
-            var updatedSettings = await topicNotifySettingsStore!.UpsertAsync(
+            var updatedSettings = await _topicNotifySettingsStore!.UpsertAsync(
                 userId,
-                topicPeer.PeerType,
+                topicPeer!.PeerType,
                 topicPeer.PeerId,
                 forumTopic.TopMsgId,
                 current => new PeerNotifySettings(
@@ -70,9 +110,9 @@ internal sealed class UpdateNotifySettingsHandler(
                     obj.Settings.StoriesMuted ?? current.StoriesMuted,
                     obj.Settings.StoriesHideSender ?? current.StoriesHideSender));
 
-            if (objectMessageSender != null && layeredService != null)
+            if (_objectMessageSender != null && _layeredService != null)
             {
-                var tlSettings = layeredService.GetConverter(Layers.LayerLatest).ToPeerNotifySettings(updatedSettings);
+                var tlSettings = _layeredService.GetConverter(Layers.LayerLatest).ToPeerNotifySettings(updatedSettings);
                 var updates = new TUpdates
                 {
                     Updates =
@@ -93,7 +133,7 @@ internal sealed class UpdateNotifySettingsHandler(
                     Seq = 0
                 };
 
-                await objectMessageSender.PushMessageToPeerAsync(
+                await _objectMessageSender.PushMessageToPeerAsync(
                     userId.ToUserPeer(),
                     updates,
                     excludeAuthKeyId: input.PermAuthKeyId);
@@ -102,11 +142,40 @@ internal sealed class UpdateNotifySettingsHandler(
             return new TBoolTrue();
         }
 
-        var (peerType, peerId) = ResolveTarget(input, obj.Peer);
+        PeerType peerType;
+        long peerId;
+        switch (obj.Peer)
+        {
+            case TInputNotifyPeer inputNotifyPeer:
+                var peer = _peerHelper.GetPeer(inputNotifyPeer.Peer, userId);
+                if (await ValidatePeerAsync(input, peer))
+                {
+                    return null!;
+                }
+
+                peerType = peer!.PeerType;
+                peerId = peer.PeerId;
+                break;
+            case TInputNotifyUsers:
+                peerType = PeerType.User;
+                peerId = 0;
+                break;
+            case TInputNotifyChats:
+                peerType = PeerType.Chat;
+                peerId = 0;
+                break;
+            case TInputNotifyBroadcasts:
+                peerType = PeerType.Channel;
+                peerId = 0;
+                break;
+            default:
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                return null!;
+        }
 
         if (sound?.Kind == NotificationSoundKind.Ringtone)
         {
-            logger.LogInformation(
+            _logger.LogInformation(
                 "User {UserId} set the notification sound of {PeerType} {PeerId} to ringtone {RingtoneId}",
                 userId, peerType, peerId, sound.RingtoneId);
         }
@@ -131,28 +200,49 @@ internal sealed class UpdateNotifySettingsHandler(
             obj.Settings.StoriesMuted,
             obj.Settings.StoriesHideSender);
 
-        await commandBus.PublishAsync(command);
+        await _commandBus.PublishAsync(command);
 
         // Answered by OtherDomainEventHandler once the event has been applied.
         return null!;
     }
 
-    private (PeerType PeerType, long PeerId) ResolveTarget(IRequestInput input, IInputNotifyPeer notifyPeer)
+    private async Task<bool> ValidatePeerAsync(IRequestInput input, Peer? peer)
     {
-        switch (notifyPeer)
+        if (peer == null || peer.PeerType == PeerType.Empty || peer.PeerId == 0)
         {
-            case TInputNotifyPeer inputNotifyPeer:
-                var peer = peerHelper.GetPeer(inputNotifyPeer.Peer, input.UserId);
-                return (peer.PeerType, peer.PeerId);
-            case TInputNotifyUsers:
-                return (PeerType.User, 0);
-            case TInputNotifyChats:
-                return (PeerType.Chat, 0);
-            case TInputNotifyBroadcasts:
-                return (PeerType.Channel, 0);
-            default:
-                RpcErrors.RpcErrors400.SettingsInvalid.ThrowRpcError();
-                return default;
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
+
+        switch (peer!.PeerType)
+        {
+            case PeerType.Channel:
+                if (_channelAppService != null)
+                {
+                    var channelReadModel = await _channelAppService.GetAsync((long?)peer.PeerId);
+                    if (channelReadModel == null)
+                    {
+                        RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                    }
+
+                    if (await _channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel!))
+                    {
+                        return true;
+                    }
+                }
+                break;
+
+            case PeerType.User:
+                if (_userAppService != null)
+                {
+                    var userReadModel = await _userAppService.GetAsync((long?)peer.PeerId);
+                    if (userReadModel == null)
+                    {
+                        RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                    }
+                }
+                break;
+        }
+
+        return false;
     }
 }

@@ -20,6 +20,7 @@ public class MessageConverterService(
     ILogger<MessageConverterService> logger
 ) : IMessageConverterService, ITransientDependency
 {
+    private static readonly Lock KeyLock = new();
     private static Dictionary<int, byte[]> _keys = [];
     public IMessage ToMessage(
         long selfUserId,
@@ -855,32 +856,49 @@ public class MessageConverterService(
         return messageReplies;
     }
 
-    private void InitKeys()
+    private Dictionary<int, byte[]> GetKeys()
     {
-        if (_keys.Count == 0)
+        var keys = Volatile.Read(ref _keys);
+        if (keys.Count > 0)
         {
-            _keys = options.CurrentValue.EncryptionConfig.MessageKeys.ToDictionary(k => k.Id,
-                v => Encoding.UTF8.GetBytes(v.Key));
+            return keys;
+        }
+
+        lock (KeyLock)
+        {
+            keys = _keys;
+            if (keys.Count == 0)
+            {
+                var configuredKeys = options.CurrentValue.EncryptionConfig?.MessageKeys;
+                if (configuredKeys is { Count: > 0 })
+                {
+                    keys = configuredKeys.ToDictionary(k => k.Id, v => Encoding.UTF8.GetBytes(v.Key));
+                    Volatile.Write(ref _keys, keys);
+                }
+            }
+
+            return keys;
         }
     }
 
     public string DecryptMessage(long ownerPeerId, int messageId, ReadOnlyMemory<byte>? encryptedData)
     {
-        if (encryptedData == null || encryptedData.Value.IsEmpty)
+        // Minimum layout: 4-byte keyId + 12-byte nonce + 16-byte tag = 32 bytes.
+        if (encryptedData == null || encryptedData.Value.Length < 32)
         {
             return string.Empty;
         }
-        //var key=op
 
-        InitKeys();
+        var keys = GetKeys();
 
         var encryptedSpan = encryptedData.Value.Span;
         var keyId = BinaryPrimitives.ReadInt32LittleEndian(encryptedSpan);
 
-        if (!_keys.TryGetValue(keyId, out var masterKey))
+        if (!keys.TryGetValue(keyId, out var masterKey))
         {
             return string.Empty;
         }
+
         var tempBytes = ArrayPool<byte>.Shared.Rent(encryptedSpan.Length);
         try
         {
@@ -888,14 +906,14 @@ public class MessageConverterService(
             var count = dataEncryptionHelper.Decrypt(masterKey, ownerPeerId, encryptedSpan.Slice(4), span);
             return Encoding.UTF8.GetString(span.Slice(0, count));
         }
-        catch (System.Security.Cryptography.AuthenticationTagMismatchException)
+        catch (Exception ex)
         {
-            logger.LogWarning("Failed to decrypt message: ownerPeerId={OwnerPeerId}, messageId={MessageId}", ownerPeerId, messageId);
+            logger.LogWarning(ex, "Failed to decrypt message: ownerPeerId={OwnerPeerId}, messageId={MessageId}", ownerPeerId, messageId);
             return string.Empty;
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(tempBytes);
+            ArrayPool<byte>.Shared.Return(tempBytes, clearArray: true);
         }
     }
 

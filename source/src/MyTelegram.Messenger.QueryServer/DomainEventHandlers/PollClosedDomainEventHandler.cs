@@ -35,9 +35,38 @@ public class PollClosedDomainEventHandler(
         // The full poll is included (not just results) because the closed flag lives on the
         // poll itself. Results stay min: this copy goes to every member alike, so it carries
         // no per-user chosen state.
+        var creatorUserId = pollReadModel.CreatorUserId ?? 0;
         var updates = pollConverterService.ToPollUpdates(pollReadModel, [], peer: toPeer, msgId: msgId,
             includePoll: true);
 
-        await PushMessageToPeerAsync(toPeer, updates);
+        if (toPeer.PeerType == PeerType.User)
+        {
+            // In a private chat the poll belongs to both the sender (creator) and the receiver (toPeer).
+            var userIds = new HashSet<long> { toPeer.PeerId };
+            if (creatorUserId != 0)
+            {
+                userIds.Add(creatorUserId);
+            }
+
+            foreach (var userId in userIds)
+            {
+                var userUpdates = userId == creatorUserId
+                    ? pollConverterService.ToPollUpdates(pollReadModel, [], peer: toPeer, msgId: msgId,
+                        selfUserId: creatorUserId, includePoll: true)
+                    : updates;
+                await PushMessageToPeerAsync(new Peer(PeerType.User, userId), userUpdates);
+            }
+        }
+        else if (pollReadModel.HideResultsUntilClose && creatorUserId != 0)
+        {
+            await PushMessageToPeerAsync(toPeer, updates, excludeUserIds: [creatorUserId]);
+            var updatesForCreator = pollConverterService.ToPollUpdates(pollReadModel, [], peer: toPeer, msgId: msgId,
+                selfUserId: creatorUserId, includePoll: true);
+            await PushMessageToPeerAsync(new Peer(PeerType.User, creatorUserId), updatesForCreator);
+        }
+        else
+        {
+            await PushMessageToPeerAsync(toPeer, updates);
+        }
     }
 }

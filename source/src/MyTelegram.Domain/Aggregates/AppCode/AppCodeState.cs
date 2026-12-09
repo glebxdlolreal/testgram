@@ -19,10 +19,15 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
     public string? Email { get; private set; }
     public int Expire { get; private set; }
     public int FailedCount { get; private set; }
+    /// <summary>
+    /// The code has been consumed by a successful sign in or sign up and cannot be replayed.
+    /// </summary>
+    public bool IsUsed { get; private set; }
     public DateTime LastEmailCodeSendDate { get; private set; }
     public DateTime LastSmsCodeSendDate { get; private set; }
     public string? PhoneNumber { get; private set; }
     public string PhoneCodeHash { get; private set; } = default!;
+    public int ResendCount { get; private set; }
     public int TodaySentCount { get; private set; }
     public int TotalSentCount { get; private set; }
     public AppCodeType AppCodeType { get; private set; }
@@ -51,10 +56,24 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
         AppCodeType = aggregateEvent.SentCodeType;
         FailedCount = 0;
 
-        TotalSentCount++;
-        TodaySentCount++;
+        var sendDate = aggregateEvent.CreationTime > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(aggregateEvent.CreationTime).UtcDateTime
+            : DateTime.UtcNow;
+        var lastSendDate = LastSmsCodeSendDate > LastEmailCodeSendDate
+            ? LastSmsCodeSendDate
+            : LastEmailCodeSendDate;
+        if (lastSendDate.Date == sendDate.Date)
+        {
+            TodaySentCount++;
+        }
+        else
+        {
+            TodaySentCount = 1;
+        }
 
-        var sendDate = DateTimeOffset.FromUnixTimeSeconds(aggregateEvent.CreationTime).UtcDateTime;
+        TotalSentCount++;
+        ResendCount++;
+
         var isEmailMedium = aggregateEvent.SentCodeType is AppCodeType.SignInEmailCode
             or AppCodeType.PasswordConfirmEmailCode
             or AppCodeType.RecoverPasswordEmailCode
@@ -122,6 +141,24 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
         AppCodeType = aggregateEvent.AppCodeType == AppCodeType.Unknown
             ? AppCodeType.SignInSmsCode
             : aggregateEvent.AppCodeType;
+        var sendDate = aggregateEvent.CreationTime > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(aggregateEvent.CreationTime).UtcDateTime
+            : DateTime.UtcNow;
+        var isEmailMedium = AppCodeType is AppCodeType.SignInEmailCode
+            or AppCodeType.PasswordConfirmEmailCode
+            or AppCodeType.RecoverPasswordEmailCode
+            or AppCodeType.SetupEmailCode
+            or AppCodeType.ChangeEmailCode
+            or AppCodeType.PassportEmailCode;
+        if (isEmailMedium)
+        {
+            LastEmailCodeSendDate = sendDate;
+        }
+        else
+        {
+            LastSmsCodeSendDate = sendDate;
+        }
+
         TotalSentCount = 1;
         TodaySentCount = 1;
         FailedCount = 0;
@@ -135,9 +172,16 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
             return;
         }
 
-        // Accepting the code here is the caller's proof that they possess it, which is what
-        // auth.signUp relies on since it carries no code of its own.
-        SignUpAllowed = true;
+        if (aggregateEvent.UserId == 0)
+        {
+            // Accepting the code for an unregistered phone number proves possession for auth.signUp.
+            SignUpAllowed = true;
+        }
+        else
+        {
+            // Existing-account sign-in consumes the code so it cannot be replayed.
+            IsUsed = true;
+        }
     }
 
     public void Apply(CheckSignUpCodeCompletedEvent aggregateEvent)
@@ -145,7 +189,11 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
         if (!aggregateEvent.IsCodeValid)
         {
             FailedCount++;
+            return;
         }
+
+        IsUsed = true;
+        SignUpAllowed = false;
     }
 
     public void Apply(SignUpRequiredSagaEvent aggregateEvent)
@@ -179,5 +227,8 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
         PaidAuthFormId = snapshot.PaidAuthFormId;
         PaidAuthCompleted = snapshot.PaidAuthCompleted;
         SignUpAllowed = snapshot.SignUpAllowed;
+        Canceled = snapshot.Canceled;
+        IsUsed = snapshot.IsUsed;
+        ResendCount = snapshot.ResendCount;
     }
 }

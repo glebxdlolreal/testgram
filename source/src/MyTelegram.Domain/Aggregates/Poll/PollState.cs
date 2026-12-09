@@ -35,6 +35,17 @@ public class PollState : AggregateState<PollAggregate, PollId, PollState>, IAppl
     public IReadOnlyCollection<PollAnswerVoter> AnswerVoters { get; private set; } = new List<PollAnswerVoter>();
     public HashSet<long> VotedPeerIds { get; private set; } = new();
     private readonly ConcurrentDictionary<string, HashSet<long>> _optionToVoterPeers = new();
+
+    /// <summary>
+    /// Monotonic index used to assign server-generated option ids for contributed answers.
+    /// Never shrinks on deletion so a deleted option id is never reused.
+    /// </summary>
+    public int NextOptionIndex { get; private set; }
+
+    public bool IsClosed(int now)
+    {
+        return Closed || (CloseDate is > 0 && CloseDate <= now);
+    }
     public void Apply(PollCreatedEvent aggregateEvent)
     {
         PollId = aggregateEvent.PollId;
@@ -62,13 +73,19 @@ public class PollState : AggregateState<PollAggregate, PollId, PollState>, IAppl
             answerVoters.Add(voter);
         }
         AnswerVoters = answerVoters;
+
+        var maxNumericOption = Options
+            .Select(p => int.TryParse(p, out var value) ? value : -1)
+            .DefaultIfEmpty(-1)
+            .Max();
+        NextOptionIndex = Math.Max(Options.Count, maxNumericOption + 1);
     }
 
     public void Apply(VoteSucceededEvent aggregateEvent)
     {
-        VotedPeerIds.Add(aggregateEvent.VoteUserPeerId);
-
-        AnswerVoters = aggregateEvent.AnswerVoters;
+        AnswerVoters = aggregateEvent.AnswerVoters
+            .Select(p => new PollAnswerVoter(p.Correct, p.Option, p.Voters))
+            .ToList();
 
         // Item 23: drop the voter from any options they're retracting so a follow-up
         // re-vote can correctly look up "what did they previously pick". Without this,
@@ -85,6 +102,18 @@ public class PollState : AggregateState<PollAggregate, PollId, PollState>, IAppl
             }
         }
 
+        if (aggregateEvent.Options.Count == 0)
+        {
+            foreach (var voterPeers in _optionToVoterPeers.Values)
+            {
+                voterPeers.Remove(aggregateEvent.VoteUserPeerId);
+            }
+
+            VotedPeerIds.Remove(aggregateEvent.VoteUserPeerId);
+            return;
+        }
+
+        VotedPeerIds.Add(aggregateEvent.VoteUserPeerId);
         foreach (var option in aggregateEvent.Options)
         {
             if (!_optionToVoterPeers.TryGetValue(option, out var voterPeers))
@@ -143,6 +172,14 @@ public class PollState : AggregateState<PollAggregate, PollId, PollState>, IAppl
         Answers = [.. Answers, aggregateEvent.Answer];
         Options.Add(aggregateEvent.Answer.Option);
         AnswerVoters = [.. AnswerVoters, new PollAnswerVoter(false, aggregateEvent.Answer.Option, 0)];
+        if (int.TryParse(aggregateEvent.Answer.Option, out var addedOptionIndex))
+        {
+            NextOptionIndex = Math.Max(NextOptionIndex + 1, addedOptionIndex + 1);
+        }
+        else
+        {
+            NextOptionIndex++;
+        }
     }
 
     public void Apply(PollAnswerRemovedEvent aggregateEvent)

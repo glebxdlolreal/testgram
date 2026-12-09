@@ -107,8 +107,13 @@ internal sealed class SendCodeHandler(
                 }
             }
 
+            if (countryCodeItem == null)
+            {
+                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+            }
+
             var phoneNumberLength = phoneNumberWithoutCountryCode.Length;
-            if (countryCodeItem?.PhoneNumberLengths?.Count > 0)
+            if (countryCodeItem!.PhoneNumberLengths?.Count > 0)
             {
                 var isValidPhoneNumber = countryCodeItem.PhoneNumberLengths.Any(p => p == phoneNumberLength);
                 if (!isValidPhoneNumber)
@@ -206,8 +211,11 @@ internal sealed class SendCodeHandler(
                 .Select(p => FutureAuthTokenCacheItem.GetCacheKey(BitConverter.ToString(SHA1.HashData(p.Span)).Replace("-", string.Empty)))
                 .ToList();
             var cachedFutureTokens = await cacheManager.GetManyAsync(cacheKeys);
-            if (cachedFutureTokens.Any(p => p.Value.UserId == userReadModel.UserId))
+            var matchedToken = cachedFutureTokens.FirstOrDefault(p => p.Value.UserId == userReadModel.UserId);
+            if (!string.IsNullOrEmpty(matchedToken.Key))
             {
+                await cacheManager.RemoveAsync(matchedToken.Key);
+
                 var hasPassword = userReadModel.HasPassword ||
                                   (twoFactorService != null && await twoFactorService.HasPasswordAsync(userReadModel.UserId));
                 if (hasPassword)

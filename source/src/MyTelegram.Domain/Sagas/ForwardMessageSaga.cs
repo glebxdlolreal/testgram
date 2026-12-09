@@ -90,7 +90,8 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             e.DropMediaCaptions,
             e.NoForwards,
             sourceToNewMessageId,
-            e.WithMyScore
+            e.WithMyScore,
+            e.VideoTimestamp
         ));
         ForwardMessage(e);
     }
@@ -177,22 +178,32 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             : senderPeer;
         var toPeer = _state.ToPeer;
         var message = item.Message;
-
-        if (_state.DropMediaCaptions)
+        var entities = item.Entities;
+        var invertMedia = item.InvertMedia;
+        var dropCaption = _state.DropMediaCaptions && item.Media != null && item.Media is not TMessageMediaWebPage;
+        if (dropCaption)
         {
             message = string.Empty;
+            entities = null;
+            invertMedia = false;
         }
 
-        // Decrypt if message is stored encrypted (unless captions were explicitly dropped)
-        if (!_state.DropMediaCaptions && string.IsNullOrEmpty(message) && item.EncryptedData != null)
+        // Decrypt if message is stored encrypted (unless media captions were explicitly dropped)
+        if (!dropCaption && string.IsNullOrEmpty(message) && item.EncryptedData != null)
         {
             message = _encryptionHelper.Decrypt(item.OwnerPeer.PeerId, item.MessageId, item.EncryptedData.Value);
         }
 
         // Skip forwarding if message, media and encrypted data are all empty
-        if (string.IsNullOrEmpty(message) && item.EncryptedData == null && item.Media == null)
+        if (string.IsNullOrEmpty(message) && (dropCaption || item.EncryptedData == null) && item.Media == null)
         {
             return outMessageId;
+        }
+
+        var media = item.Media;
+        if (_state.VideoTimestamp.HasValue && media is TMessageMediaDocument { Video: true } messageMediaDocument)
+        {
+            media = WithVideoTimestamp(messageMediaDocument, _state.VideoTimestamp.Value);
         }
 
         // Preserve intra-batch reply links (e.g., forwarding messages A and B where B replies to A).
@@ -239,8 +250,8 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             messageType,
             MessageSubType.ForwardMessage,
             InputReplyTo: mappedReplyTo,
-            Entities: item.Entities,
-            Media: item.Media,
+            Entities: entities,
+            Media: media,
             GroupId: mappedGroupId,
             FwdHeader: fwd,
             Views: MessageForwardViewsHelper.ResolveForwardedViews(_state.Post, fwd),
@@ -257,7 +268,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             Silent: aggregateEvent.OriginalMessageItem.Silent,
             SavedPeerId: savedPeerId,
             PostAuthor: aggregateEvent.OriginalMessageItem.PostAuthor,
-            InvertMedia: item.InvertMedia,
+            InvertMedia: invertMedia,
             EncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) ? _encryptionHelper.Encrypt(ownerPeerId, message) : null,
             InboxMessageEncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) && _state.ToPeer.PeerType == PeerType.User
                 ? _encryptionHelper.Encrypt(_state.ToPeer.PeerId, message)
@@ -297,4 +308,19 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
 
         return outMessageId;
     }
+
+    private static TMessageMediaDocument WithVideoTimestamp(TMessageMediaDocument media, int videoTimestamp) =>
+        new()
+        {
+            Nopremium = media.Nopremium,
+            Spoiler = media.Spoiler,
+            Video = media.Video,
+            Round = media.Round,
+            Voice = media.Voice,
+            Document = media.Document,
+            AltDocuments = media.AltDocuments,
+            VideoCover = media.VideoCover,
+            VideoTimestamp = videoTimestamp,
+            TtlSeconds = media.TtlSeconds
+        };
 }

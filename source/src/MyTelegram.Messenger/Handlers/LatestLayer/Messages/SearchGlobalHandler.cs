@@ -22,7 +22,16 @@ internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, 
         var q = NormalizeQuery(obj.Q);
         var messageTypes = MessageFilterHelper.GetMessageTypes(obj.Filter);
         var myMentionsOnly = MessageFilterHelper.IsMyMentionsFilter(obj.Filter);
-        var hasFilter = messageTypes.Count > 0 || myMentionsOnly || MessageFilterHelper.IsPinnedFilter(obj.Filter);
+        var messageActionType = MessageFilterHelper.GetMessageActionType(obj.Filter);
+        var urlOnly = MessageFilterHelper.IsUrlFilter(obj.Filter);
+        var roundVideoOnly = MessageFilterHelper.IsRoundVideoOnlyFilter(obj.Filter);
+        var roundVoiceOnly = MessageFilterHelper.IsRoundVoiceFilter(obj.Filter);
+        var phoneCallMissedOnly = MessageFilterHelper.IsPhoneCallMissedOnlyFilter(obj.Filter);
+        var hasFilter = messageTypes.Count > 0 ||
+                        myMentionsOnly ||
+                        messageActionType.HasValue ||
+                        urlOnly ||
+                        MessageFilterHelper.IsPinnedFilter(obj.Filter);
 
         // The media/links/files/music/voice tabs of global search are pre-populated with an empty
         // query plus a filter, so an empty query is only an error when no filter narrows the search.
@@ -58,7 +67,12 @@ internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, 
             GroupsOnly = obj.GroupsOnly,
             UsersOnly = obj.UsersOnly,
             Tokens = tokens,
-            MessageTypes = messageTypes,
+            MessageTypes = urlOnly ? [] : messageTypes,
+            MessageActionType = messageActionType,
+            UrlOnly = urlOnly,
+            RoundVideoOnly = roundVideoOnly,
+            RoundVoiceOnly = roundVoiceOnly,
+            PhoneCallMissedOnly = phoneCallMissedOnly,
             MyMentionsOnly = myMentionsOnly,
             MinDate = obj.MinDate,
             MaxDate = obj.MaxDate,

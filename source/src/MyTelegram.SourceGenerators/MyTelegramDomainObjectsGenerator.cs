@@ -57,12 +57,14 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
         return char.ToUpper(s[0]) + s[1..];
     }
 
-    private static void Generate_Event_Command_CommandHandler(SourceProductionContext ctx, MethodInfoModel model)
+    private static void Generate_Event_Command_CommandHandler(SourceProductionContext ctx, MethodInfoModel? model)
     {
-        var methodSyntax = model.MethodSyntax;
-        var methodSymbol = model.MethodSymbol;
+        if (model == null || string.IsNullOrEmpty(model.EventName))
+        {
+            return;
+        }
 
-        var methodName = methodSyntax.Identifier.Text;
+        var methodName = model.MethodName;
         var parameters = model.EventParameters; // methodSyntax.ParameterList.Parameters;
 
         var hasRequestInfo =
@@ -72,7 +74,7 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
         var commandParameters = model.CommandParameters; // methodSyntax.ParameterList.Parameters;
 
         var eventName = model.EventName;
-        var commandName = GetCommandName(model.AggregateName, methodName, methodSymbol);
+        var commandName = GetCommandName(model.AggregateName, methodName);
         var handlerName = commandName + "Handler";
 
         var eventCtorParameters = parameters?.Count > 0 ? BuildCtorParams(parameters) : string.Empty;
@@ -156,7 +158,7 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
         ctx.AddSource($"{model.AggregateName}_{handlerName}.g.cs", handlerSource);
     }
 
-    private static string GetCommandName(string aggregateName, string method, IMethodSymbol symbol)
+    private static string GetCommandName(string aggregateName, string method)
     {
         var lastChar = method[^1];
         if (char.IsDigit(lastChar))
@@ -256,40 +258,30 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
 
     private static string? TryExtractEventName(MethodDeclarationSyntax methodSyntax)
     {
-        var bodyText = methodSyntax.Body?.ToString()
-                       ?? methodSyntax.ExpressionBody?.Expression?.ToString()
-                       ?? string.Empty;
+        var emitInvocations = methodSyntax.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Where(IsEmitInvocation);
 
-        const string pattern = "Emit(new ";
-        var index = bodyText.IndexOf(pattern, StringComparison.Ordinal);
-        if (index < 0)
+        foreach (var emitCall in emitInvocations)
         {
-            return null;
-        }
-
-        index += pattern.Length;
-
-        var span = bodyText.AsSpan(index);
-
-        var length = 0;
-        while (length < span.Length)
-        {
-            var c = span[length];
-            if (char.IsLetterOrDigit(c) || c == '_')
+            if (emitCall.ArgumentList.Arguments.Count == 0)
             {
-                length++;
                 continue;
             }
 
-            break;
+            if (emitCall.ArgumentList.Arguments[0].Expression is ObjectCreationExpressionSyntax newExpr)
+            {
+                return newExpr.Type switch
+                {
+                    IdentifierNameSyntax ident => ident.Identifier.Text,
+                    QualifiedNameSyntax qualified => qualified.Right.Identifier.Text,
+                    GenericNameSyntax generic => generic.Identifier.Text,
+                    _ => newExpr.Type.ToString()
+                };
+            }
         }
 
-        if (length == 0)
-        {
-            return null;
-        }
-
-        return span[..length].ToString();
+        return null;
     }
 
     private static MethodInfoModel? TransformMethod(GeneratorSyntaxContext ctx)
@@ -370,8 +362,7 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
             extractedEventName,
             eventParameters,
             commandParameters,
-            methodSyntax,
-            methodSymbol,
+            methodSyntax.Identifier.Text,
             doNotInheritRequestCommand
         );
     }
@@ -452,9 +443,8 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
                     typeSymbol.NullableAnnotation == NullableAnnotation.Annotated
                     || typeSymbol.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
 
-               
                 var parameterType = typeSymbol.ToDisplayString();
-                if (arg.ToFullString().Contains("?") && !parameterType.Contains("?"))
+                if (isNullableType && !parameterType.EndsWith("?", StringComparison.Ordinal))
                 {
                     parameterType = $"{parameterType}?";
                 }
@@ -532,20 +522,18 @@ public sealed class MyTelegramDomainObjectsGenerator : IIncrementalGenerator
         string ns,
         string aggregateName,
         string idType,
-        string eventName,
+        string? eventName,
         List<ParameterModel> eventParameters,
         List<ParameterModel> commandParameters,
-        MethodDeclarationSyntax syntax,
-        IMethodSymbol symbol,
+        string methodName,
         bool doNotInheritRequestCommand
     )
     {
         public string AggregateName { get; } = aggregateName;
-        public string EventName { get; } = eventName;
+        public string? EventName { get; } = eventName;
         public string IdType { get; } = idType;
-        public IMethodSymbol MethodSymbol { get; } = symbol;
         public bool DoNotInheritRequestCommand { get; } = doNotInheritRequestCommand;
-        public MethodDeclarationSyntax MethodSyntax { get; } = syntax;
+        public string MethodName { get; } = methodName;
         public string Namespace { get; } = ns;
         public List<ParameterModel> EventParameters { get; } = eventParameters;
         public List<ParameterModel> CommandParameters { get; } = commandParameters;

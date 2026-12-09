@@ -34,24 +34,69 @@ public class VoteDomainEventHandler(
 
         var recentVoterPeerIds = await GetRecentVoterPeerIdsAsync(pollReadModel, cancellationToken);
 
+        var voterUserId = domainEvent.AggregateEvent.RequestInfo.UserId;
+        var excludeAuthKeyId = domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId;
+
         var selfUpdates = sendVoteConverterService.ToSelfUpdates(pollReadModel,
             chosenOptions,
             domainEvent.AggregateEvent.RequestInfo.Layer,
-            domainEvent.AggregateEvent.RequestInfo.UserId,
+            voterUserId,
             toPeer,
             msgId,
             recentVoterPeerIds);
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, selfUpdates);
 
-        await PushMessageToPeerAsync(new Peer(PeerType.User, domainEvent.AggregateEvent.RequestInfo.UserId),
+        await PushMessageToPeerAsync(new Peer(PeerType.User, voterUserId),
             selfUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId);
+            excludeAuthKeyId);
+
+        var creatorUserId = pollReadModel.CreatorUserId ?? 0;
+        var sendCreatorResultsSeparately = pollReadModel.HideResultsUntilClose &&
+                                           creatorUserId != 0 &&
+                                           creatorUserId != voterUserId;
 
         var updatesForMember = sendVoteConverterService.ToUpdates(pollReadModel, [], toPeer, msgId,
             recentVoterPeerIds);
-        await PushMessageToPeerAsync(toPeer,
-            updatesForMember,
-            excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.AuthKeyId);
+
+        if (toPeer.PeerType == PeerType.User)
+        {
+            // In a private chat the poll belongs to both the sender (creator) and the receiver (toPeer).
+            var userIds = new HashSet<long> { toPeer.PeerId };
+            if (creatorUserId != 0)
+            {
+                userIds.Add(creatorUserId);
+            }
+
+            foreach (var userId in userIds)
+            {
+                if (userId == voterUserId || (sendCreatorResultsSeparately && userId == creatorUserId))
+                {
+                    continue;
+                }
+
+                await PushMessageToPeerAsync(new Peer(PeerType.User, userId), updatesForMember);
+            }
+        }
+        else
+        {
+            var excludeUserIds = new List<long> { voterUserId };
+            if (sendCreatorResultsSeparately)
+            {
+                excludeUserIds.Add(creatorUserId);
+            }
+
+            await PushMessageToPeerAsync(toPeer,
+                updatesForMember,
+                excludeAuthKeyId: excludeAuthKeyId,
+                excludeUserIds: excludeUserIds);
+        }
+
+        if (sendCreatorResultsSeparately)
+        {
+            var updatesForCreator = sendVoteConverterService.ToUpdates(pollReadModel, [], toPeer, msgId,
+                recentVoterPeerIds, selfUserId: creatorUserId);
+            await PushMessageToPeerAsync(new Peer(PeerType.User, creatorUserId), updatesForCreator);
+        }
 
         await SendPollVoteUpdateAsync(pollReadModel, domainEvent.AggregateEvent, cancellationToken);
 

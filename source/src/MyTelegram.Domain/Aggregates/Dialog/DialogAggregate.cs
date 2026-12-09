@@ -28,7 +28,8 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         var channelId = _state.ToPeer.PeerId;
-        var historyMinId = availableMinId;
+        // Available min id only moves forward so hidden pre-history is never exposed again.
+        var historyMinId = Math.Max(_state.ChannelHistoryMinId, availableMinId);
         Emit(new ChannelHistoryClearedEvent(requestInfo, channelId, historyMinId));
     }
 
@@ -410,17 +411,30 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
     }
 
     [DoNotInheritRequestCommand]
-    public void UpdateReadChannelInbox(RequestInfo requestInfo, long messageSenderUserId, int maxId)
+    public void UpdateReadChannelInbox(RequestInfo requestInfo, long messageSenderUserId, int maxId, List<long>? outboxSenderUserIds = null)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         var channelId = _state.ToPeer.PeerId;
-        Emit(new UpdateReadChannelInboxEvent(requestInfo, messageSenderUserId, channelId, maxId));
+        // Read positions never move backwards; a stale request is still emitted so the reader gets its RPC result.
+        var alreadyRead = maxId <= _state.ReadInboxMaxId;
+        if (alreadyRead)
+        {
+            maxId = _state.ReadInboxMaxId;
+            outboxSenderUserIds = [];
+        }
+
+        Emit(new UpdateReadChannelInboxEvent(requestInfo, messageSenderUserId, channelId, maxId, outboxSenderUserIds, alreadyRead));
     }
 
     [DoNotInheritRequestCommand]
     public void UpdateReadChannelOutbox(RequestInfo requestInfo, int maxId)
     {
-        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        // The sender may have no dialog with the channel (or outbox already moved past maxId).
+        if (IsNew || maxId <= _state.ReadOutboxMaxId)
+        {
+            return;
+        }
+
         var messageSenderUserId = _state.OwnerId;
         var channelId = _state.ToPeer.PeerId;
         Emit(new UpdateReadChannelOutboxEvent(requestInfo, messageSenderUserId, channelId, maxId));
@@ -429,18 +443,33 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
     public void UpdateReadInboxMaxId(RequestInfo requestInfo, int maxId, long senderUserId, int senderMessageId, int unreadCount)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        var readInboxMaxId = maxId;
+        // Read positions never move backwards; a stale request is still emitted so the reader gets its RPC result.
+        var alreadyRead = maxId <= _state.ReadInboxMaxId;
+        var readInboxMaxId = alreadyRead ? _state.ReadInboxMaxId : maxId;
+        if (alreadyRead)
+        {
+            unreadCount = _state.UnreadCount;
+        }
+
         Emit(new ReadInboxMaxIdUpdatedEvent(requestInfo, _state.OwnerId, _state.ToPeer.PeerId, readInboxMaxId, senderUserId,
             senderMessageId,
-            unreadCount
+            unreadCount,
+            alreadyRead
             ));
     }
 
     public void UpdateReadOutboxMaxId(RequestInfo requestInfo, int readOutboxMaxId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        // A stale request is still emitted so the read history saga can complete.
+        var alreadyRead = readOutboxMaxId <= _state.ReadOutboxMaxId;
+        if (alreadyRead)
+        {
+            readOutboxMaxId = _state.ReadOutboxMaxId;
+        }
+
         var ownerUserId = _state.OwnerId;
-        Emit(new ReadOutboxMaxIdUpdatedEvent(requestInfo, ownerUserId, _state.ToPeer.PeerId, readOutboxMaxId));
+        Emit(new ReadOutboxMaxIdUpdatedEvent(requestInfo, ownerUserId, _state.ToPeer.PeerId, readOutboxMaxId, alreadyRead));
     }
 
     [DoNotInheritRequestCommand]

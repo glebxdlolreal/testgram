@@ -264,6 +264,11 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
 
     public void Apply(InboxMessageEditedEventV2 aggregateEvent)
     {
+        if (aggregateEvent.IsSkipped)
+        {
+            return;
+        }
+
         EditDate = aggregateEvent.NewMessageItem.EditDate ?? 0;
         Edited = true;
 

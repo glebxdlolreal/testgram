@@ -64,9 +64,16 @@ internal sealed class SearchHandler(
         var messageTypes = MessageFilterHelper.GetMessageTypes(obj.Filter);
         var isPinned = MessageFilterHelper.IsPinnedFilter(obj.Filter);
         var myMentionsOnly = MessageFilterHelper.IsMyMentionsFilter(obj.Filter);
+        var messageActionType = MessageFilterHelper.GetMessageActionType(obj.Filter);
+        var urlOnly = MessageFilterHelper.IsUrlFilter(obj.Filter);
+        var roundVideoOnly = MessageFilterHelper.IsRoundVideoOnlyFilter(obj.Filter);
+        var roundVoiceOnly = MessageFilterHelper.IsRoundVoiceFilter(obj.Filter);
+        var phoneCallMissedOnly = MessageFilterHelper.IsPhoneCallMissedOnlyFilter(obj.Filter);
         var hasFilter = messageTypes.Count > 0 ||
                         isPinned ||
                         myMentionsOnly ||
+                        messageActionType.HasValue ||
+                        urlOnly ||
                         hasSavedReaction ||
                         hasSavedPeer ||
                         fromPeer != null ||
@@ -156,7 +163,12 @@ internal sealed class SearchHandler(
             RangeMinId = range is { IsFullRange: false } ? range.MinId : 0,
             RangeMaxId = range is { IsFullRange: false } ? range.MaxId : 0,
             MessageType = isPinned ? MessageType.Pinned : MessageType.Unknown,
-            MessageTypes = messageTypes,
+            MessageTypes = urlOnly ? [] : messageTypes,
+            MessageActionType = messageActionType,
+            UrlOnly = urlOnly,
+            RoundVideoOnly = roundVideoOnly,
+            RoundVoiceOnly = roundVoiceOnly,
+            PhoneCallMissedOnly = phoneCallMissedOnly,
             MyMentionsOnly = myMentionsOnly,
             Tokens = tokens,
             FilterSenderUserId = fromPeer?.PeerType is PeerType.User or PeerType.Self ? fromPeer.PeerId : 0,

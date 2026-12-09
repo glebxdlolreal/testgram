@@ -15,6 +15,11 @@ public sealed class MtpConnectionHandler(
     IOptions<MyTelegramGatewayServerOption> gatewayOptions)
     : ConnectionHandler
 {
+    private static readonly TimeSpan FirstPacketTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan HalfCloseDrainTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan WorkerStopTimeout = TimeSpan.FromSeconds(5);
+    private const int OutboundFlushBatchThresholdBytes = 64 * 1024;
+
     public override async Task OnConnectedAsync(ConnectionContext connection)
     {
         var remoteEndPoint = connection.RemoteEndPoint;
@@ -91,22 +96,30 @@ public sealed class MtpConnectionHandler(
 
             var cancellationToken = cts.Token;
 
-            var processSendUnencryptedDataTask = ProcessSendUnencryptedDataAsync(clientData, connection, cancellationToken);
-            var processSendDataTask = ProcessSendDataAsync(clientData, connection, cancellationToken);
+            var processSendOutboundTask = ProcessSendOutboundAsync(clientData, connection, cancellationToken);
             var processReceiveDataTask = ProcessReceiveDataAsync(clientData, connection, mtProxySecret, cancellationToken);
 
-            var tasks = new[]
+            var tasks = new Task[]
             {
-                processSendUnencryptedDataTask,
-                processSendDataTask,
+                processSendOutboundTask,
                 processReceiveDataTask
             };
 
             // If any worker exits, stop the other workers.
-            await Task.WhenAny(tasks).ConfigureAwait(false);
+            var completedTask = await Task.WhenAny(tasks).ConfigureAwait(false);
+
+            if (completedTask == processReceiveDataTask &&
+                processReceiveDataTask.IsCompletedSuccessfully &&
+                processReceiveDataTask.Result)
+            {
+                // The client closed its sending side (half-close): give the responses already queued a short
+                // time to be written before the connection is torn down.
+                await Task.WhenAny(processSendOutboundTask, Task.Delay(HalfCloseDrainTimeout, cancellationToken))
+                    .ConfigureAwait(false);
+            }
 
             // Stop the remaining workers deterministically (for example after a transport error the
-            // send loops would otherwise wait until Kestrel reports the connection as closed).
+            // send loop would otherwise wait until Kestrel reports the connection as closed).
             await cts.CancelAsync().ConfigureAwait(false);
 
             await StopConnectionAsync(connection, clientData, tasks).ConfigureAwait(false);
@@ -114,6 +127,8 @@ public sealed class MtpConnectionHandler(
         finally
         {
             await connectionClosedRegistration.DisposeAsync();
+            // Ensure deterministic cleanup even if Kestrel fires ConnectionClosed after registration disposal.
+            OnConnectionClosed(connection, clientData, connectionTypeFeature, remoteEndPoint);
         }
     }
 
@@ -123,15 +138,24 @@ public sealed class MtpConnectionHandler(
         ConnectionTypeFeature? connectionTypeFeature,
         EndPoint? remoteEndPoint)
     {
-        if (clientManager.TryRemoveClient(connection.ConnectionId, out _))
+        if (!clientManager.TryRemoveClient(connection.ConnectionId, out _))
         {
-            messageQueueProcessor.Enqueue(
-                new ClientDisconnectedEvent(clientData.ConnectionId, clientData.AuthKeyId, 0),
-                clientData.AuthKeyId);
+            return;
         }
 
-        clientData.UnencryptedMessageResponseQueue.Writer.TryComplete();
-        clientData.EncryptedMessageResponseQueue.Writer.TryComplete();
+        // Connections that never sent an encrypted message are unknown to the session server and are not reported.
+        foreach (var authKeyId in clientData.GetAuthKeyIdsToNotifyOnClose())
+        {
+            messageQueueProcessor.Enqueue(
+                new ClientDisconnectedEvent(clientData.ConnectionId, authKeyId, 0),
+                authKeyId);
+        }
+
+        var pendingQuickAckCount = clientData.TransportState.QuickAck.Reset();
+        if (pendingQuickAckCount > 0)
+        {
+            logger.PendingQuickAcksDiscarded(connection.ConnectionId, pendingQuickAckCount);
+        }
 
         logger.ClientDisconnected(
             connection.ConnectionId,
@@ -145,48 +169,51 @@ public sealed class MtpConnectionHandler(
         ClientData clientData,
         Task[] tasks)
     {
+        // The workers are cancelled already. The pipes are completed only after they stopped: a PipeReader/PipeWriter
+        // must not be completed while another thread is still reading from or writing to it.
         try
         {
-            connection.Transport.Input.CancelPendingRead();
+            await Task.WhenAll(tasks)
+                .WaitAsync(WorkerStopTimeout)
+                .ConfigureAwait(false);
         }
-        catch
+        catch (TimeoutException)
         {
-        }
-
-        try
-        {
-            connection.Transport.Output.CancelPendingFlush();
-        }
-        catch
-        {
-        }
-
-        try
-        {
-            await Task.WhenAll(tasks).ConfigureAwait(false);
+            logger.ConnectionWorkerFailed(new TimeoutException("Connection workers did not stop in time."),
+                clientData.ConnectionId);
         }
         catch (OperationCanceledException)
         {
+            // Expected when the connection is closed.
         }
         catch (IOException)
         {
+            // Expected when the TCP connection is closed.
         }
         catch (ObjectDisposedException)
         {
+            // Expected when the transport is already disposed.
         }
         catch (Exception ex)
         {
-            logger.LogError(ex,
-                "[ConnectionId: {ConnectionId}] Connection worker failed",
-                clientData.ConnectionId);
+            logger.ConnectionWorkerFailed(ex, clientData.ConnectionId);
         }
+        finally
+        {
+            await CompletePipesAsync(connection).ConfigureAwait(false);
+            clientData.CompleteAndDrainOutboundQueue();
+        }
+    }
 
+    private static async Task CompletePipesAsync(ConnectionContext connection)
+    {
         try
         {
             await connection.Transport.Input.CompleteAsync().ConfigureAwait(false);
         }
         catch
         {
+            // The transport may already be completed.
         }
 
         try
@@ -195,16 +222,20 @@ public sealed class MtpConnectionHandler(
         }
         catch
         {
+            // The transport may already be completed.
         }
     }
 
-    private async Task ProcessReceiveDataAsync(
+    /// <returns>true when the client closed its sending side.</returns>
+    private async Task<bool> ProcessReceiveDataAsync(
         ClientData clientData,
         ConnectionContext connection,
         MtProxySecret? mtProxySecret,
         CancellationToken cancellationToken)
     {
         var input = connection.Transport.Input;
+        var firstPacketDeadlineTicks = Environment.TickCount64 + (long)FirstPacketTimeout.TotalMilliseconds;
+        var peerCompleted = false;
         var fakeTlsPending = new ArrayBufferWriter<byte>();
         var maxClockSkewSeconds = gatewayOptions.Value.MtProxy?.MaxClockSkewSeconds ?? 300;
 
@@ -216,10 +247,24 @@ public sealed class MtpConnectionHandler(
 
                 try
                 {
-                    result = await input.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    if (!clientData.IsFirstPacketParsed)
+                    {
+                        var remainingMs = firstPacketDeadlineTicks - Environment.TickCount64;
+                        if (remainingMs <= 0)
+                        {
+                            break;
+                        }
+
+                        using var handshakeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                        handshakeTimeoutCts.CancelAfter(TimeSpan.FromMilliseconds(remainingMs));
+                        result = await input.ReadAsync(handshakeTimeoutCts.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        result = await input.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 }
                 catch (OperationCanceledException)
-                    when (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
@@ -237,6 +282,7 @@ public sealed class MtpConnectionHandler(
                     {
                         if (result.IsCompleted)
                         {
+                            peerCompleted = true;
                             break;
                         }
 
@@ -275,6 +321,7 @@ public sealed class MtpConnectionHandler(
                                 {
                                     if (result.IsCompleted)
                                     {
+                                        peerCompleted = true;
                                         break;
                                     }
 
@@ -290,15 +337,9 @@ public sealed class MtpConnectionHandler(
                                 clientData.FakeTlsEnabled = true;
                                 clientData.FakeTlsHandshakeCompleted = true;
 
-                                await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-                                try
-                                {
-                                    await SendRawAsync(serverResponse, connection, cancellationToken).ConfigureAwait(false);
-                                }
-                                finally
-                                {
-                                    clientData.SendLock.Release();
-                                }
+                                // No MTProto frames have been dispatched yet, so OutboundQueue is empty and
+                                // writing ServerHello directly before parsing cannot interleave with outbound frames.
+                                await SendRawAsync(serverResponse, connection, cancellationToken).ConfigureAwait(false);
 
                                 logger.LogInformation("[ConnectionId: {ConnectionId}] MTProxy FakeTLS handshake completed",
                                     clientData.ConnectionId);
@@ -338,19 +379,17 @@ public sealed class MtpConnectionHandler(
                         ParseFrames(ref buffer, clientData, clientData.MtProxySecret16, parsedMessages);
                     }
 
-                    await DispatchMessagesAsync(parsedMessages, clientData, connection, cancellationToken)
+                    await DispatchMessagesAsync(parsedMessages, clientData, cancellationToken)
                         .ConfigureAwait(false);
 
                     if (result.IsCompleted)
                     {
                         if (!buffer.IsEmpty)
                         {
-                            logger.LogDebug(
-                                "[ConnectionId: {ConnectionId}] Connection closed by the client with {Count} unprocessed byte(s)",
-                                clientData.ConnectionId,
-                                buffer.Length);
+                            logger.ConnectionClosedWithUnprocessedBytes(clientData.ConnectionId, buffer.Length);
                         }
 
+                        peerCompleted = true;
                         break;
                     }
                 }
@@ -362,10 +401,8 @@ public sealed class MtpConnectionHandler(
         }
         catch (MtpTransportException ex)
         {
-            logger.LogWarning(
-                "[ConnectionId: {ConnectionId}] Closing connection because of an MTProto transport error: {Message}",
-                clientData.ConnectionId,
-                ex.Message);
+            // The byte stream cannot be resynchronized: close the connection.
+            logger.ConnectionClosedOnTransportError(clientData.ConnectionId, ex.Message);
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
@@ -381,9 +418,7 @@ public sealed class MtpConnectionHandler(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex,
-                "[ConnectionId: {ConnectionId}] Failed to process received data, closing connection",
-                clientData.ConnectionId);
+            logger.ReceivedDataProcessingFailed(ex, clientData.ConnectionId);
         }
         finally
         {
@@ -393,8 +428,11 @@ public sealed class MtpConnectionHandler(
             }
             catch
             {
+                // The transport may already be completed.
             }
         }
+
+        return peerCompleted;
     }
 
     private void ParseFrames(
@@ -405,10 +443,13 @@ public sealed class MtpConnectionHandler(
     {
         if (!clientData.IsFirstPacketParsed)
         {
+            // Waits (consumes nothing) until enough bytes are received to detect the transport.
             var secretSpan = mtProxySecret is { Length: > 0 } ? mtProxySecret.AsSpan() : ReadOnlySpan<byte>.Empty;
             messageParser.ProcessFirstUnencryptedPacket(ref buffer, clientData, secretSpan);
         }
 
+        // A single read may contain several frames (sticky packets) or only a part of one;
+        // the parser returns false and leaves the remaining bytes in the pipe until more data arrives.
         while (messageParser.TryParse(ref buffer, clientData, out var mtpMessage))
         {
             parsedMessages.Add(mtpMessage);
@@ -418,26 +459,39 @@ public sealed class MtpConnectionHandler(
     private async Task DispatchMessagesAsync(
         List<IMtpMessage> parsedMessages,
         ClientData clientData,
-        ConnectionContext connection,
         CancellationToken cancellationToken)
     {
-        foreach (var mtpMessage in parsedMessages)
+        for (var i = 0; i < parsedMessages.Count; i++)
         {
-            if (mtpMessage is EncryptedMessage { QuickAckRequested: true } encryptedMsg)
+            try
             {
-                await SendQuickAckIfNeededAsync(clientData, encryptedMsg, connection, cancellationToken)
+                await ProcessDataAsync(parsedMessages[i], clientData, cancellationToken)
                     .ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+                for (var j = i; j < parsedMessages.Count; j++)
+                {
+                    parsedMessages[j].MemoryOwner?.Dispose();
+                }
 
-            await ProcessDataAsync(mtpMessage, clientData).ConfigureAwait(false);
+                throw;
+            }
+            catch
+            {
+                for (var j = i + 1; j < parsedMessages.Count; j++)
+                {
+                    parsedMessages[j].MemoryOwner?.Dispose();
+                }
+
+                throw;
+            }
         }
     }
 
-    private async Task SendQuickAckIfNeededAsync(
+    private void EnqueueGatewayQuickAckIfNeeded(
         ClientData clientData,
-        EncryptedMessage encryptedMessage,
-        ConnectionContext connection,
-        CancellationToken cancellationToken)
+        EncryptedMessage encryptedMessage)
     {
         if (encryptedMessage.MsgKey.Length < 4)
         {
@@ -446,6 +500,9 @@ public sealed class MtpConnectionHandler(
 
         if (!clientData.TransportState.QuickAck.OnRequested())
         {
+            // Too many unanswered requests: process the payload but do not acknowledge it.
+            encryptedMessage.QuickAckRequested = false;
+            logger.TooManyPendingQuickAcks(clientData.ConnectionId);
             return;
         }
 
@@ -455,76 +512,56 @@ public sealed class MtpConnectionHandler(
             return;
         }
 
-        var buf = ArrayPool<byte>.Shared.Rent(MtpMessageEncoder.MaxQuickAckLength);
-        try
+        if (!clientData.TryEnqueueOutbound(new OutboundMessageItem(token), out var isOverflow) && isOverflow)
         {
-            await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var len = clientDataSender.EncodeQuickAck(clientData, token, buf);
-                if (len > 0)
-                {
-                    await SendFramedAsync(buf.AsMemory(0, len), clientData, connection, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                clientData.SendLock.Release();
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buf);
+            logger.OutgoingQueueFull(clientData.ConnectionId);
+            clientData.Abort();
         }
     }
 
-    private async Task ProcessSendUnencryptedDataAsync(
+    private async Task ProcessSendOutboundAsync(
         ClientData clientData,
         ConnectionContext connection,
         CancellationToken cancellationToken)
     {
-        var queue = clientData.UnencryptedMessageResponseQueue;
+        var queue = clientData.OutboundQueue;
+        var output = connection.Transport.Output;
 
         try
         {
             while (await queue.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                while (queue.Reader.TryRead(out var response))
+                var pendingBytes = 0;
+
+                while (queue.Reader.TryRead(out var item))
                 {
+                    clientData.ReleaseOutboundBytes(item.ByteLength);
                     try
                     {
-                        if (!clientManager.TryGetClientData(clientData.ConnectionId, out var currentClientData))
-                        {
-                            logger.CachedClientInfoNotFound(clientData.ConnectionId);
-                            continue;
-                        }
-
-                        var maxLength = clientDataSender.GetEncodedDataMaxLength(response.Data.Length);
-                        var encodedBytes = ArrayPool<byte>.Shared.Rent(maxLength);
-
-                        try
-                        {
-                            await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-                            try
-                            {
-                                var totalCount = clientDataSender.EncodeData(response, currentClientData, encodedBytes);
-                                await SendFramedAsync(encodedBytes.AsMemory(0, totalCount), clientData, connection, cancellationToken)
-                                    .ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                clientData.SendLock.Release();
-                            }
-                        }
-                        finally
-                        {
-                            ArrayPool<byte>.Shared.Return(encodedBytes);
-                        }
+                        pendingBytes += WriteOutboundItemToPipe(item, clientData, output);
                     }
                     finally
                     {
-                        response.MemoryOwner?.Dispose();
+                        item.DisposeMemoryOwner();
+                    }
+
+                    if (pendingBytes >= OutboundFlushBatchThresholdBytes)
+                    {
+                        var flushResult = await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                        pendingBytes = 0;
+                        if (flushResult.IsCanceled || flushResult.IsCompleted)
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                if (pendingBytes > 0)
+                {
+                    var flushResult = await output.FlushAsync(cancellationToken).ConfigureAwait(false);
+                    if (flushResult.IsCanceled || flushResult.IsCompleted)
+                    {
+                        return;
                     }
                 }
             }
@@ -543,75 +580,102 @@ public sealed class MtpConnectionHandler(
         }
     }
 
-    private async Task ProcessSendDataAsync(
+    private int WriteOutboundItemToPipe(
+        in OutboundMessageItem item,
         ClientData clientData,
-        ConnectionContext connection,
-        CancellationToken cancellationToken)
+        PipeWriter output)
     {
-        var queue = clientData.EncryptedMessageResponseQueue;
-
-        try
+        switch (item.Kind)
         {
-            while (await queue.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+            case OutboundMessageKind.Encrypted:
             {
-                while (queue.Reader.TryRead(out var response))
+                var response = item.Encrypted!;
+                clientManager.UpdateAuthKeyId(clientData, response.AuthKeyId, clientData.ConnectionId);
+                var maxLength = clientDataSender.GetEncodedDataMaxLength(response.Data.Length);
+                if (!clientData.FakeTlsEnabled)
                 {
-                    try
-                    {
-                        using var memoryOwner = MemoryPool<byte>.Shared.Rent(
-                            clientDataSender.GetEncodedDataMaxLength(response.Data.Length));
-                        var encodedBytes = memoryOwner.Memory;
+                    var memory = output.GetMemory(maxLength);
+                    var totalCount = clientDataSender.EncodeData(response, clientData, memory);
+                    output.Advance(totalCount);
+                    return totalCount;
+                }
 
-                        clientManager.UpdateAuthKeyId(clientData, response.AuthKeyId, clientData.ConnectionId);
-
-                        await clientData.SendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-                        try
-                        {
-                            var totalCount = clientDataSender.EncodeData(response, clientData, encodedBytes);
-                            await SendFramedAsync(encodedBytes[..totalCount], clientData, connection, cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            clientData.SendLock.Release();
-                        }
-                    }
-                    finally
-                    {
-                        response.MemoryOwner?.Dispose();
-                    }
+                var rented = ArrayPool<byte>.Shared.Rent(maxLength);
+                try
+                {
+                    var totalCount = clientDataSender.EncodeData(response, clientData, rented);
+                    FakeTlsHandshake.WrapTlsApplicationData(rented.AsSpan(0, totalCount), output);
+                    return ComputeWrappedTlsLength(totalCount);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
                 }
             }
-        }
-        catch (OperationCanceledException)
-            when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (IOException)
-            when (cancellationToken.IsCancellationRequested)
-        {
-        }
-        catch (ObjectDisposedException)
-            when (cancellationToken.IsCancellationRequested)
-        {
+            case OutboundMessageKind.Unencrypted:
+            {
+                var response = item.Unencrypted!;
+                var maxLength = clientDataSender.GetEncodedDataMaxLength(response.Data.Length);
+                if (!clientData.FakeTlsEnabled)
+                {
+                    var memory = output.GetMemory(maxLength);
+                    var totalCount = clientDataSender.EncodeData(response, clientData, memory);
+                    output.Advance(totalCount);
+                    return totalCount;
+                }
+
+                var rented = ArrayPool<byte>.Shared.Rent(maxLength);
+                try
+                {
+                    var totalCount = clientDataSender.EncodeData(response, clientData, rented);
+                    FakeTlsHandshake.WrapTlsApplicationData(rented.AsSpan(0, totalCount), output);
+                    return ComputeWrappedTlsLength(totalCount);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(rented);
+                }
+            }
+            case OutboundMessageKind.QuickAck:
+            {
+                if (!clientData.FakeTlsEnabled)
+                {
+                    var memory = output.GetMemory(MtpMessageEncoder.MaxQuickAckLength);
+                    var totalCount = clientDataSender.EncodeQuickAck(clientData, item.QuickAckToken, memory.Span);
+                    if (totalCount > 0)
+                    {
+                        output.Advance(totalCount);
+                        logger.QuickAckSent(clientData.ConnectionId, item.QuickAckToken);
+                    }
+
+                    return totalCount;
+                }
+
+                Span<byte> quickAckBuf = stackalloc byte[MtpMessageEncoder.MaxQuickAckLength];
+                var quickAckCount = clientDataSender.EncodeQuickAck(clientData, item.QuickAckToken, quickAckBuf);
+                if (quickAckCount > 0)
+                {
+                    FakeTlsHandshake.WrapTlsApplicationData(quickAckBuf[..quickAckCount], output);
+                    logger.QuickAckSent(clientData.ConnectionId, item.QuickAckToken);
+                    return ComputeWrappedTlsLength(quickAckCount);
+                }
+
+                return 0;
+            }
+            default:
+                return 0;
         }
     }
 
-    private static async Task SendFramedAsync(
-        ReadOnlyMemory<byte> data,
-        ClientData clientData,
-        ConnectionContext connection,
-        CancellationToken cancellationToken)
+    private static int ComputeWrappedTlsLength(int plaintextLength)
     {
-        if (clientData.FakeTlsEnabled)
+        if (plaintextLength <= 0)
         {
-            var tlsWriter = new ArrayBufferWriter<byte>(data.Length + FakeTlsHandshake.TlsRecordHeaderLength * 2);
-            FakeTlsHandshake.WrapTlsApplicationData(data.Span, tlsWriter);
-            await SendRawAsync(tlsWriter.WrittenMemory, connection, cancellationToken).ConfigureAwait(false);
-            return;
+            return 0;
         }
 
-        await SendRawAsync(data, connection, cancellationToken).ConfigureAwait(false);
+        var recordCount = (plaintextLength + FakeTlsHandshake.MaxTlsRecordPayload - 1) / FakeTlsHandshake.MaxTlsRecordPayload;
+        return plaintextLength + recordCount * FakeTlsHandshake.TlsRecordHeaderLength;
     }
 
     private static async Task SendRawAsync(
@@ -623,16 +687,33 @@ public sealed class MtpConnectionHandler(
         await connection.Transport.Output.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private Task ProcessDataAsync(IMtpMessage mtpMessage, ClientData clientData)
+    private Task ProcessDataAsync(
+        IMtpMessage mtpMessage,
+        ClientData clientData,
+        CancellationToken cancellationToken)
     {
         mtpMessage.ConnectionType = clientData.ConnectionType;
         mtpMessage.DcId = clientData.DcId;
+
+        if (mtpMessage is EncryptedMessage encryptedMessage)
+        {
+            if (!clientData.TryTrackInboundAuthKeyId(encryptedMessage.AuthKeyId))
+            {
+                encryptedMessage.MemoryOwner?.Dispose();
+                throw new MtpTransportException("Too many distinct auth key IDs on a single connection.");
+            }
+
+            if (encryptedMessage.QuickAckRequested)
+            {
+                EnqueueGatewayQuickAckIfNeeded(clientData, encryptedMessage);
+            }
+        }
 
         if (clientData.IsFirstPacketParsed)
         {
             mtpMessage.ConnectionId = clientData.ConnectionId;
             mtpMessage.ClientIp = clientData.ClientIp;
-            return messageDispatcher.DispatchAsync(mtpMessage);
+            return messageDispatcher.DispatchAsync(mtpMessage, cancellationToken);
         }
 
         return Task.CompletedTask;

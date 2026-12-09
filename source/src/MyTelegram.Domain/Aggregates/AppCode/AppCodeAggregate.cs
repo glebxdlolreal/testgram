@@ -1,4 +1,7 @@
 ﻿
+using System.Security.Cryptography;
+using System.Text;
+
 namespace MyTelegram.Domain.Aggregates.AppCode;
 
 [EnableAutoGeneration]
@@ -7,6 +10,7 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
     private readonly int _expireMinutes = 10;
     private readonly int _maxAllowedSendCountPerDay = 100;
     private readonly int _maxFailedCount = 5;
+    private readonly int _maxResendCount = 3;
     private readonly AppCodeState _state = new();
 
     public AppCodeAggregate(AppCodeId id) : base(id, SnapshotEveryFewVersionsStrategy.Default)
@@ -29,9 +33,22 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         var now = DateTime.UtcNow.ToTimestamp();
-        if (_state.Canceled || now > _state.Expire)
+        if (_state.Canceled || _state.IsUsed || now > _state.Expire)
         {
             RpcErrors.RpcErrors400.PhoneCodeExpired.ThrowRpcError();
+        }
+
+        var sendDate = creationTime > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(creationTime).UtcDateTime
+            : DateTime.UtcNow;
+        var lastSendDate = _state.LastSmsCodeSendDate > _state.LastEmailCodeSendDate
+            ? _state.LastSmsCodeSendDate
+            : _state.LastEmailCodeSendDate;
+        var effectiveTodaySentCount = lastSendDate.Date == sendDate.Date ? _state.TodaySentCount : 0;
+
+        if (_state.ResendCount >= _maxResendCount || effectiveTodaySentCount >= _maxAllowedSendCountPerDay)
+        {
+            RpcErrors.RpcErrors406.SendCodeUnavailable.ThrowRpcError();
         }
 
         var userId = _state.UserId;
@@ -101,7 +118,7 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
         // auth.signUp carries no phone code, so the caller must have already proved possession of
         // it via auth.signIn. Comparing _state.Code against itself here would always succeed and
         // would let anyone register any phone number without ever seeing the SMS.
-        if (!_state.SignUpAllowed)
+        if (!_state.SignUpAllowed && !_state.IsUsed && !_state.Canceled)
         {
             RpcErrors.RpcErrors400.PhoneCodeInvalid.ThrowRpcError();
         }
@@ -150,7 +167,8 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
         return Task.FromResult(new AppCodeSnapshot(_state.UserId, _state.Expire, _state.FailedCount, _state.PhoneNumber, _state.PhoneCodeHash, _state.Code,
             _state.Email, _state.LastSmsCodeSendDate, _state.LastEmailCodeSendDate, _state.TotalSentCount,
             _state.TodaySentCount, _state.AppCodeType, _state.LoginEmailResetRequested,
-            _state.PaidAuthRequired, _state.PaidAuthFormId, _state.PaidAuthCompleted, _state.SignUpAllowed));
+            _state.PaidAuthRequired, _state.PaidAuthFormId, _state.PaidAuthCompleted, _state.SignUpAllowed,
+            _state.Canceled, _state.IsUsed, _state.ResendCount));
     }
 
     protected override Task LoadSnapshotAsync(AppCodeSnapshot snapshot, ISnapshotMetadata metadata,
@@ -171,18 +189,20 @@ public class AppCodeAggregate : SnapshotAggregateRoot<AppCodeAggregate, AppCodeI
             RpcErrors.RpcErrors400.PhoneCodeEmpty.ThrowRpcError();
         }
 
-        if (_state.FailedCount > maxFailedCount)
+        if (_state.FailedCount >= maxFailedCount)
         {
             (invalidCodeError ?? RpcErrors.RpcErrors400.CodeInvalid).ThrowRpcError();
         }
 
         var now = DateTime.UtcNow.ToTimestamp();
-        if (now > _state.Expire || _state.Canceled)
+        if (now > _state.Expire || _state.Canceled || _state.IsUsed)
         {
             (codeExpiredError ?? RpcErrors.RpcErrors400.PasswordRecoveryExpired).ThrowRpcError();
         }
 
-        return string.Equals(_state.Code, code, StringComparison.OrdinalIgnoreCase);
+        var expectedBytes = Encoding.UTF8.GetBytes(_state.Code.ToUpperInvariant());
+        var actualBytes = Encoding.UTF8.GetBytes(code.ToUpperInvariant());
+        return CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
     }
 
     private int GetExpirationMinutes()

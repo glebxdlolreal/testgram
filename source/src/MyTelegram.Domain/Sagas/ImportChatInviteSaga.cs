@@ -5,9 +5,13 @@ public class
     IApply<ImportChatInviteStartedSagaEvent>,
     IApply<ImportChatInviteCompletedSagaEvent>
 {
+    public int TopMessageId { get; private set; }
+    public int ChannelHistoryMinId { get; private set; }
+
     public void Apply(ImportChatInviteStartedSagaEvent aggregateEvent)
     {
-
+        TopMessageId = aggregateEvent.TopMessageId;
+        ChannelHistoryMinId = aggregateEvent.ChannelHistoryMinId;
     }
 
     public void Apply(ImportChatInviteCompletedSagaEvent aggregateEvent)
@@ -16,7 +20,13 @@ public class
     }
 }
 
-public class ImportChatInviteStartedSagaEvent : AggregateEvent<ImportChatInviteSaga, ImportChatInviteSagaId> { }
+public class ImportChatInviteStartedSagaEvent(
+    int topMessageId = 0,
+    int channelHistoryMinId = 0) : AggregateEvent<ImportChatInviteSaga, ImportChatInviteSagaId>
+{
+    public int TopMessageId { get; } = topMessageId;
+    public int ChannelHistoryMinId { get; } = channelHistoryMinId;
+}
 public class ImportChatInviteCompletedSagaEvent(RequestInfo requestInfo, long channelId, bool broadcast) : AggregateEvent<ImportChatInviteSaga, ImportChatInviteSagaId>
 {
     public RequestInfo RequestInfo { get; } = requestInfo;
@@ -40,7 +50,9 @@ public class ImportChatInviteSaga :
 
     public async Task HandleAsync(IDomainEvent<ChatInviteAggregate, ChatInviteId, ChatInviteImportedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        Emit(new ImportChatInviteStartedSagaEvent());
+        Emit(new ImportChatInviteStartedSagaEvent(
+            domainEvent.AggregateEvent.TopMessageId,
+            domainEvent.AggregateEvent.ChannelHistoryMinId));
         if (domainEvent.AggregateEvent.ChatInviteRequestState == ChatInviteRequestState.NoApprovalRequired)
         {
             var inviterId = domainEvent.AggregateEvent.AdminId;
@@ -85,6 +97,17 @@ public class ImportChatInviteSaga :
     {
         var incrementParticipantCountCommand = new IncrementParticipantCountCommand(ChannelId.Create(domainEvent.AggregateEvent.ChannelId));
         Publish(incrementParticipantCountCommand);
+
+        var toPeer = new Peer(PeerType.Channel, domainEvent.AggregateEvent.ChannelId);
+        var createDialogCommand = new CreateDialogCommand(
+            DialogId.Create(domainEvent.AggregateEvent.UserId, toPeer),
+            domainEvent.AggregateEvent.RequestInfo,
+            domainEvent.AggregateEvent.UserId,
+            toPeer,
+            _state.ChannelHistoryMinId,
+            _state.TopMessageId
+        );
+        Publish(createDialogCommand);
 
         if (!domainEvent.AggregateEvent.IsBroadcast)
         {

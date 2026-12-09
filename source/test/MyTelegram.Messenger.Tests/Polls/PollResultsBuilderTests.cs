@@ -26,8 +26,10 @@ public class PollResultsBuilderTests
         var results = PollResultsBuilder.Build(MappedResults(poll), poll, ["1"], selfUserId: 999);
 
         results.TotalVoters.ShouldBe(0);
-        OptionOf(results, "0").Voters.ShouldBe(0);
-        OptionOf(results, "1").Voters.ShouldBe(0);
+        OptionOf(results, "0").Voters.ShouldBeNull();
+        OptionOf(results, "0").RecentVoters.ShouldBeNull();
+        OptionOf(results, "1").Voters.ShouldBeNull();
+        OptionOf(results, "1").RecentVoters.ShouldBeNull();
 
         // The chosen flag survives: a voter still sees what they picked.
         OptionOf(results, "1").Chosen.ShouldBeTrue();
@@ -48,6 +50,50 @@ public class PollResultsBuilderTests
     public void ShouldRevealHiddenTalliesOnceClosed()
     {
         var poll = CreatePoll(hideResultsUntilClose: true, totalVoters: 7, closed: true);
+
+        var results = PollResultsBuilder.Build(MappedResults(poll), poll, [], selfUserId: 999);
+
+        results.TotalVoters.ShouldBe(7);
+        OptionOf(results, "0").Voters.ShouldBe(3);
+    }
+
+    [Fact]
+    public void ShouldHideQuizCorrectAnswersAndSolutionBeforeVoting()
+    {
+        var quiz = CreatePoll(quiz: true, correctAnswers: ["0"], solution: "Because option 0 is right");
+
+        var beforeVote = PollResultsBuilder.Build(MappedResults(quiz), quiz, [], selfUserId: 999);
+        OptionOf(beforeVote, "0").Correct.ShouldBeFalse();
+        OptionOf(beforeVote, "1").Correct.ShouldBeFalse();
+        beforeVote.Solution.ShouldBeNull();
+        beforeVote.SolutionEntities.ShouldBeNull();
+        beforeVote.SolutionMedia.ShouldBeNull();
+
+        var afterVote = PollResultsBuilder.Build(MappedResults(quiz), quiz, ["1"], selfUserId: 999);
+        OptionOf(afterVote, "0").Correct.ShouldBeTrue();
+        OptionOf(afterVote, "1").Correct.ShouldBeFalse();
+        afterVote.Solution.ShouldBe("Because option 0 is right");
+        afterVote.SolutionEntities.ShouldNotBeNull();
+
+        var creatorView = PollResultsBuilder.Build(MappedResults(quiz), quiz, [], selfUserId: 111);
+        OptionOf(creatorView, "0").Correct.ShouldBeTrue();
+        creatorView.Solution.ShouldBe("Because option 0 is right");
+
+        var expiredQuiz = CreatePoll(
+            quiz: true,
+            correctAnswers: ["0"],
+            solution: "Because option 0 is right",
+            closeDate: (int)DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeSeconds());
+        var expiredView = PollResultsBuilder.Build(MappedResults(expiredQuiz), expiredQuiz, [], selfUserId: 999);
+        OptionOf(expiredView, "0").Correct.ShouldBeTrue();
+        expiredView.Solution.ShouldBe("Because option 0 is right");
+    }
+
+    [Fact]
+    public void ShouldRevealHiddenTalliesOnceCloseDatePassed()
+    {
+        var pastCloseDate = (int)DateTimeOffset.UtcNow.AddSeconds(-10).ToUnixTimeSeconds();
+        var poll = CreatePoll(hideResultsUntilClose: true, totalVoters: 7, closeDate: pastCloseDate);
 
         var results = PollResultsBuilder.Build(MappedResults(poll), poll, [], selfUserId: 999);
 
@@ -115,7 +161,12 @@ public class PollResultsBuilderTests
     /// </summary>
     private static TPollResults MappedResults(IPollReadModel poll)
     {
-        return new TPollResults { TotalVoters = poll.TotalVoters };
+        return new TPollResults
+        {
+            TotalVoters = poll.TotalVoters,
+            Solution = poll.Solution,
+            SolutionEntities = poll.SolutionEntities2 != null ? [.. poll.SolutionEntities2] : null
+        };
     }
 
     private static IPollAnswerVoters OptionOf(IPollResults results, string option)
@@ -128,18 +179,26 @@ public class PollResultsBuilderTests
         bool hideResultsUntilClose = false,
         bool publicVoters = false,
         bool closed = false,
-        int totalVoters = 0)
+        int totalVoters = 0,
+        bool quiz = false,
+        IReadOnlyCollection<string>? correctAnswers = null,
+        string? solution = null,
+        int? closeDate = null)
     {
         return new FakePollReadModel
         {
             PollId = 1001,
             ToPeerId = 500,
             Question = "question",
+            Quiz = quiz,
+            CorrectAnswers = correctAnswers,
+            Solution = solution,
+            CloseDate = closeDate,
             Answers = [new PollAnswer("a", "0", null), new PollAnswer("b", "1", null)],
             AnswerVoters =
             [
-                new PollAnswerVoter(false, "0", 3),
-                new PollAnswerVoter(false, "1", 4)
+                new PollAnswerVoter(correctAnswers?.Contains("0") ?? false, "0", 3),
+                new PollAnswerVoter(correctAnswers?.Contains("1") ?? false, "1", 4)
             ],
             CreatorUserId = 111,
             HideResultsUntilClose = hideResultsUntilClose,

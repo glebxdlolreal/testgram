@@ -43,52 +43,35 @@ internal sealed class DeleteMessagesHandler(
             RpcErrors.RpcErrors400.LimitInvalid.ThrowRpcError();
         }
 
-        if (obj.Id.Count > 0)
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+
+        var requestedIds = obj.Id.Where(id => id > 0).Distinct().ToList();
+        // Messages that do not exist (anymore) are skipped, deleting them again would never complete
+        IReadOnlyCollection<IMessageReadModel> messages = requestedIds.Count == 0
+            ? []
+            : await queryProcessor.ProcessAsync(new GetMessagesByIdListQuery(
+                requestedIds.Select(id => MessageId.Create(channelId, id).Value).ToList()));
+
+        if (messages.Count > 0)
         {
-            var ids = obj.Id.ToList();
+            await EnsureMessagesCanBeDeletedAsync(input.UserId, channelReadModel!, messages);
 
-            if (!await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.DeleteMessages))
-            {
-                var firstInboxMessageId = await queryProcessor.ProcessAsync(new GetFirstInboxMessageIdByMessageIdListQuery(input.UserId, channelId, ids));
-                if (firstInboxMessageId > 0)
-                {
-                    RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
-                }
-            }
-
-            // Read messages from read model BEFORE deletion for admin log
-            var messagesQuery = new GetMessagesQuery(
-                OwnerPeerId: channelId,
-                MessageType: MessageType.Unknown,
-                Q: null,
-                MessageIdList: ids,
-                ChannelHistoryMinId: 0,
-                Limit: ids.Count,
-                Offset: null,
-                Peer: new Peer(PeerType.Channel, channelId),
-                SelfUserId: input.UserId,
-                Pts: 0
-            );
-            var messages = await queryProcessor.ProcessAsync(messagesQuery);
+            var ids = messages.Select(p => p.MessageId).ToList();
 
             // Create admin log entries immediately
-            if (messages.Count > 0)
+            foreach (var msg in messages)
             {
-                foreach (var msg in messages)
-                {
-                    var message = messageConverterService.ToMessage(input.UserId, msg, layer: input.Layer);
-                    await AdminLogHelper.LogDeleteMessage(mongoDatabase, channelId, input.UserId, message);
-                }
-
-                // Read models are gone once the delete command lands, so the mention counters of
-                // everyone mentioned in them have to be settled while the messages still exist.
-                await mentionCleanupService.OnMessagesDeletedAsync(messages);
+                var message = messageConverterService.ToMessage(input.UserId, msg, layer: input.Layer);
+                await AdminLogHelper.LogDeleteMessage(mongoDatabase, channelId, input.UserId, message);
             }
+
+            // Read models are gone once the delete command lands, so the mention counters of
+            // everyone mentioned in them have to be settled while the messages still exist.
+            await mentionCleanupService.OnMessagesDeletedAsync(messages);
 
             // Delete channel post message: delete all repies
             // Delete forwarded post message: update post message channelId to 777
-            var channelReadModel = await channelAppService.GetAsync(channelId);
-            channelReadModel.ThrowExceptionIfChannelDeleted();
             IReadOnlyCollection<int>? repliesMessageIds = null;
             long? discussionGroupChannelId = null;
             var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(channelId, ids));
@@ -132,11 +115,52 @@ internal sealed class DeleteMessagesHandler(
             return null !;
         }
 
-        var pts = ptsHelper.GetCachedPts(input.UserId);
+        // Channel messages use the channel pts
+        var pts = ptsHelper.GetCachedPts(channelId);
         return new TAffectedMessages
         {
             Pts = pts,
             PtsCount = 0
         };
+    }
+
+    private async Task EnsureMessagesCanBeDeletedAsync(
+        long userId,
+        IChannelReadModel channelReadModel,
+        IReadOnlyCollection<IMessageReadModel> messages)
+    {
+        var channelId = channelReadModel.ChannelId;
+        var canDeleteMessages = await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, userId, p => p.DeleteMessages);
+        bool? canPostMessages = null;
+
+        foreach (var message in messages)
+        {
+            // The first message (channel created/migrated) cannot be deleted via channels.deleteMessages
+            if (message.MessageId == 1 || message.MessageActionType is MessageActionType.ChannelCreate)
+            {
+                RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+            }
+
+            if (canDeleteMessages)
+            {
+                continue;
+            }
+
+            // Without the delete_messages right only own messages can be deleted
+            if (message.SenderUserId != userId)
+            {
+                RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+            }
+
+            // Channel posts are sent as the channel, deleting them needs the post_messages right
+            if (channelReadModel.Broadcast || message.Post)
+            {
+                canPostMessages ??= await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, userId, p => p.PostMessages);
+                if (!canPostMessages.Value)
+                {
+                    RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+                }
+            }
+        }
     }
 }

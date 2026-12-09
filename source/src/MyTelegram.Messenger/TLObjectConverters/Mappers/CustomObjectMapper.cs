@@ -53,7 +53,7 @@ public class CustomObjectMapper : ILayeredMapper,
             MessageType.Unknown,
             null,
             source.MessageIdList,
-            0,
+            source.ChannelHistoryMinId,
             source.Limit,
             null,
             source.Peer,
@@ -130,13 +130,15 @@ public class CustomObjectMapper : ILayeredMapper,
                 BroadcastsOnly: source.BroadcastsOnly,
                 GroupsOnly: source.GroupsOnly,
                 UsersOnly: source.UsersOnly,
+                MessageActionType: source.MessageActionType,
                 Tokens: source.Tokens,
                 MessageTypes: source.MessageTypes,
                 MinDate: source.MinDate,
                 MaxDate: source.MaxDate,
                 MinId: source.MinId,
                 MaxId: source.MaxId,
-                OffsetRate: source.OffsetRate
+                OffsetRate: source.OffsetRate,
+                UrlOnly: source.UrlOnly
             )
         {
             IsSearchGlobal = source.IsSearchGlobal,
@@ -163,6 +165,7 @@ public class CustomObjectMapper : ILayeredMapper,
             source.SelfUserId,
             0,
             ReplyToMsgId: source.TopMsgId,
+            MessageActionType: source.MessageActionType,
             Tokens: source.Tokens,
             FilterSenderUserId: source.FilterSenderUserId,
             SavedPeerId: source.SavedPeerId,
@@ -173,7 +176,8 @@ public class CustomObjectMapper : ILayeredMapper,
             MaxId: source.MaxId,
             RangeMinId: source.RangeMinId,
             RangeMaxId: source.RangeMaxId,
-            FilterSenderChannelId: source.FilterSenderChannelId
+            FilterSenderChannelId: source.FilterSenderChannelId,
+            UrlOnly: source.UrlOnly
             );
     }
 }

@@ -194,7 +194,7 @@ internal sealed class EditInlineBotMessageHandler(
             MessageId.Create(record.OwnerPeerId, messageReadModel.MessageId),
             editRequestInfo,
             messageReadModel.MessageId,
-            message,
+            messageTextEdited ? message : null,
             CurrentDate,
             entities,
             media,

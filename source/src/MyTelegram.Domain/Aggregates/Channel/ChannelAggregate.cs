@@ -310,7 +310,6 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         CheckAdminRights(requestInfo, r => r.ChangeInfo);
-        CheckBannedRights(requestInfo, _state.GetDefaultBannedRights().ChangeInfo);
 
         if (about?.Length > MyTelegramConsts.ChatAboutMaxLength)
         {
@@ -458,10 +457,17 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         long? groupChannelId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        if (requestInfo.UserId != _state.CreatorId)
+        CheckAdminRights(requestInfo, r => r.ChangeInfo);
+        if (!_state.Broadcast)
         {
             RpcErrors.RpcErrors400.BroadcastIdInvalid.ThrowRpcError();
         }
+
+        if (_state.LinkedChannelId == groupChannelId)
+        {
+            RpcErrors.RpcErrors400.LinkNotModified.ThrowRpcError();
+        }
+
         var oldGroupChannelId = _state.LinkedChannelId;
         Emit(new DiscussionGroupUpdatedEvent(requestInfo, broadcastChannelId, groupChannelId, oldGroupChannelId));
     }
@@ -470,6 +476,26 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
     public void SetLinkedChannelId(RequestInfo requestInfo, long? linkedChannelId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (linkedChannelId.HasValue && !_state.Broadcast)
+        {
+            // Linking a supergroup as the discussion group of a channel
+            CheckAdminRights(requestInfo, r => r.ChangeInfo);
+            if (_state.Forum)
+            {
+                RpcErrors.RpcErrors400.MegagroupIdInvalid.ThrowRpcError();
+            }
+
+            if (_state.LinkedChannelId.HasValue && _state.LinkedChannelId != linkedChannelId)
+            {
+                RpcErrors.RpcErrors400.MegagroupIdInvalid.ThrowRpcError();
+            }
+
+            if (_state.PreHistoryHidden)
+            {
+                RpcErrors.RpcErrors400.MegagroupPrehistoryHidden.ThrowRpcError();
+            }
+        }
+
         var oldLinkedChannelId = _state.LinkedChannelId;
         Emit(new LinkedChannelChangedEvent(requestInfo, _state.ChannelId, linkedChannelId, oldLinkedChannelId));
     }
@@ -507,8 +533,13 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         long selfUserId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        // Only channel creator can change this setting
-        CheckAdminRights(selfUserId, r => false, RpcErrors.RpcErrors400.ChatAdminRequired);
+        CheckAdminRights(selfUserId, r => r.ChangeInfo, RpcErrors.RpcErrors400.ChatAdminRequired);
+        // The history of a discussion group must stay visible to commenters
+        if (hidden && !_state.Broadcast && _state.LinkedChannelId.HasValue)
+        {
+            RpcErrors.RpcErrors400.ChatLinkExists.ThrowRpcError();
+        }
+
         Emit(new PreHistoryHiddenChangedEvent(requestInfo, _state.ChannelId, hidden));
     }
 
@@ -516,6 +547,19 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         CheckAdminRights(requestInfo, rights => rights.ChangeInfo);
+        // Signatures only exist in broadcast channels
+        if (!_state.Broadcast)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
+        // Author profiles are a part of the signatures and can not be enabled without them
+        profilesEnabled &= signatureEnabled;
+        if (_state.SignatureEnabled == signatureEnabled && _state.SignatureProfilesEnabled == profilesEnabled)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
         Emit(new ChannelSignatureChangedEvent(requestInfo, _state.ChannelId, signatureEnabled, profilesEnabled));
     }
 
@@ -839,7 +883,8 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             _state.RestrictedSponsored,
             _state.MainProfileTab,
             _state.Gigagroup,
-            _state.JoinToSend
+            _state.JoinToSend,
+            _state.SignatureProfilesEnabled
         ));
     }
     protected override Task LoadSnapshotAsync(ChannelSnapshot snapshot,

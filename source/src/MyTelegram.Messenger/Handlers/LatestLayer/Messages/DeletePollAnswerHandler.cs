@@ -31,7 +31,8 @@ internal sealed class DeletePollAnswerHandler(
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
 
-        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId));
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId, ownerPeerId));
         if (pollId == null)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();

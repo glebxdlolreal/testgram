@@ -16,15 +16,27 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class ReadHistoryHandler(
     ICommandBus commandBus,
     IQueryProcessor queryProcessor,
+    IChannelAppService channelAppService,
+    IPeerHelper peerHelper,
     IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestReadHistory, IBool>
 {
+    private const int MaxOutboxSenderMessageCount = 200;
+
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestReadHistory obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
-        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(channelId, obj.MaxId).Value));
-        if (messageReadModel == null)
+        if (obj.MaxId < 0)
         {
-            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            return new TBoolTrue();
+        }
+
+        if (obj.MaxId > 0)
+        {
+            var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(channelId, obj.MaxId).Value));
+            if (messageReadModel == null)
+            {
+                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            }
         }
 
         var dialogReadModel = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, channelId.ToChannelPeer()).Value));
@@ -33,13 +45,53 @@ internal sealed class ReadHistoryHandler(
             return new TBoolTrue();
         }
 
-        if (dialogReadModel!.ReadInboxMaxId >= obj.MaxId)
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+
+        // max_id == 0 reads the entire channel history up to the latest message.
+        var maxId = obj.MaxId > 0 ? obj.MaxId : channelReadModel!.TopMessageId;
+        if (maxId <= 0 || dialogReadModel.ReadInboxMaxId >= maxId)
         {
             return new TBoolFalse();
         }
 
-        var command = new UpdateReadChannelInboxCommand(DialogId.Create(input.UserId, PeerType.Channel, channelId), input.ToRequestInfo(), messageReadModel!.SenderUserId, obj.MaxId);
+        var outboxSenderUserIds = await GetOutboxSenderUserIdsAsync(
+            input.UserId,
+            channelReadModel!,
+            dialogReadModel.ReadInboxMaxId,
+            maxId);
+        var command = new UpdateReadChannelInboxCommand(
+            DialogId.Create(input.UserId, PeerType.Channel, channelId),
+            input.ToRequestInfo(),
+            outboxSenderUserIds.FirstOrDefault(),
+            maxId,
+            outboxSenderUserIds);
         await commandBus.PublishAsync(command);
         return null!;
+    }
+
+    private async Task<List<long>> GetOutboxSenderUserIdsAsync(
+        long readerUserId,
+        IChannelReadModel channelReadModel,
+        int readInboxMaxId,
+        int maxId)
+    {
+        // Broadcast channels do not track outbox read receipts per sender.
+        if (channelReadModel.Broadcast)
+        {
+            return [];
+        }
+
+        var senderUserIds = await queryProcessor.ProcessAsync(
+            new GetChannelMessageSenderUserIdsQuery(
+                channelReadModel.ChannelId,
+                readInboxMaxId,
+                maxId,
+                MaxOutboxSenderMessageCount));
+
+        return senderUserIds
+            .Where(p => p != 0 && p != readerUserId && !peerHelper.IsBotUser(p))
+            .Distinct()
+            .ToList();
     }
 }

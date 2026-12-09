@@ -122,7 +122,15 @@ internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAp
         // messages.checkChatInvite must not outlive it and keep working after they leave again.
         await chatInvitePeekService.RevokeAsync(input.UserId, chatInviteReadModel.PeerId);
 
-        var command = new ImportChatInviteCommand(ChatInviteId.Create(chatInviteReadModel.PeerId, chatInviteReadModel.InviteId), input.ToRequestInfo(), requestState, CurrentDate, subscriptionUntilDate);
+        var channelHistoryMinId = channelReadModel.HiddenPreHistory ? channelReadModel.TopMessageId : 0;
+        var command = new ImportChatInviteCommand(
+            ChatInviteId.Create(chatInviteReadModel.PeerId, chatInviteReadModel.InviteId),
+            input.ToRequestInfo(),
+            requestState,
+            CurrentDate,
+            subscriptionUntilDate,
+            channelReadModel.TopMessageId,
+            channelHistoryMinId);
         await commandBus.PublishAsync(command);
 
         // A join still awaiting approval is not a join yet: it is logged as participantJoinByRequest

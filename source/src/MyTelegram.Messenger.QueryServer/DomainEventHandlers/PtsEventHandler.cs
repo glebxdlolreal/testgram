@@ -117,18 +117,18 @@ public class PtsEventHandler(
         IDomainEvent<UnpinAllMessagesSaga, UnpinAllMessagesSagaId, MessageUnpinnedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts);
-
-        return Task.CompletedTask;
+        return domainEvent.AggregateEvent.Pts > 0
+            ? ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts)
+            : Task.CompletedTask;
     }
 
     public Task HandleAsync(
         IDomainEvent<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, MessagePinnedUpdatedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts);
-
-        return Task.CompletedTask;
+        return domainEvent.AggregateEvent.Pts > 0
+            ? ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts)
+            : Task.CompletedTask;
     }
 
     //public async Task HandleAsync(

@@ -303,7 +303,8 @@ public record GetMessagesQuery(
     int RangeMaxId = 0,
     // messages.search with from_id pointing to a channel (e.g. monoforum broadcast channel or SendAs).
     long FilterSenderChannelId = 0,
-    bool SortByPtsAscending = false
+    bool SortByPtsAscending = false,
+    bool UrlOnly = false
 )
     : IQuery<IReadOnlyCollection<IMessageReadModel>>
 {
@@ -339,7 +340,7 @@ public record GetPollAnswerVotersQuery(long PollId, long VoterPeerId)
 public record GetPollVotesQuery(long PollId, string? Option, int Skip, int Limit)
     : IQuery<IReadOnlyCollection<IPollAnswerVoterReadModel>>;
 
-public record GetPollIdByMessageIdQuery(long PeerId, int MessageId) : IQuery<long?>;
+public record GetPollIdByMessageIdQuery(long PeerId, int MessageId, long? OwnerPeerId = null) : IQuery<long?>;
 
 public record GetPollQuery(/*long ToPeerId,*/ long PollId) : IQuery<IPollReadModel?>;
 
@@ -447,7 +448,7 @@ public record SearchUserNameQuery(string Keyword) : IQuery<IReadOnlyCollection<I
 public record GetMessageIdListByUserIdQuery(long ChannelId, long SenderUserId, int Limit)
     : IQuery<IReadOnlyCollection<int>>;
 
-public record GetMessageIdListByChannelIdQuery(long ChannelId, int Limit) : IQuery<IReadOnlyCollection<int>>;
+public record GetMessageIdListByChannelIdQuery(long ChannelId, int Limit, int MaxId = 0) : IQuery<IReadOnlyCollection<int>>;
 
 public record GetForumTopicsQuery(
     long ChannelId,
@@ -579,6 +580,8 @@ public record GetChannelMaxMessageIdQuery(long ChannelId) : IQuery<int>;
 public record GetMaxUserIdQuery : IQuery<long>;
 
 public record GetUnreadCountQuery(long OwnerUserId, long ToPeerId, int MaxMessageId) : IQuery<int>;
+public record GetChannelMessageSenderUserIdsQuery(long ChannelId, int MinMessageId, int MaxMessageId, int Limit) : IQuery<IReadOnlyCollection<long>>;
+public record GetLatestIncomingMessageQuery(long OwnerUserId, long ToPeerId, int MinMessageId, int MaxMessageId) : IQuery<IMessageReadModel?>;
 
 //public record GetDocumentByIdQuery(long Id) : IQuery<IDocumentReadModel?>;
 

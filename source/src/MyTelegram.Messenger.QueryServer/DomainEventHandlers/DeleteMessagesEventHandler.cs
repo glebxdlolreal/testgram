@@ -23,6 +23,8 @@ public class DeleteMessagesEventHandler(
             DeleteChannelHistoryCompletedSagaEvent>,
         ISubscribeSynchronousTo<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId,
             DeleteChannelMessagesAlreadyDeletedSagaEvent>,
+        ISubscribeSynchronousTo<DeleteReplyMessagesSaga, DeleteReplyMessagesSagaId,
+            DeleteReplyMessagesCompletedSagaEvent>,
         ISubscribeSynchronousTo<DialogAggregate, DialogId, ChannelHistoryClearedEvent>
 {
     public async Task HandleAsync(
@@ -33,9 +35,17 @@ public class DeleteMessagesEventHandler(
         var current = await queryProcessor.ProcessAsync(
             new GetPtsByPeerIdQuery(domainEvent.AggregateEvent.ChannelId), cancellationToken);
         var pts = current?.Pts ?? MyTelegramConsts.PtsInitId;
-        IObject result = domainEvent.AggregateEvent.IsDeleteHistory
-            ? new TAffectedHistory { Pts = pts, PtsCount = 0, Offset = 0 }
-            : new TAffectedMessages { Pts = pts, PtsCount = 0 };
+        IObject result = domainEvent.AggregateEvent.IsDeleteHistoryForEveryone
+            ? new TUpdates
+            {
+                Updates = [],
+                Users = [],
+                Chats = [],
+                Date = DateTime.UtcNow.ToTimestamp()
+            }
+            : domainEvent.AggregateEvent.IsDeleteHistory
+                ? new TAffectedHistory { Pts = pts, PtsCount = 0, Offset = 0 }
+                : new TAffectedMessages { Pts = pts, PtsCount = 0 };
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, result);
     }
 
@@ -46,13 +56,6 @@ public class DeleteMessagesEventHandler(
         var nextMaxId = !domainEvent.AggregateEvent.IsLastBatch && domainEvent.AggregateEvent.MessageIds.Count > 0
             ? domainEvent.AggregateEvent.MessageIds.Min()
             : 0;
-        var r = new TAffectedHistory
-        {
-            Pts = domainEvent.AggregateEvent.Pts,
-            PtsCount = domainEvent.AggregateEvent.PtsCount,
-            Offset = nextMaxId
-        };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
         var date = DateTime.UtcNow.ToTimestamp();
         var deletedBoxItem = new DeletedBoxItem(domainEvent.AggregateEvent.ChannelId,
             domainEvent.AggregateEvent.Pts,
@@ -62,15 +65,24 @@ public class DeleteMessagesEventHandler(
             .ToDeleteMessagesUpdates(PeerType.Channel,
                 deletedBoxItem,
                 date);
-        //var layeredData = layeredUpdatesService.GetLayeredData(c =>
-        //    c.ToDeleteMessagesUpdates(PeerType.Channel,
-        //        deletedBoxItem,
-        //        date));
+        // channels.deleteHistory returns IUpdates, while channels.deleteParticipantHistory returns IAffectedHistory.
+        IObject r = domainEvent.AggregateEvent.IsDeleteHistoryForEveryone
+            ? updates
+            : new TAffectedHistory
+            {
+                Pts = domainEvent.AggregateEvent.Pts,
+                PtsCount = domainEvent.AggregateEvent.PtsCount,
+                Offset = nextMaxId
+            };
+        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r,
+            domainEvent.AggregateEvent.RequestInfo.UserId,
+            domainEvent.AggregateEvent.Pts,
+            PeerType.Channel);
         await PushUpdatesToPeerAsync(
             new Peer(PeerType.Channel, domainEvent.AggregateEvent.ChannelId),
             updates,
-            pts: domainEvent.AggregateEvent.Pts //,
-            //layeredData: layeredData
+            excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
+            pts: domainEvent.AggregateEvent.Pts
         );
     }
 
@@ -237,6 +249,35 @@ public class DeleteMessagesEventHandler(
             };
             await PushMessageToPeerAsync(userId.ToUserPeer(), tagUpdate);
         }
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<DeleteReplyMessagesSaga, DeleteReplyMessagesSagaId, DeleteReplyMessagesCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (domainEvent.AggregateEvent.PtsCount == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var updates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateDeleteChannelMessages
+            {
+                ChannelId = domainEvent.AggregateEvent.ChannelId,
+                Messages = new TVector<int>(domainEvent.AggregateEvent.MessageIds),
+                Pts = domainEvent.AggregateEvent.Pts,
+                PtsCount = domainEvent.AggregateEvent.PtsCount
+            }),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+
+        return PushUpdatesToPeerAsync(
+            domainEvent.AggregateEvent.ChannelId.ToChannelPeer(),
+            updates,
+            pts: domainEvent.AggregateEvent.Pts);
     }
 
     public async Task HandleAsync(IDomainEvent<DialogAggregate, DialogId, ChannelHistoryClearedEvent> domainEvent,

@@ -102,4 +102,7 @@ public interface IMessageReadModel : IReadModel, IReactionItem
 
     /// <summary>Supergroups only: number of boosts applied by a non-anonymous sender at send time.</summary>
     int? FromBoostsApplied { get; }
+
+    /// <summary>True when the message contains a URL/link entity or webpage preview.</summary>
+    bool HasUrl => false;
 }

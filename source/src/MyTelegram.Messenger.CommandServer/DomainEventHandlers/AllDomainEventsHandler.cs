@@ -10,10 +10,13 @@ public class AllDomainEventsHandler(
     {
         foreach (var domainEvent in domainEvents)
         {
-            domainEventMessageQueueProcessor.Enqueue(domainEvent, 0);
             var aggregateEvent = domainEvent.GetAggregateEvent();
+            long queueKey = 0;
             if (aggregateEvent is IHasRequestInfo requestInfo)
             {
+                queueKey = requestInfo.RequestInfo.PermAuthKeyId != 0
+                    ? requestInfo.RequestInfo.PermAuthKeyId
+                    : requestInfo.RequestInfo.UserId;
                 var totalMilliseconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - requestInfo.RequestInfo.Date;
                 if (totalMilliseconds > 500)
                 {
@@ -23,6 +26,13 @@ public class AllDomainEventsHandler(
                         requestInfo.RequestInfo.ReqMsgId);
                 }
             }
+
+            if (queueKey == 0)
+            {
+                queueKey = ((uint)StringComparer.Ordinal.GetHashCode(domainEvent.GetIdentity().Value) % 128) + 1;
+            }
+
+            domainEventMessageQueueProcessor.Enqueue(domainEvent, queueKey);
             var message = domainEventMessageFactory.CreateDomainEventMessage(domainEvent);
             await eventBus.PublishAsync(message);
         }

@@ -63,39 +63,29 @@ public partial class MessageDomainEventHandler(
             return;
         }
 
-        var updates = editMessageConverterService.ToEditMessageUpdates(domainEvent.AggregateEvent.RequestInfo.UserId, domainEvent.AggregateEvent, domainEvent.AggregateEvent.RequestInfo.Layer);
-        var updatesForOtherParticipant = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+        var requestInfo = domainEvent.AggregateEvent.RequestInfo;
+        var editedItem = domainEvent.AggregateEvent.NewMessageItem;
+        var updates = editMessageConverterService.ToEditMessageUpdates(requestInfo.UserId, domainEvent.AggregateEvent, requestInfo.Layer);
 
-        var businessResult = await businessBotNotifier.BuildSentResultAsync(domainEvent.AggregateEvent.RequestInfo,
-            [domainEvent.AggregateEvent.NewMessageItem]);
+        var businessResult = await businessBotNotifier.BuildSentResultAsync(requestInfo,
+            [editedItem]);
         if (businessResult != null)
         {
-            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, businessResult);
+            await SendRpcMessageToClientAsync(requestInfo, businessResult);
         }
         else
         {
-            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
+            await SendRpcMessageToClientAsync(requestInfo,
                 updates,
-                domainEvent.AggregateEvent.RequestInfo.UserId,
-                domainEvent.AggregateEvent.NewMessageItem.Pts,
-                domainEvent.AggregateEvent.NewMessageItem.ToPeer.PeerType
+                requestInfo.UserId,
+                editedItem.Pts,
+                editedItem.ToPeer.PeerType
             );
         }
-        if (!(domainEvent.AggregateEvent.NewMessageItem.ToPeer.PeerType == PeerType.Channel &&
-              domainEvent.AggregateEvent.NewMessageItem.Media is TMessageMediaPaidMedia))
-        {
-            await PushUpdatesToPeerAsync(
-                domainEvent.AggregateEvent.NewMessageItem.SenderUserId.ToUserPeer(),
-                updatesForOtherParticipant,
-                domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
-                pts: domainEvent.AggregateEvent.NewMessageItem.Pts,
-                updatesType: UpdatesType.Updates);
-        }
 
-        // Channel message shares the same message,edit out message should notify channel member
-        if (domainEvent.AggregateEvent.NewMessageItem.ToPeer.PeerType == PeerType.Channel)
+        // Channel message shares the same message, edit out message should notify channel member
+        if (editedItem.ToPeer.PeerType == PeerType.Channel)
         {
-            var editedItem = domainEvent.AggregateEvent.NewMessageItem;
             if (editedItem.Media is TMessageMediaPaidMedia)
             {
                 var channelReadModel = await channelAppService.GetAsync(editedItem.ToPeer.PeerId);
@@ -130,8 +120,8 @@ public partial class MessageDomainEventHandler(
                 foreach (var privilegedUserId in privilegedUsers)
                 {
                     var revealedUpdates = editMessageConverterService.ToEditMessageUpdates(privilegedUserId, domainEvent.AggregateEvent, 0);
-                    var excludeAuthKey = privilegedUserId == domainEvent.AggregateEvent.RequestInfo.UserId
-                        ? domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId
+                    var excludeAuthKey = privilegedUserId == requestInfo.UserId
+                        ? requestInfo.PermAuthKeyId
                         : (long?)null;
                     await PushUpdatesToPeerAsync(
                         privilegedUserId.ToUserPeer(),
@@ -145,7 +135,7 @@ public partial class MessageDomainEventHandler(
                 await PushMessageToPeerAsync(
                     editedItem.ToPeer,
                     channelEditUpdates,
-                    excludeUserId: domainEvent.AggregateEvent.RequestInfo.UserId,
+                    excludeUserId: requestInfo.UserId,
                     pts: editedItem.Pts,
                     excludeUserIds: privilegedUsers.ToList());
             }
@@ -163,8 +153,8 @@ public partial class MessageDomainEventHandler(
                     {
                         var recipientEditUpdates = editMessageConverterService.ToEditMessageUpdates(
                             recipientUserId, domainEvent.AggregateEvent, 0);
-                        var excludeAuthKey = recipientUserId == domainEvent.AggregateEvent.RequestInfo.UserId
-                            ? domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId
+                        var excludeAuthKey = recipientUserId == requestInfo.UserId
+                            ? requestInfo.PermAuthKeyId
                             : (long?)null;
                         await PushUpdatesToPeerAsync(
                             recipientUserId.ToUserPeer(),
@@ -177,13 +167,33 @@ public partial class MessageDomainEventHandler(
                 }
                 else
                 {
-                    var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+                    var selfOtherDeviceUpdates = editMessageConverterService.ToEditMessageUpdates(requestInfo.UserId, domainEvent.AggregateEvent, 0);
+                    await PushUpdatesToPeerAsync(
+                        requestInfo.UserId.ToUserPeer(),
+                        selfOtherDeviceUpdates,
+                        excludeAuthKeyId: requestInfo.PermAuthKeyId,
+                        pts: editedItem.Pts,
+                        updatesType: UpdatesType.Updates);
 
-                    await PushUpdatesToPeerAsync(editedItem.ToPeer,
+                    var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+                    await PushUpdatesToPeerAsync(
+                        editedItem.ToPeer,
                         channelEditUpdates,
+                        excludeUserId: requestInfo.UserId,
                         pts: editedItem.Pts);
                 }
             }
+        }
+        else
+        {
+            var ownerUserId = editedItem.OwnerPeer.PeerId;
+            var selfOtherDeviceUpdates = editMessageConverterService.ToEditMessageUpdates(ownerUserId, domainEvent.AggregateEvent, 0);
+            await PushUpdatesToPeerAsync(
+                editedItem.OwnerPeer,
+                selfOtherDeviceUpdates,
+                excludeAuthKeyId: ownerUserId == requestInfo.UserId ? requestInfo.PermAuthKeyId : null,
+                pts: editedItem.Pts,
+                updatesType: UpdatesType.Updates);
         }
     }
 
@@ -362,14 +372,31 @@ public partial class MessageDomainEventHandler(
         await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
 
         var updates = updatesConverterService.ToInboxForwardMessageUpdates(aggregateEvent);
-        if (aggregateEvent.MessageItem.FwdHeader?.FromId?.PeerType == PeerType.Channel)
+        if (updates is TUpdates tUpdates)
         {
-            if (updates is TUpdates tUpdates)
+            var fromIds = aggregateEvent.MessageItems
+                .Select(p => p.FwdHeader?.FromId)
+                .OfType<Peer>()
+                .Distinct();
+            foreach (var fromId in fromIds)
             {
-                var channelId = aggregateEvent.MessageItem.FwdHeader.FromId.PeerId;
-                var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, channelId, true, null);
-
-                tUpdates.Chats.Add(channel);
+                switch (fromId.PeerType)
+                {
+                    case PeerType.Channel:
+                        if (tUpdates.Chats.All(c => c.Id != fromId.PeerId))
+                        {
+                            var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, fromId.PeerId, true, null);
+                            tUpdates.Chats.Add(channel);
+                        }
+                        break;
+                    case PeerType.User:
+                        if (tUpdates.Users.All(u => u.Id != fromId.PeerId))
+                        {
+                            var user = await userConverterService.GetUserAsync(RequestInfo.Empty, fromId.PeerId, false, false);
+                            tUpdates.Users.Add(user);
+                        }
+                        break;
+                }
             }
         }
         await PushUpdatesToPeerAsync(item.OwnerPeer,
@@ -403,7 +430,7 @@ public partial class MessageDomainEventHandler(
         var updatesForSelfOtherDevices = inviteToChannelConverterService.ToInviteToChannelUpdates(aggregateEvent, 0);
         await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, updatesForSelfOtherDevices, item.ToPeer.PeerId, invitedUserIds, layer: aggregateEvent.RequestInfo.Layer);
 
-        await PushMessageToPeerAsync(item.ToPeer, updatesForSelfOtherDevices, excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId);
+        await PushUpdatesToPeerAsync(item.SenderPeer, updatesForSelfOtherDevices, excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId, skipSaveUpdates: true);
 
 
         var updatesForChannelMember = inviteToChannelConverterService.ToInviteToChannelUpdates(aggregateEvent, 0);
@@ -624,52 +651,61 @@ public partial class MessageDomainEventHandler(
         if (businessResult != null)
         {
             await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, businessResult);
-        }
-        // when reqMsgId==0?
-        // forward message/bot message
-        else if (aggregateEvent.RequestInfo.ReqMsgId == 0 || item.MessageSubType == MessageSubType.PhoneCall)
-        {
             await PushUpdatesToPeerAsync(item.SenderPeer,
-                selfUpdates,
+                selfOtherDeviceUpdates,
+                excludeAuthKeyId: item.SenderPeer.PeerId == aggregateEvent.RequestInfo.UserId
+                    ? aggregateEvent.RequestInfo.PermAuthKeyId
+                    : null,
                 pts: item.Pts,
                 updatesType: updatesType
             );
         }
-        else if (IsGiftAction(item.MessageAction) &&
-                 await RpcResultShapeDocument.TakeAsync(mongoDatabase, aggregateEvent.RequestInfo.ReqMsgId,
-                     aggregateEvent.RequestInfo.UserId) == RpcResultShapeDocument.PaymentResult)
+        // when reqMsgId==0 or PhoneCall: push once with full updates (avoid double-push)
+        else if (aggregateEvent.RequestInfo.ReqMsgId == 0 || item.MessageSubType == MessageSubType.PhoneCall)
         {
-            // The gift message was created by payments.sendStarsForm: clients read it out of the
-            // payments.paymentResult answer (tdlib's upgrade/resale promises require exactly this).
-            await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
-                new MyTelegram.Schema.Payments.TPaymentResult { Updates = selfUpdates },
-                item.SenderPeer.PeerId,
-                item.Pts,
-                item.ToPeer.PeerType);
+            await PushUpdatesToPeerAsync(item.SenderPeer,
+                selfOtherDeviceUpdates,
+                pts: item.Pts,
+                updatesType: updatesType
+            );
         }
         else
         {
-            await ReplyRpcResultToSenderAsync(aggregateEvent.RequestInfo,
-                item.SenderPeer,
-                selfUpdates,
-                item.SenderPeer.PeerId,
-                item.Pts
+            if (IsGiftAction(item.MessageAction) &&
+                await RpcResultShapeDocument.TakeAsync(mongoDatabase, aggregateEvent.RequestInfo.ReqMsgId,
+                    aggregateEvent.RequestInfo.UserId) == RpcResultShapeDocument.PaymentResult)
+            {
+                // The gift message was created by payments.sendStarsForm: clients read it out of the
+                // payments.paymentResult answer (tdlib's upgrade/resale promises require exactly this).
+                await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
+                    new MyTelegram.Schema.Payments.TPaymentResult { Updates = selfUpdates },
+                    item.SenderPeer.PeerId,
+                    item.Pts,
+                    item.ToPeer.PeerType);
+            }
+            else
+            {
+                await ReplyRpcResultToSenderAsync(aggregateEvent.RequestInfo,
+                    item.SenderPeer,
+                    selfUpdates,
+                    item.SenderPeer.PeerId,
+                    item.Pts
+                );
+            }
+
+            long? excludeAuthKeyId = aggregateEvent.RequestInfo.PermAuthKeyId;
+            if (item.MessageActionType == MessageActionType.SetChatTheme && aggregateEvent.RequestInfo.ReqMsgId == 0)
+            {
+                excludeAuthKeyId = null;
+            }
+
+            await PushUpdatesToPeerAsync(item.SenderPeer,
+                selfOtherDeviceUpdates,
+                excludeAuthKeyId,
+                pts: item.Pts,
+                updatesType: updatesType
             );
         }
-
-
-        long? excludeAuthKeyId = aggregateEvent.RequestInfo.PermAuthKeyId;
-        if (item.MessageActionType == MessageActionType.SetChatTheme && aggregateEvent.RequestInfo.ReqMsgId == 0)
-        {
-            excludeAuthKeyId = null;
-        }
-
-        await PushUpdatesToPeerAsync(item.SenderPeer,
-            selfOtherDeviceUpdates,
-            excludeAuthKeyId,
-            pts: item.Pts,
-            updatesType: updatesType
-        );
 
         // Anchor the gift to the sender's copy of its service message (and, for a gift to oneself, to
         // the only copy there is), so later state changes can edit the bubble.

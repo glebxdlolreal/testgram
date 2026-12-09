@@ -76,10 +76,9 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     IUserAppService userAppService,
     IMessageEncryptionHelper messageEncryptionHelper, IPremiumLimitGuard premiumLimitGuard,
     MyTelegram.Messenger.Services.Bots.IUrlAuthService urlAuthService,
-    IPaidMediaService paidMediaService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
+    IPaidMediaService paidMediaService,
+    IChannelAppService? channelAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
 {
-    private static byte[]? _encryptionKey;
-    private static KeyConfig? _keyConfig;
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditMessage obj)
     {
         // The hard ceiling applies to every text; the tighter caption limit is applied further down,
@@ -177,18 +176,18 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
-        if (messageReadModel.SenderUserId != input.UserId)
+        if (messageReadModel.FwdHeader != null || messageReadModel.SendMessageType == SendMessageType.MessageService)
         {
-            switch (messageReadModel.ToPeerType)
-            {
-                case PeerType.Channel:
-                    await channelAdminRightsChecker.CheckAdminRightAsync(messageReadModel.ToPeerId, input.UserId,
-                        p => p.EditMessages);
-                    break;
-                default:
-                    RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-                    break;
-            }
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        if (messageReadModel.ToPeerType == PeerType.Channel)
+        {
+            await EnsureChannelEditRightsAsync(input.UserId, messageReadModel);
+        }
+        else if (messageReadModel.SenderUserId != input.UserId)
+        {
+            RpcErrors.RpcErrors403.MessageAuthorRequired.ThrowRpcError();
         }
 
         var storedMedia = messageReadModel.Media2 ?? messageReadModel.Media.ToTObject<IMessageMedia>();
@@ -286,50 +285,60 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             media = GeoLiveHelper.BuildEditedMedia(editGeoLive, oldGeoLive, messageReadModel.Date, CurrentDate);
         }
 
-        var message = messageReadModel.Message;
-        var messageTextEdited = false;
-        if (!string.IsNullOrEmpty(obj.Message))
+        var hasEffectiveMedia = media != null
+            ? media is not TMessageMediaEmpty
+            : storedMedia is not null and not TMessageMediaEmpty;
+
+        string? message = null;
+        var messageTextEdited = obj.Message != null;
+        if (obj.Message != null)
         {
+            if (obj.Message.Length == 0 && !hasEffectiveMedia)
+            {
+                RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
+            }
+
             message = obj.Message;
-            messageTextEdited = true;
         }
 
         byte[]? encryptedData = null;
         byte[]? inboxMessageEncryptedData = null;
-        if (messageTextEdited && options.CurrentValue.EncryptionConfig is { Enabled: true, MessageKeys.Count: > 0 })
+        if (messageTextEdited &&
+            !string.IsNullOrEmpty(message) &&
+            options.CurrentValue.EncryptionConfig is { Enabled: true, MessageKeys.Count: > 0 })
         {
-            _keyConfig ??= options.CurrentValue.EncryptionConfig.MessageKeys[0];
-            _encryptionKey ??= Encoding.UTF8.GetBytes(_keyConfig.Key);
-            encryptedData = dataEncryptionHelper.Encrypt(_keyConfig.Id, _encryptionKey, ownerPeerId, message);
+            var keyConfig = options.CurrentValue.EncryptionConfig.MessageKeys[0];
+            var encryptionKey = Encoding.UTF8.GetBytes(keyConfig.Key);
+            encryptedData = dataEncryptionHelper.Encrypt(keyConfig.Id, encryptionKey, ownerPeerId, message);
             if (messageReadModel.ToPeerType == PeerType.User && messageReadModel.ToPeerId != input.UserId)
             {
-                inboxMessageEncryptedData = dataEncryptionHelper.Encrypt(_keyConfig.Id, _encryptionKey, messageReadModel.ToPeerId, message);
+                inboxMessageEncryptedData = dataEncryptionHelper.Encrypt(keyConfig.Id, encryptionKey, messageReadModel.ToPeerId, message);
             }
 
             message = string.Empty;
         }
 
-        //InboxItem? inboxItem = null;
-        //if (messageReadModel!.ToPeerType == PeerType.User)
-        //{
-        //    var inboxMessageReadModel =
-        //        await queryProcessor.ProcessAsync(new GetMessageByBatchIdQuery(messageReadModel.BatchId,
-        //            messageReadModel.OwnerPeerId));
-        //    if (inboxMessageReadModel != null)
-        //    {
-        //        inboxItem = new InboxItem(inboxMessageReadModel.OwnerPeerId, inboxMessageReadModel.MessageId);
-        //    }
-        //}
-        // An edit that does not carry a text keeps the stored one, so it has to keep the stored
-        // entities too — dropping them would strip the formatting off a keyboard-only edit.
-        var entities = messageTextEdited || obj.Entities != null
-            ? (await messageAppService.ProcessMessageEntitiesAsync(obj.Message, obj.Entities, peer)).Entities
-            : messageReadModel.Entities2;
+        // An edit that does not carry a text keeps the stored one (newMessage == null), so it keeps the
+        // stored entities and hashtags unless explicit entities were supplied. An explicit empty string ""
+        // on a media message clears the caption, entities, hashtags, and encryptedData.
+        TVector<IMessageEntity>? entities;
+        if (messageTextEdited)
+        {
+            entities = string.IsNullOrEmpty(obj.Message)
+                ? null
+                : (await messageAppService.ProcessMessageEntitiesAsync(obj.Message, obj.Entities, peer)).Entities;
+        }
+        else if (obj.Entities != null)
+        {
+            entities = (await messageAppService.ProcessMessageEntitiesAsync(messageReadModel.Message, obj.Entities, peer)).Entities;
+        }
+        else
+        {
+            entities = messageReadModel.Entities2;
+        }
 
-        // Hashtags are indexed from the text, so an edit that leaves the text alone must leave the
-        // index alone as well.
         var hashtags = messageTextEdited
-            ? messageAppService.GetHashtags(obj.Message)
+            ? (string.IsNullOrEmpty(obj.Message) ? [] : messageAppService.GetHashtags(obj.Message))
             : messageReadModel.Hashtags;
         var command = new EditOutboxMessageCommand(MessageId.Create(ownerPeerId, obj.Id, obj.QuickReplyShortcutId.HasValue), input.ToRequestInfo(), obj.Id, message, CurrentDate, entities, media, obj.ReplyMarkup, obj.InvertMedia, hashtags, encryptedData, inboxMessageEncryptedData);
         await commandBus.PublishAsync(command);
@@ -337,7 +346,12 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         // Create admin log for channel message edit
         if (peer.PeerType == PeerType.Channel)
         {
-            await CreateEditMessageAdminLogAsync(input, peer, messageReadModel, obj.Message ?? message, encryptedData);
+            await CreateEditMessageAdminLogAsync(
+                input,
+                peer,
+                messageReadModel,
+                obj.Message ?? messageReadModel.Message,
+                messageTextEdited ? encryptedData : messageReadModel.EncryptedData?.ToArray());
         }
 
 
@@ -357,6 +371,67 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         }
 
         return null !;
+    }
+
+    private async Task EnsureChannelEditRightsAsync(long userId, IMessageReadModel messageReadModel)
+    {
+        if (channelAppService == null)
+        {
+            if (messageReadModel.SenderUserId != userId)
+            {
+                await channelAdminRightsChecker.CheckAdminRightAsync(messageReadModel.ToPeerId, userId,
+                    p => p.EditMessages);
+            }
+
+            return;
+        }
+
+        var channelId = messageReadModel.ToPeerId;
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+
+        var channelMember = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, userId));
+        if (!channelReadModel!.IsMonoforum)
+        {
+            if (channelMember == null || channelMember.Kicked || channelMember.Left)
+            {
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+            }
+        }
+        else if (channelMember is { Kicked: true })
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (messageReadModel.SenderUserId != userId)
+        {
+            await channelAdminRightsChecker.CheckAdminRightAsync(channelId, userId, p => p.EditMessages);
+            return;
+        }
+
+        if (channelReadModel.IsMonoforum)
+        {
+            return;
+        }
+
+        if (channelReadModel.Broadcast)
+        {
+            // A demoted admin must not be able to edit old broadcast posts.
+            await channelAdminRightsChecker.CheckAdminRightAsync(channelId, userId, p => p.PostMessages,
+                RpcErrors.RpcErrors403.ChatWriteForbidden);
+            return;
+        }
+
+        var isAdmin = channelReadModel.CreatorId == userId ||
+                      channelReadModel.AdminList.Any(a => a.UserId == userId);
+        if (!isAdmin)
+        {
+            if (channelReadModel.DefaultBannedRights?.SendMessages == true ||
+                BannedRightsHelper.GetEffectiveBannedRights(channelMember, CurrentDate)?.SendMessages == true)
+            {
+                RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+            }
+        }
     }
 
     /// <summary>
@@ -405,25 +480,43 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         }
 
         var item = document.Item;
-        if (!string.IsNullOrEmpty(obj.Message))
+        if (obj.Message != null)
         {
-            // Keep the text encrypted at rest the same way CreateDocument does: store the ciphertext and
-            // blank the plaintext when encryption is on, otherwise store the plaintext and drop any stale
-            // ciphertext left over from before the edit.
-            var ownerPeerId = document.OwnerPeerId;
-            var encryptedData = messageEncryptionHelper.IsEnabled
-                ? (ReadOnlyMemory<byte>?)messageEncryptionHelper.Encrypt(ownerPeerId, obj.Message)
-                : null;
-
-            var scheduledEntities =
-                (await messageAppService.ProcessMessageEntitiesAsync(obj.Message, obj.Entities, peer)).Entities;
-
-            item = item with
+            if (obj.Message.Length == 0)
             {
-                Message = encryptedData.HasValue ? string.Empty : obj.Message,
-                Entities = scheduledEntities,
-                EncryptedData = encryptedData
-            };
+                var effectiveScheduledMedia = media ?? item.Media;
+                if (effectiveScheduledMedia is null or TMessageMediaEmpty)
+                {
+                    RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
+                }
+
+                item = item with
+                {
+                    Message = string.Empty,
+                    Entities = null,
+                    EncryptedData = null
+                };
+            }
+            else
+            {
+                // Keep the text encrypted at rest the same way CreateDocument does: store the ciphertext and
+                // blank the plaintext when encryption is on, otherwise store the plaintext and drop any stale
+                // ciphertext left over from before the edit.
+                var ownerPeerId = document.OwnerPeerId;
+                var encryptedData = messageEncryptionHelper.IsEnabled
+                    ? (ReadOnlyMemory<byte>?)messageEncryptionHelper.Encrypt(ownerPeerId, obj.Message)
+                    : null;
+
+                var scheduledEntities =
+                    (await messageAppService.ProcessMessageEntitiesAsync(obj.Message, obj.Entities, peer)).Entities;
+
+                item = item with
+                {
+                    Message = encryptedData.HasValue ? string.Empty : obj.Message,
+                    Entities = scheduledEntities,
+                    EncryptedData = encryptedData
+                };
+            }
         }
 
         if (item.Media is TMessageMediaPaidMedia && obj.Media != null && obj.Media is not TInputMediaPaidMedia)

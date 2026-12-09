@@ -20,50 +20,25 @@ public class HiLoValueGeneratorCache(IHiLoStateBlockSizeHelper stateBlockSizeHel
     public HiLoValueGeneratorState GetOrAdd(IdType idType,
         long key)
     {
-        if (!_states.TryGetValue(idType, out var stateList))
-        {
-            var state = new HiLoValueGeneratorState(stateBlockSizeHelper.GetBlockSize(idType));
-            stateList = new ConcurrentDictionary<long, HiLoValueGeneratorState>();
-            stateList.TryAdd(key, state);
-            _states.TryAdd(idType, stateList);
-            return state;
-        }
-        else
-        {
-            if (stateList.TryGetValue(key, out var state))
-            {
-                return state;
-            }
-
-            state = new HiLoValueGeneratorState(stateBlockSizeHelper.GetBlockSize(idType));
-            stateList.TryAdd(key, state);
-            return state;
-        }
+        var stateList = _states.GetOrAdd(idType, static _ => new ConcurrentDictionary<long, HiLoValueGeneratorState>());
+        return stateList.GetOrAdd(key, _ => new HiLoValueGeneratorState(stateBlockSizeHelper.GetBlockSize(idType)));
     }
 
     public async Task<HiLoValueGeneratorState> GetOrAddAsync(IdType idType, long key, Func<Task<HiLoValueGeneratorState>> createStateFactory)
     {
-        if (!_states.TryGetValue(idType, out var stateList))
+        var stateList = _states.GetOrAdd(idType, static _ => new ConcurrentDictionary<long, HiLoValueGeneratorState>());
+        if (stateList.TryGetValue(key, out var existing))
         {
-            var state = await createStateFactory();
-            stateList = new();
-            stateList.TryAdd(key, state);
-
-            _states.TryAdd(idType, stateList);
-
-            return state;
+            return existing;
         }
-        else
+
+        var created = await createStateFactory().ConfigureAwait(false);
+        var winner = stateList.GetOrAdd(key, created);
+        if (!ReferenceEquals(winner, created))
         {
-            if (stateList.TryGetValue(key, out var state))
-            {
-                return state;
-            }
-
-            state = await createStateFactory();
-            stateList.TryAdd(key, state);
-
-            return state;
+            created.Dispose();
         }
+
+        return winner;
     }
 }

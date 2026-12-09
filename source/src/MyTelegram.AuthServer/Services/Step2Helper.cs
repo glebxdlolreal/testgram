@@ -7,7 +7,8 @@ public class Step2Helper(
     IMyRsaHelper myRsaHelper,
     ICacheManager<AuthCacheItem> cacheManager,
     IRsaKeyProvider rsaKeyProvider,
-    IFingerprintHelper fingerprintHelper
+    IFingerprintHelper fingerprintHelper,
+    IOptionsMonitor<MyTelegramAuthServerOptions>? options = null
 ) : Step1To3Helper, IStep2Helper, ISingletonDependency
 {
     public async Task<Step2Output> GetServerDhParamsAsync(RequestReqDHParams req)
@@ -128,9 +129,11 @@ public class Step2Helper(
             {
                 return ParsePqInnerData(innerDataWithHash);
             }
-            catch (DhHandshakeRejectedException) when (innerDataWithHash[0] == 0)
+            catch (DhHandshakeRejectedException) when (
+                (options?.CurrentValue.AllowLegacyRsaEncryption ?? true) &&
+                innerDataWithHash[0] == 0)
             {
-                return ParsePqInnerDataOld(innerDataWithHash.AsSpan(1).ToArray());
+                return ParsePqInnerDataOld(innerDataWithHash.AsMemory(1));
             }
         }
         finally
@@ -139,12 +142,12 @@ public class Step2Helper(
         }
     }
 
-    private IPQInnerData ParsePqInnerDataOld(byte[] innerDataWithHash)
+    private IPQInnerData ParsePqInnerDataOld(ReadOnlyMemory<byte> innerDataWithHash)
     {
-        var span = innerDataWithHash.AsSpan();
+        var span = innerDataWithHash.Span;
         var shaHash = span[..20];
         var innerData = span[20..];
-        ReadOnlyMemory<byte> buffer = innerDataWithHash.AsMemory(20, innerDataWithHash.Length - 20);
+        var buffer = innerDataWithHash[20..];
         var oldLength = buffer.Length;
         var tPqInnerData = buffer.Read<IPQInnerData>();
         var length = oldLength - buffer.Length;
@@ -162,6 +165,8 @@ public class Step2Helper(
 
             throw new DhHandshakeRejectedException("PQInnerData SHA1 hash mismatch");
         }
+
+        logger.LogDebug("Legacy (non RSA_PAD) p_q_inner_data accepted");
 
         return tPqInnerData;
     }

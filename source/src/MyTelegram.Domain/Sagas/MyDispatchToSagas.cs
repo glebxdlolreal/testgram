@@ -1,4 +1,6 @@
-﻿namespace MyTelegram.Domain.Sagas;
+﻿using System.Collections.Concurrent;
+
+namespace MyTelegram.Domain.Sagas;
 
 public class MyDispatchToSagas(
     ILogger<MyDispatchToSagas> logger,
@@ -11,6 +13,7 @@ public class MyDispatchToSagas(
     IInMemorySagaStore inMemorySagaStore)
     : IDispatchToSagas
 {
+    private static readonly ConcurrentDictionary<(Type AggregateType, Type IdentityType, Type EventType, Type SagaType), Type> SagaUpdaterTypeCache = new();
     public async Task ProcessAsync(
         IReadOnlyCollection<IDomainEvent> domainEvents,
         CancellationToken cancellationToken)
@@ -106,10 +109,17 @@ public class MyDispatchToSagas(
                 return;
             }
 
+            var requestInfo = (domainEvent.GetAggregateEvent() as IHasRequestInfo)?.RequestInfo;
             logger.LogError(
-                "Failed to process domain event {DomainEventType} for saga {SagaType}",
+                e,
+                "Failed to process domain event {DomainEventType} for saga {SagaType}, SagaId: {SagaId}, EventId: {EventId}, AggregateId: {AggregateId}, UserId: {UserId}, ReqMsgId: {ReqMsgId}",
                 domainEvent.EventType,
-                details.SagaType.PrettyPrint());
+                details.SagaType.PrettyPrint(),
+                sagaId.Value,
+                domainEvent.Metadata.EventId.Value,
+                domainEvent.GetIdentity().Value,
+                requestInfo?.UserId ?? 0,
+                requestInfo?.ReqMsgId ?? 0);
             throw;
         }
     }
@@ -138,11 +148,9 @@ public class MyDispatchToSagas(
             return;
         }
 
-        var sagaUpdaterType = typeof(ISagaUpdater<,,,>).MakeGenericType(
-            domainEvent.AggregateType,
-            domainEvent.IdentityType,
-            domainEvent.EventType,
-            details.SagaType);
+        var sagaUpdaterType = SagaUpdaterTypeCache.GetOrAdd(
+            (domainEvent.AggregateType, domainEvent.IdentityType, domainEvent.EventType, details.SagaType),
+            static key => typeof(ISagaUpdater<,,,>).MakeGenericType(key.AggregateType, key.IdentityType, key.EventType, key.SagaType));
         var sagaUpdater = (ISagaUpdater)serviceProvider.GetRequiredService(sagaUpdaterType);
 
         await sagaUpdateLog.BeforeUpdateAsync(

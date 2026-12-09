@@ -5,6 +5,7 @@ public class MyTelegramDataSeederOptions
     public bool UploadNewDocumentFiles { get; set; }
     public MyTelegramBotOptions MyTelegramBotOptions { get; set; } = null!;
     public bool CreateTestUsers { get; set; }
+    public string? SeedDataDirectory { get; set; }
 
     /// <summary>
     /// When true, runs <see cref="DataSeeders.ContentManifestDataSeeder"/> to idempotently ensure

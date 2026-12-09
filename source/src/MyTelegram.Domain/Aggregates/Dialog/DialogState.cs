@@ -304,6 +304,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     public void Apply(ReadInboxMaxIdUpdatedEvent aggregateEvent)
     {
         ReadInboxMaxId = aggregateEvent.ReadInboxMaxId;
+        UnreadCount = aggregateEvent.UnreadCount;
     }
 
     public void Apply(ReadInboxMessage2Event aggregateEvent)

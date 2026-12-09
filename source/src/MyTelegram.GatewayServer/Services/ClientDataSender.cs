@@ -12,35 +12,54 @@ public class ClientDataSender(
     {
         if (!clientManager.TryGetClientData(data.ConnectionId, out var d))
         {
+            data.MemoryOwner?.Dispose();
             logger.CachedClientInfoNotFound(data.ConnectionId);
             return Task.CompletedTask;
         }
 
-        // TryWrite never blocks on an unbounded channel and does not create a faulted task when the
-        // channel has been completed because the connection is closing.
-        d.UnencryptedMessageResponseQueue?.Writer.TryWrite(data);
+        if (!d.TryEnqueueOutbound(new OutboundMessageItem(data), out var isOverflow) && isOverflow)
+        {
+            logger.OutgoingQueueFull(d.ConnectionId);
+            d.Abort();
+        }
 
         return Task.CompletedTask;
     }
 
     public Task SendAsync(EncryptedMessageResponse data)
     {
+        // Route strictly by ConnectionId for TCP/WebSocket; falling back to another connection of the same
+        // AuthKeyId hides dead connections and causes duplicate pushes onto reconnected sockets.
+        // Preserve MTProto-over-HTTP fallback via httpSessionStore for ClientType.Http / http_wait sessions.
         if (!clientManager.TryGetClientData(data.ConnectionId, out var d))
         {
-            if (!clientManager.TryGetClientData(data.AuthKeyId, out d))
+            if (httpSessionStore != null && data.AuthKeyId != 0 && httpSessionStore.TryEnqueue(data.AuthKeyId, data))
             {
-                if (httpSessionStore != null && data.AuthKeyId != 0 && httpSessionStore.TryEnqueue(data.AuthKeyId, data))
-                {
-                    return Task.CompletedTask;
-                }
-
-                logger.CachedClientInfoNotFound2(data.ConnectionId, data.AuthKeyId);
-                messageQueueProcessor.Enqueue(new ClientDisconnectedEvent(data.ConnectionId, data.AuthKeyId, 0), 0);
                 return Task.CompletedTask;
             }
+
+            data.MemoryOwner?.Dispose();
+            logger.CachedClientInfoNotFound2(data.ConnectionId, data.AuthKeyId);
+            messageQueueProcessor.Enqueue(new ClientDisconnectedEvent(data.ConnectionId, data.AuthKeyId, 0), data.AuthKeyId);
+            return Task.CompletedTask;
         }
 
-        d?.EncryptedMessageResponseQueue.Writer.TryWrite(data);
+        var isHttp = d.ClientType == ClientType.Http;
+        if (!d.TryEnqueueOutbound(new OutboundMessageItem(data), out var isOverflow, disposeOnFailure: !isHttp))
+        {
+            if (isHttp)
+            {
+                if (httpSessionStore == null || data.AuthKeyId == 0 || !httpSessionStore.TryEnqueue(data.AuthKeyId, data))
+                {
+                    data.MemoryOwner?.Dispose();
+                }
+            }
+            else if (isOverflow)
+            {
+                logger.OutgoingQueueFullWithAuthKey(d.ConnectionId, data.AuthKeyId);
+                d.Abort();
+            }
+        }
 
         return Task.CompletedTask;
     }
@@ -71,7 +90,7 @@ public class ClientDataSender(
                 break;
 
             case ClientType.WebSocket:
-                await clientData.WebSocket!.SendAsync(encodedBytes, WebSocketMessageType.Binary, true, default);
+                await clientData.WebSocket!.SendAsync(encodedBytes, WebSocketMessageType.Binary, true, CancellationToken.None);
                 break;
         }
     }

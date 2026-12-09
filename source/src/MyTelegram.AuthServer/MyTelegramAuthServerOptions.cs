@@ -12,6 +12,13 @@ public class MyTelegramAuthServerOptions
     public bool RejectDefaultPrivateKey { get; set; }
 
     /// <summary>
+    /// Accept p_q_inner_data encrypted with the legacy RSA scheme (SHA1 + data + random padding) that was replaced by
+    /// RSA_PAD. Defaults to true for compatibility with Telethon and legacy Layers 2-114 clients; set to false to
+    /// require RSA_PAD only.
+    /// </summary>
+    public bool AllowLegacyRsaEncryption { get; set; } = true;
+
+    /// <summary>
     /// Generate a random pq (product of two random 31-bit primes) for every req_pq / req_pq_multi.
     /// A fixed, publicly known pq gives no proof of work and lets clients flood req_DH_params for free.
     /// </summary>

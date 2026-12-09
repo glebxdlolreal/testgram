@@ -27,6 +27,12 @@ public class SearchGlobalInput : GetPagedListInput
     /// </summary>
     public bool MyMentionsOnly { get; set; }
 
+    public MessageActionType? MessageActionType { get; set; }
+    public bool UrlOnly { get; set; }
+    public bool RoundVideoOnly { get; set; }
+    public bool RoundVoiceOnly { get; set; }
+    public bool PhoneCallMissedOnly { get; set; }
+
     /// <summary>
     /// offset_rate from the previous page: the date of the last message returned.
     /// See https://corefork.telegram.org/method/messages.searchGlobal

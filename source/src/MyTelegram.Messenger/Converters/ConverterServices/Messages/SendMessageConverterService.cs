@@ -230,34 +230,41 @@ internal sealed class SendMessageConverterService(
 
             case PeerType.Channel:
                 {
+                    var maxMessageId = aggregateEvent.MessageItems.Max(p => p.MessageId);
+                    var maxPts = aggregateEvent.MessageItems.Max(p => p.Pts);
                     var updateReadChannelInbox = new TUpdateReadChannelInbox
                     {
                         ChannelId = item.ToPeer.PeerId,
-                        MaxId = item.MessageId,
+                        MaxId = maxMessageId,
                         // FolderId = 0,
-                        Pts = item.Pts,
+                        Pts = maxPts,
                         StillUnreadCount = 0
                     };
-                    IUpdate updateNewChannelMessage = new TUpdateNewChannelMessage
-                    {
-                        Pts = item.Pts,
-                        PtsCount = 1,
-                        Message = messageConverterService
-                            .ToMessage(aggregateEvent.RequestInfo.UserId, item, layer: layer)
-                    };
+                    var updateList = new List<IUpdate> { updateReadChannelInbox };
                     if (item.MessageSubType == MessageSubType.ClearHistory)
                     {
-                        updateNewChannelMessage = new TUpdateEditChannelMessage
+                        updateList.Add(new TUpdateEditChannelMessage
                         {
                             Pts = item.Pts,
                             PtsCount = 1,
                             Message = messageConverterService.ToMessage(aggregateEvent.RequestInfo.UserId, item, layer: layer)
-                        };
+                        });
+                    }
+                    else
+                    {
+                        // Grouped or multi-forwarded channel messages are all synced to the sender's other devices.
+                        updateList.AddRange(aggregateEvent.MessageItems.Select(p => (IUpdate)new TUpdateNewChannelMessage
+                        {
+                            Pts = p.Pts,
+                            PtsCount = 1,
+                            Message = messageConverterService
+                                .ToMessage(aggregateEvent.RequestInfo.UserId, p, layer: layer)
+                        }));
                     }
 
                     var updates = new TUpdates
                     {
-                        Updates = new TVector<IUpdate>(updateReadChannelInbox, updateNewChannelMessage),
+                        Updates = [.. updateList],
                         Users = [],
                         Chats = [],
                         Date = item.Date,
@@ -378,16 +385,18 @@ internal sealed class SendMessageConverterService(
             RandomId = p.RandomId
         }).ToList();
         var item = aggregateEvent.MessageItem;
-        // selfUser==-1 means the updates is for channel member except sender
-        const int selfUserId = -1;
+        var selfUserId = aggregateEvent.RequestInfo.UserId;
+        var maxMessageId = aggregateEvent.MessageItems.Max(p => p.MessageId);
+        var maxPts = aggregateEvent.MessageItems.Max(p => p.Pts);
+        updateList.Add(new TUpdateReadChannelInbox
+        {
+            ChannelId = item.ToPeer.PeerId,
+            MaxId = maxMessageId,
+            Pts = maxPts,
+            StillUnreadCount = 0
+        });
         foreach (var m in aggregateEvent.MessageItems)
         {
-            var updateReadChannelInbox = new TUpdateReadChannelInbox
-            {
-                ChannelId = m.ToPeer.PeerId,
-                MaxId = m.MessageId,
-                Pts = m.Pts
-            };
             var updateNewChannelMessage = new TUpdateNewChannelMessage
             {
                 Message = messageConverterService
@@ -396,7 +405,6 @@ internal sealed class SendMessageConverterService(
                 PtsCount = 1
             };
 
-            updateList.Add(updateReadChannelInbox);
             updateList.Add(updateNewChannelMessage);
         }
 

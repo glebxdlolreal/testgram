@@ -2,42 +2,45 @@
 
 public class ReadChannelHistorySaga : MyInMemoryAggregateSaga<ReadChannelHistorySaga, ReadChannelHistorySagaId,
         ReadChannelHistorySagaLocator>,
-    ISagaIsStartedBy<DialogAggregate, DialogId, UpdateReadChannelInboxEvent>,
-    ISagaHandles<DialogAggregate, DialogId, UpdateReadChannelOutboxEvent>
+    ISagaIsStartedBy<DialogAggregate, DialogId, UpdateReadChannelInboxEvent>
 {
     private readonly ReadChannelHistorySagaState _state = new();
 
-    public ReadChannelHistorySaga(ReadChannelHistorySagaId id
-        , IEventStore eventStore) : base(id, eventStore)
+    public ReadChannelHistorySaga(ReadChannelHistorySagaId id,
+        IEventStore eventStore) : base(id, eventStore)
     {
         Register(_state);
-    }
-
-    public Task HandleAsync(IDomainEvent<DialogAggregate, DialogId, UpdateReadChannelOutboxEvent> domainEvent,
-        ISagaContext sagaContext, CancellationToken cancellationToken)
-    {
-        Emit(new ReadChannelHistoryCompletedSagaEvent(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.ChannelId, domainEvent.AggregateEvent.MessageSenderUserId,
-            domainEvent.AggregateEvent.MaxId));
-        return CompleteAsync(cancellationToken);
     }
 
     public Task HandleAsync(IDomainEvent<DialogAggregate, DialogId, UpdateReadChannelInboxEvent> domainEvent,
         ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        Emit(new ReadChannelHistoryStartedSagaEvent(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.ChannelId));
+        var aggregateEvent = domainEvent.AggregateEvent;
+        Emit(new ReadChannelHistoryStartedSagaEvent(aggregateEvent.RequestInfo, aggregateEvent.ChannelId));
 
-        var command = new UpdateReadChannelOutboxCommand(
-            DialogId.Create(domainEvent.AggregateEvent.MessageSenderUserId, PeerType.Channel,
-                domainEvent.AggregateEvent.ChannelId),
-            _state.RequestInfo,
-            domainEvent.AggregateEvent.MaxId);
-        Publish(command);
+        // The reader gets its RPC result from UpdateReadChannelInboxEvent; each sender's outbox moves independently.
+        if (!aggregateEvent.AlreadyRead)
+        {
+            CreateReadingHistory(aggregateEvent.ChannelId, aggregateEvent.MaxId);
 
-        CreateReadingHistory(domainEvent.AggregateEvent.ChannelId, domainEvent.AggregateEvent.MaxId);
+            var senderUserIds = aggregateEvent.OutboxSenderUserIds ??
+                                (aggregateEvent.MessageSenderUserId > 0 ? [aggregateEvent.MessageSenderUserId] : []);
+            foreach (var senderUserId in senderUserIds)
+            {
+                if (senderUserId <= 0 || senderUserId == aggregateEvent.RequestInfo.UserId)
+                {
+                    continue;
+                }
 
-        return Task.CompletedTask;
+                var command = new UpdateReadChannelOutboxCommand(
+                    DialogId.Create(senderUserId, PeerType.Channel, aggregateEvent.ChannelId),
+                    _state.RequestInfo,
+                    aggregateEvent.MaxId);
+                Publish(command);
+            }
+        }
+
+        return CompleteAsync(cancellationToken);
     }
 
     private void CreateReadingHistory(long channelId, int messageId)

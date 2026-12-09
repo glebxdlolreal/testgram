@@ -9,18 +9,14 @@ public class UpdateUserNameSaga(UpdateUserNameSagaId id, IEventStore eventStore)
 {
     public void Apply(UpdateUserNameStartedSagaEvent aggregateEvent)
     {
-        //throw new NotImplementedException();
     }
 
     public Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelUserNameChangedEvent> domainEvent,
         ISagaContext sagaContext,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrEmpty(domainEvent.AggregateEvent.OldUserName))
-        {
-            var command = new DeleteUserNameCommand(UserNameId.Create(domainEvent.AggregateEvent.OldUserName));
-            Publish(command);
-        }
+        ReleaseOldUserName(domainEvent.AggregateEvent.OldUserName, domainEvent.AggregateEvent.UserName,
+            domainEvent.AggregateEvent.ChannelId.ToChannelPeer());
 
         return CompleteAsync(cancellationToken);
     }
@@ -29,24 +25,25 @@ public class UpdateUserNameSaga(UpdateUserNameSagaId id, IEventStore eventStore)
         ISagaContext sagaContext,
         CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrEmpty(domainEvent.AggregateEvent.OldUserName))
-        {
-            var command = new DeleteUserNameCommand(UserNameId.Create(domainEvent.AggregateEvent.OldUserName.ToLower()));
-            Publish(command);
-        }
+        ReleaseOldUserName(domainEvent.AggregateEvent.OldUserName, domainEvent.AggregateEvent.UserItem.UserName,
+            domainEvent.AggregateEvent.UserItem.UserId.ToUserPeer());
 
         return CompleteAsync(cancellationToken);
     }
 
     public Task HandleAsync(IDomainEvent<UserNameAggregate, UserNameId, UserNameChangedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        switch (domainEvent.AggregateEvent.Peer.PeerType)
+        var aggregateEvent = domainEvent.AggregateEvent;
+        // Emit a saga event so EventFlow marks the saga non-new and delivers owner ISagaHandles events.
+        Emit(new UpdateUserNameStartedSagaEvent());
+
+        switch (aggregateEvent.Peer.PeerType)
         {
             case PeerType.User:
                 {
-                    var command = new UpdateUserNameCommand2(UserId.Create(domainEvent.AggregateEvent.Peer.PeerId),
-                        domainEvent.AggregateEvent.RequestInfo,
-                        domainEvent.AggregateEvent.UserName ?? string.Empty
+                    var command = new UpdateUserNameCommand2(UserId.Create(aggregateEvent.Peer.PeerId),
+                        aggregateEvent.RequestInfo,
+                        aggregateEvent.UserName ?? string.Empty
                     );
                     Publish(command);
                 }
@@ -54,22 +51,28 @@ public class UpdateUserNameSaga(UpdateUserNameSagaId id, IEventStore eventStore)
 
             case PeerType.Channel:
                 {
-                    var command = new UpdateChannelUserNameCommand(ChannelId.Create(domainEvent.AggregateEvent.Peer.PeerId),
-                        domainEvent.AggregateEvent.RequestInfo,
-                        //domainEvent.AggregateEvent.Peer.PeerId,
-                        domainEvent.AggregateEvent.UserName ?? string.Empty
+                    var command = new UpdateChannelUserNameCommand(ChannelId.Create(aggregateEvent.Peer.PeerId),
+                        aggregateEvent.RequestInfo,
+                        aggregateEvent.UserName ?? string.Empty
                     );
                     Publish(command);
                 }
                 break;
         }
 
-        if (!string.IsNullOrEmpty(domainEvent.AggregateEvent.OldUserName))
+        // The old username is released only after the owner aggregate updates (in the ISagaHandles
+        // handlers above), using the owner aggregate's authoritative old value.
+        return Task.CompletedTask;
+    }
+
+    private void ReleaseOldUserName(string? oldUserName, string? newUserName, Peer ownerPeer)
+    {
+        if (string.IsNullOrEmpty(oldUserName) ||
+            string.Equals(oldUserName, newUserName, StringComparison.OrdinalIgnoreCase))
         {
-            var command = new DeleteUserNameCommand(UserNameId.Create(domainEvent.AggregateEvent.OldUserName.ToLower()));
-            Publish(command);
+            return;
         }
 
-        return Task.CompletedTask;
+        Publish(new DeleteUserNameCommand(UserNameId.Create(oldUserName), ownerPeer));
     }
 }

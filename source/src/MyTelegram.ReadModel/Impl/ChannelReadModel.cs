@@ -155,10 +155,15 @@ public class ChannelReadModel : IChannelReadModel,
         }
         else
         {
-            var admin = AdminList.FirstOrDefault(p => p.UserId == domainEvent.AggregateEvent.UserId);
-            if (admin != null)
+            var adminIndex = AdminList.FindIndex(p => p.UserId == domainEvent.AggregateEvent.UserId);
+            if (adminIndex >= 0)
             {
-                admin.SetAdminRights(domainEvent.AggregateEvent.AdminRights);
+                var admin = AdminList[adminIndex];
+                AdminList[adminIndex] = new ChatAdmin(admin.PromotedBy,
+                    admin.CanEdit,
+                    admin.UserId,
+                    domainEvent.AggregateEvent.AdminRights,
+                    domainEvent.AggregateEvent.Rank ?? admin.Rank);
             }
         }
 

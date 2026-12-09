@@ -16,6 +16,10 @@ public class MongoDbIndexesCreator(
         await CreateIndexAsync<DialogReadModel>(p => p.Pinned);
         // bots.getBotRecommendations resolves a bot's user base by scanning dialogs pointing at it.
         await CreateIndexAsync<DialogReadModel>(p => p.ToPeerId);
+        await CreateCompoundIndexAsync(
+            Builders<DialogReadModel>.IndexKeys
+                .Ascending(p => p.OwnerId)
+                .Descending(p => p.TopMessage));
 
         // The same method's two shapes: the bot's audience (ToPeerId + ToPeerType + IsDeleted, sorted by
         // OwnerId) and the overlap aggregation ($in on OwnerId + ToPeerType + IsDeleted, grouped by
@@ -37,6 +41,19 @@ public class MongoDbIndexesCreator(
         await CreateIndexAsync<MessageReadModel>(p => p.SendMessageType);
         // Resolves a poll back to the message carrying it.
         await CreateIndexAsync<MessageReadModel>(p => p.PollId);
+        await CreateCompoundIndexAsync(
+            Builders<MessageReadModel>.IndexKeys
+                .Ascending(p => p.OwnerPeerId)
+                .Ascending(p => p.ToPeerId)
+                .Descending(p => p.MessageId));
+        await CreateCompoundIndexAsync(
+            Builders<MessageReadModel>.IndexKeys
+                .Ascending(p => p.OwnerPeerId)
+                .Ascending(p => p.Pts));
+        await CreateCompoundIndexAsync(
+            Builders<MessageReadModel>.IndexKeys
+                .Ascending(p => p.OwnerPeerId)
+                .Descending(p => p.MessageId));
 
         // A message thread is read through either leg of "ReplyToMsgId == root || TopMsgId == root"
         // (see GetMessagesQueryHandler), and both legs are scoped to the chat the thread lives in.
@@ -60,6 +77,7 @@ public class MongoDbIndexesCreator(
         await CreateIndexAsync<ChannelFullReadModel>(p => p.ChannelId);
         await CreateIndexAsync<ChannelMemberReadModel>(p => p.ChannelId);
         await CreateIndexAsync<ChannelMemberReadModel>(p => p.UserId);
+        await CreateCompoundIndexAsync<ChannelMemberReadModel>(p => p.ChannelId, p => p.UserId);
         await CreateIndexAsync<ChannelMemberReadModel>(p => p.Kicked);
         await CreateIndexAsync<ChannelMemberReadModel>(p => p.IsBot);
 
@@ -84,6 +102,7 @@ public class MongoDbIndexesCreator(
 
         await CreateIndexAsync<ContactReadModel>(p => p.SelfUserId);
         await CreateIndexAsync<ContactReadModel>(p => p.TargetUserId);
+        await CreateCompoundIndexAsync<ContactReadModel>(p => p.SelfUserId, p => p.TargetUserId);
         await CreateIndexAsync<ImportedContactReadModel>(p => p.SelfUserId);
         await CreateIndexAsync<ImportedContactReadModel>(p => p.Phone);
         //await CreateIndexAsync<FileReadModel>(p => p.UserId);
@@ -100,6 +119,7 @@ public class MongoDbIndexesCreator(
 
         await CreateIndexAsync<ReadingHistoryReadModel>(p => p.MessageId);
         await CreateIndexAsync<ReadingHistoryReadModel>(p => p.TargetPeerId);
+        await CreateCompoundIndexAsync<ReadingHistoryReadModel>(p => p.TargetPeerId, p => p.MessageId);
 
         await CreateIndexAsync<PtsReadModel>(p => p.PeerId);
         await CreateIndexAsync<EncryptedChatReadModel>(p => p.ChatId);
@@ -134,6 +154,7 @@ public class MongoDbIndexesCreator(
 
         await CreateIndexAsync<ReplyReadModel>(p => p.ChannelId);
         await CreateIndexAsync<ReplyReadModel>(p => p.MessageId);
+        await CreateCompoundIndexAsync<ReplyReadModel>(p => p.ChannelId, p => p.MessageId);
 
         await CreateIndexAsync<DialogFilterReadModel>(p => p.OwnerUserId);
         await CreateIndexAsync<DialogFilterSettingsReadModel>(p => p.OwnerUserId);
@@ -143,6 +164,7 @@ public class MongoDbIndexesCreator(
         // Scanned by the poll auto-close background service.
         await CreateIndexAsync<PollReadModel>(p => p.CloseDate);
         await CreateIndexAsync<PollAnswerVoterReadModel>(p => p.PollId);
+        await CreateCompoundIndexAsync<PollAnswerVoterReadModel>(p => p.PollId, p => p.VoterPeerId);
         await CreateIndexAsync<PollAnswerVoterReadModel>(p => p.Option);
         await CreateIndexAsync<PollAnswerVoterReadModel>(p => p.VoterPeerId);
         // Recent voters are read newest-first.
@@ -151,13 +173,20 @@ public class MongoDbIndexesCreator(
         await CreateIndexAsync<LanguageReadModel>(p => p.LanguageCode);
         await CreateIndexAsync<LanguageTextReadModel>(p => p.LanguageCode);
         await CreateIndexAsync<LanguageTextReadModel>(p => p.Platform);
+        await CreateCompoundIndexAsync<LanguageTextReadModel>(p => p.LanguageCode, p => p.Platform);
 
 		await CreateIndexAsync<UserConfigReadModel>(p => p.UserId);
         await CreateIndexAsync<UserConfigReadModel>(p => p.Key);
+        await CreateCompoundIndexAsync<UserConfigReadModel>(p => p.UserId, p => p.Key);
 
         await CreateIndexAsync<MessageTokenReadModel>(p => p.OwnerPeerId);
         await CreateIndexAsync<MessageTokenReadModel>(p => p.ToPeerId);
         await CreateIndexAsync<MessageTokenReadModel>(p => p.MessageId);
+        await CreateCompoundIndexAsync(
+            Builders<MessageTokenReadModel>.IndexKeys
+                .Ascending(p => p.OwnerPeerId)
+                .Ascending(p => p.ToPeerId)
+                .Descending(p => p.MessageId));
         await CreateIndexAsync<MessageTokenReadModel>(p => p.Tokens);
 
         var snapShotCollectionName = "snapShots";

@@ -53,7 +53,8 @@ public class ChannelSnapshot(
     bool restrictedSponsored = false,
     string? mainProfileTab = null,
     bool gigagroup = false,
-    bool joinToSend = false
+    bool joinToSend = false,
+    bool signatureProfilesEnabled = false
 )
     : ISnapshot
 {
@@ -128,4 +129,5 @@ public class ChannelSnapshot(
     public string? MainProfileTab { get; } = mainProfileTab;
     public bool Gigagroup { get; } = gigagroup;
     public bool JoinToSend { get; } = joinToSend;
+    public bool SignatureProfilesEnabled { get; } = signatureProfilesEnabled;
 }

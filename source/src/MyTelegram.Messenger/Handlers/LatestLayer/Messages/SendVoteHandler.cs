@@ -46,7 +46,8 @@ internal sealed class SendVoteHandler(
             }
         }
 
-        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId), default);
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId, ownerPeerId), default);
         if (pollId == null)
         {
             RpcErrors.RpcErrors400.PollQuestionInvalid.ThrowRpcError();
@@ -58,7 +59,7 @@ internal sealed class SendVoteHandler(
             RpcErrors.RpcErrors400.PollQuestionInvalid.ThrowRpcError();
         }
 
-        if (pollReadModel!.Closed)
+        if (pollReadModel!.Closed || (pollReadModel.CloseDate is > 0 && pollReadModel.CloseDate <= CurrentDate))
         {
             RpcErrors.RpcErrors400.MessagePollClosed.ThrowRpcError();
         }

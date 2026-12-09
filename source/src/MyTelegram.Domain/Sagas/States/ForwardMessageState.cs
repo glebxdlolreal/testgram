@@ -22,6 +22,7 @@ public class ForwardMessageState : AggregateState<ForwardMessageSaga, ForwardMes
     public bool DropMediaCaptions { get; private set; }
     public bool NoForwards { get; private set; }
     public bool WithMyScore { get; private set; }
+    public int? VideoTimestamp { get; private set; }
     public Dictionary<int, int> SourceToNewMessageId { get; private set; } = new();
     public void Apply(ForwardMessageSagaStartedSagaEvent aggregateEvent)
     {
@@ -39,6 +40,7 @@ public class ForwardMessageState : AggregateState<ForwardMessageSaga, ForwardMes
         DropMediaCaptions = aggregateEvent.DropMediaCaptions;
         NoForwards = aggregateEvent.NoForwards;
         WithMyScore = aggregateEvent.WithMyScore;
+        VideoTimestamp = aggregateEvent.VideoTimestamp;
         SourceToNewMessageId = aggregateEvent.SourceToNewMessageId ?? new();
     }
 

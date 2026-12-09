@@ -1,5 +1,4 @@
 ﻿using System.Collections.Concurrent;
-using System.Collections.Immutable;
 using System.Text;
 using EventFlow.Exceptions;
 
@@ -8,32 +7,46 @@ namespace MyTelegram.EventFlow;
 public class MyInMemoryEventPersistence(ILogger<MyInMemoryEventPersistence> logger)
     : IInMemoryEventPersistence, IDisposable
 {
-    private readonly AsyncLock _asyncLock = new();
-    private readonly ConcurrentDictionary<string, ImmutableList<InMemoryCommittedDomainEvent>> _eventStore = new();
+    private const int StreamExpirationSeconds = 600;
+    private const int CleanupCommitInterval = 1024;
+
+    private readonly ConcurrentDictionary<string, EventStream> _eventStore = new();
+    private long _globalSequenceNumber;
+    private long _commitCounter;
 
     public void Dispose()
     {
-        _asyncLock.Dispose();
         GC.SuppressFinalize(this);
     }
 
-    public async Task<IReadOnlyCollection<ICommittedDomainEvent>> CommitEventsAsync(
+    public Task<IReadOnlyCollection<ICommittedDomainEvent>> CommitEventsAsync(
         IIdentity id,
         IReadOnlyCollection<SerializedEvent> serializedEvents,
         CancellationToken cancellationToken)
     {
         if (serializedEvents.Count == 0)
         {
-            return [];
+            return Task.FromResult<IReadOnlyCollection<ICommittedDomainEvent>>([]);
         }
 
-        using (await _asyncLock.WaitAsync(cancellationToken).ConfigureAwait(false))
+        var newCommittedDomainEvents = new List<InMemoryCommittedDomainEvent>(serializedEvents.Count);
+        while (true)
         {
-            var globalCount = _eventStore.Values.Sum(events => events.Count);
+            var stream = _eventStore.GetOrAdd(id.Value, static _ => new EventStream());
+            lock (stream.SyncLock)
+            {
+                if (stream.Removed)
+                {
+                    continue;
+                }
 
-            var newCommittedDomainEvents = serializedEvents
-                .Select((e,
-                    i) =>
+                var expectedVersion = serializedEvents.First().AggregateSequenceNumber - 1;
+                if (stream.Version != expectedVersion)
+                {
+                    throw new OptimisticConcurrencyException(string.Empty);
+                }
+
+                foreach (var e in serializedEvents)
                 {
                     var committedDomainEvent = new InMemoryCommittedDomainEvent
                     {
@@ -42,53 +55,68 @@ public class MyInMemoryEventPersistence(ILogger<MyInMemoryEventPersistence> logg
                         AggregateSequenceNumber = e.AggregateSequenceNumber,
                         Data = e.SerializedData,
                         Metadata = e.SerializedMetadata,
-                        GlobalSequenceNumber = globalCount + i + 1
+                        GlobalSequenceNumber = Interlocked.Increment(ref _globalSequenceNumber)
                     };
                     logger.LogTrace("Committing event {CommittedEvent}", committedDomainEvent);
-                    return committedDomainEvent;
-                })
-                .ToList();
+                    newCommittedDomainEvents.Add(committedDomainEvent);
+                    stream.Version = e.AggregateSequenceNumber;
+                }
 
-            var expectedVersion = newCommittedDomainEvents.First().AggregateSequenceNumber - 1;
-            var lastEvent = newCommittedDomainEvents.Last();
-
-            var updateResult = _eventStore.AddOrUpdate(id.Value,
-                _ => ImmutableList<InMemoryCommittedDomainEvent>.Empty.AddRange(newCommittedDomainEvents),
-                (_,
-                    collection) => collection.Count == expectedVersion
-                    ? collection.AddRange(newCommittedDomainEvents)
-                    : collection);
-
-            if (updateResult.Last() != lastEvent)
-            {
-                throw new OptimisticConcurrencyException(string.Empty);
+                stream.Events.AddRange(newCommittedDomainEvents);
+                Volatile.Write(ref stream.ExpiresAt, DateTimeOffset.UtcNow.AddSeconds(StreamExpirationSeconds).ToUnixTimeSeconds());
+                break;
             }
-
-            return newCommittedDomainEvents;
         }
+
+        if ((Interlocked.Increment(ref _commitCounter) & (CleanupCommitInterval - 1)) == 0)
+        {
+            RemoveExpiredStreams();
+        }
+
+        return Task.FromResult<IReadOnlyCollection<ICommittedDomainEvent>>(newCommittedDomainEvents);
     }
 
-    public Task<IReadOnlyCollection<ICommittedDomainEvent>> LoadCommittedEventsAsync(IIdentity id, int fromEventSequenceNumber, int toEventSequenceNumber,
+    public Task<IReadOnlyCollection<ICommittedDomainEvent>> LoadCommittedEventsAsync(
+        IIdentity id,
+        int fromEventSequenceNumber,
+        int toEventSequenceNumber,
         CancellationToken cancellationToken)
     {
-        throw new NotImplementedException();
+        if (!_eventStore.TryGetValue(id.Value, out var stream))
+        {
+            return Task.FromResult<IReadOnlyCollection<ICommittedDomainEvent>>([]);
+        }
+
+        lock (stream.SyncLock)
+        {
+            var result = stream.Events
+                .Where(e => e.AggregateSequenceNumber >= fromEventSequenceNumber &&
+                            e.AggregateSequenceNumber <= toEventSequenceNumber)
+                .Cast<ICommittedDomainEvent>()
+                .ToList();
+            return Task.FromResult<IReadOnlyCollection<ICommittedDomainEvent>>(result);
+        }
     }
 
     public Task DeleteEventsAsync(IIdentity id,
         CancellationToken cancellationToken)
     {
-        var deleted = _eventStore.TryRemove(id.Value, out var committedDomainEvents);
-
-        if (deleted)
+        if (_eventStore.TryRemove(id.Value, out var stream))
         {
+            int count;
+            lock (stream.SyncLock)
+            {
+                stream.Removed = true;
+                count = stream.Events.Count;
+            }
+
             logger.LogTrace(
                 "Deleted entity with ID {Id} by deleting all of its {EventCount} events",
                 id,
-                committedDomainEvents!.Count);
+                count);
         }
 
-        // _logger.LogInformation("Current count:{Count},removed count:{RemovedCount}", _eventStore.Count, committedDomainEvents?.Count);
-        return Task.FromResult(0);
+        return Task.CompletedTask;
     }
 
     public Task<AllCommittedEventsPage> LoadAllCommittedEvents(
@@ -100,9 +128,22 @@ public class MyInMemoryEventPersistence(ILogger<MyInMemoryEventPersistence> logg
             ? 0
             : long.Parse(globalPosition.Value);
 
-        var committedDomainEvents = _eventStore
-            .SelectMany(kv => kv.Value)
-            .Where(e => e.GlobalSequenceNumber >= startPosition)
+        var snapshot = new List<InMemoryCommittedDomainEvent>();
+        foreach (var stream in _eventStore.Values)
+        {
+            lock (stream.SyncLock)
+            {
+                foreach (var e in stream.Events)
+                {
+                    if (e.GlobalSequenceNumber >= startPosition)
+                    {
+                        snapshot.Add(e);
+                    }
+                }
+            }
+        }
+
+        var committedDomainEvents = snapshot
             .OrderBy(e => e.GlobalSequenceNumber)
             .Take(pageSize)
             .ToList();
@@ -120,20 +161,50 @@ public class MyInMemoryEventPersistence(ILogger<MyInMemoryEventPersistence> logg
         int fromEventSequenceNumber,
         CancellationToken cancellationToken)
     {
-        IReadOnlyCollection<ICommittedDomainEvent> result;
-
-        if (_eventStore.TryGetValue(id.Value, out var committedDomainEvent))
+        if (!_eventStore.TryGetValue(id.Value, out var stream))
         {
-            result = fromEventSequenceNumber <= 1
-                ? committedDomainEvent
-                : committedDomainEvent.Where(e => e.AggregateSequenceNumber >= fromEventSequenceNumber).ToList();
-        }
-        else
-        {
-            result = new List<InMemoryCommittedDomainEvent>();
+            return Task.FromResult<IReadOnlyCollection<ICommittedDomainEvent>>([]);
         }
 
-        return Task.FromResult(result);
+        lock (stream.SyncLock)
+        {
+            IReadOnlyCollection<ICommittedDomainEvent> result = fromEventSequenceNumber <= 1
+                ? stream.Events.Cast<ICommittedDomainEvent>().ToArray()
+                : stream.Events.Where(e => e.AggregateSequenceNumber >= fromEventSequenceNumber)
+                    .Cast<ICommittedDomainEvent>()
+                    .ToList();
+            return Task.FromResult(result);
+        }
+    }
+
+    private void RemoveExpiredStreams()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach (var kv in _eventStore)
+        {
+            var stream = kv.Value;
+            if (Volatile.Read(ref stream.ExpiresAt) > now)
+            {
+                continue;
+            }
+
+            lock (stream.SyncLock)
+            {
+                if (stream.ExpiresAt <= now && _eventStore.TryRemove(kv))
+                {
+                    stream.Removed = true;
+                }
+            }
+        }
+    }
+
+    private sealed class EventStream
+    {
+        public readonly object SyncLock = new();
+        public readonly List<InMemoryCommittedDomainEvent> Events = new();
+        public long ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(StreamExpirationSeconds).ToUnixTimeSeconds();
+        public int Version;
+        public bool Removed;
     }
 
     private class InMemoryCommittedDomainEvent : ICommittedDomainEvent
@@ -147,18 +218,7 @@ public class MyInMemoryEventPersistence(ILogger<MyInMemoryEventPersistence> logg
 
         private static string PrettifyJson(string json)
         {
-            try
-            {
-                //var obj = JsonConvert.DeserializeObject(json);
-                //var prettyJson = JsonConvert.SerializeObject(obj, Formatting.Indented);
-                //JsonSerializer.Deserialize(json, typeof(object), new JsonSerializerOptions { WriteIndented = true });
-                //return prettyJson;
-                return json;
-            }
-            catch (Exception)
-            {
-                return json;
-            }
+            return json;
         }
 
         public override string ToString()

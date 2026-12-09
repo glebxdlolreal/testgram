@@ -117,7 +117,7 @@ public sealed class MtProtoHttpMiddleware(
 
         try
         {
-            await messageDispatcher.DispatchAsync(mtpMessage).ConfigureAwait(false);
+            await messageDispatcher.DispatchAsync(mtpMessage, context.RequestAborted).ConfigureAwait(false);
 
             if (authKeyId == 0)
             {
@@ -172,32 +172,43 @@ public sealed class MtProtoHttpMiddleware(
         {
             clientManager.RemoveClient(connectionId);
 
+            // Complete the writer before draining so no concurrent enqueues arrive after forwarding leftovers.
+            clientData.OutboundQueue.Writer.TryComplete();
+
             // Preserve any additional encrypted responses that arrived concurrently for this HTTP session
             // by forwarding them into the authKeyId's http_wait buffer for the next poll.
-            if (authKeyId != 0)
+            while (clientData.OutboundQueue.Reader.TryRead(out var leftover))
             {
-                while (clientData.EncryptedMessageResponseQueue.Reader.TryRead(out var leftover))
+                clientData.ReleaseOutboundBytes(leftover.ByteLength);
+                if (authKeyId != 0 &&
+                    leftover.Kind == OutboundMessageKind.Encrypted &&
+                    leftover.Encrypted != null &&
+                    httpSessionStore.TryEnqueue(authKeyId, leftover.Encrypted))
                 {
-                    if (!httpSessionStore.TryEnqueue(authKeyId, leftover))
-                    {
-                        leftover.MemoryOwner?.Dispose();
-                    }
+                    continue;
                 }
-            }
 
-            clientData.UnencryptedMessageResponseQueue.Writer.TryComplete();
-            clientData.EncryptedMessageResponseQueue.Writer.TryComplete();
+                leftover.DisposeMemoryOwner();
+            }
         }
     }
 
-    private async Task<UnencryptedMessageResponse?> WaitUnencryptedAsync(ClientData clientData, CancellationToken ct)
+    private static async Task<UnencryptedMessageResponse?> WaitUnencryptedAsync(ClientData clientData, CancellationToken ct)
     {
         try
         {
-            if (await clientData.UnencryptedMessageResponseQueue.Reader.WaitToReadAsync(ct).ConfigureAwait(false)
-                && clientData.UnencryptedMessageResponseQueue.Reader.TryRead(out var response))
+            while (await clientData.OutboundQueue.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
             {
-                return response;
+                while (clientData.OutboundQueue.Reader.TryRead(out var item))
+                {
+                    clientData.ReleaseOutboundBytes(item.ByteLength);
+                    if (item.Kind == OutboundMessageKind.Unencrypted && item.Unencrypted != null)
+                    {
+                        return item.Unencrypted;
+                    }
+
+                    item.DisposeMemoryOwner();
+                }
             }
         }
         catch (OperationCanceledException)
@@ -214,9 +225,15 @@ public sealed class MtProtoHttpMiddleware(
             return buffered;
         }
 
-        if (clientData.EncryptedMessageResponseQueue.Reader.TryRead(out var direct))
+        while (clientData.OutboundQueue.Reader.TryRead(out var directItem))
         {
-            return direct;
+            clientData.ReleaseOutboundBytes(directItem.ByteLength);
+            if (directItem.Kind == OutboundMessageKind.Encrypted && directItem.Encrypted != null)
+            {
+                return directItem.Encrypted;
+            }
+
+            directItem.DisposeMemoryOwner();
         }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -247,10 +264,18 @@ public sealed class MtProtoHttpMiddleware(
     {
         try
         {
-            if (await clientData.EncryptedMessageResponseQueue.Reader.WaitToReadAsync(ct).ConfigureAwait(false)
-                && clientData.EncryptedMessageResponseQueue.Reader.TryRead(out var response))
+            while (await clientData.OutboundQueue.Reader.WaitToReadAsync(ct).ConfigureAwait(false))
             {
-                return response;
+                while (clientData.OutboundQueue.Reader.TryRead(out var item))
+                {
+                    clientData.ReleaseOutboundBytes(item.ByteLength);
+                    if (item.Kind == OutboundMessageKind.Encrypted && item.Encrypted != null)
+                    {
+                        return item.Encrypted;
+                    }
+
+                    item.DisposeMemoryOwner();
+                }
             }
         }
         catch (OperationCanceledException)

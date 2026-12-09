@@ -35,6 +35,7 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
                 p => p.MessageType == query.MessageType)
             .WhereIf(query.MessageType == MessageType.Pinned, p => p.Pinned)
             .WhereIf(query.MessageTypes?.Count > 0, p => query.MessageTypes!.Contains(p.MessageType))
+            .WhereIf(query.UrlOnly, p => p.HasUrl || p.MessageType == MessageType.Url)
             .WhereIf(query.GeoLiveOnly, p => p.GeoLivePeriod != null)
             .WhereIf(query.Offset == null && query.MinDate > 0, p => p.Date >= query.MinDate)
             .WhereIf(query.Offset == null && query.MaxDate > 0, p => p.Date <= query.MaxDate)

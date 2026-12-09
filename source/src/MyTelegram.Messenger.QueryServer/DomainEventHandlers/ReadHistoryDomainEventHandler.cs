@@ -1,4 +1,7 @@
-﻿namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
+﻿using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Interfaces;
+
+namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
 public class ReadHistoryDomainEventHandler(
     IObjectMessageSender objectMessageSender,
@@ -6,18 +9,99 @@ public class ReadHistoryDomainEventHandler(
     IIdGenerator idGenerator,
     IAckCacheService ackCacheService,
     IPeerHelper peerHelper,
-    IReadHistoryConverterService readHistoryConverterService
-    //ILayeredService<IUpdatesConverter> layeredUpdatesService
-    )
+    IPtsHelper ptsHelper,
+    IChannelAppService channelAppService,
+    IReadHistoryConverterService readHistoryConverterService)
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
             idGenerator,
             ackCacheService),
+        ISubscribeSynchronousTo<DialogAggregate, DialogId, UpdateReadChannelInboxEvent>,
+        ISubscribeSynchronousTo<DialogAggregate, DialogId, UpdateReadChannelOutboxEvent>,
+        ISubscribeSynchronousTo<DialogAggregate, DialogId, ReadChannelInboxMessageEvent>,
         ISubscribeSynchronousTo<ReadHistorySaga, ReadHistorySagaId, ReadHistoryCompletedSagaEvent>,
         ISubscribeSynchronousTo<ReadChannelHistorySaga, ReadChannelHistorySagaId, ReadChannelHistoryCompletedSagaEvent>,
         ISubscribeSynchronousTo<ReadHistorySaga, ReadHistorySagaId, UpdateInboxMaxIdCompletedSagaEvent>,
         ISubscribeSynchronousTo<ReadHistorySaga, ReadHistorySagaId, UpdateOutboxMaxIdCompletedSagaEvent>
 {
+    public async Task HandleAsync(
+        IDomainEvent<DialogAggregate, DialogId, UpdateReadChannelInboxEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var aggregateEvent = domainEvent.AggregateEvent;
+        var requestInfo = aggregateEvent.RequestInfo;
+        if (aggregateEvent.AlreadyRead)
+        {
+            await SendRpcMessageToClientAsync(requestInfo, new TBoolFalse(), requestInfo.UserId);
+            return;
+        }
+
+        await SendRpcMessageToClientAsync(requestInfo, new TBoolTrue(), requestInfo.UserId);
+
+        var channelReadModel = await channelAppService.GetAsync((long?)aggregateEvent.ChannelId);
+        var updates = new TUpdateShort
+        {
+            Update = new TUpdateReadChannelInbox
+            {
+                ChannelId = aggregateEvent.ChannelId,
+                MaxId = aggregateEvent.MaxId,
+                Pts = channelReadModel?.Pts ?? 0,
+                StillUnreadCount = Math.Max(0, (channelReadModel?.TopMessageId ?? 0) - aggregateEvent.MaxId)
+            },
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+
+        await PushUpdatesToPeerAsync(
+            requestInfo.UserId.ToUserPeer(),
+            updates,
+            excludeAuthKeyId: requestInfo.PermAuthKeyId);
+    }
+
+    public async Task HandleAsync(
+        IDomainEvent<DialogAggregate, DialogId, UpdateReadChannelOutboxEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var aggregateEvent = domainEvent.AggregateEvent;
+        var updates = new TUpdateShort
+        {
+            Update = new TUpdateReadChannelOutbox
+            {
+                ChannelId = aggregateEvent.ChannelId,
+                MaxId = aggregateEvent.MaxId
+            },
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+
+        await PushUpdatesToPeerAsync(aggregateEvent.MessageSenderUserId.ToUserPeer(), updates);
+    }
+
+    public async Task HandleAsync(
+        IDomainEvent<DialogAggregate, DialogId, ReadChannelInboxMessageEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var aggregateEvent = domainEvent.AggregateEvent;
+        var requestInfo = aggregateEvent.RequestInfo;
+        await SendRpcMessageToClientAsync(requestInfo, new TBoolTrue(), requestInfo.UserId);
+
+        var channelReadModel = await channelAppService.GetAsync((long?)aggregateEvent.ChannelId);
+        var updates = new TUpdateShort
+        {
+            Update = new TUpdateReadChannelInbox
+            {
+                ChannelId = aggregateEvent.ChannelId,
+                MaxId = aggregateEvent.MaxId,
+                Pts = channelReadModel?.Pts ?? 0,
+                StillUnreadCount = Math.Max(0, (channelReadModel?.TopMessageId ?? 0) - aggregateEvent.MaxId)
+            },
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+
+        await PushUpdatesToPeerAsync(
+            requestInfo.UserId.ToUserPeer(),
+            updates,
+            excludeAuthKeyId: requestInfo.PermAuthKeyId);
+    }
+
     public async Task HandleAsync(
         IDomainEvent<ReadChannelHistorySaga, ReadChannelHistorySagaId, ReadChannelHistoryCompletedSagaEvent>
             domainEvent,
@@ -25,7 +109,7 @@ public class ReadHistoryDomainEventHandler(
     {
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
             new TBoolTrue(),
-            domainEvent.AggregateEvent.SenderPeerId);
+            domainEvent.AggregateEvent.RequestInfo.UserId);
 
         var updates = new TUpdateShort
         {
@@ -48,8 +132,7 @@ public class ReadHistoryDomainEventHandler(
 
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
                 affectedMessages,
-                domainEvent.AggregateEvent.ReaderUserId)
-            ;
+                domainEvent.AggregateEvent.ReaderUserId);
         var peer = domainEvent.AggregateEvent.ReaderToPeer;
         var updateReadHistoryInbox = new TUpdateReadHistoryInbox
         {
@@ -67,10 +150,8 @@ public class ReadHistoryDomainEventHandler(
         };
         await PushUpdatesToPeerAsync(new Peer(PeerType.User, domainEvent.AggregateEvent.ReaderUserId),
             selfOtherDevicesUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
-            pts: domainEvent.AggregateEvent.ReaderPts
-        //ptsType: PtsType.OtherUpdates
-        );
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
+            pts: domainEvent.AggregateEvent.ReaderPts);
 
         if (!domainEvent.AggregateEvent.IsOut && !domainEvent.AggregateEvent.OutboxAlreadyRead &&
             !peerHelper.IsBotUser(domainEvent.AggregateEvent.SenderPeerId))
@@ -81,9 +162,8 @@ public class ReadHistoryDomainEventHandler(
             await PushUpdatesToPeerAsync(
                 toPeer,
                 readHistoryUpdates,
-                domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
-                pts: domainEvent.AggregateEvent.ReaderPts
-            );
+                domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
+                pts: domainEvent.AggregateEvent.ReaderPts);
         }
     }
 
@@ -91,18 +171,28 @@ public class ReadHistoryDomainEventHandler(
         IDomainEvent<ReadHistorySaga, ReadHistorySagaId, UpdateInboxMaxIdCompletedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var affectedMessages = new TAffectedMessages { Pts = domainEvent.AggregateEvent.Pts, PtsCount = 1 };
+        var aggregateEvent = domainEvent.AggregateEvent;
+        var ownerUserId = aggregateEvent.OwnerUserId ?? aggregateEvent.RequestInfo.UserId;
+        if (aggregateEvent.AlreadyRead)
+        {
+            await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
+                new TAffectedMessages { Pts = ptsHelper.GetCachedPts(ownerUserId), PtsCount = 0 },
+                ownerUserId);
+            return;
+        }
 
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
+        var affectedMessages = new TAffectedMessages { Pts = aggregateEvent.Pts, PtsCount = 1 };
+
+        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
                 affectedMessages,
-                domainEvent.AggregateEvent.RequestInfo.UserId)
-            ;
+                ownerUserId);
 
+        var partnerPeerId = aggregateEvent.ToPeerId ?? ownerUserId;
         var updateReadHistoryInbox = new TUpdateReadHistoryInbox
         {
-            Peer = domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer().ToPeer(),
-            MaxId = domainEvent.AggregateEvent.MaxId,
-            Pts = domainEvent.AggregateEvent.Pts,
+            Peer = partnerPeerId.ToUserPeer().ToPeer(),
+            MaxId = aggregateEvent.MaxId,
+            Pts = aggregateEvent.Pts,
             PtsCount = 1
         };
         var selfOtherDevicesUpdates = new TUpdates
@@ -112,11 +202,12 @@ public class ReadHistoryDomainEventHandler(
             Chats = new TVector<IChat>(),
             Date = DateTime.UtcNow.ToTimestamp()
         };
-        await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(),
+        await PushUpdatesToPeerAsync(ownerUserId.ToUserPeer(),
             selfOtherDevicesUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
-            pts: domainEvent.AggregateEvent.Pts
-        );
+            ownerUserId == aggregateEvent.RequestInfo.UserId
+                ? aggregateEvent.RequestInfo.PermAuthKeyId
+                : null,
+            pts: aggregateEvent.Pts);
     }
 
     public async Task HandleAsync(
@@ -130,7 +221,6 @@ public class ReadHistoryDomainEventHandler(
         await PushUpdatesToPeerAsync(
             toPeer,
             readHistoryUpdates,
-            pts: domainEvent.AggregateEvent.Pts
-        );
+            pts: domainEvent.AggregateEvent.Pts);
     }
 }

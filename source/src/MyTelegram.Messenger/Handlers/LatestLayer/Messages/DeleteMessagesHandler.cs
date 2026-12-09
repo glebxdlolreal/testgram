@@ -50,11 +50,10 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
 
     {
 
-        if (obj.Id.Count > 0)
+        var messageIds = obj.Id.Where(id => id > 0).Distinct().ToList();
+        if (messageIds.Count > 0)
 
         {
-
-            var messageIds = obj.Id.ToList();
 
             var messageItemsToBeDeletedList = await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery(input.UserId, messageIds, obj.Revoke));
             if (messageItemsToBeDeletedList.Count == 0)
@@ -194,9 +193,18 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
             new GetMessagesByOwnerAndMessageIdListQuery(userId, messageIds));
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (messages.Any(p => p.Media2 is TMessageMediaDice && now - p.Date < DiceRevokeRestrictionSeconds))
+        foreach (var message in messages)
         {
-            RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+            // The screenshot notification of the other participant cannot be removed from their chat.
+            if (!message.Out && message.MessageActionType == MessageActionType.ScreenShotTaken)
+            {
+                RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+            }
+
+            if (message.Media2 is TMessageMediaDice && now - message.Date < DiceRevokeRestrictionSeconds)
+            {
+                RpcErrors.RpcErrors403.MessageDeleteForbidden.ThrowRpcError();
+            }
         }
     }
 

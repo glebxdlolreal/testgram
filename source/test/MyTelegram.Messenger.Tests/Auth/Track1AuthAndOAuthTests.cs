@@ -667,8 +667,8 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
 
         // 1. ExportLoginTokenHandler returns TLoginTokenMigrateTo when accepted token belongs to DC 2 while ThisDcId == 1
         var store = new Mock<ILoginTokenStore>();
-        store.Setup(x => x.ConsumeByAuthKeyIdAsync(100L, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new LoginTokenCacheItem(100L, 2060030L, tokenBytes, now + 60, DcId: 2));
+        store.Setup(x => x.ConsumeByAuthKeyIdAsync(200L, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LoginTokenCacheItem(200L, 2060030L, tokenBytes, now + 60, DcId: 2));
 
         var exportHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.ExportLoginTokenHandler",
             store.Object,

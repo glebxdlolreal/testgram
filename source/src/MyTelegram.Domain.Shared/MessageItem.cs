@@ -94,7 +94,9 @@ public record MessageItem
     /// Supergroups only: number of boosts the non-anonymous sender had applied to the supergroup at send time.
     /// See https://corefork.telegram.org/api/boost#boost-indicator-for-supergroup-messages
     /// </summary>
-    int? FromBoostsApplied = null
+    int? FromBoostsApplied = null,
+    int EditVersion = 0,
+    bool HasUrl = false
 //int? DefaultHistoryTtl = null,
 //int? Ttl = null
 );

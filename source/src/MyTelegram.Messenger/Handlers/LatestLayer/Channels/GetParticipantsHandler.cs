@@ -54,11 +54,10 @@ internal sealed class GetParticipantsHandler(
                 }
             }
 
-            var joinedChannelIdList = await queryProcessor.ProcessAsync(new GetJoinedChannelIdListQuery(input.UserId, [channelId]));
-            // Private group (monoforums don't require joining)
-            if (channelReadModel.LinkedChatId == null && string.IsNullOrEmpty(channelReadModel.UserName) && joinedChannelIdList.Count == 0 && !channelReadModel.IsMonoforum)
+            // Private group or discussion group of a private channel (monoforums don't require joining)
+            if (string.IsNullOrEmpty(channelReadModel.UserName) && !channelReadModel.IsMonoforum)
             {
-                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+                await channelAppService.CheckPrivateChannelAccessAsync(input.UserId, channelId);
             }
         }
 
@@ -105,7 +104,8 @@ internal sealed class GetParticipantsHandler(
                 break;
         }
 
-        var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMembersByChannelIdQuery(channelId, [], obj.Offset, obj.Limit, onlyAdmin, onlyBots, onlyKicked, onlyBanned, keyword));
+        var limit = obj.Limit is > 0 and <= 200 ? obj.Limit : 200;
+        var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMembersByChannelIdQuery(channelId, [], obj.Offset, limit, onlyAdmin, onlyBots, onlyKicked, onlyBanned, keyword));
         var participantCount = channelReadModel.ParticipantsCount ?? 0;
         if (!isAdmin)
         {

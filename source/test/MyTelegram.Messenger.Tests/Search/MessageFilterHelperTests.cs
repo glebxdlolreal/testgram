@@ -86,7 +86,6 @@ public class MessageFilterHelperTests
 
     [Theory]
     [InlineData(typeof(TInputMessagesFilterPhotos), MessageType.Photo)]
-    [InlineData(typeof(TInputMessagesFilterChatPhotos), MessageType.Photo)]
     [InlineData(typeof(TInputMessagesFilterVideo), MessageType.Video)]
     [InlineData(typeof(TInputMessagesFilterRoundVideo), MessageType.Video)]
     [InlineData(typeof(TInputMessagesFilterDocument), MessageType.Document)]
@@ -126,8 +125,12 @@ public class MessageFilterHelperTests
     [Fact]
     public void ShouldRecognizeChatPhotosFilter()
     {
-        MessageFilterHelper.IsChatPhotosFilter(new TInputMessagesFilterChatPhotos()).ShouldBeTrue();
+        var filter = new TInputMessagesFilterChatPhotos();
+        MessageFilterHelper.IsChatPhotosFilter(filter).ShouldBeTrue();
+        MessageFilterHelper.GetMessageTypes(filter).ShouldBeEmpty();
+        MessageFilterHelper.GetMessageActionType(filter).ShouldBe(MessageActionType.ChatEditPhoto);
         MessageFilterHelper.IsChatPhotosFilter(new TInputMessagesFilterPhotos()).ShouldBeFalse();
+        MessageFilterHelper.GetMessageActionType(new TInputMessagesFilterPhotos()).ShouldBeNull();
     }
 
     [Fact]

@@ -149,6 +149,16 @@ internal static class MessageSearchMongoHelper
         {
             filterDef &= builder.Eq("Pinned", true);
         }
+        else if (MessageFilterHelper.IsChatPhotosFilter(filter))
+        {
+            filterDef &= builder.Eq("MessageActionType", (int)MessageActionType.ChatEditPhoto);
+        }
+        else if (MessageFilterHelper.IsUrlFilter(filter))
+        {
+            filterDef &= builder.Or(
+                builder.Eq("HasUrl", true),
+                builder.Eq("MessageType", (int)MessageType.Url));
+        }
         else
         {
             var messageTypes = MessageFilterHelper.GetMessageTypes(filter);

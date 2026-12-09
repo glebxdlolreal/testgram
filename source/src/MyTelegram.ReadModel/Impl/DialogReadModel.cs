@@ -15,7 +15,6 @@ public class DialogReadModel : IDialogReadModel,
     IAmReadModelFor<DialogAggregate, DialogId, DialogPinChangedEvent>,
     IAmReadModelFor<DialogAggregate, DialogId, UpdateReadChannelOutboxEvent>,
     IAmReadModelFor<DialogAggregate, DialogId, PinnedOrderChangedEvent>,
-    IAmReadModelFor<MessageAggregate, MessageId, OutboxMessagePinnedUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, InboxMessagePinnedUpdatedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, OutboxMessageCreatedEvent>,
     IAmReadModelFor<SendMessageSaga, SendMessageSagaId, SendOutboxMessageCompletedSagaEvent>,
@@ -393,14 +392,6 @@ public class DialogReadModel : IDialogReadModel,
         CancellationToken cancellationToken)
     {
         PinnedMsgId = domainEvent.AggregateEvent.MessageId;
-        return Task.CompletedTask;
-    }
-
-    public Task ApplyAsync(IReadModelContext context,
-        IDomainEvent<MessageAggregate, MessageId, OutboxMessagePinnedUpdatedEvent> domainEvent,
-        CancellationToken cancellationToken)
-    {
-        Pinned = domainEvent.AggregateEvent.Pinned;
         return Task.CompletedTask;
     }
 

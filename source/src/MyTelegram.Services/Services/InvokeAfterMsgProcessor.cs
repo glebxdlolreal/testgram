@@ -23,7 +23,10 @@ public class InvokeAfterMsgProcessor : IInvokeAfterMsgProcessor, ISingletonDepen
     private readonly IConnectionMultiplexer? _redis;
     private readonly TimeSpan _entryTtl;
 
-    private readonly CircularBuffer<long> _recentMessageIds = new(100000);
+    private const int MaxRecentMessageIds = 100000;
+    private readonly object _recentLock = new();
+    private readonly Queue<long> _recentQueue = new();
+    private readonly HashSet<long> _recentSet = new();
     // Multiple requests may wait on the exact same dependency MsgId.
     private readonly ConcurrentDictionary<long, ConcurrentBag<PendingSingleWait>> _requests = new();
     private readonly System.Threading.Channels.Channel<long> _completedReqMsgIds = Channel.CreateUnbounded<long>();
@@ -61,13 +64,13 @@ public class InvokeAfterMsgProcessor : IInvokeAfterMsgProcessor, ISingletonDepen
             return;
         }
 
-        _recentMessageIds.Put(messageId);
+        AddRecentMessageId(messageId);
         PublishCompletionToRedis(messageId);
     }
 
     public bool ExistsInRecentMessageId(long messageId)
     {
-        if (_recentMessageIds.Contains(messageId))
+        if (ContainsRecentMessageId(messageId))
         {
             return true;
         }
@@ -78,7 +81,7 @@ public class InvokeAfterMsgProcessor : IInvokeAfterMsgProcessor, ISingletonDepen
             {
                 if (_redis.GetDatabase().KeyExists(RedisCompletedKeyPrefix + messageId.ToString("x")))
                 {
-                    _recentMessageIds.Put(messageId);
+                    AddRecentMessageId(messageId);
                     return true;
                 }
             }
@@ -89,6 +92,30 @@ public class InvokeAfterMsgProcessor : IInvokeAfterMsgProcessor, ISingletonDepen
         }
 
         return false;
+    }
+
+    private void AddRecentMessageId(long messageId)
+    {
+        lock (_recentLock)
+        {
+            if (_recentSet.Add(messageId))
+            {
+                _recentQueue.Enqueue(messageId);
+                while (_recentQueue.Count > MaxRecentMessageIds)
+                {
+                    var evicted = _recentQueue.Dequeue();
+                    _recentSet.Remove(evicted);
+                }
+            }
+        }
+    }
+
+    private bool ContainsRecentMessageId(long messageId)
+    {
+        lock (_recentLock)
+        {
+            return _recentSet.Contains(messageId);
+        }
     }
 
     public void Enqueue(long reqMsgId, IRequestInput input, IObject query)
@@ -311,7 +338,7 @@ public class InvokeAfterMsgProcessor : IInvokeAfterMsgProcessor, ISingletonDepen
             return ValueTask.CompletedTask;
         }
 
-        _recentMessageIds.Put(reqMsgId);
+        AddRecentMessageId(reqMsgId);
         PublishCompletionToRedis(reqMsgId);
         return _completedReqMsgIds.Writer.WriteAsync(reqMsgId);
     }
@@ -332,7 +359,7 @@ public class InvokeAfterMsgProcessor : IInvokeAfterMsgProcessor, ISingletonDepen
                     if (long.TryParse(value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var msgId)
                         && msgId != 0)
                     {
-                        _recentMessageIds.Put(msgId);
+                        AddRecentMessageId(msgId);
                         _completedReqMsgIds.Writer.TryWrite(msgId);
                     }
                 };

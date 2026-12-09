@@ -134,6 +134,7 @@ public class MessageReadModel : IMessageReadModel,
     public double? GeoLat { get; private set; }
     public double? GeoLong { get; private set; }
     public int? FromBoostsApplied { get; private set; }
+    public bool HasUrl { get; private set; }
 
     /// <summary>
     /// Mirrors the queryable fields of a <c>messageMediaGeoLive</c> out of the media blob so a query
@@ -253,6 +254,7 @@ public class MessageReadModel : IMessageReadModel,
         QuickReplyItem = messageItem.QuickReplyItem;
         IsQuickReplyMessage = messageItem.QuickReplyItem != null;
         ShortcutId = messageItem.QuickReplyItem?.ShortcutId;
+        HasUrl = messageItem.HasUrl;
 
         return Task.CompletedTask;
     }
@@ -326,6 +328,7 @@ public class MessageReadModel : IMessageReadModel,
         PaidSuggestedPostStars = messageItem.PaidSuggestedPostStars;
         PaidSuggestedPostTon = messageItem.PaidSuggestedPostTon;
         SavedPeerId = messageItem.SavedPeerId;
+        HasUrl = messageItem.HasUrl;
 
         return Task.CompletedTask;
     }
@@ -344,6 +347,7 @@ public class MessageReadModel : IMessageReadModel,
         ApplyGeoLive(item.Media);
         InvertMedia = item.InvertMedia;
         EncryptedData = item.EncryptedData;
+        HasUrl = item.HasUrl;
 
         return Task.CompletedTask;
     }
@@ -372,6 +376,11 @@ public class MessageReadModel : IMessageReadModel,
         IDomainEvent<MessageAggregate, MessageId, InboxMessageEditedEventV2> domainEvent,
         CancellationToken cancellationToken)
     {
+        if (domainEvent.AggregateEvent.IsSkipped)
+        {
+            return Task.CompletedTask;
+        }
+
         var item = domainEvent.AggregateEvent.NewMessageItem;
         Message = item.Message;
         Entities2 = item.Entities;
@@ -382,6 +391,7 @@ public class MessageReadModel : IMessageReadModel,
         ApplyGeoLive(item.Media);
         InvertMedia = item.InvertMedia;
         EncryptedData = item.EncryptedData;
+        HasUrl = item.HasUrl;
 
         return Task.CompletedTask;
     }

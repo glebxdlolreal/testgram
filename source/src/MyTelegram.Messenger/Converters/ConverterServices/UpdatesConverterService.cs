@@ -59,32 +59,14 @@ public class UpdatesConverterService(
 
     private IUpdates CreateSendGroupedChannelMessageUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent, int layer)
     {
-        List<IUpdate> updateList = aggregateEvent.MessageItems.Select(p => (IUpdate)new TUpdateMessageID
+        // Receivers (selfUserId == -1 means channel members other than the sender) only receive
+        // updateNewChannelMessage: updateMessageID and updateReadChannelInbox belong to the sender.
+        List<IUpdate> updateList = aggregateEvent.MessageItems.Select(item => (IUpdate)new TUpdateNewChannelMessage
         {
-            Id = p.MessageId,
-            RandomId = p.RandomId,
+            Message = messageConverterService.ToMessage(selfUserId, item, layer: layer),
+            Pts = item.Pts,
+            PtsCount = 1
         }).ToList();
-
-        // selfUser==-1 means the updates is for channel member except sender
-        //const int selfUserId = -1;
-        foreach (var item in aggregateEvent.MessageItems)
-        {
-            var updateReadChannelInbox = new TUpdateReadChannelInbox
-            {
-                ChannelId = item.ToPeer.PeerId,
-                MaxId = item.MessageId,
-                Pts = item.Pts,
-            };
-            var updateNewChannelMessage = new TUpdateNewChannelMessage
-            {
-                Message = messageConverterService.ToMessage(selfUserId, item, layer: layer),
-                Pts = item.Pts,
-                PtsCount = 1
-            };
-
-            updateList.Add(updateReadChannelInbox);
-            updateList.Add(updateNewChannelMessage);
-        }
 
         return new TUpdates
         {
@@ -208,7 +190,23 @@ public class UpdatesConverterService(
     public IUpdates ToInboxForwardMessageUpdates(ReceiveInboxMessageCompletedSagaEvent aggregateEvent)
     {
         var item = aggregateEvent.MessageItem;
-        return ToInboxForwardMessageUpdates(item, item.Pts);
+        return new TUpdates
+        {
+            Chats = [],
+            Date = item.Date,
+            Users = [],
+            Seq = 0,
+            Updates = [.. aggregateEvent.MessageItems.Select(p =>
+            {
+                var viewerUserId = p.OwnerPeer.PeerType == PeerType.User ? p.OwnerPeer.PeerId : 0;
+                return (IUpdate)new TUpdateNewMessage
+                {
+                    Message = messageConverterService.ToMessage(viewerUserId, p),
+                    Pts = p.Pts,
+                    PtsCount = 1
+                };
+            })]
+        };
     }
 
     //public IUpdates ToInviteToChannelUpdates(SendOutboxMessageCompletedSagaEvent aggregateEvent,
@@ -421,7 +419,7 @@ public class UpdatesConverterService(
 
         return new TUpdates
         {
-            Updates = new TVector<IUpdate>(update, new TUpdateRecentReactions()),
+            Updates = new TVector<IUpdate>(update),
             Users = [],
             Chats = [],
             Date = DateTime.UtcNow.ToTimestamp(),

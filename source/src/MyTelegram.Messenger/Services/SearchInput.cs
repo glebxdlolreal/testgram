@@ -26,6 +26,12 @@ public class SearchInput : GetPagedListInput
     /// </summary>
     public bool MyMentionsOnly { get; set; }
 
+    public MessageActionType? MessageActionType { get; set; }
+    public bool UrlOnly { get; set; }
+    public bool RoundVideoOnly { get; set; }
+    public bool RoundVoiceOnly { get; set; }
+    public bool PhoneCallMissedOnly { get; set; }
+
     /// <summary>
     /// saved_reaction: only return saved messages tagged with these reactions. Only meaningful
     /// together with <see cref="SavedPeerId"/>.

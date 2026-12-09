@@ -1,4 +1,7 @@
-﻿namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
+﻿using Microsoft.Extensions.Options;
+using MyTelegram.Messenger.Services.Auth;
+
+namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
 public class QrCodeLoginDomainEventHandler(
     IObjectMessageSender objectMessageSender,
@@ -7,6 +10,8 @@ public class QrCodeLoginDomainEventHandler(
     IAckCacheService ackCacheService,
     IQueryProcessor queryProcessor,
     ILayeredService<IAuthorizationConverter> authorizationLayeredService,
+    ILoginTokenStore loginTokenStore,
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     ILogger<QrCodeLoginDomainEventHandler> logger)
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
@@ -20,23 +25,51 @@ public class QrCodeLoginDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<QrCodeAggregate, QrCodeId, LoginTokenAcceptedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
+        // Populate the distributed token store before pushing updateLoginToken so the waiting client's
+        // second auth.exportLoginToken call cannot race ahead of CommandServer's handler.
+        var ttlSeconds = Math.Max(MyTelegramConsts.QrCodeExpireSeconds, 60);
+        var expireDate = DateTime.UtcNow.AddSeconds(ttlSeconds).ToTimestamp();
+        var keyAuthKeyId = domainEvent.AggregateEvent.QrCodeLoginRequestPermAuthKeyId != 0
+            ? domainEvent.AggregateEvent.QrCodeLoginRequestPermAuthKeyId
+            : domainEvent.AggregateEvent.QrCodeLoginRequestTempAuthKeyId;
+        var item = new LoginTokenCacheItem(
+            keyAuthKeyId,
+            domainEvent.AggregateEvent.UserId,
+            domainEvent.AggregateEvent.Token,
+            expireDate,
+            options.CurrentValue.ThisDcId);
+        await loginTokenStore.StoreAcceptedTokenAsync(item, TimeSpan.FromSeconds(ttlSeconds), cancellationToken);
+
         var deviceReadModel = await queryProcessor
             .ProcessAsync(new GetDeviceByAuthKeyIdQuery(domainEvent.AggregateEvent.QrCodeLoginRequestPermAuthKeyId), cancellationToken);
 
+        MyTelegram.Schema.IAuthorization authorization;
         if (deviceReadModel == null)
         {
             logger.LogWarning(
                 "Get device info failed, permAuthKeyId: {PermAuthKeyId:x2}",
                 domainEvent.AggregateEvent.QrCodeLoginRequestPermAuthKeyId);
-            return;
+            var now = DateTime.UtcNow.ToTimestamp();
+            authorization = new MyTelegram.Schema.TAuthorization
+            {
+                DeviceModel = string.Empty,
+                Platform = string.Empty,
+                SystemVersion = string.Empty,
+                AppName = string.Empty,
+                AppVersion = string.Empty,
+                DateCreated = now,
+                DateActive = now,
+                Ip = string.Empty,
+                Country = string.Empty,
+                Region = string.Empty
+            };
         }
-        
-
-        var authorization = authorizationLayeredService
-            .GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
-            .ToAuthorization(deviceReadModel);
-        //var authorization = authorizationLayeredService.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
-        //    .Convert(deviceReadModel);
+        else
+        {
+            authorization = authorizationLayeredService
+                .GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
+                .ToAuthorization(deviceReadModel);
+        }
 
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, authorization);
 

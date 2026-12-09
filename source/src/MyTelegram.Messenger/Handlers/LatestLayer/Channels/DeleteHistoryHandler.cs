@@ -19,36 +19,82 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class DeleteHistoryHandler(
     IQueryProcessor queryProcessor,
     ICommandBus commandBus,
+    IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestDeleteHistory, IUpdates> //, IShouldCacheRequest
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestDeleteHistory obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        // Only the history of supergroups can be deleted
+        if (channelReadModel == null || channelReadModel.IsDeleted || channelReadModel.Broadcast)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
+        var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
+        if (channelMemberReadModel == null || channelMemberReadModel.Kicked || channelMemberReadModel.Left)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        // Clients send int.MaxValue (or 0) to delete the whole history
+        var maxId = obj.MaxId <= 0 || obj.MaxId > channelReadModel!.TopMessageId ? channelReadModel!.TopMessageId : obj.MaxId;
         if (obj.ForEveryone)
         {
-            await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, adminRights => adminRights.DeleteMessages, RpcErrors.RpcErrors403.ChatAdminRequired);
-            await DeleteChannelHistoryForEveryoneAsync(channelId, input);
+            await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, adminRights => adminRights.DeleteMessages);
+            var messageIds = await GetMessageIdsToDeleteAsync(channelId, maxId);
+            if (messageIds.Count == 0)
+            {
+                return new TUpdates
+                {
+                    Updates = [],
+                    Users = [],
+                    Chats = [],
+                    Date = DateTime.UtcNow.ToTimestamp()
+                };
+            }
+
+            var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(channelId, messageIds));
+            // Clients do not call channels.deleteHistory again, all messages are deleted at once
+            var command = new StartDeleteParticipantHistoryCommand(TempId.New, input.ToRequestInfo(), channelId,
+                messageIds, newTopMessageId, isLastBatch: true, isDeleteHistoryForEveryone: true);
+            await commandBus.PublishAsync(command);
         }
         else
         {
-            var command = new ClearChannelHistoryCommand(DialogId.Create(input.UserId, PeerType.Channel, channelId), input.ToRequestInfo(), obj.MaxId);
+            var command = new ClearChannelHistoryCommand(DialogId.Create(input.UserId, PeerType.Channel, channelId), input.ToRequestInfo(), maxId);
             await commandBus.PublishAsync(command);
         }
 
         return null !;
     }
 
-    private async Task DeleteChannelHistoryForEveryoneAsync(long channelId, IRequestInput input)
+    private async Task<List<int>> GetMessageIdsToDeleteAsync(long channelId, int maxId)
     {
-        var messageIds = (await queryProcessor.ProcessAsync(new GetMessageIdListByChannelIdQuery(channelId, MyTelegramConsts.ClearHistoryDefaultPageSize), default)).ToList();
-        // keep first message(create channel message)
-        messageIds.Remove(1);
-        if (messageIds.Count > 0)
+        var pageSize = MyTelegramConsts.ClearHistoryDefaultPageSize;
+        var messageIds = new List<int>();
+        while (true)
         {
-            var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(channelId, messageIds));
-            var command = new StartDeleteParticipantHistoryCommand(TempId.New, input.ToRequestInfo(), channelId, messageIds, newTopMessageId);
-            await commandBus.PublishAsync(command);
+            var pageMessageIds = await queryProcessor.ProcessAsync(new GetMessageIdListByChannelIdQuery(channelId, pageSize, maxId));
+            messageIds.AddRange(pageMessageIds);
+            // The ids are returned newest first
+            if (pageMessageIds.Count < pageSize)
+            {
+                break;
+            }
+
+            maxId = pageMessageIds.Min() - 1;
+            if (maxId <= 1)
+            {
+                break;
+            }
         }
+
+        // Keep the first message (channel created)
+        messageIds.Remove(1);
+
+        return messageIds;
     }
 }

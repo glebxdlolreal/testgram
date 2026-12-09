@@ -313,57 +313,62 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
     public void EditInboxMessage(
         RequestInfo requestInfo,
         int messageId,
-        string newMessage,
+        string? newMessage,
         int editDate,
         TVector<IMessageEntity>? entities,
         IMessageMedia? media,
         IReplyMarkup? replyMarkup,
         bool invertMedia,
         List<string>? hashtags,
-        ReadOnlyMemory<byte>? encryptedData = null)
+        ReadOnlyMemory<byte>? encryptedData = null,
+        int sourceEditVersion = 0)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
-        if (string.IsNullOrEmpty(newMessage))
-        {
-            newMessage = _state.MessageItem.Message;
-        }
-
-        var newEncryptedData = _state.MessageItem.EncryptedData;
-        if (encryptedData != null)
-        {
-            newEncryptedData = encryptedData;
-            newMessage = string.Empty;
-        }
-
         var oldMessageItem = _state.MessageItem;
+        var isSkipped = _state.IsDeleted ||
+                        (sourceEditVersion > 0 && sourceEditVersion <= oldMessageItem.EditVersion);
+        var isMessageEdited = newMessage != null;
+
         // Service bots switching their keyboards, as real Telegram's do: no "edited" mark.
         var editHide = (oldMessageItem.SenderUserId is MyTelegramConsts.BotFatherUserId or MyTelegramConsts.PremiumBotUserId) &&
                        (replyMarkup != null || oldMessageItem.ReplyMarkup != null);
-        media ??= oldMessageItem.Media;
-
-        var newMessageItem = oldMessageItem with
+        var newMedia = media switch
         {
-            Message = newMessage,
-            Entities = entities,
-            Media = media,
-            ReplyMarkup = replyMarkup,
-            EditDate = editDate,
-            EditHide = editHide,
-            InvertMedia = invertMedia,
-            Hashtags = hashtags,
-            EncryptedData = newEncryptedData
+            null => oldMessageItem.Media,
+            TMessageMediaEmpty => null,
+            _ => media
         };
+        var newEntities = isMessageEdited ? entities : oldMessageItem.Entities;
+        var resolvedHasUrl = MessageContentUrlHelper.HasUrl(oldMessageItem.MessageType, newMedia, newEntities);
+
+        var newMessageItem = isSkipped
+            ? oldMessageItem
+            : oldMessageItem with
+            {
+                Message = isMessageEdited ? (encryptedData != null ? string.Empty : newMessage!) : oldMessageItem.Message,
+                Entities = newEntities,
+                Media = newMedia,
+                HasUrl = resolvedHasUrl,
+                ReplyMarkup = replyMarkup,
+                EditDate = editDate,
+                EditHide = editHide,
+                InvertMedia = isMessageEdited || media != null ? invertMedia : oldMessageItem.InvertMedia,
+                Hashtags = isMessageEdited ? hashtags : oldMessageItem.Hashtags,
+                EncryptedData = isMessageEdited ? encryptedData : oldMessageItem.EncryptedData,
+                EditVersion = sourceEditVersion > 0 ? sourceEditVersion : oldMessageItem.EditVersion + 1
+            };
 
         Emit(new InboxMessageEditedEventV2(
             requestInfo,
             oldMessageItem,
-            newMessageItem));
+            newMessageItem,
+            isSkipped));
     }
 
     public void EditOutboxMessage(RequestInfo requestInfo,
         int messageId,
-        string newMessage,
+        string? newMessage,
         int editDate,
         TVector<IMessageEntity>? entities,
         IMessageMedia? media,
@@ -375,51 +380,55 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         )
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        var oldMessageItem = _state.MessageItem;
+        // Forwarded and service messages cannot be edited.
+        if (oldMessageItem.FwdHeader != null || oldMessageItem.SendMessageType == SendMessageType.MessageService)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
         // Quick reply templates, broadcast channel posts, and Saved Messages have no 48-hour edit window.
-        if (_state.MessageItem.QuickReplyItem == null &&
-            !_state.MessageItem.Post &&
-            !SavedMessagesHelper.IsSavedMessagesPeer(_state.MessageItem.ToPeer, _state.MessageItem.OwnerPeer.PeerId) &&
-            _state.MessageItem.Date + MyTelegramConsts.EditTimeLimit < DateTime.UtcNow.ToTimestamp())
+        if (oldMessageItem.QuickReplyItem == null &&
+            !oldMessageItem.Post &&
+            !SavedMessagesHelper.IsSavedMessagesPeer(oldMessageItem.ToPeer, oldMessageItem.OwnerPeer.PeerId) &&
+            oldMessageItem.Date + MyTelegramConsts.EditTimeLimit < DateTime.UtcNow.ToTimestamp())
         {
             RpcErrors.RpcErrors400.MessageEditTimeExpired.ThrowRpcError();
         }
 
-        if (!_state.MessageItem.IsOut)
+        if (!oldMessageItem.IsOut)
         {
             RpcErrors.RpcErrors403.MessageAuthorRequired.ThrowRpcError();
         }
 
-        if (string.IsNullOrEmpty(newMessage))
+        var isMessageEdited = newMessage != null;
+        var newMedia = media switch
         {
-            newMessage = _state.MessageItem.Message;
-        }
-        var newEncryptedData = _state.MessageItem.EncryptedData;
-        var newInboxMessageEncryptedData = _state.MessageItem.InboxMessageEncryptedData;
-        if (encryptedData != null)
-        {
-            newEncryptedData = encryptedData;
-            newMessage = string.Empty;
-        }
+            null => oldMessageItem.Media,
+            TMessageMediaEmpty => null,
+            _ => media
+        };
+        var newEntities = isMessageEdited ? entities : oldMessageItem.Entities;
+        var resolvedHasUrl = MessageContentUrlHelper.HasUrl(oldMessageItem.MessageType, newMedia, newEntities);
 
-        if (inboxMessageEncryptedData != null)
+        var newMessageItem = oldMessageItem with
         {
-            newInboxMessageEncryptedData = inboxMessageEncryptedData;
-        }
-
-        var oldMessageItem = _state.MessageItem;
-        media ??= oldMessageItem.Media;
-
-        var newMessageItem = _state.MessageItem with
-        {
-            Message = newMessage,
-            Entities = entities,
-            Media = media,
+            Message = isMessageEdited ? (encryptedData != null ? string.Empty : newMessage!) : oldMessageItem.Message,
+            Entities = newEntities,
+            Media = newMedia,
+            HasUrl = resolvedHasUrl,
             ReplyMarkup = replyMarkup,
             EditDate = editDate,
-            InvertMedia = invertMedia,
-            Hashtags = hashtags,
-            EncryptedData = newEncryptedData,
-            InboxMessageEncryptedData = newInboxMessageEncryptedData
+            InvertMedia = isMessageEdited || media != null ? invertMedia : oldMessageItem.InvertMedia,
+            Hashtags = isMessageEdited ? hashtags : oldMessageItem.Hashtags,
+            EncryptedData = isMessageEdited ? encryptedData : oldMessageItem.EncryptedData,
+            InboxMessageEncryptedData = isMessageEdited ? inboxMessageEncryptedData : oldMessageItem.InboxMessageEncryptedData,
+            EditVersion = oldMessageItem.EditVersion + 1
         };
 
         Emit(new OutboxMessageEditedEventV2(requestInfo,
@@ -434,6 +443,11 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         long randomId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
         var originalMessageItem = _state.MessageItem;
         Emit(new MessageForwardedEvent(requestInfo, randomId, originalMessageItem));
     }
@@ -441,11 +455,13 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
     public void IncrementViews()
     {
         //Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        if (!IsNew)
+        if (IsNew || _state.IsDeleted || _state.MessageItem.Views == null)
         {
-            var views = (_state.MessageItem.Views ?? 0) + 1;
-            Emit(new MessageViewsIncrementedEvent(_state.MessageItem.MessageId, views));
+            return;
         }
+
+        var views = _state.MessageItem.Views.Value + 1;
+        Emit(new MessageViewsIncrementedEvent(_state.MessageItem.MessageId, views));
     }
 
     /// <summary>
@@ -455,11 +471,13 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
     /// </summary>
     public void IncrementViews2()
     {
-        if (!IsNew)
+        if (IsNew || _state.IsDeleted || _state.MessageItem.Views == null)
         {
-            var views = (_state.MessageItem.Views ?? 0) + 1;
-            Emit(new MessageViewsIncrementedEvent2(_state.MessageItem.MessageId, views, _state.MessageItem.OwnerPeer));
+            return;
         }
+
+        var views = _state.MessageItem.Views.Value + 1;
+        Emit(new MessageViewsIncrementedEvent2(_state.MessageItem.MessageId, views, _state.MessageItem.OwnerPeer));
     }
 
     [DoNotInheritRequestCommand]
@@ -490,27 +508,24 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
     public void ReplyToMessage(RequestInfo requestInfo, Peer replierPeer, int repliesPts, int messageId)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        var reply = _state.MessageItem.Reply ?? new MessageReply(null, 0, repliesPts, messageId, new List<Peer>());
-        reply.Replies++;
-
-        // messageReplies.max_id is the id of the latest message in the comment section and
-        // replies_pts the pts that goes with it, so both must follow every new reply — not just
-        // the first one. See https://corefork.telegram.org/api/discussion
-        reply.MaxId = messageId;
-        reply.RepliesPts = repliesPts;
-
-        var recentRepliers = reply.RecentRepliers ?? new List<Peer>();
-        var peer = recentRepliers.FirstOrDefault(p => p.PeerId == replierPeer.PeerId);
-        if (peer != null)
+        var currentReply = _state.MessageItem.Reply;
+        // Replies are counted once; a repeated delivery of the same or older reply is ignored.
+        if (currentReply?.MaxId >= messageId)
         {
-            recentRepliers.Remove(peer);
+            return;
         }
 
+        // Clone instead of mutating _state.MessageItem.Reply in place before Emit.
+        var recentRepliers = new List<Peer>(currentReply?.RecentRepliers ?? []);
+        recentRepliers.RemoveAll(p => p.PeerId == replierPeer.PeerId);
         recentRepliers.Insert(0, replierPeer);
-        while (recentRepliers.Count > MyTelegramConsts.MaxRecentRepliersCount)
+        if (recentRepliers.Count > MyTelegramConsts.MaxRecentRepliersCount)
         {
-            recentRepliers.RemoveAt(recentRepliers.Count - 1);
+            recentRepliers.RemoveRange(MyTelegramConsts.MaxRecentRepliersCount,
+                recentRepliers.Count - MyTelegramConsts.MaxRecentRepliersCount);
         }
+
+        var reply = new MessageReply(currentReply?.ChannelId, (currentReply?.Replies ?? 0) + 1, repliesPts, messageId, recentRepliers);
 
         long? postChannelId = null;
         int? postMessageId = null;
@@ -520,7 +535,6 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
             postMessageId = _state.MessageItem.PostMessageId;
         }
 
-        reply.RecentRepliers = recentRepliers;
         var channelId = _state.MessageItem.ToPeer.PeerId;
         var replyToMessageId = _state.MessageItem.MessageId;
         Emit(new ReplyChannelMessageCompletedEvent(requestInfo, channelId,

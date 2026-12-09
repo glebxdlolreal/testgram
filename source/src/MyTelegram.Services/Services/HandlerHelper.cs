@@ -27,8 +27,9 @@ public class HandlerHelper(IServiceProvider serviceProvider, ILogger<HandlerHelp
                 if (attr != null)
                 {
                     allHandlers.TryAdd(attr.ConstructorId, handler);
-                    var handlerName = !string.IsNullOrEmpty(handlerType.Namespace) ?
-                        $"{handlerType.Namespace[handlerType.Namespace.LastIndexOf(".", StringComparison.OrdinalIgnoreCase)..]}.{handlerType.Name}"
+                    var lastDot = handlerType.Namespace?.LastIndexOf('.') ?? -1;
+                    var handlerName = !string.IsNullOrEmpty(handlerType.Namespace)
+                        ? (lastDot >= 0 ? $"{handlerType.Namespace[lastDot..]}.{handlerType.Name}" : $"{handlerType.Namespace}.{handlerType.Name}")
                         : handlerType.Name;
                     allHandlerNames.TryAdd(attr.ConstructorId, handlerName);
                 }
@@ -51,7 +52,7 @@ public class HandlerHelper(IServiceProvider serviceProvider, ILogger<HandlerHelp
 
         logger.LogWarning("****************** Unsupported request, objectId: {ObjectId:x2}", objectId);
 
-        throw new NotImplementedException();
+        return false;
     }
 
     public bool TryGetHandlerName(uint objectId, [NotNullWhen(true)] out string? handlerName)

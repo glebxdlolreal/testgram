@@ -26,9 +26,10 @@ internal static class MessageFilterHelper
             TInputMessagesFilterEmpty => [],
             TInputMessagesFilterPinned => [],
             TInputMessagesFilterMyMentions => [],
+            // ChatPhotos selects MessageActionType.ChatEditPhoto service messages, not regular photo messages.
+            TInputMessagesFilterChatPhotos => [],
 
             TInputMessagesFilterPhotos => [MessageType.Photo],
-            TInputMessagesFilterChatPhotos => [MessageType.Photo],
             TInputMessagesFilterVideo => [MessageType.Video],
             TInputMessagesFilterRoundVideo => [MessageType.Video],
             TInputMessagesFilterPhotoVideo => [MessageType.Photo, MessageType.Video],
@@ -65,11 +66,62 @@ internal static class MessageFilterHelper
     }
 
     /// <summary>
-    /// <c>inputMessagesFilterChatPhotos</c> selects chat photo updates and photo messages.
+    /// <c>inputMessagesFilterChatPhotos</c> selects chat photo edit service messages (<c>MessageActionType.ChatEditPhoto</c>).
     /// </summary>
     public static bool IsChatPhotosFilter(IMessagesFilter? filter)
     {
         return filter is TInputMessagesFilterChatPhotos;
+    }
+
+    public static MessageActionType? GetMessageActionType(IMessagesFilter? filter)
+    {
+        return filter is TInputMessagesFilterChatPhotos ? MessageActionType.ChatEditPhoto : null;
+    }
+
+    public static bool IsUrlFilter(IMessagesFilter? filter)
+    {
+        return filter is TInputMessagesFilterUrl;
+    }
+
+    public static bool IsRoundVideoOnlyFilter(IMessagesFilter? filter)
+    {
+        return filter is TInputMessagesFilterRoundVideo;
+    }
+
+    public static bool IsRoundVoiceFilter(IMessagesFilter? filter)
+    {
+        return filter is TInputMessagesFilterRoundVoice;
+    }
+
+    public static bool IsPhoneCallMissedOnlyFilter(IMessagesFilter? filter)
+    {
+        return filter is TInputMessagesFilterPhoneCalls { Missed: true };
+    }
+
+    public static bool IsRoundVideoMessage(IMessageReadModel message)
+    {
+        var media = message.Media2 ?? message.Media.ToTObject<IMessageMedia>();
+        if (media is not TMessageMediaDocument docMedia)
+        {
+            return false;
+        }
+
+        if (docMedia.Round)
+        {
+            return true;
+        }
+
+        if (docMedia.Document is TDocument doc && doc.Attributes != null)
+        {
+            return doc.Attributes.OfType<TDocumentAttributeVideo>().Any(a => a.RoundMessage);
+        }
+
+        return false;
+    }
+
+    public static bool IsMissedPhoneCallMessage(IMessageReadModel message)
+    {
+        return message.MessageAction is TMessageActionPhoneCall { Reason: TPhoneCallDiscardReasonMissed };
     }
 
     /// <summary>

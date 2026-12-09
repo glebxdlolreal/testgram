@@ -26,10 +26,11 @@ internal sealed class GetMessagesHandler(
     IGetHistoryConverterService getHistoryConverterService,
     IFromMessagePeerResolver? fromMessagePeerResolver = null,
     IChannelInputResolver? channelInputResolver = null,
-    IQueryProcessor? queryProcessor = null)
+    IQueryProcessor? queryProcessor = null,
+    IChannelAccessGuard? channelAccessGuard = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetMessages, MyTelegram.Schema.Messages.IMessages>
 {
-    private const int MaxMessagesPerRequest = 200;
+    private const int MaxMessagesPerRequest = 100;
 
     protected override async Task<IMessages> HandleCoreAsync(
         IRequestInput input,
@@ -60,19 +61,41 @@ internal sealed class GetMessagesHandler(
             }
         }
 
-        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
-        if (channelReadModel == null)
+        IChannelReadModel? channelReadModel;
+        if (channelAccessGuard != null)
         {
-            RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
+            var access = await channelAccessGuard.EnsureAsync(
+                input.UserId,
+                channelId,
+                ChannelAccessRequirement.View,
+                allowPeek: true);
+            channelReadModel = access.Channel;
+        }
+        else
+        {
+            channelReadModel = await channelAppService.GetAsync((long?)channelId);
+            if (channelReadModel == null)
+            {
+                RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
+            }
+
+            if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel!))
+            {
+                return null!;
+            }
         }
 
-        if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channelReadModel!))
+        // Respect hidden pre-history for members who joined after history was hidden
+        var channelHistoryMinId = 0;
+        if (queryProcessor != null)
         {
-            return null!;
+            var dialogReadModel = await queryProcessor.ProcessAsync(
+                new GetDialogByIdQuery(DialogId.Create(input.UserId, PeerType.Channel, channelId).Value));
+            channelHistoryMinId = dialogReadModel?.ChannelHistoryMinId ?? 0;
         }
 
         var idList = new List<int>();
-        foreach (var inputMessage in obj.Id)
+        foreach (var inputMessage in obj.Id.Take(MaxMessagesPerRequest))
         {
             switch (inputMessage)
             {
@@ -111,7 +134,11 @@ internal sealed class GetMessagesHandler(
 
         var limit = Math.Max(50, Math.Min(MaxMessagesPerRequest, idList.Count));
         var getMessageOutput = await messageAppService.GetMessagesAsync(
-            new GetMessagesInput(input.UserId, channelId, idList, new Peer(PeerType.Channel, channelId)) { Limit = limit });
+            new GetMessagesInput(input.UserId, channelId, idList, new Peer(PeerType.Channel, channelId))
+            {
+                Limit = limit,
+                ChannelHistoryMinId = channelHistoryMinId
+            });
         if (channelReadModel?.IsMonoforum == true &&
             !await MonoforumAccessHelper.CanManageAllTopicsAsync(channelReadModel, input.UserId, channelAppService))
         {

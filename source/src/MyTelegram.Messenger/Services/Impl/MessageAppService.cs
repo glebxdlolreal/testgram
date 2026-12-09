@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Business;
@@ -36,9 +37,6 @@ public class MessageAppService(
     IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
-    private static byte[]? _encryptionKey;
-    private static KeyConfig? _keyConfig;
-
     public void CheckBotPermission(long requestUserId, Peer toPeer)
     {
         if (peerHelper.IsBotUser(requestUserId) && peerHelper.IsBotUser(toPeer.PeerId))
@@ -207,6 +205,7 @@ public class MessageAppService(
     public async Task<GetMessageOutput> SearchAsync(SearchInput input)
     {
         var output = await GetMessagesCoreAsync(input);
+        output = ApplyPostQuerySearchFilters(output, input.RoundVideoOnly, input.RoundVoiceOnly, input.PhoneCallMissedOnly);
         if (input.MyMentionsOnly)
         {
             output = await FilterMyMentionsAsync(output, input.SelfUserId);
@@ -252,7 +251,42 @@ public class MessageAppService(
     public async Task<GetMessageOutput> SearchGlobalAsync(SearchGlobalInput input)
     {
         var output = await GetMessagesCoreAsync(input);
+        output = ApplyPostQuerySearchFilters(output, input.RoundVideoOnly, input.RoundVoiceOnly, input.PhoneCallMissedOnly);
         return input.MyMentionsOnly ? await FilterMyMentionsAsync(output, input.SelfUserId) : output;
+    }
+
+    private static GetMessageOutput ApplyPostQuerySearchFilters(
+        GetMessageOutput output,
+        bool roundVideoOnly,
+        bool roundVoiceOnly,
+        bool phoneCallMissedOnly)
+    {
+        if (output.MessageList.Count == 0)
+        {
+            return output;
+        }
+
+        if (roundVideoOnly)
+        {
+            output.MessageList = output.MessageList
+                .Where(MessageFilterHelper.IsRoundVideoMessage)
+                .ToList();
+        }
+        else if (roundVoiceOnly)
+        {
+            output.MessageList = output.MessageList
+                .Where(m => m.MessageType == MessageType.Voice || MessageFilterHelper.IsRoundVideoMessage(m))
+                .ToList();
+        }
+
+        if (phoneCallMissedOnly)
+        {
+            output.MessageList = output.MessageList
+                .Where(MessageFilterHelper.IsMissedPhoneCallMessage)
+                .ToList();
+        }
+
+        return output;
     }
 
     /// <summary>
@@ -450,14 +484,15 @@ public class MessageAppService(
         }
 
         var isSystemGiveaway = IsSystemGiveawayMessage(input);
-        var channelReadModel = await channelAppService.GetAsync(input.ToPeer.PeerId);
+        var channelReadModel = await channelAppService.GetAsync((long?)input.ToPeer.PeerId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
         if (channelReadModel!.Broadcast)
         {
             // Service messages (gifts, giveaway launch/results) and server-published giveaway media bypass post-right checks.
             if (input.SendMessageType != SendMessageType.MessageService && !isSystemGiveaway)
             {
                 var admin = channelReadModel.AdminList.FirstOrDefault(p => p.UserId == input.SenderUserId);
-                if (admin == null || !admin.AdminRights.PostMessages)
+                if (channelReadModel.CreatorId != input.SenderUserId && (admin == null || !admin.AdminRights.PostMessages))
                 {
                     RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
                 }
@@ -468,14 +503,36 @@ public class MessageAppService(
             await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId,
                 input.SenderUserId));
 
-
         // The chat importer account authors an imported history without ever joining the group, the
         // same way service messages and giveaway announcements are written by a peer that is not a member.
         // See https://corefork.telegram.org/api/import
         var isChatImporter = input.SenderUserId == MyTelegramConsts.ChatImporterBotUserId;
 
-        if (channelMemberReadModel == null && input.SendMessageType != SendMessageType.MessageService &&
-            !isChatImporter && !isSystemGiveaway)
+        var isSystemSender = input.SendMessageType == SendMessageType.MessageService
+                             || isSystemGiveaway
+                             || isChatImporter;
+
+        // A user who was kicked or explicitly left must never send messages even if a stale AdminList entry remains.
+        if (!isSystemSender && channelMemberReadModel is { Kicked: true })
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (!isSystemSender && channelMemberReadModel is { Left: true })
+        {
+            if (channelReadModel is not { Broadcast: false, LinkedChatId: not null, JoinToSend: false } && !channelReadModel.IsMonoforum)
+            {
+                RpcErrors.RpcErrors403.ChatGuestSendForbidden.ThrowRpcError();
+            }
+        }
+
+        // Active admins and the owner are not subject to chat defaults or leftover restrictions,
+        // and system/service messages (gifts, joins, …) are not sent on behalf of a restricted user.
+        var isPrivilegedSender = isSystemSender
+                                 || channelReadModel.CreatorId == input.SenderUserId
+                                 || channelReadModel.AdminList.Any(p => p.UserId == input.SenderUserId);
+
+        if (channelMemberReadModel is null && !isPrivilegedSender)
         {
             if (channelReadModel is { Broadcast: false, LinkedChatId: not null, JoinToSend: false } || channelReadModel.IsMonoforum)
             {
@@ -511,13 +568,6 @@ public class MessageAppService(
             }
         }
 
-        // Admins and the owner are never subject to the chat defaults or to a leftover restriction,
-        // and service messages (gifts, joins, …) are not sent on behalf of a restricted user.
-        var isPrivilegedSender = input.SendMessageType == SendMessageType.MessageService
-                                 || isSystemGiveaway
-                                 || channelReadModel.CreatorId == input.SenderUserId
-                                 || channelReadModel.AdminList.Any(p => p.UserId == input.SenderUserId);
-
         if (!isPrivilegedSender)
         {
             var hasUnrestrictBoosts = !channelReadModel.Broadcast && !channelReadModel.IsMonoforum
@@ -532,7 +582,8 @@ public class MessageAppService(
 
             // A member restriction only applies while its until_date has not passed yet.
             // Boosts bypass default chat restrictions and slow mode, never individual per-member bans.
-            var memberBannedRights = BannedRightsHelper.GetEffectiveBannedRights(channelMemberReadModel,
+            var activeChannelMemberReadModel = channelMemberReadModel is { Left: false } ? channelMemberReadModel : null;
+            var memberBannedRights = BannedRightsHelper.GetEffectiveBannedRights(activeChannelMemberReadModel,
                 DateTime.UtcNow.ToTimestamp());
             if (memberBannedRights?.SendMessages == true)
             {
@@ -1081,17 +1132,18 @@ public class MessageAppService(
         var hashtags = GetHashtags(input.Message);
         byte[]? encryptedData = null;
         byte[]? inboxMessageEncryptedData = null;
+        var encryptionConfig = options.CurrentValue.EncryptionConfig;
         if (!string.IsNullOrEmpty(input.Message) &&
-            options.CurrentValue.EncryptionConfig is { Enabled: true, MessageKeys.Count: > 0 })
+            encryptionConfig is { Enabled: true, MessageKeys.Count: > 0 })
         {
-            _keyConfig ??= options.CurrentValue.EncryptionConfig.MessageKeys[0];
-            _encryptionKey ??= Encoding.UTF8.GetBytes(_keyConfig.Key);
-            encryptedData = dataEncryptionHelper.Encrypt(_keyConfig.Id, _encryptionKey, ownerPeerId, input.Message);
+            var keyConfig = encryptionConfig.MessageKeys[0];
+            var encryptionKey = Encoding.UTF8.GetBytes(keyConfig.Key);
+            encryptedData = dataEncryptionHelper.Encrypt(keyConfig.Id, encryptionKey, ownerPeerId, input.Message);
 
             if (input.ToPeer.PeerType == PeerType.User && input.ToPeer.PeerId != input.SenderUserId)
             {
                 inboxMessageEncryptedData =
-                    dataEncryptionHelper.Encrypt(_keyConfig.Id, _encryptionKey, input.ToPeer.PeerId, input.Message);
+                    dataEncryptionHelper.Encrypt(keyConfig.Id, encryptionKey, input.ToPeer.PeerId, input.Message);
             }
         }
         var canSetMessageNoForwards = input.NoForwards &&
@@ -1230,7 +1282,8 @@ public class MessageAppService(
             IsBusinessAutoReply: input.IsBusinessAutoReply,
             ViaBotId: input.ViaBotId,
             ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId,
-            FromBoostsApplied: fromBoostsApplied
+            FromBoostsApplied: fromBoostsApplied,
+            HasUrl: MessageContentUrlHelper.HasUrl(input.MessageType, input.Media, entities)
         );
 
         var sendMessageItem = new SendMessageItem(messageItem, input.ClearDraft, mentionedUserIds, []);
@@ -1647,6 +1700,7 @@ public class MessageAppService(
                     break;
 
                 case PeerType.User:
+                case PeerType.Self:
                     userIds.Add(peer.PeerId);
                     break;
             }

@@ -42,10 +42,11 @@ internal sealed class SendVoteConverterService(IPollConverterService pollConvert
         List<string> chosenOptions,
         Peer? peer = null,
         int? msgId = null,
-        IReadOnlyCollection<long>? recentVoterPeerIds = null)
+        IReadOnlyCollection<long>? recentVoterPeerIds = null,
+        long selfUserId = 0)
     {
         var pollResults = pollConverterService.ToPollResults(pollReadModel, chosenOptions,
-            recentVoterPeerIds: recentVoterPeerIds);
+            recentVoterPeerIds: recentVoterPeerIds, selfUserId: selfUserId);
 
         // min: this copy goes to everyone else, so it carries no per-user chosen state.
         pollResults.Min = true;

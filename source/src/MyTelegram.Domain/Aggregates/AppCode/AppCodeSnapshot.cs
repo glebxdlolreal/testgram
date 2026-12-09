@@ -17,6 +17,9 @@ public record AppCodeSnapshot(
     bool PaidAuthRequired = false,
     long PaidAuthFormId = 0,
     bool PaidAuthCompleted = false,
-    bool SignUpAllowed = false
+    bool SignUpAllowed = false,
+    bool Canceled = false,
+    bool IsUsed = false,
+    int ResendCount = 0
     )
     : ISnapshot;

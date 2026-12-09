@@ -31,8 +31,8 @@ public abstract class MongoDbIndexesCreatorBase(
     {
         var indexDefine = Builders<TReadModel>.IndexKeys.Ascending(field);
         var collectionName = descriptionProvider.GetReadModelDescription<TReadModel>().RootCollectionName;
-        await database.GetCollection<TReadModel>(collectionName.Value).Indexes
-            .CreateOneAsync(new CreateIndexModel<TReadModel>(indexDefine));
+        await CreateIndexSafeAsync(database.GetCollection<TReadModel>(collectionName.Value),
+            new CreateIndexModel<TReadModel>(indexDefine));
     }
 
     /// <summary>
@@ -48,16 +48,36 @@ public abstract class MongoDbIndexesCreatorBase(
         var indexDefine = Builders<TReadModel>.IndexKeys.Combine(
             fields.Select(f => Builders<TReadModel>.IndexKeys.Ascending(f)));
         var collectionName = descriptionProvider.GetReadModelDescription<TReadModel>().RootCollectionName;
-        await database.GetCollection<TReadModel>(collectionName.Value).Indexes
-            .CreateOneAsync(new CreateIndexModel<TReadModel>(indexDefine, new CreateIndexOptions { Name = name }));
+        await CreateIndexSafeAsync(database.GetCollection<TReadModel>(collectionName.Value),
+            new CreateIndexModel<TReadModel>(indexDefine, new CreateIndexOptions { Name = name }));
+    }
+
+    protected async Task CreateCompoundIndexAsync<TReadModel>(params Expression<Func<TReadModel, object>>[] fields)
+        where TReadModel : IMongoDbReadModel
+    {
+        var indexDefine = Builders<TReadModel>.IndexKeys.Combine(fields.Select(p => Builders<TReadModel>.IndexKeys.Ascending(p)));
+        var collectionName = descriptionProvider.GetReadModelDescription<TReadModel>().RootCollectionName;
+        await CreateIndexSafeAsync(database.GetCollection<TReadModel>(collectionName.Value),
+            new CreateIndexModel<TReadModel>(indexDefine));
+    }
+
+    protected async Task CreateCompoundIndexAsync<TReadModel>(
+        IndexKeysDefinition<TReadModel> indexDefinition,
+        bool unique = false)
+        where TReadModel : IMongoDbReadModel
+    {
+        var collectionName = descriptionProvider.GetReadModelDescription<TReadModel>().RootCollectionName;
+        var options = unique ? new CreateIndexOptions { Unique = true } : null;
+        await CreateIndexSafeAsync(database.GetCollection<TReadModel>(collectionName.Value),
+            new CreateIndexModel<TReadModel>(indexDefinition, options));
     }
 
     protected async Task CreateIndexAsync<TSnapshot>(Expression<Func<TSnapshot, object>> field,
         string collectionName)
     {
         var indexDefine = Builders<TSnapshot>.IndexKeys.Ascending(field);
-        await database.GetCollection<TSnapshot>(collectionName).Indexes
-            .CreateOneAsync(new CreateIndexModel<TSnapshot>(indexDefine));
+        await CreateIndexSafeAsync(database.GetCollection<TSnapshot>(collectionName),
+            new CreateIndexModel<TSnapshot>(indexDefine));
     }
 
     /// <summary>
@@ -69,8 +89,8 @@ public abstract class MongoDbIndexesCreatorBase(
     {
         var indexDefine = Builders<BsonDocument>.IndexKeys.Combine(
             fieldNames.Select(name => Builders<BsonDocument>.IndexKeys.Ascending(new StringFieldDefinition<BsonDocument, BsonValue>(name))));
-        await database.GetCollection<BsonDocument>(collectionName).Indexes
-            .CreateOneAsync(new CreateIndexModel<BsonDocument>(indexDefine,
+        await CreateIndexSafeAsync(database.GetCollection<BsonDocument>(collectionName),
+            new CreateIndexModel<BsonDocument>(indexDefine,
                 new CreateIndexOptions { Name = $"idx_{collectionName}_{string.Join("_", fieldNames).ToLowerInvariant()}" }));
     }
 
@@ -102,7 +122,20 @@ public abstract class MongoDbIndexesCreatorBase(
             options.ExpireAfter = TimeSpan.FromSeconds(expireAfterSeconds.Value);
         }
 
-        await database.GetCollection<BsonDocument>(collectionName).Indexes
-            .CreateOneAsync(new CreateIndexModel<BsonDocument>(indexDefine, options));
+        await CreateIndexSafeAsync(database.GetCollection<BsonDocument>(collectionName),
+            new CreateIndexModel<BsonDocument>(indexDefine, options));
+    }
+
+    private static async Task CreateIndexSafeAsync<T>(IMongoCollection<T> collection, CreateIndexModel<T> model)
+    {
+        try
+        {
+            await collection.Indexes.CreateOneAsync(model);
+        }
+        catch (MongoCommandException ex) when (ex.Code is 85 or 86)
+        {
+            // Code 85 (IndexOptionsConflict) / 86 (IndexKeySpecsConflict): an equivalent index already
+            // exists on this live database under a different legacy name; do not abort startup.
+        }
     }
 }

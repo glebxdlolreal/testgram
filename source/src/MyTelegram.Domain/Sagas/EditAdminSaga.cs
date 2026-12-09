@@ -71,7 +71,7 @@ public class EditAdminSaga : MyInMemoryAggregateSaga<EditAdminSaga, EditAdminSag
             var chatInviteId = await _idGenerator.NextLongIdAsync(IdType.InviteId, domainEvent.AggregateEvent.ChannelId, cancellationToken: cancellationToken);
             var createChatInviteCommand = new CreateChatInviteCommand(
                 ChatInviteId.Create(domainEvent.AggregateEvent.ChannelId, chatInviteId),
-                RequestInfo.Empty with { UserId = domainEvent.AggregateEvent.RequestInfo.UserId },
+                RequestInfo.Empty with { UserId = domainEvent.AggregateEvent.RequestInfo.UserId, RequestId = Guid.NewGuid() },
                 domainEvent.AggregateEvent.ChannelId,
                 chatInviteId,
                 _chatInviteLinkHelper.GenerateInviteLink(),

@@ -22,18 +22,26 @@ internal sealed class DeleteParticipantHistoryHandler(
     IPeerHelper peerHelper,
     IPtsHelper ptsHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
+    IChannelAppService channelAppService,
     IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestDeleteParticipantHistory, IAffectedHistory>
 {
     protected override async Task<IAffectedHistory> HandleCoreAsync(IRequestInput input, RequestDeleteParticipantHistory obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
-        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, rights => rights.DeleteMessages, RpcErrors.RpcErrors403.ChatAdminRequired);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, rights => rights.DeleteMessages);
         var peer = peerHelper.GetPeer(obj.Participant);
-        var messageIds = (await queryProcessor.ProcessAsync(new GetMessageIdListByUserIdQuery(channelId, peer.PeerId, MyTelegramConsts.ClearHistoryDefaultPageSize))).ToList();
+        var pageSize = MyTelegramConsts.ClearHistoryDefaultPageSize;
+        var messageIds = (await queryProcessor.ProcessAsync(new GetMessageIdListByUserIdQuery(channelId, peer.PeerId, pageSize))).ToList();
+        // The ids are returned newest first, a page that is not full is the last one
+        var isLastBatch = messageIds.Count < pageSize;
+        // Keep the first message (channel created)
+        messageIds.Remove(1);
         if (messageIds.Count > 0)
         {
             var newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(channelId, messageIds));
-            var command = new StartDeleteParticipantHistoryCommand(TempId.New, input.ToRequestInfo(), channelId, messageIds, newTopMessageId);
+            var command = new StartDeleteParticipantHistoryCommand(TempId.New, input.ToRequestInfo(), channelId, messageIds, newTopMessageId, isLastBatch);
             await commandBus.PublishAsync(command);
             return null!;
         }

@@ -48,7 +48,7 @@ public class
     }
 
     public void ImportChatInvite(RequestInfo requestInfo, ChatInviteRequestState chatInviteRequestState, int date,
-        int? subscriptionUntilDate)
+        int? subscriptionUntilDate, int topMessageId = 0, int channelHistoryMinId = 0)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         if (_state.Revoked)
@@ -97,7 +97,9 @@ public class
             _state.Hash,
             date,
             _state.IsBroadcast,
-            subscriptionUntilDate));
+            subscriptionUntilDate,
+            topMessageId,
+            channelHistoryMinId));
     }
 
     public void DeleteExportedInvite(RequestInfo requestInfo)

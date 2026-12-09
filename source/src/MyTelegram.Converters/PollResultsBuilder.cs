@@ -25,33 +25,68 @@ public static class PollResultsBuilder
     {
         chosenOptions ??= [];
 
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var closed = pollReadModel.Closed || (pollReadModel.CloseDate > 0 && pollReadModel.CloseDate <= now);
+        var isCreator = selfUserId != 0 && pollReadModel.CreatorUserId == selfUserId;
+        var voted = chosenOptions.Count > 0;
+
         // hide_results_until_close keeps the tallies secret while voting is open. The
         // creator always sees them, and everyone sees them once the poll is closed.
         var hideResults = pollReadModel.HideResultsUntilClose
-                          && !pollReadModel.Closed
-                          && (selfUserId == 0 || pollReadModel.CreatorUserId != selfUserId);
+                          && !closed
+                          && !isCreator;
+
+        // The correct answers and the explanation of a quiz are only revealed after voting,
+        // once the poll is closed, or to the poll's creator.
+        var revealQuizAnswers = pollReadModel.Quiz && (voted || closed || isCreator);
 
         if (pollReadModel.AnswerVoters != null)
         {
-            var voters = pollReadModel.AnswerVoters.Select(p => new TPollAnswerVoters
+            var voters = pollReadModel.AnswerVoters.Select(p =>
             {
-                Correct = p.Correct,
-                Voters = hideResults ? 0 : p.Voters,
-                Option = Encoding.UTF8.GetBytes(p.Option),
-                Chosen = chosenOptions.Contains(p.Option),
-                RecentVoters = new TVector<IPeer>()
+                var voter = new TPollAnswerVoters
+                {
+                    Correct = revealQuizAnswers && (p.Correct || (pollReadModel.CorrectAnswers?.Contains(p.Option) ?? false)),
+                    Option = Encoding.UTF8.GetBytes(p.Option),
+                    Chosen = chosenOptions.Contains(p.Option)
+                };
+                if (!hideResults)
+                {
+                    voter.Voters = p.Voters;
+                    voter.RecentVoters = new TVector<IPeer>();
+                }
+                else
+                {
+                    voter.Voters = null;
+                    voter.RecentVoters = null;
+                }
+
+                return voter;
             });
             pollResults.Results = new TVector<IPollAnswerVoters>(voters);
         }
         else
         {
-            var voters = pollReadModel.Answers.Select(p => new TPollAnswerVoters
+            var voters = pollReadModel.Answers.Select(p =>
             {
-                Correct = false,
-                Voters = 0,
-                Option = Encoding.UTF8.GetBytes(p.Option),
-                Chosen = chosenOptions.Contains(p.Option),
-                RecentVoters = new TVector<IPeer>()
+                var voter = new TPollAnswerVoters
+                {
+                    Correct = revealQuizAnswers && (pollReadModel.CorrectAnswers?.Contains(p.Option) ?? false),
+                    Option = Encoding.UTF8.GetBytes(p.Option),
+                    Chosen = chosenOptions.Contains(p.Option)
+                };
+                if (!hideResults)
+                {
+                    voter.Voters = 0;
+                    voter.RecentVoters = new TVector<IPeer>();
+                }
+                else
+                {
+                    voter.Voters = null;
+                    voter.RecentVoters = null;
+                }
+
+                return voter;
             });
             pollResults.Results = new TVector<IPollAnswerVoters>(voters);
         }
@@ -69,6 +104,17 @@ public static class PollResultsBuilder
                 recentVoterPeerIds
                     .Take(MyTelegramConsts.MaxPollRecentVoters)
                     .Select(IPeer (p) => new TPeerUser { UserId = p }));
+        }
+
+        if (!revealQuizAnswers || string.IsNullOrEmpty(pollReadModel.Solution))
+        {
+            pollResults.Solution = null;
+            pollResults.SolutionEntities = null;
+            pollResults.SolutionMedia = null;
+        }
+        else
+        {
+            pollResults.SolutionEntities ??= [];
         }
 
         return pollResults;

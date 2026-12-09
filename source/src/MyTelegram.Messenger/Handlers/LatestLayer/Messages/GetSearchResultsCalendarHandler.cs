@@ -77,6 +77,7 @@ internal sealed class GetSearchResultsCalendarHandler(
         }
 
         var (peer, savedPeer, ownerPeerId) = MessageSearchMongoHelper.ResolveScope(peerHelper, input, obj.Peer, obj.SavedPeerId);
+        var urlOnly = MessageFilterHelper.IsUrlFilter(obj.Filter);
         var searchOutput = await messageAppService.SearchAsync(new SearchInput
         {
             OwnerPeerId = ownerPeerId,
@@ -87,7 +88,12 @@ internal sealed class GetSearchResultsCalendarHandler(
             Peer = peer,
             MaxDate = obj.OffsetDate,
             MessageType = MessageFilterHelper.IsPinnedFilter(obj.Filter) ? MessageType.Pinned : MessageType.Unknown,
-            MessageTypes = MessageFilterHelper.GetMessageTypes(obj.Filter),
+            MessageTypes = urlOnly ? [] : MessageFilterHelper.GetMessageTypes(obj.Filter),
+            MessageActionType = MessageFilterHelper.GetMessageActionType(obj.Filter),
+            UrlOnly = urlOnly,
+            RoundVideoOnly = MessageFilterHelper.IsRoundVideoOnlyFilter(obj.Filter),
+            RoundVoiceOnly = MessageFilterHelper.IsRoundVoiceFilter(obj.Filter),
+            PhoneCallMissedOnly = MessageFilterHelper.IsPhoneCallMissedOnlyFilter(obj.Filter),
             SavedPeerId = savedPeer
         });
         var converted = getHistoryConverterService.ToMessages(input, searchOutput, input.Layer);

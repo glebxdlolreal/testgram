@@ -11,8 +11,11 @@ public class QrCodeLoginDomainEventHandler(
     {
         var ttlSeconds = Math.Max(MyTelegramConsts.QrCodeExpireSeconds, 60);
         var expireDate = DateTime.UtcNow.AddSeconds(ttlSeconds).ToTimestamp();
+        var keyAuthKeyId = domainEvent.AggregateEvent.QrCodeLoginRequestPermAuthKeyId != 0
+            ? domainEvent.AggregateEvent.QrCodeLoginRequestPermAuthKeyId
+            : domainEvent.AggregateEvent.QrCodeLoginRequestTempAuthKeyId;
         var item = new LoginTokenCacheItem(
-            domainEvent.AggregateEvent.QrCodeLoginRequestTempAuthKeyId,
+            keyAuthKeyId,
             domainEvent.AggregateEvent.UserId,
             domainEvent.AggregateEvent.Token,
             expireDate,

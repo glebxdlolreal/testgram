@@ -26,6 +26,22 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
     protected override async Task<IAffectedHistory> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestDeleteHistory obj)
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        var hasDateRange = obj.MinDate > 0 || obj.MaxDate > 0;
+        var isPrivatePeer = peer.PeerType is PeerType.User or PeerType.Self;
+        if (!isPrivatePeer)
+        {
+            if (hasDateRange)
+            {
+                RpcErrors.RpcErrors400.ChatRevokeDateUnsupported.ThrowRpcError();
+            }
+
+            // The history of channels/supergroups is deleted with channels.deleteHistory
+            if (peer.PeerType != PeerType.Chat)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
+        }
+
         var pageSize = MyTelegramConsts.ClearHistoryDefaultPageSize;
         var maxId = obj.MaxId;
         if (maxId > 0)
@@ -45,6 +61,7 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
             };
         }
 
+        var isLastBatch = messageItemsToBeDeleted.Count(p => p.OwnerUserId == input.UserId) < pageSize;
         var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
         int? newTopMessageId = null;
         var hasSavedReactionTags = false;
@@ -66,7 +83,7 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
                 .AnyAsync();
         }
 
-        var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false, newTopMessageId, isLastBatch: false, isSavedMessages: isSavedMessages, hasSavedReactionTags: hasSavedReactionTags);
+        var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false, newTopMessageId, isLastBatch: isLastBatch, isSavedMessages: isSavedMessages, hasSavedReactionTags: hasSavedReactionTags);
         await commandBus.PublishAsync(command);
         return null !;
     }

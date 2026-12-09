@@ -150,18 +150,42 @@ public class AppCodeAggregateTests : TestsFor<AppCodeAggregate>
     }
 
     [Fact]
-    public void CheckSignUpCode_With_Correct_PhoneCode_For_Old_User()
+    public void CheckSignUpCode_After_Existing_User_SignIn_Throws_PhoneCodeExpired()
     {
         var oldUid = 1;
         CreateAppCodeAggregate(oldUid);
         ApplyValidSignInCode(oldUid);
 
-        Sut.CheckSignUpCode(A<RequestInfo>(), oldUid, _validPhoneCodeHash, 0, _phoneNumber, "0", null);
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.CheckSignUpCode(A<RequestInfo>(), oldUid, _validPhoneCodeHash, 0, _phoneNumber, "0", null));
 
-        var checkSignUpCodeCompletedEvent = Sut.UncommittedEvents.Single().AggregateEvent.ShouldBeOfType<CheckSignUpCodeCompletedEvent>();
-        checkSignUpCodeCompletedEvent.IsCodeValid.ShouldBeTrue();
-        checkSignUpCodeCompletedEvent.UserId.ShouldBe(oldUid);
-        checkSignUpCodeCompletedEvent.PhoneNumber.ShouldBe(_phoneNumber);
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.PhoneCodeExpired.Message);
+    }
+
+    [Fact]
+    public void CheckSignInCode_Replay_After_Existing_User_SignIn_Throws_PhoneCodeExpired()
+    {
+        var oldUid = 1;
+        CreateAppCodeAggregate(oldUid);
+        ApplyValidSignInCode(oldUid);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.CheckSignInCode(A<RequestInfo>(), "0", oldUid));
+
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.PhoneCodeExpired.Message);
+    }
+
+    [Fact]
+    public void CheckSignUpCode_Replay_After_Successful_SignUp_Throws_PhoneCodeExpired()
+    {
+        CreateAppCodeAggregate();
+        ApplyValidSignInCode();
+        Sut.CheckSignUpCode(A<RequestInfo>(), 0, _validPhoneCodeHash, 0, _phoneNumber, "0", null);
+
+        var exception = Assert.Throws<RpcException>(() =>
+            Sut.CheckSignUpCode(A<RequestInfo>(), 0, _validPhoneCodeHash, 0, _phoneNumber, "0", null));
+
+        exception.Message.ShouldBe(RpcErrors.RpcErrors400.PhoneCodeExpired.Message);
     }
 
     [Fact]

@@ -20,7 +20,10 @@ ISagaIsStartedBy<MessageAggregate, MessageId, OutboxMessageEditedEventV2>,
         Emit(new EditInboxMessageStartedSagaEvent(
             domainEvent.AggregateEvent.OldMessageItem,
             domainEvent.AggregateEvent.NewMessageItem));
-        await HandleEditInboxCompletedAsync(domainEvent.AggregateEvent.OldMessageItem.OwnerPeer.PeerId);
+        if (!domainEvent.AggregateEvent.IsSkipped)
+        {
+            await HandleEditInboxCompletedAsync(domainEvent.AggregateEvent.OldMessageItem.OwnerPeer.PeerId);
+        }
         await HandleEditCompletedAsync();
     }
 
@@ -42,7 +45,11 @@ ISagaIsStartedBy<MessageAggregate, MessageId, OutboxMessageEditedEventV2>,
 
     private void EditInbox(OutboxMessageEditedEventV2 aggregateEvent)
     {
+        var oldItem = aggregateEvent.OldMessageItem;
         var newItem = aggregateEvent.NewMessageItem;
+        var textChanged = newItem.Message != oldItem.Message ||
+                          newItem.InboxMessageEncryptedData != null ||
+                          (oldItem.EncryptedData != null && newItem.EncryptedData == null);
 
         if (aggregateEvent.OldMessageItem.InboxItems?.Count > 0)
         {
@@ -52,16 +59,17 @@ ISagaIsStartedBy<MessageAggregate, MessageId, OutboxMessageEditedEventV2>,
                     MessageId.Create(inboxItem.InboxOwnerPeerId, inboxItem.InboxMessageId),
                     _state.RequestInfo,
                     inboxItem.InboxMessageId,
-                    newItem.Message,
+                    textChanged ? newItem.Message : null,
                     newItem.EditDate ?? DateTime.UtcNow.ToTimestamp(),
                     newItem.Entities,
-                    newItem.Media,
+                    newItem.Media ?? new TMessageMediaEmpty(),
                     newItem.ReplyMarkup,
                     newItem.InvertMedia,
                     newItem.Hashtags,
                     // With message encryption on, the text travels only encrypted, once per owner: the
                     // recipient's copy needs its own ciphertext or it keeps showing the old text.
-                    newItem.InboxMessageEncryptedData
+                    textChanged ? newItem.InboxMessageEncryptedData : null,
+                    sourceEditVersion: newItem.EditVersion
                 );
                 Publish(command);
             }

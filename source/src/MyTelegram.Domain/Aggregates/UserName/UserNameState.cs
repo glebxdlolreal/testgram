@@ -6,7 +6,7 @@ public class UserNameState : AggregateState<UserNameAggregate, UserNameId, UserN
     IApply<UserNameDeletedEvent>
 {
     public bool IsDeleted { get; private set; }
-    public Peer Peer { get; private set; } = default!;
+    public Peer? Peer { get; private set; }
     public string? UserName { get; private set; }
 
     public void Apply(UserNameCreatedEvent aggregateEvent)
@@ -32,5 +32,6 @@ public class UserNameState : AggregateState<UserNameAggregate, UserNameId, UserN
     {
         UserName = snapshot.UserName;
         IsDeleted = snapshot.IsDeleted;
+        Peer = snapshot.Peer;
     }
 }

@@ -5,7 +5,8 @@ namespace MyTelegram.Services.Services;
 public class SessionMessageDataProcessor(
     IEventBus eventBus,
     IGZipHelper gZipHelper,
-    IRpcAnswerStore? rpcAnswerStore = null) : IDataProcessor<ISessionMessage>
+    IRpcAnswerStore? rpcAnswerStore = null,
+    ILogger<SessionMessageDataProcessor>? logger = null) : IDataProcessor<ISessionMessage>
 {
     private const int RpcResultGzipThresholdBytes = 500;
     private const int PushUpdateGzipThresholdBytes = 1024;
@@ -123,7 +124,12 @@ public class SessionMessageDataProcessor(
         if (evt.DataObject is TRpcResult rpcResult)
         {
             using var writer = new ArrayPoolBufferWriter<byte>();
-            evt.DataObject.Serialize(writer);
+            if (!TrySerializeRpcResult(rpcResult, writer))
+            {
+                await PublishInternalErrorAsync(evt, rpcResult.ReqMsgId).ConfigureAwait(false);
+                return;
+            }
+
             ReadOnlyMemory<byte> payloadBytes;
 
             if (writer.WrittenCount > RpcResultGzipThresholdBytes)
@@ -185,6 +191,62 @@ public class SessionMessageDataProcessor(
         {
             await eventBus.PublishAsync(evt).ConfigureAwait(false);
         }
+    }
+
+    private bool TrySerializeRpcResult(TRpcResult rpcResult, ArrayPoolBufferWriter<byte> writer)
+    {
+        try
+        {
+            rpcResult.Serialize(writer);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // A result that cannot be serialized (for example a required string that is null) must not leave the
+            // client waiting for an answer that never comes.
+            logger?.LogError(
+                ex,
+                "Failed to serialize rpc_result, reqMsgId: {ReqMsgId}, resultType: {ResultType}",
+                rpcResult.ReqMsgId,
+                rpcResult.Result?.GetType().Name);
+            return false;
+        }
+    }
+
+    private async Task PublishInternalErrorAsync(DataResultResponseReceivedEvent response, long reqMsgId)
+    {
+        using var writer = new ArrayPoolBufferWriter<byte>();
+        new TRpcResult
+        {
+            ReqMsgId = reqMsgId,
+            Result = new TRpcError
+            {
+                ErrorCode = MyTelegramConsts.InternalErrorCode,
+                ErrorMessage = MyTelegramConsts.InternalErrorMessage
+            }
+        }.Serialize(writer);
+
+        var payloadBytes = writer.WrittenMemory.ToArray();
+
+        if (rpcAnswerStore != null && response.ReqMsgId != 0)
+        {
+            var shouldSend = await rpcAnswerStore.SaveAnswerAsync(
+                response.TempAuthKeyId,
+                response.ReqMsgId,
+                response.ReqMsgId,
+                0,
+                payloadBytes).ConfigureAwait(false);
+            if (!shouldSend)
+            {
+                return;
+            }
+        }
+
+        await eventBus.PublishAsync(response with
+        {
+            DataObject = null,
+            Data = payloadBytes
+        }).ConfigureAwait(false);
     }
 
     internal ReadOnlyMemory<byte> CompressIfLargePush(ReadOnlyMemory<byte> data)

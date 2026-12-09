@@ -14,7 +14,8 @@ public interface ISendVoteConverterService
         List<string> chosenOptions,
         Peer? peer = null,
         int? msgId = null,
-        IReadOnlyCollection<long>? recentVoterPeerIds = null);
+        IReadOnlyCollection<long>? recentVoterPeerIds = null,
+        long selfUserId = 0);
 
     /// <summary>
     /// Builds an <c>updateMessagePollVote</c> announcing a single peer's vote. Only sent for

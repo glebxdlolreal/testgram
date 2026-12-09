@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using EventFlow.Queries;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -90,7 +92,9 @@ public class UserDataSeeder(
             return false;
         }
 
-        var accessHash = Random.Shared.NextInt64();
+        Span<byte> accessHashBytes = stackalloc byte[8];
+        RandomNumberGenerator.Fill(accessHashBytes);
+        var accessHash = BinaryPrimitives.ReadInt64LittleEndian(accessHashBytes);
         var createUserCommand =
             new CreateUserCommand(aggregateId,
                 // The request id seeds the deterministic source id of every command the create-user

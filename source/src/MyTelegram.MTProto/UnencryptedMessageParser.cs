@@ -2,16 +2,16 @@
 
 public class UnencryptedMessageParser : IUnencryptedMessageParser, ITransientDependency
 {
+    // auth_key_id (8) + message_id (8) + message_data_length (4) + constructor id (4)
+    private const int MinLength = 8 + 8 + 4 + 4;
+
     public UnencryptedMessage Parse(ReadOnlyMemory<byte> data)
     {
-        // auth_key_id(8) + message_id(8) + message_data_length(4)
-        const int HeaderLength = 20;
-
         var span = data.Span;
-        if (span.Length < HeaderLength)
+        if (span.Length < MinLength)
         {
-            throw new InvalidOperationException(
-                $"Unencrypted message is too short: {span.Length} bytes, need at least {HeaderLength}.");
+            throw new MtpTransportException(
+                $"Unencrypted message is too short: {span.Length} bytes, need at least {MinLength}.");
         }
 
         var offset = 0;
@@ -26,8 +26,8 @@ public class UnencryptedMessageParser : IUnencryptedMessageParser, ITransientDep
         // constructor id read below and must not run past the end of the frame.
         if (messageDataLength < 4 || messageDataLength > span.Length - offset)
         {
-            throw new InvalidOperationException(
-                $"Invalid message_data_length: {messageDataLength}, available: {span.Length - offset}.");
+            throw new MtpTransportException(
+                $"Invalid unencrypted message_data_length: {messageDataLength}, available: {span.Length - offset}.");
         }
 
         var messageData = data.Slice(offset, messageDataLength);

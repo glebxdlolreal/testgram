@@ -17,122 +17,141 @@ public class DefaultDataProcessor<TData>(
     : IDataProcessor<TData>
     where TData : DataReceivedEvent
 {
-    public virtual Task ProcessAsync(TData obj, CancellationToken cancellationToken = default)
+    public virtual async Task ProcessAsync(TData obj, CancellationToken cancellationToken = default)
     {
-        Task.Run(async () =>
+        var sw = Stopwatch.StartNew();
+        IObject? data = null;
+        IObjectHandler? handler = null;
+        var req = GetRequestInput(obj);
+        var acquiredRequestCheck = false;
+        var isDuplicateRequest = false;
+        try
         {
-            var sw = Stopwatch.StartNew();
-            if (handlerHelper.TryGetHandler(obj.ObjectId, out var handler))
+            if (rpcAnswerStore != null && req.ReqMsgId != 0)
             {
+                await rpcAnswerStore.MarkRunningAsync(req.AuthKeyId, req.ReqMsgId);
+            }
 
-                IObject? data = null;
-                var req = GetRequestInput(obj);
+            if (!handlerHelper.TryGetHandler(obj.ObjectId, out handler))
+            {
                 try
                 {
-                    if (rpcAnswerStore != null && req.ReqMsgId != 0)
-                    {
-                        await rpcAnswerStore.MarkRunningAsync(req.AuthKeyId, req.ReqMsgId);
-                    }
-
                     data = GetData(obj);
-
-                    if (BotMethodPolicy.IsForbiddenForBot(req.UserId, data))
-                    {
-                        RpcErrors.RpcErrors400.BotMethodInvalid.ThrowRpcError();
-                    }
-
-                    bool needToCheckRequest = handler is IDistinctObjectHandler ||
-                                              ObjectIdConsts.CommandServerHandlers.ContainsKey(req.ObjectId);
-
-                    if (!needToCheckRequest && data is IHasSubQuery subQuery)
-                    {
-                        // Recurses to the innermost query so any depth of invoke* nesting is unwrapped.
-                        // The old two-level walk let a triple-nested wrapper (e.g.
-                        // invokeWithoutUpdates(invokeWithReCaptcha(invokeWithBusinessConnection(...))))
-                        // skip the replay/dedup gate on state-changing commands.
-                        needToCheckRequest =
-                            ObjectIdConsts.CommandServerHandlers.ContainsKey(subQuery.GetObjectId());
-                    }
-
-                    if (needToCheckRequest)
-                    {
-                        if (!await requestHelper.CheckRequestAsync(req))
-                        {
-                            return;
-                        }
-                    }
-
-                    // The input*FromMessage constructors replace an access hash with a cited message
-                    // context, so they are the one input the access-hash check cannot cover. Proving
-                    // the context here means no handler can accept one unproven.
-                    // See https://corefork.telegram.org/api/min
-                    foreach (var validator in fromMessageContextValidators ?? [])
-                    {
-                        await validator.ValidateAsync(req, data);
-                    }
-
-                    var handlerName = handler.GetType().Name;
-                    // Updates.getDifference and langpack.getDifference use the same handler name
-                    if (req.ObjectId == 0xcd984aa5)
-                    {
-                        handlerName = $"{handlerName}(langpack)";
-                    }
-
-                    if (data is IHasSubQuery)
-                    {
-                        handlerName = handlerHelper.GetHandlerFullName(data);
-                    }
-
-                    var r = await handler.HandleAsync(req, data);
-                    sw.Stop();
-
-                    logger.UserRequestHandled(
-                        obj.UserId,
-                        req.ReqMsgId,
-                        handlerName,
-                        obj.DeviceType,
-                        obj.Layer,
-                        sw.Elapsed.TotalMilliseconds
-                    );
-
-                    if (logger.IsEnabled(LogLevel.Debug))
-                    {
-                        logger.LogDebug(
-                            "User {UserId} {Handler} {DeviceType}[{Layer}] {ElapsedMs}ms. [{@Input}] Request data: {@Request}, Response: {@Response}",
-                            obj.UserId,
-                            handlerName,
-                            obj.DeviceType,
-                            obj.Layer,
-                            sw.Elapsed.TotalMilliseconds,
-                            req,
-                            data,
-                            r
-                        );
-                    }
-
-                    if (r != null!)
-                    {
-                        await SendMessageToPeerAsync(GetRequestInput(obj).ToRequestInfo(), r);
-                    }
-
-                    await invokeAfterMsgProcessor.AddCompletedReqMsgIdAsync(obj.ReqMsgId);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    await exceptionProcessor.HandleExceptionAsync(ex, req, data,
-                        handler.GetType().Name);
+                    // Unknown constructor may not be deserializable; fall through to NotImplementedException.
                 }
-                finally
-                {
-                    if (obj is IMayHaveMemoryOwner mayHaveMemoryOwner)
-                    {
-                        mayHaveMemoryOwner.MemoryOwner?.Dispose();
-                    }
-                }
+
+                throw new NotImplementedException($"Unsupported request: {obj.ObjectId:x8}");
             }
-        });
 
-        return Task.CompletedTask;
+            data = GetData(obj);
+
+            if (BotMethodPolicy.IsForbiddenForBot(req.UserId, data))
+            {
+                RpcErrors.RpcErrors400.BotMethodInvalid.ThrowRpcError();
+            }
+
+            bool needToCheckRequest = handler is IDistinctObjectHandler ||
+                                      ObjectIdConsts.CommandServerHandlers.ContainsKey(req.ObjectId);
+
+            if (!needToCheckRequest && data is IHasSubQuery subQuery)
+            {
+                // Recurses to the innermost query so any depth of invoke* nesting is unwrapped.
+                // The old two-level walk let a triple-nested wrapper (e.g.
+                // invokeWithoutUpdates(invokeWithReCaptcha(invokeWithBusinessConnection(...))))
+                // skip the replay/dedup gate on state-changing commands.
+                needToCheckRequest =
+                    ObjectIdConsts.CommandServerHandlers.ContainsKey(subQuery.GetObjectId());
+            }
+
+            if (needToCheckRequest)
+            {
+                if (!await requestHelper.CheckRequestAsync(req))
+                {
+                    isDuplicateRequest = true;
+                    return;
+                }
+
+                acquiredRequestCheck = true;
+            }
+
+            // The input*FromMessage constructors replace an access hash with a cited message
+            // context, so they are the one input the access-hash check cannot cover. Proving
+            // the context here means no handler can accept one unproven.
+            // See https://corefork.telegram.org/api/min
+            foreach (var validator in fromMessageContextValidators ?? [])
+            {
+                await validator.ValidateAsync(req, data);
+            }
+
+            var handlerName = handler.GetType().Name;
+            // Updates.getDifference and langpack.getDifference use the same handler name
+            if (req.ObjectId == 0xcd984aa5)
+            {
+                handlerName = $"{handlerName}(langpack)";
+            }
+
+            if (data is IHasSubQuery)
+            {
+                handlerName = handlerHelper.GetHandlerFullName(data);
+            }
+
+            var r = await handler.HandleAsync(req, data);
+            sw.Stop();
+
+            logger.UserRequestHandled(
+                obj.UserId,
+                req.ReqMsgId,
+                handlerName,
+                obj.DeviceType,
+                obj.Layer,
+                sw.Elapsed.TotalMilliseconds
+            );
+
+            if (logger.IsEnabled(LogLevel.Debug))
+            {
+                logger.LogDebug(
+                    "User {UserId} {Handler} {DeviceType}[{Layer}] {ElapsedMs}ms. [{@Input}] Request data: {@Request}, Response: {@Response}",
+                    obj.UserId,
+                    handlerName,
+                    obj.DeviceType,
+                    obj.Layer,
+                    sw.Elapsed.TotalMilliseconds,
+                    req,
+                    data,
+                    r
+                );
+            }
+
+            if (r != null!)
+            {
+                await SendMessageToPeerAsync(req.ToRequestInfo(), r);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (acquiredRequestCheck)
+            {
+                requestHelper.ReleaseRequest(req);
+            }
+
+            await exceptionProcessor.HandleExceptionAsync(ex, req, data,
+                handler?.GetType().Name);
+        }
+        finally
+        {
+            if (!isDuplicateRequest)
+            {
+                await invokeAfterMsgProcessor.AddCompletedReqMsgIdAsync(obj.ReqMsgId);
+            }
+
+            if (obj is IMayHaveMemoryOwner mayHaveMemoryOwner)
+            {
+                mayHaveMemoryOwner.MemoryOwner?.Dispose();
+            }
+        }
     }
 
     protected virtual IObject GetData(TData obj)

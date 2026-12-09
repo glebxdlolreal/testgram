@@ -1,6 +1,6 @@
 ﻿namespace MyTelegram.Converters.TLObjects.LatestLayer;
 
-internal sealed class PeerSettingsConverter(IObjectMapper objectMapper, IPeerHelper peerHelper)
+internal sealed class PeerSettingsConverter(IObjectMapper objectMapper)
     : IPeerSettingsConverter, ITransientDependency
 {
     public int Layer => Layers.LayerLatest;
@@ -8,8 +8,7 @@ internal sealed class PeerSettingsConverter(IObjectMapper objectMapper, IPeerHel
     public IPeerSettings ToPeerSettings(long selfUserId, long targetUserId, IPeerSettingsReadModel? readModel,
         ContactType? contactType)
     {
-        if (targetUserId == MyTelegramConsts.NotificationServiceUserId || selfUserId == targetUserId ||
-            peerHelper.IsBotUser(targetUserId))
+        if (targetUserId == MyTelegramConsts.NotificationServiceUserId || selfUserId == targetUserId)
         {
             return new TPeerSettings();
         }

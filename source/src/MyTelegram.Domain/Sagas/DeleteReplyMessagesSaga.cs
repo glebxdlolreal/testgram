@@ -204,6 +204,7 @@ public class DeleteChannelMessagesSagaState : AggregateState<DeleteChannelMessag
     public List<int> ActuallyDeletedMessageIds { get; } = new();
     public bool IsDeleteHistory { get; private set; }
     public bool IsLastBatch { get; private set; }
+    public bool IsDeleteHistoryForEveryone { get; private set; }
 
     public long? DiscussionGroupChannelId { get; private set; }
     public List<int>? RepliesMessageIds { get; private set; }
@@ -221,6 +222,7 @@ public class DeleteChannelMessagesSagaState : AggregateState<DeleteChannelMessag
         TotalCount = MessageIds.Count;
         IsDeleteHistory = aggregateEvent.IsDeleteHistory;
         IsLastBatch = aggregateEvent.IsLastBatch;
+        IsDeleteHistoryForEveryone = aggregateEvent.IsDeleteHistoryForEveryone;
         DiscussionGroupChannelId = aggregateEvent.DiscussionGroupChannelId;
         RepliesMessageIds = aggregateEvent.RepliesMessageIds?.ToList() ?? null;
         NewTopMessageId = aggregateEvent.NewTopMessageId;
@@ -358,11 +360,11 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
         {
             if (_state.ActuallyDeletedMessageIds.Count == 0)
             {
-                Emit(new DeleteChannelMessagesAlreadyDeletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.IsDeleteHistory));
+                Emit(new DeleteChannelMessagesAlreadyDeletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.IsDeleteHistory, _state.IsDeleteHistoryForEveryone));
             }
             else if (_state.IsDeleteHistory)
             {
-                Emit(new DeleteChannelHistoryCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId, _state.IsLastBatch));
+                Emit(new DeleteChannelHistoryCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId, _state.IsLastBatch, _state.IsDeleteHistoryForEveryone));
             }
             else
             {
@@ -401,7 +403,7 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
             domainEvent.AggregateEvent.MessageIds,
             domainEvent.AggregateEvent.NewTopMessageId,
             null,
-            true, null, null, null, domainEvent.AggregateEvent.IsLastBatch));
+            true, null, null, null, domainEvent.AggregateEvent.IsLastBatch, domainEvent.AggregateEvent.IsDeleteHistoryForEveryone));
         foreach (var messageId in domainEvent.AggregateEvent.MessageIds)
         {
             var command = new DeleteChannelMessageCommand(MessageId.Create(domainEvent.AggregateEvent.ChannelId, messageId),
@@ -413,11 +415,12 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
     }
 }
 
-public class DeleteChannelMessagesAlreadyDeletedSagaEvent(RequestInfo requestInfo, long channelId, bool isDeleteHistory)
+public class DeleteChannelMessagesAlreadyDeletedSagaEvent(RequestInfo requestInfo, long channelId, bool isDeleteHistory, bool isDeleteHistoryForEveryone = false)
     : RequestAggregateEvent2<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>(requestInfo)
 {
     public long ChannelId { get; } = channelId;
     public bool IsDeleteHistory { get; } = isDeleteHistory;
+    public bool IsDeleteHistoryForEveryone { get; } = isDeleteHistoryForEveryone;
 }
 
 public class DeleteChannelMessagesCompletedSagaEvent(RequestInfo requestInfo, long channelId, int pts, int ptsCount,
@@ -432,7 +435,7 @@ public class DeleteChannelMessagesCompletedSagaEvent(RequestInfo requestInfo, lo
 }
 
 public class DeleteChannelHistoryCompletedSagaEvent(RequestInfo requestInfo, long channelId, int pts, int ptsCount,
-        List<int> messageIds, int newTopMessageId, bool isLastBatch = false)
+        List<int> messageIds, int newTopMessageId, bool isLastBatch = false, bool isDeleteHistoryForEveryone = false)
     : RequestAggregateEvent2<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>(requestInfo)
 {
     public long ChannelId { get; } = channelId;
@@ -441,6 +444,7 @@ public class DeleteChannelHistoryCompletedSagaEvent(RequestInfo requestInfo, lon
     public List<int> MessageIds { get; } = messageIds;
     public int NewTopMessageId { get; } = newTopMessageId;
     public bool IsLastBatch { get; } = isLastBatch;
+    public bool IsDeleteHistoryForEveryone { get; } = isDeleteHistoryForEveryone;
 }
 
 public class DeleteChannelMessagePtsIncrementedSagaEvent(long channelId, int pts) : AggregateEvent<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>
@@ -455,7 +459,8 @@ public class
         int? newTopMessageIdForDiscussionGroup,
         bool isDeleteHistory, long? discussionGroupChannelId, IReadOnlyCollection<int>? repliesMessageIds,
         IReadOnlyList<MyTelegram.Schema.IMessage>? messagesToLog,
-        bool isLastBatch = false)
+        bool isLastBatch = false,
+        bool isDeleteHistoryForEveryone = false)
     : AggregateEvent<DeleteChannelMessagesSaga, DeleteChannelMessagesSagaId>
 {
     public RequestInfo RequestInfo { get; } = requestInfo;
@@ -468,4 +473,5 @@ public class
     public IReadOnlyCollection<int>? RepliesMessageIds { get; } = repliesMessageIds;
     public IReadOnlyList<MyTelegram.Schema.IMessage>? MessagesToLog { get; } = messagesToLog;
     public bool IsLastBatch { get; } = isLastBatch;
+    public bool IsDeleteHistoryForEveryone { get; } = isDeleteHistoryForEveryone;
 }

@@ -5,7 +5,8 @@ public class ChatAndChannelMemberStateChangedEventHandler(IEventBus eventBus) :
     ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberCreatedEvent>,
     //ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberJoinedEvent>,
     ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberBannedRightsChangedEvent>,
-    ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberLeftEvent>
+    ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberLeftEvent>,
+    ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberLeftEvent2>
 {
     public Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelCreatedEvent> domainEvent,
         CancellationToken cancellationToken)
@@ -59,6 +60,14 @@ public class ChatAndChannelMemberStateChangedEventHandler(IEventBus eventBus) :
     {
         return eventBus.PublishAsync(new ChannelMemberChangedEvent(domainEvent.AggregateEvent.ChannelId,
             MemberStateChangeType.Remove,
-            new[] { domainEvent.AggregateEvent.MemberUserId }));
+            [domainEvent.AggregateEvent.MemberUserId]));
+    }
+
+    public Task HandleAsync(IDomainEvent<ChannelMemberAggregate, ChannelMemberId, ChannelMemberLeftEvent2> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        return eventBus.PublishAsync(new ChannelMemberChangedEvent(domainEvent.AggregateEvent.ChannelId,
+            MemberStateChangeType.Remove,
+            [domainEvent.AggregateEvent.MemberUserId]));
     }
 }

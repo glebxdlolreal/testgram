@@ -1,6 +1,6 @@
 ﻿namespace MyTelegram.Messenger.Services.Impl;
 
-public class PeerSettingsAppService(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IChannelAppService channelAppService) : IPeerSettingsAppService, ITransientDependency
+public class PeerSettingsAppService(IQueryProcessor queryProcessor, IChannelAppService channelAppService) : IPeerSettingsAppService, ITransientDependency
 {
     /// <summary>
     /// How far back a join request still explains an incoming chat from a chat admin.
@@ -10,7 +10,7 @@ public class PeerSettingsAppService(IQueryProcessor queryProcessor, IPeerHelper 
     public async Task<PeerSettings> GetAsync(long userId,
         Peer peer)
     {
-        if (userId == peer.PeerId || peerHelper.IsBotUser(userId))
+        if (userId == peer.PeerId)
         {
             return new PeerSettings();
         }
@@ -80,7 +80,7 @@ public class PeerSettingsAppService(IQueryProcessor queryProcessor, IPeerHelper 
 
     public Task<IPeerSettingsReadModel?> GetPeerSettingsAsync(long userId, long peerId)
     {
-        if (userId == peerId || peerHelper.IsBotUser(peerId))
+        if (userId == peerId)
         {
             return Task.FromResult<IPeerSettingsReadModel?>(null);
         }

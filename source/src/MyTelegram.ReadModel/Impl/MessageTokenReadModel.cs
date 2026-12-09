@@ -2,7 +2,8 @@
 
 public class MessageTokenReadModel : IMessageTokenReadModel,
     IAmReadModelFor<MessageTokenAggregate, MessageTokenId, MessageTokenCreatedEvent>,
-    IAmReadModelFor<MessageTokenAggregate, MessageTokenId, MessageTokenDeletedEvent>
+    IAmReadModelFor<MessageTokenAggregate, MessageTokenId, MessageTokenDeletedEvent>,
+    IAmReadModelFor<MessageTokenAggregate, MessageTokenId, MessageTokenPinnedUpdatedEvent>
 {
     public long OwnerPeerId { get; private set; }
     public PeerType ToPeerType { get; private set; }
@@ -49,6 +50,13 @@ public class MessageTokenReadModel : IMessageTokenReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<MessageTokenAggregate, MessageTokenId, MessageTokenDeletedEvent> domainEvent, CancellationToken cancellationToken)
     {
         context.MarkForDeletion();
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<MessageTokenAggregate, MessageTokenId, MessageTokenPinnedUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Pinned = domainEvent.AggregateEvent.Pinned;
 
         return Task.CompletedTask;
     }

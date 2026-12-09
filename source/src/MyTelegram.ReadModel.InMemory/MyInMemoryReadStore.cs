@@ -1,4 +1,5 @@
-﻿using MyTelegram.EventFlow.ReadStores;
+﻿using EventFlow.Exceptions;
+using MyTelegram.EventFlow.ReadStores;
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 
@@ -72,13 +73,16 @@ public class MyInMemoryReadStore<TReadModel>(ILogger<MyInMemoryReadStore<TReadMo
                 //_readModels.TryAdd(readModelId, readModelEnvelope);
                 if (isNew)
                 {
-                    _readModels.TryAdd(readModelId, readModelEnvelope);
+                    if (!_readModels.TryAdd(readModelId, readModelEnvelope))
+                    {
+                        throw new OptimisticConcurrencyException($"In-memory read model '{readModelId}' was concurrently inserted.");
+                    }
                 }
                 else
                 {
                     if (!_readModels.TryUpdate(readModelId, readModelEnvelope, oldReadModelEnvelope))
                     {
-                        Console.WriteLine("Update inmemory readmodel failed");
+                        throw new OptimisticConcurrencyException($"In-memory read model '{readModelId}' was concurrently updated.");
                     }
                 }
 
@@ -157,10 +161,9 @@ public class MyInMemoryReadStore<TReadModel>(ILogger<MyInMemoryReadStore<TReadMo
 
     public Task<long> CountAsync(Expression<Func<TReadModel, bool>> filter, CancellationToken cancellationToken = default)
     {
-        var query = _readModels.Values.Select(p => p.ReadModel).AsQueryable();
-        var query2 = CreateQuery(query, p => p);
+        var query = _readModels.Values.Select(p => p.ReadModel).AsQueryable().Where(filter);
 
-        return Task.FromResult<long>(query2.Count());
+        return Task.FromResult<long>(query.Count());
     }
 
     public async Task<List<TResult>> GroupByAsync<TKey, TResult>(Expression<Func<TReadModel, bool>>? filter, 

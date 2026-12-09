@@ -26,13 +26,15 @@ internal sealed class ToggleSignaturesHandler(
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleSignatures obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
-        await commandBus.PublishAsync(new ToggleSignatureCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.SignaturesEnabled, obj.ProfilesEnabled));
+        // Any admin with the change_info right can toggle signatures (also validated by ChannelAggregate)
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.ChangeInfo);
+        var profilesEnabled = obj.SignaturesEnabled && obj.ProfilesEnabled;
+        await commandBus.PublishAsync(new ToggleSignatureCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.SignaturesEnabled, profilesEnabled));
 
         // Log to admin log. Signatures and author profiles are two separate settings toggled by the
         // same method, and the client renders them as two distinct entries.
         await AdminLogHelper.LogToggleSignatures(mongoDatabase, channelId, input.UserId, obj.SignaturesEnabled);
-        await AdminLogHelper.LogToggleSignatureProfiles(mongoDatabase, channelId, input.UserId, obj.ProfilesEnabled);
+        await AdminLogHelper.LogToggleSignatureProfiles(mongoDatabase, channelId, input.UserId, profilesEnabled);
 
         return null !;
     }

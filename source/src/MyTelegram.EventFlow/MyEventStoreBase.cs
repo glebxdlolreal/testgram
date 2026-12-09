@@ -44,6 +44,8 @@ public class MyEventStoreBase(
             aggregateType.PrettyPrint(),
             id);
 
+        var persistence = GetEventPersistence<TAggregate>();
+        var isEphemeralPersistence = persistence is INullEventPersistence or IInMemoryEventPersistence;
         var batchId = Guid.NewGuid().ToString();
         var storeMetadata = new[]
         {
@@ -58,11 +60,20 @@ public class MyEventStoreBase(
                     .SelectMany(p => p.ProvideMetadata<TAggregate, TIdentity>(id, e.AggregateEvent, e.Metadata))
                     .Concat(e.Metadata)
                     .Concat(storeMetadata);
+                if (isEphemeralPersistence)
+                {
+                    // Aggregates backed by NullEventPersistence or InMemoryEventPersistence do not persist event streams permanently,
+                    // so (id, version) can repeat across restarts or after stream deletion/expiration.
+                    md = md
+                        .Where(kv => kv.Key != MetadataKeys.EventId)
+                        .Append(new KeyValuePair<string, string>(MetadataKeys.EventId, global::EventFlow.Aggregates.EventId.New.Value));
+                }
+
                 return eventJsonSerializer.Serialize(e.AggregateEvent, md);
             })
             .ToList();
 
-        var committedDomainEvents = await GetEventPersistence<TAggregate>().CommitEventsAsync(
+        var committedDomainEvents = await persistence.CommitEventsAsync(
                 id,
                 serializedEvents,
                 cancellationToken)

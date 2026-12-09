@@ -219,12 +219,15 @@ internal sealed class SendStarsFormHandler(
         // dialogs and update pushes all behave exactly as for a free invite link.
         // Detached: this request is answered with payments.paymentResult below, so the import saga
         // must not send its own updates as a second rpc_result for the same msg_id.
+        var channelHistoryMinId = channelReadModel.HiddenPreHistory ? channelReadModel.TopMessageId : 0;
         var command = new ImportChatInviteCommand(
             ChatInviteId.Create(chatInviteReadModel.PeerId, chatInviteReadModel.InviteId),
             StarsSubscriptionJoinUpdates.Detached(input.ToRequestInfo()),
             ChatInviteRequestState.NoApprovalRequired,
             DateTime.UtcNow.ToTimestamp(),
-            subscription!.UntilDate);
+            subscription!.UntilDate,
+            channelReadModel.TopMessageId,
+            channelHistoryMinId);
         await commandBus.PublishAsync(command);
 
         var updates = await StarsSubscriptionJoinUpdates.BuildAsync(chatConverterService, input,

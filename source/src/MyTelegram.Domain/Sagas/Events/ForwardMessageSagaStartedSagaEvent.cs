@@ -15,7 +15,8 @@ public class ForwardMessageSagaStartedSagaEvent(
     bool dropMediaCaptions,
     bool noForwards,
     Dictionary<int, int>? sourceToNewMessageId = null,
-    bool withMyScore = false
+    bool withMyScore = false,
+    int? videoTimestamp = null
 )
     : RequestAggregateEvent2<ForwardMessageSaga, ForwardMessageSagaId>(requestInfo)
 {
@@ -34,4 +35,5 @@ public class ForwardMessageSagaStartedSagaEvent(
     public bool NoForwards { get; } = noForwards;
     public Dictionary<int, int>? SourceToNewMessageId { get; } = sourceToNewMessageId;
     public bool WithMyScore { get; } = withMyScore;
+    public int? VideoTimestamp { get; } = videoTimestamp;
 }

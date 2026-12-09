@@ -39,13 +39,38 @@ public sealed class MongoMessageIdAllocator(IMongoDatabase mongoDatabase) : IMes
         if (!_seeded.ContainsKey(ownerPeerId))
         {
             var stored = await highestStoredId();
-            await Collection.UpdateOneAsync(filter, Builders<BsonDocument>.Update.Max("Value", stored),
-                new UpdateOptions { IsUpsert = true }, cancellationToken);
+            var seedUpdate = Builders<BsonDocument>.Update.Max("Value", stored);
+            var seedOptions = new UpdateOptions { IsUpsert = true };
+            try
+            {
+                await Collection.UpdateOneAsync(filter, seedUpdate, seedOptions, cancellationToken);
+            }
+            catch (MongoWriteException ex) when (ex.WriteError?.Code == 11000)
+            {
+                await Collection.UpdateOneAsync(filter, seedUpdate, seedOptions, cancellationToken);
+            }
+            catch (MongoCommandException ex) when (ex.Code == 11000)
+            {
+                await Collection.UpdateOneAsync(filter, seedUpdate, seedOptions, cancellationToken);
+            }
             _seeded[ownerPeerId] = true;
         }
 
-        var counter = await Collection.FindOneAndUpdateAsync(filter, Builders<BsonDocument>.Update.Inc("Value", (long)step),
-            new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After }, cancellationToken);
+        var incUpdate = Builders<BsonDocument>.Update.Inc("Value", (long)step);
+        var incOptions = new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After };
+        BsonDocument counter;
+        try
+        {
+            counter = await Collection.FindOneAndUpdateAsync(filter, incUpdate, incOptions, cancellationToken);
+        }
+        catch (MongoWriteException ex) when (ex.WriteError?.Code == 11000)
+        {
+            counter = await Collection.FindOneAndUpdateAsync(filter, incUpdate, incOptions, cancellationToken);
+        }
+        catch (MongoCommandException ex) when (ex.Code == 11000)
+        {
+            counter = await Collection.FindOneAndUpdateAsync(filter, incUpdate, incOptions, cancellationToken);
+        }
 
         return counter["Value"].ToInt64() - step + 1;
     }

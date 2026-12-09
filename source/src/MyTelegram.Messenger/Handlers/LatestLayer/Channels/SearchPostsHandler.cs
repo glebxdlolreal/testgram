@@ -21,9 +21,9 @@ internal sealed class SearchPostsHandler(IQueryProcessor queryProcessor, ITokeni
 
     protected override async Task<MyTelegram.Schema.Messages.IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestSearchPosts obj)
     {
-        var peer = peerHelper.GetPeer(obj.OffsetPeer);
+        var peer = peerHelper.GetPeer(obj.OffsetPeer, input.UserId);
         var query = NormalizeQuery(obj.Query);
-        var hashtag = NormalizeQuery(obj.Hashtag).TrimStart('#');
+        var hashtag = NormalizeQuery(obj.Hashtag).TrimStart('#').ToLowerInvariant();
 
         // Exactly one of query/hashtag must be set.
         // See https://corefork.telegram.org/method/channels.searchPosts
@@ -65,11 +65,11 @@ internal sealed class SearchPostsHandler(IQueryProcessor queryProcessor, ITokeni
 
         if (messageReadModels.Count == limit && messageReadModels.Count > 0)
         {
-            var nextRate = messageReadModels.Max(p => p.Date);
+            var nextRate = messageReadModels.Min(p => p.Date);
             var totalCount = await queryProcessor.ProcessAsync(new GetPostsCountQuery(hashtag, query, tokens, obj.OffsetRate, peer.PeerId, obj.OffsetId));
             return new TMessagesSlice
             {
-                Count = totalCount,
+                Count = Math.Max(messages.Count, totalCount),
                 Chats = [..channels],
                 Messages = [..messages],
                 Users = [..users],

@@ -13,123 +13,138 @@ public class Step3Helper(
     /// <summary>g_b is a 2048-bit value, so it can never need more than 256 bytes on the wire.</summary>
     private const int MaxDhValueLength = 256;
 
+    private readonly ConcurrentDictionary<string, byte> _inFlightKeys = new();
+
     public async Task<Step3Output> SetClientDhParamsAnswerAsync(RequestSetClientDHParams req)
     {
         var cacheKey = GetAuthCacheKey(req.ServerNonce);
-        var cachedAuthKey = await cacheManager.GetAsync(cacheKey);
-        if (cachedAuthKey?.A == null)
+        if (!_inFlightKeys.TryAdd(cacheKey, 0))
         {
             throw new InvalidOperationException(
-                $"Cannot find cached auth key info, nonce: {req.Nonce.ToHexString()}"
-            );
+                $"set_client_DH_params is already being processed, server_nonce: {req.ServerNonce.ToHexString()}");
         }
 
-        if (cachedAuthKey.NewNonce == null)
+        try
         {
-            throw new ArgumentNullException(nameof(cachedAuthKey.NewNonce));
-        }
+            var cachedAuthKey = await cacheManager.GetAsync(cacheKey);
+            if (cachedAuthKey?.A == null)
+            {
+                throw new InvalidOperationException(
+                    $"Cannot find cached auth key info, nonce: {req.Nonce.ToHexString()}"
+                );
+            }
 
-        // The handshake state (which holds the server's secret exponent `a`) is single-use: drop it before
-        // doing anything else so that the same `a` can never be probed with a second, different g_b.
-        await cacheManager.RemoveAsync(cacheKey);
+            if (cachedAuthKey.NewNonce == null)
+            {
+                throw new ArgumentNullException(nameof(cachedAuthKey.NewNonce));
+            }
 
-        CheckRequestData(cachedAuthKey.Nonce, req.Nonce, "Nonce");
-        CheckRequestData(cachedAuthKey.ServerNonce, req.ServerNonce, "ServerNonce");
+            // The handshake state (which holds the server's secret exponent `a`) is single-use: drop it before
+            // doing anything else so that the same `a` can never be probed with a second, different g_b.
+            await cacheManager.RemoveAsync(cacheKey);
 
-        var aesKey = new byte[32];
-        Span<byte> aesIv = stackalloc byte[32];
-        mtpHelper.CalcTempAesKeyData(
-           cachedAuthKey.NewNonce,
-           cachedAuthKey.ServerNonce,
-           aesKey,
-           aesIv
-       );
-        var dhInnerData = DeserializeRequest(req, aesKey, aesIv);
+            CheckRequestData(cachedAuthKey.Nonce, req.Nonce, "Nonce");
+            CheckRequestData(cachedAuthKey.ServerNonce, req.ServerNonce, "ServerNonce");
 
-        CheckRequestData(cachedAuthKey.Nonce, dhInnerData.Nonce, "Nonce");
-        CheckRequestData(cachedAuthKey.ServerNonce, dhInnerData.ServerNonce, "ServerNonce");
+            var aesKey = new byte[32];
+            Span<byte> aesIv = stackalloc byte[32];
+            mtpHelper.CalcTempAesKeyData(
+               cachedAuthKey.NewNonce,
+               cachedAuthKey.ServerNonce,
+               aesKey,
+               aesIv
+           );
+            var dhInnerData = DeserializeRequest(req, aesKey, aesIv);
 
-        // Because the handshake state is single-use there is never a live previous attempt to retry against,
-        // so retry_id must always be 0. See https://corefork.telegram.org/mtproto/auth_key
-        if (dhInnerData.RetryId != 0)
-        {
-            throw new DhHandshakeRejectedException(
-                $"Unexpected retry_id {dhInnerData.RetryId}, expected 0."
-            );
-        }
+            CheckRequestData(cachedAuthKey.Nonce, dhInnerData.Nonce, "Nonce");
+            CheckRequestData(cachedAuthKey.ServerNonce, dhInnerData.ServerNonce, "ServerNonce");
 
-        var a = cachedAuthKey.A;
-        var gb = dhInnerData.GB;
+            // Because the handshake state is single-use there is never a live previous attempt to retry against,
+            // so retry_id must always be 0. See https://corefork.telegram.org/mtproto/auth_key
+            if (dhInnerData.RetryId != 0)
+            {
+                throw new DhHandshakeRejectedException(
+                    $"Unexpected retry_id {dhInnerData.RetryId}, expected 0."
+                );
+            }
 
-        // https://corefork.telegram.org/mtproto/security_guidelines#g-a-and-g-b-validation
-        // Both sides must check that g_b is greater than 1 and less than dh_prime - 1, and (recommended)
-        // that it lies within [2^{2048-64}, dh_prime - 2^{2048-64}]. Without this a client can send
-        // g_b in {0, 1, dh_prime - 1} and pin the resulting auth key to a publicly known constant.
-        if (gb == null || gb.Length == 0 || gb.Length > MaxDhValueLength)
-        {
-            throw new DhHandshakeRejectedException(
-                $"Invalid g_b length: {gb?.Length.ToString() ?? "null"}."
-            );
-        }
+            var a = cachedAuthKey.A;
+            var gb = dhInnerData.GB;
 
-        var gbValue = gb.ToBigEndianBigInteger();
-        var authKeyBytes = BigInteger
-            .ModPow(gbValue, a.ToBigEndianBigInteger(), AuthConsts.DhPrime)
-            .ToByteArray(true, true)
-            .ToBytes256();
+            // https://corefork.telegram.org/mtproto/security_guidelines#g-a-and-g-b-validation
+            // Both sides must check that g_b is greater than 1 and less than dh_prime - 1, and (recommended)
+            // that it lies within [2^{2048-64}, dh_prime - 2^{2048-64}]. Without this a client can send
+            // g_b in {0, 1, dh_prime - 1} and pin the resulting auth key to a publicly known constant.
+            if (gb == null || gb.Length == 0 || gb.Length > MaxDhValueLength)
+            {
+                throw new DhHandshakeRejectedException(
+                    $"Invalid g_b length: {gb?.Length.ToString() ?? "null"}."
+                );
+            }
 
-        if (!IsGoodGaOrGb(gbValue, AuthConsts.DhPrime))
-        {
-            logger.LogWarning("Rejecting handshake: g_b is out of the allowed range.");
+            var gbValue = gb.ToBigEndianBigInteger();
+            var authKeyBytes = BigInteger
+                .ModPow(gbValue, a.ToBigEndianBigInteger(), AuthConsts.DhPrime)
+                .ToByteArray(true, true)
+                .ToBytes256();
 
-            // The client still gets an authenticated failure (new_nonce_hash3 is bound to the candidate key),
-            // but the key is never registered.
-            return new Step3Output(
-                0,
-                [],
-                0,
+            if (!IsGoodGaOrGb(gbValue, AuthConsts.DhPrime))
+            {
+                logger.LogWarning("Rejecting handshake: g_b is out of the allowed range.");
+
+                // The client still gets an authenticated failure (new_nonce_hash3 is bound to the candidate key),
+                // but the key is never registered.
+                return new Step3Output(
+                    0,
+                    [],
+                    0,
+                    cachedAuthKey.IsPermanent,
+                    CreateDhGenFailAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
+                    cachedAuthKey.DcId,
+                    true,
+                    cachedAuthKey.ExpiresIn
+                );
+            }
+
+            var authKeyId = authKeyIdHelper.GetAuthKeyId(authKeyBytes);
+
+            // MTProto auth_key §9: auth_key_id == 0 (reserved for unencrypted messages) or a collision with
+            // an existing auth_key_id requires returning dh_gen_retry (new_nonce_hash2) without registering the key.
+            var hasCollision = authKeyId == 0 ||
+                               (authKeyCacheManager != null &&
+                                await authKeyCacheManager.GetAsync(AuthKeyCacheItem.GetCacheKey(authKeyId)) != null);
+            if (hasCollision)
+            {
+                logger.LogWarning("Auth key id collision or zero key id ({AuthKeyId:x}); replying with dh_gen_retry.", authKeyId);
+                return new Step3Output(
+                    0,
+                    [],
+                    0,
+                    cachedAuthKey.IsPermanent,
+                    CreateDhGenRetryAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
+                    cachedAuthKey.DcId,
+                    true,
+                    cachedAuthKey.ExpiresIn
+                );
+            }
+
+            var dto = new Step3Output(
+                authKeyId,
+                authKeyBytes,
+                mtpHelper.ComputeSalt(cachedAuthKey.NewNonce, dhInnerData.ServerNonce),
                 cachedAuthKey.IsPermanent,
-                CreateDhGenFailAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
+                CreateDhGenOkAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
                 cachedAuthKey.DcId,
-                true,
+                false,
                 cachedAuthKey.ExpiresIn
             );
+
+            return dto;
         }
-
-        var authKeyId = authKeyIdHelper.GetAuthKeyId(authKeyBytes);
-
-        // MTProto auth_key §9: auth_key_id == 0 (reserved for unencrypted messages) or a collision with
-        // an existing auth_key_id requires returning dh_gen_retry (new_nonce_hash2) without registering the key.
-        var hasCollision = authKeyId == 0 ||
-                           (authKeyCacheManager != null &&
-                            await authKeyCacheManager.GetAsync(AuthKeyCacheItem.GetCacheKey(authKeyId)) != null);
-        if (hasCollision)
+        finally
         {
-            logger.LogWarning("Auth key id collision or zero key id ({AuthKeyId:x}); replying with dh_gen_retry.", authKeyId);
-            return new Step3Output(
-                0,
-                [],
-                0,
-                cachedAuthKey.IsPermanent,
-                CreateDhGenRetryAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
-                cachedAuthKey.DcId,
-                true,
-                cachedAuthKey.ExpiresIn
-            );
+            _inFlightKeys.TryRemove(cacheKey, out _);
         }
-
-        var dto = new Step3Output(
-            authKeyId,
-            authKeyBytes,
-            mtpHelper.ComputeSalt(cachedAuthKey.NewNonce, dhInnerData.ServerNonce),
-            cachedAuthKey.IsPermanent,
-            CreateDhGenOkAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
-            cachedAuthKey.DcId,
-            false,
-            cachedAuthKey.ExpiresIn
-        );
-
-        return dto;
     }
 
     private TClientDHInnerData DeserializeRequest(

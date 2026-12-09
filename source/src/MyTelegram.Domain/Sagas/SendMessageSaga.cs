@@ -319,7 +319,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
             }
 
             // handle reply discussion message
-            if (!HandleReplyDiscussionMessage(outboxMessageItem))
+            if (!HandleReplyDiscussionMessage(outboxMessageItem) && _state.IsSendOutboxMessageCompleted)
             {
                 await CompleteAsync();
             }
@@ -374,7 +374,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
         var fromPeer = outboxMessageItem.ToPeer;
         var toPeer = new Peer(PeerType.Channel, outboxMessageItem.LinkedChannelId!.Value);
         var command = new StartForwardMessagesCommand(TempId.New,
-            _state.RequestInfo,
+            _state.RequestInfo with { RequestId = Guid.NewGuid() },
             false,
             false,
             false,
@@ -400,7 +400,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
     {
         // long ownerPeerId, int messageId, int repliesPts, int maxMessageId
         // ReplyToMessage(outboxMessageItem.ToPeer.PeerId, inputReplyToMessage.ReplyToMsgId, outboxMessageItem.Pts, outboxMessageItem.MessageId);
-        var replierPeer = outboxMessageItem.SendAs ?? _state.RequestInfo.UserId.ToUserPeer();
+        var replierPeer = outboxMessageItem.SendAs ?? outboxMessageItem.SenderPeer;
         var command = new ReplyToMessageCommand(MessageId.Create(outboxMessageItem.ToPeer.PeerId, replyToMessageId),
             _state.RequestInfo, replierPeer, outboxMessageItem.Pts, outboxMessageItem.MessageId);
         Publish(command);
@@ -481,7 +481,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
             Emit(new PostChannelIdUpdatedSagaEvent(_state.FirstMessageItem.MessageItem.OwnerPeer.PeerId, _state.FirstMessageItem.MessageItem.MessageId, domainEvent.AggregateEvent.PostChannelId.Value, domainEvent.AggregateEvent.PostMessageId.Value));
         }
 
-        return CompleteAsync(cancellationToken);
+        return _state.IsSendOutboxMessageCompleted ? CompleteAsync(cancellationToken) : Task.CompletedTask;
     }
 
 

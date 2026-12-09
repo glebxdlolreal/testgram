@@ -163,11 +163,11 @@ public class TempAggregate : AggregateRoot<TempAggregate, TempId>, ISkipAggregat
     public void StartForwardMessages(RequestInfo requestInfo, bool silent, bool background, bool withMyScore, bool dropAuthor,
         bool dropMediaCaptions, bool noForwards, Peer fromPeer, Peer toPeer,
         List<int> messageIds, List<long> randomIds, int? scheduleDate, Peer? sendAs, bool forwardFromLinkedChannel, bool post,
-        Dictionary<long, string>? fromNames)
+        Dictionary<long, string>? fromNames, int? videoTimestamp = null)
     {
         int? ttlPeriod = null;
         Emit(new ForwardMessagesStartedEvent(requestInfo, silent, background, withMyScore, dropAuthor, dropMediaCaptions,
-            noForwards, fromPeer, toPeer, messageIds, randomIds, scheduleDate, sendAs, forwardFromLinkedChannel, post, ttlPeriod, fromNames));
+            noForwards, fromPeer, toPeer, messageIds, randomIds, scheduleDate, sendAs, forwardFromLinkedChannel, post, ttlPeriod, fromNames, videoTimestamp));
     }
 
     public void StartDeleteReplyMessages(RequestInfo requestInfo, long channelId, List<int> messageIds, int newTopMessageId)
@@ -208,8 +208,8 @@ public class TempAggregate : AggregateRoot<TempAggregate, TempId>, ISkipAggregat
         Emit(new DeleteChannelMessagesStartedEvent(requestInfo, channelId, messageIds, newTopMessageId, newTopMessageIdForDiscussionGroup, discussionGroupChannelId, repliesMessageIds, messagesToLog, expectedAggregateVersion));
     }
 
-    public void StartDeleteParticipantHistory(RequestInfo requestInfo, long channelId, List<int> messageIds, int newTopMessageId, bool isLastBatch = false)
+    public void StartDeleteParticipantHistory(RequestInfo requestInfo, long channelId, List<int> messageIds, int newTopMessageId, bool isLastBatch = false, bool isDeleteHistoryForEveryone = false)
     {
-        Emit(new DeleteParticipantHistoryStartedEvent(requestInfo, channelId, messageIds, newTopMessageId, isLastBatch));
+        Emit(new DeleteParticipantHistoryStartedEvent(requestInfo, channelId, messageIds, newTopMessageId, isLastBatch, isDeleteHistoryForEveryone));
     }
 }

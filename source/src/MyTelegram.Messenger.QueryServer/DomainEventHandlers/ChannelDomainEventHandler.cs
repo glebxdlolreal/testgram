@@ -236,24 +236,18 @@ public class ChannelDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelSignatureChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.ChannelId,
-            false,
-            false,
-            domainEvent.AggregateEvent.RequestInfo.Layer
-        );
+        var requestInfo = domainEvent.AggregateEvent.RequestInfo;
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+        var (channelReadModel, photoReadModel) = await GetChannelAndPhotoAsync(channelId);
+        // The rpc result carries the channel with the new signature flags, the other members get updateChannel
+        await NotifyUpdateChannelAsync(requestInfo, channelId,
+            channelReadModel: channelReadModel, channelPhotoReadModel: photoReadModel);
 
-        var updates = new TUpdates
-        {
-            Chats = new TVector<IChat>(channel),
-            Users = [],
-            Updates = [],
-            Date = DateTime.UtcNow.ToTimestamp()
-        };
-
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
-
-        await PushMessageToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates);
+        // The other devices of the requester are excluded from the member broadcast above
+        var updatesForRequester = updatesConverterService.ToChannelUpdates(requestInfo, channelReadModel, photoReadModel, requestInfo.Layer);
+        await PushUpdatesToPeerAsync(requestInfo.UserId.ToUserPeer(), updatesForRequester,
+            excludeAuthKeyId: requestInfo.PermAuthKeyId, skipSaveUpdates: true);
     }
 
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelTitleEditedEvent> domainEvent,
@@ -266,13 +260,41 @@ public class ChannelDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelUserNameChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TBoolTrue());
+        var requestInfo = domainEvent.AggregateEvent.RequestInfo;
+        await SendRpcMessageToClientAsync(requestInfo, new TBoolTrue());
 
         // channels.updateUsername answers with a Bool, so the members only learn that the public link
         // changed from updateChannel. See https://corefork.telegram.org/api/peers#handling-updates
-        channelAppService.InvalidateCache(domainEvent.AggregateEvent.ChannelId);
-        await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo with { ReqMsgId = 0 },
-            domainEvent.AggregateEvent.ChannelId);
+        var channelId = domainEvent.AggregateEvent.ChannelId;
+        channelAppService.InvalidateCache(channelId);
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        // The channel object carries per-user fields (creator, admin_rights), so creator and admins
+        // get their own copy; a generic copy would drop their rights on the client.
+        var adminUserIds = channelReadModel.AdminList.Select(p => p.UserId)
+            .Append(channelReadModel.CreatorId)
+            .Distinct()
+            .ToList();
+        foreach (var adminUserId in adminUserIds)
+        {
+            var channelForAdmin = await chatConverterService.GetChannelAsync(
+                RequestInfo.Empty with { UserId = adminUserId }, channelId, false, false, 0);
+            await PushUpdatesToPeerAsync(adminUserId.ToUserPeer(), CreateUpdateChannelUpdates(channelId, channelForAdmin));
+        }
+
+        var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, channelId, false, false, 0);
+        await PushUpdatesToPeerAsync(channelId.ToChannelPeer(), CreateUpdateChannelUpdates(channelId, channel),
+            excludeUserIds: adminUserIds);
+    }
+
+    private static TUpdates CreateUpdateChannelUpdates(long channelId, IChat channel)
+    {
+        return new TUpdates
+        {
+            Updates = [new TUpdateChannel { ChannelId = channelId }],
+            Users = [],
+            Chats = [channel],
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
     }
 
     //public async Task HandleAsync(

@@ -71,8 +71,12 @@ internal sealed class GetDifferenceHandler(
         // pts = 0 means the caller holds no state at all. It cannot be used as a lower bound (the
         // read-model filter is skipped for it and the whole box comes back, truncated to a full page
         // that forever re-reports itself as a slice), so it takes the same resync path.
+        var clientPts = Math.Max(obj.Pts, 0);
         var boxPts = Math.Max(ptsReadModel?.Pts ?? 0, cachedPts);
-        if (boxPts > 0 && (obj.Pts <= 0 || boxPts - obj.Pts > MyTelegramConsts.DifferenceTooLongPtsGap))
+        // tdesktop does not handle updates.differenceTooLong; let Desktop paginate via differenceSlice.
+        if (boxPts > 0 &&
+            input.DeviceType != DeviceType.Desktop &&
+            (obj.Pts <= 0 || boxPts - obj.Pts > MyTelegramConsts.DifferenceTooLongPtsGap))
         {
             return new TDifferenceTooLong { Pts = boxPts };
         }
@@ -85,7 +89,7 @@ internal sealed class GetDifferenceHandler(
             ? []
             : await queryProcessor.ProcessAsync(
                 new GetUpdatesByGlobalSeqNoQuery(input.UserId, input.PermAuthKeyId, globalSeqNo, limit, obj.Qts));
-        var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, input.UserId, obj.Pts, obj.Date, ptsLimit));
+        var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, input.UserId, clientPts, obj.Date, ptsLimit));
         if (updatesReadModels.Count > ptsLimit)
         {
             updatesReadModels = updatesReadModels.Take(ptsLimit).ToList();
@@ -108,7 +112,7 @@ internal sealed class GetDifferenceHandler(
         // Replayed bot updates (business messages and the like) name their users and chats too.
         users.AddRange(userUpdates.SelectMany(p => p.Users ?? []));
         chats.AddRange(userUpdates.SelectMany(p => p.Chats ?? []));
-        var dto = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(input.UserId, input.UserId, obj.Pts, ptsLimit, messageIds, users, chats));
+        var dto = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(input.UserId, input.UserId, clientPts, ptsLimit, messageIds, users, chats));
         var allUpdateList = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []).ToList();
         allUpdateList.AddRange(channelUpdatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []));
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
@@ -160,7 +164,7 @@ internal sealed class GetDifferenceHandler(
         var ptsTruncated = updatesReadModels.Count >= ptsLimit;
         var channelTruncated = channelUpdatesReadModels.Count >= limit;
         var userTruncated = userUpdates.Count >= limit;
-        var maxDeliveredPts = updatesReadModels.Count > 0 ? updatesReadModels.Max(p => p.Pts) : obj.Pts;
+        var maxDeliveredPts = updatesReadModels.Count > 0 ? updatesReadModels.Max(p => p.Pts) : clientPts;
         if (updatesReadModels.Count > 0 || channelUpdatesReadModels.Count > 0 || userUpdates.Count > 0)
         {
             var maxPts = maxDeliveredPts;
@@ -240,7 +244,7 @@ internal sealed class GetDifferenceHandler(
 
         // When pts_limit sliced the user pts stream, report the highest pts actually delivered in
         // IntermediateState so the client resumes from there rather than skipping past undelivered rows.
-        if (ptsTruncated && maxDeliveredPts > obj.Pts && r is TDifferenceSlice { IntermediateState: TState intermediateState })
+        if (ptsTruncated && maxDeliveredPts > clientPts && r is TDifferenceSlice { IntermediateState: TState intermediateState })
         {
             intermediateState.Pts = maxDeliveredPts;
         }

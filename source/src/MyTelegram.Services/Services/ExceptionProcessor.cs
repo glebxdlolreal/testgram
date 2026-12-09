@@ -16,14 +16,36 @@ public class ExceptionProcessor(
 
     private void LogException(Exception ex, IRequestInput input, IObject? requestData, string? handlerName)
     {
-        if (ex is RpcException { RpcError.ErrorCode: < MyTelegramConsts.InternalErrorCode } rpcException)
+        switch (ex)
+        {
+            case DuplicateOperationException:
+                logger.LogDebug(
+                    "Duplicate request ignored, handler: {HandlerName}, userId: {UserId}, reqMsgId: {ReqMsgId}",
+                    handlerName,
+                    input.UserId,
+                    input.ReqMsgId);
+                return;
+            case NotImplementedException:
+                logger.LogWarning(
+                    "Unsupported request, requestType: {RequestType}, handler: {HandlerName}, userId: {UserId}, reqMsgId: {ReqMsgId}, message: {Message}, requestData: {@RequestData}",
+                    requestData?.GetType().Name,
+                    handlerName,
+                    input.UserId,
+                    input.ReqMsgId,
+                    ex.Message,
+                    requestData);
+                return;
+        }
+
+        var rpcError = FindRpcError(ex);
+        if (rpcError is { ErrorCode: < MyTelegramConsts.InternalErrorCode } clientError)
         {
             logger.LogWarning(
                 "Process request returned RPC error, handler: {HandlerName}, userId: {UserId}, errorCode: {ErrorCode}, errorMessage: {ErrorMessage}, requestInput: {@RequestInput}, requestData: {@RequestData}",
                 handlerName,
                 input.UserId,
-                rpcException.RpcError.ErrorCode,
-                rpcException.RpcError.Message,
+                clientError.ErrorCode,
+                clientError.Message,
                 input,
                 requestData
             );
@@ -39,51 +61,77 @@ public class ExceptionProcessor(
         );
     }
 
-    private async Task ProcessExceptionCoreAsync(Exception ex, long userId, IRequestInput input)
+    private static RpcError? FindRpcError(Exception ex)
     {
-        string errorMessage;
-        int errorCode;
-        switch (ex)
+        for (var current = ex; current != null; current = current.InnerException)
         {
-            case DuplicateOperationException:
-                var eventData = new DuplicateCommandEvent(input.PermAuthKeyId, userId, input.ReqMsgId);
-                await eventBus.PublishAsync(eventData);
-                return;
-            case NotImplementedException:
-                errorCode = MyTelegramConsts.InternalErrorCode;
-                errorMessage = "API NotImplemented";
-                break;
-
-            case RpcException rpcException:
-                errorCode = rpcException.RpcError.ErrorCode;
-                errorMessage = rpcException.RpcError.Message;
-                break;
-
-            case DomainError domainError:
-                errorCode = MyTelegramConsts.InternalErrorCode;
-                errorMessage = domainError.Message;
-                break;
-
-            case SagaPublishException sagaPublishException:
-                var innerException = sagaPublishException.InnerException;
-                errorMessage = innerException switch
-                {
-                    CommandException { InnerException: RpcException subInnerException } => subInnerException
-                        .Message,
-                    _ => MyTelegramConsts.InternalErrorMessage
-                };
-                errorCode = MyTelegramConsts.BadRequestErrorCode;
-                break;
-
-            default:
-                errorCode = MyTelegramConsts.InternalErrorCode;
-                errorMessage = MyTelegramConsts.InternalErrorMessage;
-                break;
+            if (current is RpcException rpcException)
+            {
+                return rpcException.RpcError;
+            }
         }
 
-        var rpcError = new TRpcError { ErrorCode = errorCode, ErrorMessage = errorMessage };
-        var rpcResult = new TRpcResult { ReqMsgId = input.ReqMsgId, Result = rpcError };
+        return null;
+    }
 
-        await objectMessageSender.SendMessageToPeerAsync(input.ToRequestInfo(), rpcResult);
+    private async Task ProcessExceptionCoreAsync(Exception ex, long userId, IRequestInput input)
+    {
+        try
+        {
+            string errorMessage;
+            int errorCode;
+            switch (ex)
+            {
+                case DuplicateOperationException:
+                    var eventData = new DuplicateCommandEvent(input.PermAuthKeyId, userId, input.ReqMsgId);
+                    await eventBus.PublishAsync(eventData);
+                    return;
+                case NotImplementedException:
+                    errorCode = MyTelegramConsts.InternalErrorCode;
+                    errorMessage = "API NotImplemented";
+                    break;
+
+                case RpcException rpcException:
+                    errorCode = rpcException.RpcError.ErrorCode;
+                    errorMessage = rpcException.RpcError.Message;
+                    break;
+
+                case DomainError domainError:
+                    errorCode = MyTelegramConsts.InternalErrorCode;
+                    errorMessage = domainError.Message;
+                    break;
+
+                case SagaPublishException sagaPublishException:
+                    if (sagaPublishException.InnerException is CommandException { InnerException: RpcException subInnerException })
+                    {
+                        errorCode = subInnerException.RpcError.ErrorCode;
+                        errorMessage = subInnerException.RpcError.Message;
+                    }
+                    else
+                    {
+                        errorCode = MyTelegramConsts.InternalErrorCode;
+                        errorMessage = MyTelegramConsts.InternalErrorMessage;
+                    }
+                    break;
+
+                default:
+                    errorCode = MyTelegramConsts.InternalErrorCode;
+                    errorMessage = MyTelegramConsts.InternalErrorMessage;
+                    break;
+            }
+
+            var rpcError = new TRpcError { ErrorCode = errorCode, ErrorMessage = errorMessage };
+            var rpcResult = new TRpcResult { ReqMsgId = input.ReqMsgId, Result = rpcError };
+
+            await objectMessageSender.SendMessageToPeerAsync(input.ToRequestInfo(), rpcResult);
+        }
+        catch (Exception ex2)
+        {
+            logger.LogError(ex2,
+                "Failed to send RPC error response, userId: {UserId}, reqMsgId: {ReqMsgId}, authKeyId: {AuthKeyId}",
+                userId,
+                input.ReqMsgId,
+                input.AuthKeyId);
+        }
     }
 }

@@ -40,6 +40,7 @@ public class GetMessagesQueryHandler(
                 query.MessageType != MessageType.Unknown && query.MessageType != MessageType.Pinned,
                 p => p.MessageType == query.MessageType)
             .WhereIf(query.MessageTypes?.Count > 0, p => query.MessageTypes!.Contains(p.MessageType))
+            .WhereIf(query.UrlOnly, p => p.HasUrl || p.MessageType == MessageType.Url)
             .WhereIf(query.GeoLiveOnly, p => p.GeoLivePeriod != null)
             .WhereIf(query.Offset == null && query.MinDate > 0, p => p.Date >= query.MinDate)
             .WhereIf(query.Offset == null && query.MaxDate > 0, p => p.Date <= query.MaxDate)
@@ -225,6 +226,15 @@ public class GetMessagesQueryHandler(
         var ids = tokens.Select(p => MessageId.Create(p.OwnerPeerId, p.MessageId).Value).ToList();
         var messages = await store.FindAsync(p => ids.Contains(p.Id), cancellationToken: cancellationToken);
         var filtered = FilterBySenderChannelIfNeeded(messages, query.FilterSenderChannelId);
+        if (query.MessageActionType.HasValue)
+        {
+            filtered = filtered.Where(p => p.MessageActionType == query.MessageActionType.Value);
+        }
+
+        if (query.UrlOnly)
+        {
+            filtered = filtered.Where(p => p.HasUrl || p.MessageType == MessageType.Url);
+        }
 
         return query.IsSearchGlobal
             ? filtered.OrderByDescending(p => p.Date).ThenByDescending(p => p.MessageId).ToList()

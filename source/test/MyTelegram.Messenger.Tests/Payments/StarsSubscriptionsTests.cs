@@ -719,7 +719,7 @@ public class StarsSubscriptionsTests
         var imported = new Mock<IDomainEvent<ChatInviteAggregate, ChatInviteId, ChatInviteImportedEvent>>();
         imported.SetupGet(e => e.AggregateEvent).Returns(new ChatInviteImportedEvent(
             RequestInfo.Empty with { UserId = UserId }, ChannelId, OtherUserId, 5, ChatInviteRequestState.NoApprovalRequired,
-            0, 1, "paidlink", 100, true, 1000));
+            0, 1, "paidlink", 100, true, 1000, 0, 0));
         await model.ApplyAsync(Mock.Of<IReadModelContext>(), imported.Object, default);
         model.SubscriptionUntilDate.ShouldBe(1000);
 

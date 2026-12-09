@@ -30,6 +30,11 @@ builder.Configuration.AddEnvironmentVariables();
 builder.Configuration.AddCommandLine(args);
 
 builder.Services.AddMyTelegramGatewayServer();
+builder.Services.AddSingleton<IMessageQueueProcessor<EncryptedMessage>>(sp =>
+    new MessageQueueProcessor<EncryptedMessage>(
+        sp.GetRequiredService<IDataProcessor<EncryptedMessage>>(),
+        sp.GetRequiredService<ILogger<MessageQueueProcessor<EncryptedMessage>>>(),
+        maxInFlightItems: 128));
 
 builder.Services.Configure<EventBusRabbitMqOptions>(builder.Configuration.GetRequiredSection("RabbitMQ:EventBus"));
 builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetRequiredSection("RabbitMQ:Connections:Default"));
@@ -143,6 +148,9 @@ builder.WebHost.ConfigureKestrel(options =>
                     ? item.Ipv6 ? IPAddress.IPv6Any : IPAddress.Any
                     : IPAddress.Parse(item.Ip);
                 var iep = new IPEndPoint(ipAddress, item.Port);
+                var trustedProxies = item.EnableProxyProtocolV2
+                    ? ProxyProtocol.ParseTrustedProxies(item.TrustedProxies, item.Port, logger)
+                    : null;
 
                 switch (item.ServerType)
                 {
@@ -169,7 +177,7 @@ builder.WebHost.ConfigureKestrel(options =>
                                 {
                                     listenOptions.Use(async (connectionContext, next) =>
                                     {
-                                        await ProxyProtocol.ProcessAsync(connectionContext, next, logger);
+                                        await ProxyProtocol.ProcessAsync(connectionContext, next, logger, trustedProxies);
                                     });
                                 }
 
@@ -205,7 +213,7 @@ builder.WebHost.ConfigureKestrel(options =>
                                     //listenOptions.UseConnectionHandler<ProxyProtocolHandler>();
                                     listenOptions.Use(async (connectionContext, next) =>
                                     {
-                                        await ProxyProtocol.ProcessAsync(connectionContext, next, logger);
+                                        await ProxyProtocol.ProcessAsync(connectionContext, next, logger, trustedProxies);
                                     });
                                 }
 
@@ -245,10 +253,15 @@ Log.Information(
 
 if (appConfig?.UseForwardedHeaders == true)
 {
-    app.UseForwardedHeaders(new ForwardedHeadersOptions
+    var forwardedHeadersOptions = new ForwardedHeadersOptions
     {
         ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-    });
+    };
+    // UseForwardedHeaders is only enabled behind a reverse proxy, which is usually not on the loopback address.
+    // By default only loopback proxies are trusted and the real client IP would be ignored.
+    forwardedHeadersOptions.KnownIPNetworks.Clear();
+    forwardedHeadersOptions.KnownProxies.Clear();
+    app.UseForwardedHeaders(forwardedHeadersOptions);
 }
 
 app.UseWebSockets();

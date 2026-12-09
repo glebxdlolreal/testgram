@@ -38,7 +38,9 @@ internal sealed class EditPhotoHandler(
     IQueryProcessor queryProcessor,
     IFileReferenceHelper fileReferenceHelper,
     IVideoAvatarService? videoAvatarService = null,
-    IChannelInputResolver? channelInputResolver = null)
+    IChannelInputResolver? channelInputResolver = null,
+    IPhotoAppService? photoAppService = null,
+    ILayeredService<IPhotoConverter>? layeredPhotoService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestEditPhoto, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditPhoto obj)
@@ -61,6 +63,7 @@ internal sealed class EditPhotoHandler(
         await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, adminRights => adminRights.ChangeInfo);
         IPhoto photo = new TPhotoEmpty();
         long? photoId = null;
+        IMessageAction messageAction;
 
         switch (obj.Photo)
         {
@@ -122,43 +125,51 @@ internal sealed class EditPhotoHandler(
 
                 photoId = r.PhotoId;
                 photo = r.Photo;
+                messageAction = new TMessageActionChatEditPhoto { Photo = photo };
                 break;
             }
-            case TInputChatPhoto inputChatPhoto:
+            case TInputChatPhoto { Id: TInputPhoto inputPhoto }:
             {
-                long fileId = 0;
-                switch (inputChatPhoto.Id)
+                // channels.editPhoto is the one profile-photo method whose documented error list
+                // carries FILE_REFERENCE_INVALID.
+                // See https://corefork.telegram.org/api/file-references
+                fileReferenceHelper.Check(inputPhoto.FileReference.Span, AccessHashType.Photo,
+                    inputPhoto.Id);
+
+                if (photoAppService != null && layeredPhotoService != null)
                 {
-                    case TInputPhoto inputPhoto:
-                        // channels.editPhoto is the one profile-photo method whose documented error list
-                        // carries FILE_REFERENCE_INVALID.
-                        // See https://corefork.telegram.org/api/file-references
-                        fileReferenceHelper.Check(inputPhoto.FileReference.Span, AccessHashType.Photo,
-                            inputPhoto.Id);
-                        fileId = inputPhoto.Id;
-                        break;
-                    case TInputPhotoEmpty:
-                        break;
-                    default:
-                        throw new ArgumentOutOfRangeException(nameof(inputChatPhoto.Id));
+                    // Reuse an existing photo, nothing has to be uploaded
+                    var photoReadModel = await photoAppService.GetAsync((long?)inputPhoto.Id);
+                    if (photoReadModel == null)
+                    {
+                        RpcErrors.RpcErrors400.PhotoInvalid.ThrowRpcError();
+                    }
+
+                    photoId = photoReadModel!.PhotoId;
+                    photo = layeredPhotoService.GetConverter(input.Layer).ToPhoto(photoReadModel);
+                }
+                else
+                {
+                    var r = await mediaHelper.SavePhotoAsync(input.ReqMsgId, input.UserId, inputPhoto.Id, false, 0, 0,
+                        string.Empty, string.Empty);
+                    photoId = r.PhotoId;
+                    photo = r.Photo;
                 }
 
-                var r = await mediaHelper.SavePhotoAsync(input.ReqMsgId, input.UserId, fileId, false, 0, 0,
-                    string.Empty, string.Empty);
-                photoId = r.PhotoId;
-                photo = r.Photo;
+                messageAction = new TMessageActionChatEditPhoto { Photo = photo };
                 break;
             }
+            case TInputChatPhoto { Id: TInputPhotoEmpty }:
             case TInputChatPhotoEmpty:
             {
-                var r = await mediaHelper.SavePhotoAsync(input.ReqMsgId, input.UserId, 0, false, 0, 0,
-                    string.Empty, string.Empty);
-                photoId = r.PhotoId;
-                photo = r.Photo;
+                // Remove the current photo
+                photoId = null;
+                photo = new TPhotoEmpty();
+                messageAction = new TMessageActionChatDeletePhoto();
                 break;
             }
             default:
-                throw new ArgumentOutOfRangeException();
+                throw new ArgumentOutOfRangeException(nameof(obj.Photo));
         }
 
         // Get previous photo for admin log
@@ -167,7 +178,7 @@ internal sealed class EditPhotoHandler(
 
         await Helpers.AdminLogHelper.LogChangePhoto(mongoDatabase, channelId, input.UserId, prevPhoto, photo);
 
-        var command = new EditChannelPhotoCommand(ChannelId.Create(channelId), input.ToRequestInfo(), photoId, new TMessageActionChatEditPhoto { Photo = photo }, randomHelper.NextInt64());
+        var command = new EditChannelPhotoCommand(ChannelId.Create(channelId), input.ToRequestInfo(), photoId, messageAction, randomHelper.NextInt64());
         await commandBus.PublishAsync(command);
         return null !;
     }

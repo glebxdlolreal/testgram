@@ -75,8 +75,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null, IChannelAccessGuard? channelAccessGuard = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
+    private const int MaxForwardCount = 100;
+
     public async Task<IUpdates> HandleAsync(IRequestInput input, RequestForwardMessages obj)
     {
         return await HandleCoreAsync(input, obj);
@@ -84,10 +86,37 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestForwardMessages obj)
     {
+        if (obj.Id == null || obj.Id.Count == 0)
+        {
+            RpcErrors.RpcErrors400.MessageIdsEmpty.ThrowRpcError();
+        }
+
+        if (obj.Id!.Count > MaxForwardCount)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        if (obj.RandomId == null || obj.RandomId.Count != obj.Id.Count || obj.RandomId.Distinct().Count() != obj.RandomId.Count)
+        {
+            RpcErrors.RpcErrors400.RandomIdInvalid.ThrowRpcError();
+        }
 
         var fromPeer = peerHelper.GetPeer(obj.FromPeer, input.UserId);
         var toPeer = peerHelper.GetPeer(obj.ToPeer, input.UserId);
         var sendAs = peerHelper.GetPeer(obj.SendAs, input.UserId);
+
+        if (fromPeer.PeerType == PeerType.Channel)
+        {
+            if (channelAccessGuard != null)
+            {
+                await channelAccessGuard.EnsureAsync(input.UserId, fromPeer.PeerId, ChannelAccessRequirement.View);
+            }
+            else
+            {
+                await channelAppService.CheckPrivateChannelAccessAsync(input.UserId, fromPeer.PeerId);
+            }
+        }
+
         messageAppService.CheckBotPermission(input.UserId, toPeer);
         await messageAppService.CheckRecipientNotDeletedAsync(input.UserId, toPeer);
 
@@ -350,7 +379,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 await slowModeTracker.RecordSendAsync(toPeer.PeerId, input.UserId, CurrentDate);
             }
 
-            var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames);
+            var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames, obj.VideoTimestamp);
             await commandBus.PublishAsync(command);
             await RecordForwardUsageAsync(input, toPeer);
 
@@ -395,12 +424,19 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
 
             var media = sourceMessage.Media2 ?? sourceMessage.Media?.ToTObject<IMessageMedia>();
+            if (obj.VideoTimestamp.HasValue && media is TMessageMediaDocument { Video: true } mediaDocument)
+            {
+                media = WithVideoTimestamp(mediaDocument, obj.VideoTimestamp.Value);
+            }
             if (sanitizedSuggestedPost != null)
             {
                 SuggestedPostHelper.ValidateMessageMediaOrThrow(media);
             }
-            var messageText = obj.DropMediaCaptions ? string.Empty : sourceMessage.Message;
-            if (!obj.DropMediaCaptions &&
+            var dropCaption = obj.DropMediaCaptions && media != null && media is not TMessageMediaWebPage;
+            var messageText = dropCaption ? string.Empty : sourceMessage.Message;
+            var entities = dropCaption ? null : sourceMessage.Entities2;
+            var invertMedia = !dropCaption && sourceMessage.InvertMedia;
+            if (!dropCaption &&
                 string.IsNullOrEmpty(messageText) &&
                 sourceMessage.EncryptedData?.Length > 0)
             {
@@ -454,7 +490,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 toPeer,
                 messageText,
                 obj.RandomId[i],
-                sourceMessage.Entities2,
+                entities,
                 obj.ReplyTo,
                 media: media,
                 groupId: itemGroupId,
@@ -476,7 +512,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 postAuthor: sourceMessage.PostAuthor,
                 views: MessageForwardViewsHelper.ResolveForwardedViews(post, fwdHeader),
                 pollId: sourceMessage.PollId,
-                invertMedia: sourceMessage.InvertMedia,
+                invertMedia: invertMedia,
                 noForwards: botNoForwards
             );
             inputs.Add(sendInput);
@@ -798,4 +834,19 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             ForwardFromLinkedChannel = source.ForwardFromLinkedChannel
         };
     }
+
+    private static TMessageMediaDocument WithVideoTimestamp(TMessageMediaDocument media, int videoTimestamp) =>
+        new()
+        {
+            Nopremium = media.Nopremium,
+            Spoiler = media.Spoiler,
+            Video = media.Video,
+            Round = media.Round,
+            Voice = media.Voice,
+            Document = media.Document,
+            AltDocuments = media.AltDocuments,
+            VideoCover = media.VideoCover,
+            VideoTimestamp = videoTimestamp,
+            TtlSeconds = media.TtlSeconds
+        };
 }

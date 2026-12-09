@@ -66,6 +66,11 @@ public class SnapshotWithInMemoryCacheStore(
                 serializedSnapshot,
                 cancellationToken)
             ;
+        await inMemorySnapshotPersistence.SetSnapshotAsync<TAggregate>(
+                identity,
+                snapshotContainer,
+                cancellationToken)
+            ;
     }
 
     public Task<SnapshotContainer?> LoadSnapshotFromMemoryAsync<TAggregate, TIdentity, TSnapshot>(TIdentity identity,

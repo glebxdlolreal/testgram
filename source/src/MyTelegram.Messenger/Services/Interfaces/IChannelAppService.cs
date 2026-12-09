@@ -27,4 +27,18 @@ public interface IChannelAppService : IReadModelWithCacheAppService<IChannelRead
     /// evicts the cached copy for them.
     /// </summary>
     void InvalidateCache(long channelId);
+
+    async Task CheckPrivateChannelAccessAsync(long userId, long channelId, bool allowPeek = false)
+    {
+        var channelReadModel = await GetAsync((long?)channelId);
+        if (channelReadModel == null)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
+        if (!await HasReadAccessAsync(userId, channelReadModel!))
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+    }
 }

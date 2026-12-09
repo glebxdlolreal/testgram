@@ -27,29 +27,39 @@ internal sealed class CheckUsernameHandler(
     IFragmentCollectibleCatalog collectibleCatalog,
     IChannelAppService channelAppService,
     IPremiumLimitGuard premiumLimitGuard,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
     IChannelInputResolver? channelInputResolver = null) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestCheckUsername, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestCheckUsername obj)
     {
-        if (!string.IsNullOrEmpty(obj.Username))
+        long? channelId = null;
+        string? currentUserName = null;
+        if (obj.Channel is not TInputChannelEmpty)
         {
-            if (!usernameHelper.IsValidUsername(obj.Username))
+            channelId = channelInputResolver != null
+                ? await channelInputResolver.ResolveOptionalChannelIdAsync(input, obj.Channel)
+                : obj.Channel is TInputChannel ic ? ic.ChannelId : null;
+            if (!channelId.HasValue)
             {
-                RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
+
+            await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId!.Value, input.UserId);
+            var channelReadModel = await channelAppService.GetAsync((long?)channelId.Value);
+            channelReadModel.ThrowExceptionIfChannelDeleted();
+            currentUserName = channelReadModel!.UserName;
         }
 
-        // Clients check here before offering a public link (inputChannelEmpty while creating a channel),
-        // and show the "too many public links" screen on CHANNELS_ADMIN_PUBLIC_TOO_MUCH.
-        long? channelId = channelInputResolver != null
-            ? await channelInputResolver.ResolveOptionalChannelIdAsync(input, obj.Channel)
-            : obj.Channel is TInputChannel ic ? ic.ChannelId : null;
-        var currentUserName = channelId.HasValue
-            ? (await channelAppService.GetAsync(channelId.Value))?.UserName
-            : null;
+        // Checked before username format: clients probe the limit with an invalid username when opening
+        // the channel type screen (including inputChannelEmpty while creating a channel).
         if (string.IsNullOrEmpty(currentUserName))
         {
             await premiumLimitGuard.EnsureCanOwnPublicChannelAsync(input.UserId);
+        }
+
+        if (string.IsNullOrEmpty(obj.Username) || !usernameHelper.IsValidUsername(obj.Username))
+        {
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
 
         var userNameReadModel = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(obj.Username.ToLower()));
@@ -60,6 +70,13 @@ internal sealed class CheckUsernameHandler(
                 RpcErrors.RpcErrors400.UsernamePurchaseAvailable.ThrowRpcError();
             }
 
+            return new TBoolTrue();
+        }
+
+        if (channelId.HasValue &&
+            userNameReadModel.PeerType == PeerType.Channel &&
+            userNameReadModel.PeerId == channelId.Value)
+        {
             return new TBoolTrue();
         }
 

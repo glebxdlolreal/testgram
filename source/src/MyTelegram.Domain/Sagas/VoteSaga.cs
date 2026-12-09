@@ -16,7 +16,8 @@ public class VoteSaga : MyInMemoryAggregateSaga<VoteSaga, VoteSagaId, VoteSagaLo
         CancellationToken cancellationToken)
     {
         var options = domainEvent.AggregateEvent.Options;
-        foreach (var option in options)
+        IReadOnlyCollection<string> addedOptions = (IReadOnlyCollection<string>?)domainEvent.AggregateEvent.AddedOptions ?? options;
+        foreach (var option in addedOptions)
         {
             var correct = domainEvent.AggregateEvent.CorrectAnswers?.Contains(option);
             var command = new CreateVoteAnswerCommand(domainEvent.AggregateIdentity,

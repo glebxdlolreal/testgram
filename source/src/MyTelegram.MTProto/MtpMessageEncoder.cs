@@ -61,7 +61,8 @@ public class MtpMessageEncoder(
                 break;
             case ProtocolType.PaddedIntermediate:
                 {
-                    var paddingLength = RandomNumberGenerator.GetInt32(9);
+                    // tlen | 0xffffffff | token | 0-7 random padding bytes (tlen is 8-15, must be < 16 for TDLib Transport::read).
+                    var paddingLength = RandomNumberGenerator.GetInt32(8);
                     var tlen = 8 + paddingLength;
                     BinaryPrimitives.WriteInt32LittleEndian(encodedBytes, tlen);
                     BinaryPrimitives.WriteUInt32LittleEndian(encodedBytes[4..], 0xFFFFFFFF);

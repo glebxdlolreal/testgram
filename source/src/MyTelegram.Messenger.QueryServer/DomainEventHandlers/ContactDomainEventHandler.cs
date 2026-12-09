@@ -57,11 +57,13 @@ public class ContactDomainEventHandler(
             Chats = new TVector<IChat>(built.Chats),
             Date = DateTime.UtcNow.ToTimestamp(),
             Seq = 0,
-            Updates = new TVector<IUpdate>(new TUpdatePeerSettings
-            {
-                Peer = new TPeerUser { UserId = targetUserId },
-                Settings = built.Settings
-            }),
+            Updates = new TVector<IUpdate>(
+                new TUpdateUser { UserId = targetUserId },
+                new TUpdatePeerSettings
+                {
+                    Peer = new TPeerUser { UserId = targetUserId },
+                    Settings = built.Settings
+                }),
             Users = new TVector<IUser>(users)
         };
         await SendRpcMessageToClientAsync(req, r);

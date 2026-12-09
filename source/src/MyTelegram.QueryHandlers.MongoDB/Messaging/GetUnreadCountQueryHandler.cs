@@ -5,7 +5,7 @@ public class GetUnreadCountQueryHandler(IQueryOnlyReadModelStore<MessageReadMode
     public async Task<int> ExecuteQueryAsync(GetUnreadCountQuery query, CancellationToken cancellationToken)
     {
         var count = await store.CountAsync(p =>
-            p.OwnerPeerId == query.OwnerUserId && p.ToPeerId == query.ToPeerId && p.MessageId > query.MaxMessageId, cancellationToken);
+            p.OwnerPeerId == query.OwnerUserId && p.ToPeerId == query.ToPeerId && !p.Out && p.MessageId > query.MaxMessageId, cancellationToken);
 
         return (int)count;
     }

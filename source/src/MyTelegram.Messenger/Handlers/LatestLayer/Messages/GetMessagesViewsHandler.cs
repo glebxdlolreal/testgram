@@ -18,7 +18,8 @@ internal sealed class GetMessagesViewsHandler(
     IPeerHelper peerHelper,
     IChannelMessageViewsAppService channelMessageViewsAppService,
     IChannelAppService channelAppService,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetMessagesViews, MyTelegram.Schema.Messages.IMessageViews>
+    IQueryProcessor queryProcessor,
+    IChannelAccessGuard? channelAccessGuard = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetMessagesViews, MyTelegram.Schema.Messages.IMessageViews>
 {
     /// <summary>
     /// Upper bound on the ids one call may ask about. Each id costs a view lookup (and, with
@@ -41,22 +42,28 @@ internal sealed class GetMessagesViewsHandler(
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer.PeerType == PeerType.Channel)
         {
-            var channelReadModel = await channelAppService.GetAsync(peer.PeerId);
+            IChannelReadModel? channelReadModel;
+            if (channelAccessGuard != null)
+            {
+                var access = await channelAccessGuard.EnsureAsync(
+                    input.UserId,
+                    peer.PeerId,
+                    ChannelAccessRequirement.View,
+                    allowPeek: true);
+                channelReadModel = access.Channel;
+            }
+            else
+            {
+                channelReadModel = await channelAppService.GetAsync((long?)peer.PeerId);
+                channelReadModel.ThrowExceptionIfChannelDeleted();
+                await channelAppService.CheckPrivateChannelAccessAsync(input.UserId, peer.PeerId, allowPeek: true);
+            }
+
             if (channelReadModel is { Broadcast: false })
             {
                 return new MyTelegram.Schema.Messages.TMessageViews
                 {
                     Views = [..messageIds.Select(_ => (MyTelegram.Schema.IMessageViews)new Schema.TMessageViews()).ToList()],
-                    Chats = new TVector<IChat>(),
-                    Users = new TVector<IUser>()
-                };
-            }
-
-            if (messageIds.Max() < 0)
-            {
-                return new MyTelegram.Schema.Messages.TMessageViews
-                {
-                    Views = [..messageIds.Select(p => new Schema.TMessageViews { Views = 1 }).ToList()],
                     Chats = new TVector<IChat>(),
                     Users = new TVector<IUser>()
                 };
@@ -86,14 +93,20 @@ internal sealed class GetMessagesViewsHandler(
         List<int> messageIds,
         bool increment)
     {
+        var validMessageIds = messageIds.Where(p => p > 0).Distinct().ToList();
+        if (validMessageIds.Count == 0)
+        {
+            return messageIds.Select(_ => (MyTelegram.Schema.IMessageViews)new Schema.TMessageViews()).ToList();
+        }
+
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         var messages = await queryProcessor.ProcessAsync(new GetMessagesQuery(
             ownerPeerId,
             MessageType.Unknown,
             null,
-            messageIds,
+            validMessageIds,
             0,
-            0,
+            validMessageIds.Count,
             null,
             null,
             0,
@@ -108,26 +121,57 @@ internal sealed class GetMessagesViewsHandler(
             0
         ));
 
-        var messageMap = messages.ToDictionary(GetMessageId);
+        var messageMap = messages.ToDictionary(m => m.MessageId);
         var views = new List<MyTelegram.Schema.IMessageViews>(messageIds.Count);
+        var cachedViews = new Dictionary<(long ChannelId, int MessageId), MyTelegram.Schema.IMessageViews>();
         foreach (var messageId in messageIds)
         {
-            var targetChannelId = ownerPeerId;
-            var targetMessageId = messageId;
-            if (messageMap.TryGetValue(messageId, out var message) &&
-                TryGetForwardedChannelPostTarget(message, out var originalChannelId, out var originalMessageId))
+            if (messageId <= 0 || !messageMap.TryGetValue(messageId, out var message))
             {
-                targetChannelId = originalChannelId;
-                targetMessageId = originalMessageId;
+                views.Add(new Schema.TMessageViews());
+                continue;
             }
 
-            var result = await channelMessageViewsAppService.GetMessageViewsAsync(
-                input.UserId,
-                input.PermAuthKeyId,
-                targetChannelId,
-                [targetMessageId],
-                increment);
-            views.Add(result.FirstOrDefault() ?? new Schema.TMessageViews { Views = 0 });
+            if (TryGetForwardedChannelPostTarget(message, out var originalChannelId, out var originalMessageId))
+            {
+                var key = (originalChannelId, originalMessageId);
+                if (!cachedViews.TryGetValue(key, out var forwardedView))
+                {
+                    var result = await channelMessageViewsAppService.GetMessageViewsAsync(
+                        input.UserId,
+                        input.PermAuthKeyId,
+                        originalChannelId,
+                        [originalMessageId],
+                        increment);
+                    forwardedView = result.FirstOrDefault() ?? new Schema.TMessageViews { Views = message.Views };
+                    cachedViews[key] = forwardedView;
+                }
+
+                views.Add(forwardedView);
+                continue;
+            }
+
+            if (peer.PeerType == PeerType.Channel)
+            {
+                var key = (peer.PeerId, messageId);
+                if (!cachedViews.TryGetValue(key, out var channelView))
+                {
+                    var result = await channelMessageViewsAppService.GetMessageViewsAsync(
+                        input.UserId,
+                        input.PermAuthKeyId,
+                        peer.PeerId,
+                        [messageId],
+                        increment);
+                    channelView = result.FirstOrDefault() ?? new Schema.TMessageViews();
+                    cachedViews[key] = channelView;
+                }
+
+                views.Add(channelView);
+            }
+            else
+            {
+                views.Add(new Schema.TMessageViews { Views = message.Views });
+            }
         }
 
         return views;
@@ -149,12 +193,5 @@ internal sealed class GetMessagesViewsHandler(
         channelId = 0;
         messageId = 0;
         return false;
-    }
-
-    private static int GetMessageId(IMessageReadModel message)
-    {
-        return message.SenderMessageId != 0
-            ? message.SenderMessageId
-            : int.Parse(message.Id.Split('-', StringSplitOptions.RemoveEmptyEntries).Last());
     }
 }

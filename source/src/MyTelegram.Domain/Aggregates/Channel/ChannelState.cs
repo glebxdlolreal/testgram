@@ -81,6 +81,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public List<long>? RecentRequesters { get; private set; } =
         new(MyTelegramConsts.ChatInviteRecentRequesterMaxCount);
     public bool SignatureEnabled { get; private set; }
+    public bool SignatureProfilesEnabled { get; private set; }
     public int ParticipantCount { get; private set; }
     public PeerColor? Color { get; private set; }
     public PeerColor? ProfileColor { get; private set; }
@@ -130,7 +131,12 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
             }
             else
             {
-                admin.SetAdminRights(aggregateEvent.AdminRights);
+                // Replace the admin item to update rank/promoted-by as well
+                ChatAdmins[admin.UserId] = new ChatAdmin(admin.PromotedBy,
+                    admin.CanEdit,
+                    admin.UserId,
+                    aggregateEvent.AdminRights,
+                    aggregateEvent.Rank ?? admin.Rank);
             }
         }
         else
@@ -216,6 +222,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public void Apply(ChannelSignatureChangedEvent aggregateEvent)
     {
         SignatureEnabled = aggregateEvent.SignatureEnabled;
+        SignatureProfilesEnabled = aggregateEvent.ProfilesEnabled;
     }
 
     public void Apply(ChannelTitleEditedEvent aggregateEvent)
@@ -390,6 +397,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         MainProfileTab = snapshot.MainProfileTab;
         Gigagroup = snapshot.Gigagroup;
         JoinToSend = snapshot.JoinToSend;
+        SignatureProfilesEnabled = snapshot.SignatureProfilesEnabled;
     }
     public void Apply(ChannelTopMessageIdUpdatedEvent aggregateEvent)
     {
