@@ -163,7 +163,7 @@ internal sealed class EditPhotoHandler(
 
         // Get previous photo for admin log
         var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelId));
-        IPhoto prevPhoto = channelReadModel?.PhotoId != null ? new TPhoto { Id = channelReadModel.PhotoId.Value } : (IPhoto)new TPhotoEmpty();
+        IPhoto prevPhoto = channelReadModel?.PhotoId != null ? new TPhoto { Id = channelReadModel.PhotoId.Value, FileReference = [], Sizes = [] } : (IPhoto)new TPhotoEmpty();
 
         await Helpers.AdminLogHelper.LogChangePhoto(mongoDatabase, channelId, input.UserId, prevPhoto, photo);
 

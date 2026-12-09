@@ -33,6 +33,9 @@ public sealed class OwnershipTransferTests
     private const long TargetId = 20_002;
     private const long OtherId = 20_003;
 
+    private static T Unwrap<T>(IObject? obj) where T : class =>
+        (obj is TRpcResult rpc ? rpc.Result : obj).ShouldBeOfType<T>();
+
     private static IRequestInput MakeInput(long userId = OwnerId)
     {
         var mock = new Mock<IRequestInput>(MockBehavior.Loose);
@@ -42,6 +45,21 @@ public sealed class OwnershipTransferTests
         mock.SetupGet(x => x.Layer).Returns(224);
         mock.SetupGet(x => x.ReqMsgId).Returns(12345L);
         return mock.Object;
+    }
+
+    private static IMongoDatabase MockMongo()
+    {
+        var col = new Mock<IMongoCollection<BsonDocument>>(MockBehavior.Loose);
+        col.Setup(x => x.FindOneAndUpdateAsync(
+                It.IsAny<FilterDefinition<BsonDocument>>(),
+                It.IsAny<UpdateDefinition<BsonDocument>>(),
+                It.IsAny<FindOneAndUpdateOptions<BsonDocument, BsonDocument>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BsonDocument("seq", 1L));
+        var db = new Mock<IMongoDatabase>(MockBehavior.Loose);
+        db.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
+            .Returns(col.Object);
+        return db.Object;
     }
 
     private static Mock<IChannelReadModel> MakeChannel(
@@ -91,12 +109,16 @@ public sealed class OwnershipTransferTests
             bool srpValid = true,
             bool exceedPublicLimit = false)
     {
+        var resolvedChannel = channel ?? MakeChannel().Object;
+        var resolvedTarget = targetUser ?? MakeUser().Object;
+
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChannelIdValue)).ReturnsAsync(channel ?? MakeChannel().Object);
-        channelApp.Setup(x => x.GetAsync(ChannelIdValue)).ReturnsAsync(channel ?? MakeChannel().Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChannelIdValue))).ReturnsAsync(resolvedChannel);
+        channelApp.Setup(x => x.GetAsync(ChannelIdValue)).ReturnsAsync(resolvedChannel);
 
         var userApp = new Mock<IUserAppService>(MockBehavior.Loose);
-        userApp.Setup(x => x.GetAsync((long?)TargetId)).ReturnsAsync(targetUser ?? MakeUser().Object);
+        userApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == TargetId))).ReturnsAsync(resolvedTarget);
+        userApp.Setup(x => x.GetAsync(TargetId)).ReturnsAsync(resolvedTarget);
 
         var queryProcessor = new Mock<IQueryProcessor>(MockBehavior.Loose);
         queryProcessor.Setup(x => x.ProcessAsync(It.IsAny<GetChannelMemberByUserIdQuery>(), It.IsAny<CancellationToken>()))
@@ -106,7 +128,7 @@ public sealed class OwnershipTransferTests
         if (exceedPublicLimit)
         {
             limitGuard.Setup(x => x.EnsureCanOwnPublicChannelAsync(TargetId))
-                .ThrowsAsync(new RpcException(RpcErrors.RpcErrors400.ChannelsAdminPublicTooMuch));
+                .Returns(Task.FromException(new RpcException(RpcErrors.RpcErrors400.ChannelsAdminPublicTooMuch)));
         }
 
         var twoFactor = new Mock<ITwoFactorService>(MockBehavior.Loose);
@@ -129,10 +151,6 @@ public sealed class OwnershipTransferTests
         userConverter.Setup(x => x.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
             .ReturnsAsync((IRequestInput _, List<long> ids, bool _, bool _, int _) => ids.Select(id => (ILayeredUser)new TUser { Id = id, FirstName = $"User{id}" }).ToList());
 
-        var mongoDb = new Mock<IMongoDatabase>(MockBehavior.Loose);
-        mongoDb.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
-            .Returns(Mock.Of<IMongoCollection<BsonDocument>>());
-
         var service = new ChatOwnershipTransferService(
             channelApp.Object,
             userApp.Object,
@@ -146,7 +164,7 @@ public sealed class OwnershipTransferTests
             chatConverter.Object,
             userConverter.Object,
             sender.Object,
-            mongoDb.Object);
+            MockMongo());
 
         return (service, commandBus, eventBus, channelApp, sender, twoFactor, queryProcessor, limitGuard);
     }
@@ -271,31 +289,31 @@ public sealed class OwnershipTransferTests
             .ReturnsAsync(ChannelIdValue);
 
         var chEdit = new EditCreatorHandler(resolver.Object, mockTransfer.Object);
-        (await chEdit.HandleAsync(MakeInput(), new RequestEditCreator
+        Unwrap<TUpdates>(await chEdit.HandleAsync(MakeInput(), new RequestEditCreator
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             UserId = new TInputUser { UserId = TargetId, AccessHash = 1 },
             Password = ValidPassword()
-        })).ShouldBeOfType<TUpdates>();
+        }));
 
         var chFuture = new GetFutureCreatorAfterLeaveHandler(resolver.Object, mockTransfer.Object);
-        (await chFuture.HandleAsync(MakeInput(), new RequestGetFutureCreatorAfterLeave
+        Unwrap<TUser>(await chFuture.HandleAsync(MakeInput(), new RequestGetFutureCreatorAfterLeave
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 }
-        })).ShouldBeOfType<TUser>().Id.ShouldBe(TargetId);
+        })).Id.ShouldBe(TargetId);
 
         var msgEdit = new EditChatCreatorHandler(mockTransfer.Object);
-        (await msgEdit.HandleAsync(MakeInput(), new RequestEditChatCreator
+        Unwrap<TUpdates>(await msgEdit.HandleAsync(MakeInput(), new RequestEditChatCreator
         {
             Peer = new TInputPeerChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             UserId = new TInputUser { UserId = TargetId, AccessHash = 1 },
             Password = ValidPassword()
-        })).ShouldBeOfType<TUpdates>();
+        }));
 
         var msgFuture = new GetFutureChatCreatorAfterLeaveHandler(mockTransfer.Object);
-        (await msgFuture.HandleAsync(MakeInput(), new RequestGetFutureChatCreatorAfterLeave
+        Unwrap<TUser>(await msgFuture.HandleAsync(MakeInput(), new RequestGetFutureChatCreatorAfterLeave
         {
             Peer = new TInputPeerChat { ChatId = ChannelIdValue }
-        })).ShouldBeOfType<TUser>().Id.ShouldBe(TargetId);
+        })).Id.ShouldBe(TargetId);
     }
 }

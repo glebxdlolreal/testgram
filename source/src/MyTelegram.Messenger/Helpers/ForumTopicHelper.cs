@@ -136,6 +136,11 @@ internal static class ForumTopicHelper
             new GetDraftListByPeerQuery(selfUserId, PeerType.Channel, channelId));
 
         var result = new Dictionary<int, IDraftMessage>();
+        if (drafts == null)
+        {
+            return result;
+        }
+
         foreach (var draft in drafts)
         {
             if (draft.Draft?.TopMsgId is not > 0)

@@ -774,7 +774,8 @@ public sealed class ForumTopicService(
         var peer = new Peer(PeerType.Channel, channelId);
         var topicIds = topicDocs.Select(ForumTopicHelper.GetTopicId).Distinct().ToList();
 
-        var mentionCounts = await mentionReadStateService.GetTopicMentionCountsAsync(input.UserId, peer);
+        var mentionCounts = await mentionReadStateService.GetTopicMentionCountsAsync(input.UserId, peer)
+            ?? new Dictionary<int, int>();
         var topicDrafts = await ForumTopicHelper.GetTopicDraftsAsync(
             queryProcessor,
             draftConverterService,
@@ -784,14 +785,15 @@ public sealed class ForumTopicService(
 
         var readStates = await threadReadStateService.GetManyAsync(
             input.UserId,
-            topicIds.Select(id => (channelId, id)).ToList());
+            topicIds.Select(id => (channelId, id)).ToList())
+            ?? new Dictionary<string, ThreadReadStateDocument>();
 
         // Resolve actual latest message ID per topic in a single batch query against eventflow-messagereadmodel.
         var resolvedTopMsgIds = await ResolveLatestTopMessageIdsAsync(channelId, topicDocs);
 
         var topMessageIdList = resolvedTopMsgIds.Values.Where(id => id > 0).Distinct().ToList();
         IReadOnlyCollection<IMessageReadModel> topMessageReadModels = topMessageIdList.Count > 0
-            ? await queryProcessor.ProcessAsync(new GetMessagesByOwnerAndMessageIdListQuery(channelId, topMessageIdList))
+            ? (await queryProcessor.ProcessAsync(new GetMessagesByOwnerAndMessageIdListQuery(channelId, topMessageIdList)) ?? [])
             : [];
 
         // Compute per-topic unread counters.
@@ -841,23 +843,29 @@ public sealed class ForumTopicService(
         if (topMessageReadModels.Count > 0)
         {
             var (extraUserIds, extraChannelIds) = messageAppService.GetExtraPeerIds(topMessageReadModels);
-            foreach (var uid in extraUserIds)
+            if (extraUserIds != null)
             {
-                if (uid > 0) userIds.Add(uid);
+                foreach (var uid in extraUserIds)
+                {
+                    if (uid > 0) userIds.Add(uid);
+                }
             }
 
-            foreach (var cid in extraChannelIds)
+            if (extraChannelIds != null)
             {
-                if (cid > 0) channelIds.Add(cid);
+                foreach (var cid in extraChannelIds)
+                {
+                    if (cid > 0) channelIds.Add(cid);
+                }
             }
         }
 
         var channelIdList = channelIds.ToList();
         var channelMembers = await queryProcessor.ProcessAsync(
-            new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList));
-        var chats = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMembers, input.Layer);
+            new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList)) ?? [];
+        var chats = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMembers, input.Layer) ?? [];
         var users = userIds.Count > 0
-            ? await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer)
+            ? (await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer) ?? [])
             : [];
 
         var pts = await GetChannelPtsAsync(channelReadModel);

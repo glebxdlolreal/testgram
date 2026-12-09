@@ -31,6 +31,9 @@ public sealed class LegacyBasicGroupsTests
     private const long OwnerId = 60_001;
     private const long MemberId = 60_002;
 
+    private static T Unwrap<T>(IObject? obj) where T : class =>
+        (obj is TRpcResult rpc ? rpc.Result : obj).ShouldBeOfType<T>();
+
     private static IRequestInput MakeInput(long userId = OwnerId)
     {
         var mock = new Mock<IRequestInput>(MockBehavior.Loose);
@@ -56,9 +59,16 @@ public sealed class LegacyBasicGroupsTests
 
     private static IMongoDatabase MockMongo()
     {
+        var col = new Mock<IMongoCollection<BsonDocument>>(MockBehavior.Loose);
+        col.Setup(x => x.FindOneAndUpdateAsync(
+                It.IsAny<FilterDefinition<BsonDocument>>(),
+                It.IsAny<UpdateDefinition<BsonDocument>>(),
+                It.IsAny<FindOneAndUpdateOptions<BsonDocument, BsonDocument>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BsonDocument("seq", 1L));
         var db = new Mock<IMongoDatabase>(MockBehavior.Loose);
         db.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
-            .Returns(Mock.Of<IMongoCollection<BsonDocument>>());
+            .Returns(col.Object);
         return db.Object;
     }
 
@@ -68,7 +78,7 @@ public sealed class LegacyBasicGroupsTests
         var commandBus = new Mock<ICommandBus>(MockBehavior.Loose);
         var adminChecker = new Mock<IChannelAdminRightsChecker>(MockBehavior.Loose);
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChatId)).ReturnsAsync(MakeChat().Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChatId))).ReturnsAsync(MakeChat().Object);
         var cleanup = new Mock<IChannelDeletionCleanupService>(MockBehavior.Loose);
         var eventBus = new Mock<IEventBus>(MockBehavior.Loose);
 
@@ -80,8 +90,7 @@ public sealed class LegacyBasicGroupsTests
             eventBus.Object,
             NullLogger<DeleteChatHandler>.Instance);
 
-        var res = await handler.HandleAsync(MakeInput(), new RequestDeleteChat { ChatId = ChatId });
-        res.ShouldBeOfType<TBoolTrue>();
+        Unwrap<TBoolTrue>(await handler.HandleAsync(MakeInput(), new RequestDeleteChat { ChatId = ChatId }));
 
         adminChecker.Verify(x => x.ThrowIfNotChannelOwnerAsync(ChatId, OwnerId), Times.Once);
         commandBus.Verify(x => x.PublishAsync(
@@ -96,12 +105,12 @@ public sealed class LegacyBasicGroupsTests
         var commandBus = new Mock<ICommandBus>(MockBehavior.Loose);
         var qp = new Mock<IQueryProcessor>(MockBehavior.Loose);
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChatId)).ReturnsAsync(MakeChat().Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChatId))).ReturnsAsync(MakeChat().Object);
         var userApp = new Mock<IUserAppService>(MockBehavior.Loose);
         var memberUser = new Mock<IUserReadModel>(MockBehavior.Loose);
         memberUser.SetupGet(u => u.UserId).Returns(MemberId);
         memberUser.SetupGet(u => u.IsDeleted).Returns(false);
-        userApp.Setup(x => x.GetAsync((long?)MemberId)).ReturnsAsync(memberUser.Object);
+        userApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == MemberId))).ReturnsAsync(memberUser.Object);
 
         var activeMember = new Mock<IChannelMemberReadModel>(MockBehavior.Loose);
         activeMember.SetupGet(m => m.Left).Returns(false);
@@ -142,7 +151,7 @@ public sealed class LegacyBasicGroupsTests
         var ownerUser = new Mock<IUserReadModel>(MockBehavior.Loose);
         ownerUser.SetupGet(u => u.UserId).Returns(OwnerId);
         ownerUser.SetupGet(u => u.IsDeleted).Returns(false);
-        userApp.Setup(x => x.GetAsync((long?)OwnerId)).ReturnsAsync(ownerUser.Object);
+        userApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == OwnerId))).ReturnsAsync(ownerUser.Object);
 
         var exCreator = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(MakeInput(MemberId), new RequestDeleteChatUser
         {
@@ -158,7 +167,7 @@ public sealed class LegacyBasicGroupsTests
         var commandBus = new Mock<ICommandBus>(MockBehavior.Loose);
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
         var chat = MakeChat();
-        channelApp.Setup(x => x.GetAsync((long?)ChatId)).ReturnsAsync(chat.Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChatId))).ReturnsAsync(chat.Object);
         channelApp.Setup(x => x.GetChannelFullAsync(ChatId)).ReturnsAsync(Mock.Of<IChannelFullReadModel>());
 
         var titleHandler = new EditChatTitleHandler(commandBus.Object, Mock.Of<IRandomHelper>(), channelApp.Object, Mock.Of<IChannelAdminRightsChecker>(), MockMongo());
@@ -186,13 +195,13 @@ public sealed class LegacyBasicGroupsTests
         chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChatId, false, false, 224))
             .ReturnsAsync(new TChannel { Id = ChatId, Title = "Legacy Group", Megagroup = true });
         var migrateHandler = new MigrateChatHandler(channelApp.Object, chatConverter.Object);
-        var migrated = (TUpdates)await migrateHandler.HandleAsync(MakeInput(OwnerId), new RequestMigrateChat { ChatId = ChatId });
+        var migrated = Unwrap<TUpdates>(await migrateHandler.HandleAsync(MakeInput(OwnerId), new RequestMigrateChat { ChatId = ChatId }));
         migrated.Chats.OfType<TChannel>().Single().Id.ShouldBe(ChatId);
 
         var exMigrate = await Should.ThrowAsync<RpcException>(() => migrateHandler.HandleAsync(MakeInput(MemberId), new RequestMigrateChat { ChatId = ChatId }));
         exMigrate.RpcError.Message.ShouldBe("CHAT_ADMIN_REQUIRED");
 
-        channelApp.Setup(x => x.GetAsync((long?)ChatId)).ReturnsAsync(MakeChat(isDeleted: true).Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChatId))).ReturnsAsync(MakeChat(isDeleted: true).Object);
         var fullChatHandler = new GetFullChatHandler(
             Mock.Of<IQueryProcessor>(),
             new PeerHelper(),

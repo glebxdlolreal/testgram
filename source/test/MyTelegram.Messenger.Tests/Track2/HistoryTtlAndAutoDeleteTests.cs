@@ -31,6 +31,9 @@ public sealed class HistoryTtlAndAutoDeleteTests
     private const long UserB = 50_002;
     private const long ChannelIdValue = 800_000_950_001;
 
+    private static T Unwrap<T>(IObject? obj) where T : class =>
+        (obj is TRpcResult rpc ? rpc.Result : obj).ShouldBeOfType<T>();
+
     private static IRequestInput MakeInput(long userId = UserA)
     {
         var mock = new Mock<IRequestInput>(MockBehavior.Loose);
@@ -42,6 +45,21 @@ public sealed class HistoryTtlAndAutoDeleteTests
         return mock.Object;
     }
 
+    private static IMongoDatabase MockMongo()
+    {
+        var col = new Mock<IMongoCollection<BsonDocument>>(MockBehavior.Loose);
+        col.Setup(x => x.FindOneAndUpdateAsync(
+                It.IsAny<FilterDefinition<BsonDocument>>(),
+                It.IsAny<UpdateDefinition<BsonDocument>>(),
+                It.IsAny<FindOneAndUpdateOptions<BsonDocument, BsonDocument>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BsonDocument("seq", 1L));
+        var db = new Mock<IMongoDatabase>(MockBehavior.Loose);
+        db.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
+            .Returns(col.Object);
+        return db.Object;
+    }
+
     [Fact]
     public async Task DefaultHistoryTtlHandlers_AndCreateChatHandler_UseStoreAndValidateRange()
     {
@@ -49,12 +67,11 @@ public sealed class HistoryTtlAndAutoDeleteTests
         store.Setup(x => x.GetAsync(UserA, It.IsAny<CancellationToken>())).ReturnsAsync(86400);
 
         var getHandler = new GetDefaultHistoryTTLHandler(store.Object);
-        var current = (TDefaultHistoryTTL)await getHandler.HandleAsync(MakeInput(UserA), new RequestGetDefaultHistoryTTL());
+        var current = Unwrap<TDefaultHistoryTTL>(await getHandler.HandleAsync(MakeInput(UserA), new RequestGetDefaultHistoryTTL()));
         current.Period.ShouldBe(86400);
 
         var setHandler = new SetDefaultHistoryTTLHandler(store.Object);
-        var setRes = await setHandler.HandleAsync(MakeInput(UserA), new RequestSetDefaultHistoryTTL { Period = 604800 });
-        setRes.ShouldBeOfType<TBoolTrue>();
+        Unwrap<TBoolTrue>(await setHandler.HandleAsync(MakeInput(UserA), new RequestSetDefaultHistoryTTL { Period = 604800 }));
         store.Verify(x => x.SetAsync(UserA, 604800, It.IsAny<CancellationToken>()), Times.Once);
 
         var exNeg = await Should.ThrowAsync<RpcException>(() => setHandler.HandleAsync(MakeInput(UserA), new RequestSetDefaultHistoryTTL { Period = -1 }));
@@ -103,12 +120,8 @@ public sealed class HistoryTtlAndAutoDeleteTests
         var ch = new Mock<IChannelReadModel>(MockBehavior.Loose);
         ch.SetupGet(c => c.ChannelId).Returns(ChannelIdValue);
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChannelIdValue)).ReturnsAsync(ch.Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChannelIdValue))).ReturnsAsync(ch.Object);
         channelApp.Setup(x => x.GetChannelFullAsync(ChannelIdValue)).ReturnsAsync(Mock.Of<IChannelFullReadModel>());
-
-        var mongoDb = new Mock<IMongoDatabase>(MockBehavior.Loose);
-        mongoDb.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
-            .Returns(Mock.Of<IMongoCollection<BsonDocument>>());
 
         var handler = new SetHistoryTTLHandler(
             Mock.Of<IAccessHashHelper2>(),
@@ -118,15 +131,15 @@ public sealed class HistoryTtlAndAutoDeleteTests
             qp.Object,
             commandBus.Object,
             eventBus.Object,
-            mongoDb.Object,
+            MockMongo(),
             msgApp.Object,
             sender.Object);
 
-        var res1 = (TUpdates)await handler.HandleAsync(MakeInput(UserA), new RequestSetHistoryTTL
+        var res1 = Unwrap<TUpdates>(await handler.HandleAsync(MakeInput(UserA), new RequestSetHistoryTTL
         {
             Peer = new TInputPeerUser { UserId = UserB, AccessHash = 1 },
             Period = 86400
-        });
+        }));
         res1.Updates.OfType<TUpdatePeerHistoryTTL>().Single().TtlPeriod.ShouldBe(86400);
 
         commandBus.Verify(x => x.PublishAsync(
@@ -137,11 +150,11 @@ public sealed class HistoryTtlAndAutoDeleteTests
             It.IsAny<CancellationToken>()), Times.Once);
         pushed.ShouldContain(x => x.Peer.PeerType == PeerType.User && x.Peer.PeerId == UserB && x.Data.Updates.OfType<TUpdatePeerHistoryTTL>().Any());
 
-        var res2 = (TUpdates)await handler.HandleAsync(MakeInput(UserA), new RequestSetHistoryTTL
+        var res2 = Unwrap<TUpdates>(await handler.HandleAsync(MakeInput(UserA), new RequestSetHistoryTTL
         {
             Peer = new TInputPeerChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Period = 3600
-        });
+        }));
         res2.Updates.OfType<TUpdatePeerHistoryTTL>().Single().TtlPeriod.ShouldBe(3600);
         commandBus.Verify(x => x.PublishAsync(
             It.Is<SetChannelTtlPeriodCommand>(c => c.TtlPeriod == 3600),
@@ -158,7 +171,7 @@ public sealed class HistoryTtlAndAutoDeleteTests
         var userApp = new Mock<IUserAppService>(MockBehavior.Loose);
         var legacyUser = new Mock<IUserReadModel>(MockBehavior.Loose);
         legacyUser.SetupGet(u => u.DefaultHistoryTTL).Returns(7200);
-        userApp.Setup(x => x.GetAsync((long?)UserB)).ReturnsAsync(legacyUser.Object);
+        userApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == UserB))).ReturnsAsync(legacyUser.Object);
 
         var store = new UserDefaultHistoryTtlStore(db, userApp.Object);
         (await store.GetAsync(UserB)).ShouldBe(7200);

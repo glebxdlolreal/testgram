@@ -29,6 +29,9 @@ public sealed class ChannelsUnificationAndFixesTests
     private const long ChannelIdValue = 800_000_800_001;
     private const long UserId = 30_001;
 
+    private static T Unwrap<T>(IObject? obj) where T : class =>
+        (obj is TRpcResult rpc ? rpc.Result : obj).ShouldBeOfType<T>();
+
     private static IRequestInput MakeInput(long userId = UserId)
     {
         var mock = new Mock<IRequestInput>(MockBehavior.Loose);
@@ -38,6 +41,21 @@ public sealed class ChannelsUnificationAndFixesTests
         mock.SetupGet(x => x.Layer).Returns(224);
         mock.SetupGet(x => x.ReqMsgId).Returns(555L);
         return mock.Object;
+    }
+
+    private static IMongoDatabase MockMongo()
+    {
+        var col = new Mock<IMongoCollection<BsonDocument>>(MockBehavior.Loose);
+        col.Setup(x => x.FindOneAndUpdateAsync(
+                It.IsAny<FilterDefinition<BsonDocument>>(),
+                It.IsAny<UpdateDefinition<BsonDocument>>(),
+                It.IsAny<FindOneAndUpdateOptions<BsonDocument, BsonDocument>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BsonDocument("seq", 1L));
+        var db = new Mock<IMongoDatabase>(MockBehavior.Loose);
+        db.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
+            .Returns(col.Object);
+        return db.Object;
     }
 
     [Fact]
@@ -82,16 +100,13 @@ public sealed class ChannelsUnificationAndFixesTests
         ch.SetupGet(x => x.AdminList).Returns([]);
 
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChannelIdValue)).ReturnsAsync(ch.Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChannelIdValue))).ReturnsAsync(ch.Object);
 
         var adminChecker = new Mock<IChannelAdminRightsChecker>(MockBehavior.Loose);
         var stickerStore = new Mock<IStickerSetStore>(MockBehavior.Loose);
         var commandBus = new Mock<ICommandBus>(MockBehavior.Loose);
         var eventBus = new Mock<IEventBus>(MockBehavior.Loose);
         var notifier = new Mock<IChannelUpdateNotifier>(MockBehavior.Loose);
-        var mongoDb = new Mock<IMongoDatabase>(MockBehavior.Loose);
-        mongoDb.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
-            .Returns(Mock.Of<IMongoCollection<BsonDocument>>());
 
         var packDoc = new BsonDocument
         {
@@ -111,28 +126,26 @@ public sealed class ChannelsUnificationAndFixesTests
             channelApp.Object,
             adminChecker.Object,
             stickerStore.Object,
-            mongoDb.Object,
+            MockMongo(),
             commandBus.Object,
             eventBus.Object,
             notifier.Object);
 
-        var res = await handler.HandleAsync(MakeInput(), new RequestSetStickers
+        Unwrap<TBoolTrue>(await handler.HandleAsync(MakeInput(), new RequestSetStickers
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Stickerset = new TInputStickerSetShortName { ShortName = "valid_pack" }
-        });
-        res.ShouldBeOfType<TBoolTrue>();
+        }));
         commandBus.Verify(x => x.PublishAsync(
             It.Is<SetChannelStickerSetCommand>(c => c.StickerSetId == 9001 && c.StickerSetShortName == "valid_pack"),
             It.IsAny<CancellationToken>()), Times.Once);
         notifier.Verify(x => x.NotifyChannelChangedAsync(It.IsAny<IRequestInput>(), ChannelIdValue), Times.Once);
 
-        var clearRes = await handler.HandleAsync(MakeInput(), new RequestSetStickers
+        Unwrap<TBoolTrue>(await handler.HandleAsync(MakeInput(), new RequestSetStickers
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Stickerset = new TInputStickerSetEmpty()
-        });
-        clearRes.ShouldBeOfType<TBoolTrue>();
+        }));
         commandBus.Verify(x => x.PublishAsync(
             It.Is<SetChannelStickerSetCommand>(c => c.StickerSetId == null),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -161,7 +174,7 @@ public sealed class ChannelsUnificationAndFixesTests
         ch.SetupGet(x => x.ParticipantsCount).Returns(250);
 
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChannelIdValue)).ReturnsAsync(ch.Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChannelIdValue))).ReturnsAsync(ch.Object);
 
         var commandBus = new Mock<ICommandBus>(MockBehavior.Loose);
         var eventBus = new Mock<IEventBus>(MockBehavior.Loose);
@@ -171,43 +184,39 @@ public sealed class ChannelsUnificationAndFixesTests
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
         chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<int>()))
             .ReturnsAsync(new TChannel { Id = ChannelIdValue, Title = "G" });
-        var mongoDb = new Mock<IMongoDatabase>(MockBehavior.Loose);
-        mongoDb.Setup(x => x.GetCollection<BsonDocument>(It.IsAny<string>(), It.IsAny<MongoCollectionSettings>()))
-            .Returns(Mock.Of<IMongoCollection<BsonDocument>>());
 
         var viewHandler = new ToggleViewForumAsMessagesHandler(resolver.Object, channelApp.Object, commandBus.Object, sender.Object);
-        var viewRes = await viewHandler.HandleAsync(MakeInput(), new RequestToggleViewForumAsMessages
+        var viewRes = Unwrap<TUpdates>(await viewHandler.HandleAsync(MakeInput(), new RequestToggleViewForumAsMessages
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Enabled = true
-        });
-        viewRes.ShouldBeOfType<TUpdates>().Updates.OfType<TUpdateChannelViewForumAsMessages>().Single().Enabled.ShouldBeTrue();
+        }));
+        viewRes.Updates.OfType<TUpdateChannelViewForumAsMessages>().Single().Enabled.ShouldBeTrue();
         commandBus.Verify(x => x.PublishAsync(It.Is<ToggleViewForumAsMessagesCommand>(c => c.Enabled), It.IsAny<CancellationToken>()), Times.Once);
         sender.Verify(x => x.PushMessageToPeerAsync(It.Is<Peer>(p => p.PeerType == PeerType.User && p.PeerId == UserId),
             It.IsAny<TUpdates>(), It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<long>(), It.IsAny<PushData?>(), It.IsAny<List<long>?>()), Times.Once);
 
         var gigaHandler = new ConvertToGigagroupHandler(resolver.Object, channelApp.Object, adminChecker.Object, commandBus.Object, eventBus.Object, chatConverter.Object, notifier.Object);
-        var gigaRes = await gigaHandler.HandleAsync(MakeInput(), new RequestConvertToGigagroup { Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 } });
-        gigaRes.ShouldBeOfType<TUpdates>();
+        Unwrap<TUpdates>(await gigaHandler.HandleAsync(MakeInput(), new RequestConvertToGigagroup { Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 } }));
         commandBus.Verify(x => x.PublishAsync(It.IsAny<ConvertToGigagroupCommand>(), It.IsAny<CancellationToken>()), Times.Once);
 
-        var forumHandler = new ToggleForumHandler(resolver.Object, channelApp.Object, adminChecker.Object, commandBus.Object, eventBus.Object, mongoDb.Object, chatConverter.Object, notifier.Object);
-        var forumRes = await forumHandler.HandleAsync(MakeInput(), new RequestToggleForum
+        var forumHandler = new ToggleForumHandler(resolver.Object, channelApp.Object, adminChecker.Object, commandBus.Object, eventBus.Object, MockMongo(), chatConverter.Object, notifier.Object);
+        var forumRes = Unwrap<TUpdates>(await forumHandler.HandleAsync(MakeInput(), new RequestToggleForum
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Enabled = true,
             Tabs = true
-        });
-        ((TChannel)forumRes.ShouldBeOfType<TUpdates>().Chats.Single()).ForumTabs.ShouldBeTrue();
+        }));
+        ((TChannel)forumRes.Chats.Single()).ForumTabs.ShouldBeTrue();
         commandBus.Verify(x => x.PublishAsync(It.Is<ToggleForumCommand>(c => c.Enabled && c.Tabs), It.IsAny<CancellationToken>()), Times.Once);
 
         var joinHandler = new ToggleJoinToSendHandler(resolver.Object, channelApp.Object, adminChecker.Object, commandBus.Object, eventBus.Object, chatConverter.Object, notifier.Object);
-        var joinRes = await joinHandler.HandleAsync(MakeInput(), new RequestToggleJoinToSend
+        var joinRes = Unwrap<TUpdates>(await joinHandler.HandleAsync(MakeInput(), new RequestToggleJoinToSend
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Enabled = true
-        });
-        ((TChannel)joinRes.ShouldBeOfType<TUpdates>().Chats.Single()).JoinToSend.ShouldBeTrue();
+        }));
+        ((TChannel)joinRes.Chats.Single()).JoinToSend.ShouldBeTrue();
         commandBus.Verify(x => x.PublishAsync(It.Is<ToggleJoinToSendCommand>(c => c.Enabled), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -223,7 +232,7 @@ public sealed class ChannelsUnificationAndFixesTests
         ch.SetupGet(x => x.UserName).Returns("mychan");
 
         var channelApp = new Mock<IChannelAppService>(MockBehavior.Loose);
-        channelApp.Setup(x => x.GetAsync((long?)ChannelIdValue)).ReturnsAsync(ch.Object);
+        channelApp.Setup(x => x.GetAsync(It.Is<long?>(id => id == ChannelIdValue))).ReturnsAsync(ch.Object);
         channelApp.Setup(x => x.SendRpcErrorIfNoReadAccessAsync(It.IsAny<IRequestInput>(), ch.Object)).ReturnsAsync(false);
 
         var msg = new Mock<IMessageReadModel>(MockBehavior.Loose);
@@ -238,13 +247,13 @@ public sealed class ChannelsUnificationAndFixesTests
         var opts = Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions { JoinChatDomain = "https://t.testgram.io" });
         var handler = new ExportMessageLinkHandler(resolver.Object, channelApp.Object, qp.Object, opts);
 
-        var link = (TExportedMessageLink)await handler.HandleAsync(MakeInput(), new RequestExportMessageLink
+        var link = Unwrap<TExportedMessageLink>(await handler.HandleAsync(MakeInput(), new RequestExportMessageLink
         {
             Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
             Id = 50,
             Thread = true,
             Grouped = false
-        });
+        }));
 
         link.Link.ShouldBe("https://t.testgram.io/mychan/50?thread=10&single");
         link.Html.ShouldContain("telegram-post=\"mychan/50\"");

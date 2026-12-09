@@ -175,7 +175,7 @@ internal sealed class EditChatPhotoHandler(
         }
 
         IPhoto prevPhoto = channelReadModel!.PhotoId.HasValue
-            ? new TPhoto { Id = channelReadModel.PhotoId.Value }
+            ? new TPhoto { Id = channelReadModel.PhotoId.Value, FileReference = [], Sizes = [] }
             : new TPhotoEmpty();
 
         await AdminLogHelper.LogChangePhoto(mongoDatabase, obj.ChatId, input.UserId, prevPhoto, photo);

@@ -147,7 +147,7 @@ public class MessageAutoDeleteService(
             var readModels = await queryProcessor.ProcessAsync(
                 new GetMessagesByOwnerAndMessageIdListQuery(ownerId, expiredIds),
                 cancellationToken);
-            if (readModels.Count > 0)
+            if (readModels is { Count: > 0 })
             {
                 await mentionCleanupService.OnMessagesDeletedAsync(readModels);
             }
@@ -308,7 +308,7 @@ public class MessageAutoDeleteService(
             var readModels = await queryProcessor.ProcessAsync(
                 new GetMessagesByOwnerAndMessageIdListQuery(channelId, expiredIds),
                 cancellationToken);
-            if (readModels.Count > 0)
+            if (readModels is { Count: > 0 })
             {
                 await mentionCleanupService.OnMessagesDeletedAsync(readModels);
             }
