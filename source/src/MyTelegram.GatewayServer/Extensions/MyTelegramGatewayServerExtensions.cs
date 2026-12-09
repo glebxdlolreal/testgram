@@ -1,4 +1,6 @@
 ﻿using MyTelegram.EventBus.Extensions;
+using MyTelegram.LayerTranscoding.Extensions;
+using MyTelegram.LayerTranscoding.MtProto;
 using MyTelegram.MTProto.Extensions;
 
 namespace MyTelegram.GatewayServer.Extensions;
@@ -10,6 +12,10 @@ public static class MyTelegramGatewayServerExtensions
         services.RegisterServices(typeof(MyTelegramGatewayServerExtensions).Assembly);
         services.AddMyTelegramMtProto();
         services.AddMyTelegramCoreServices();
+        services.AddSingleton<GatewayAuthKeyAndLayerStore>();
+        services.AddSingleton<IAuthKeyStore>(sp => sp.GetRequiredService<GatewayAuthKeyAndLayerStore>());
+        services.AddSingleton<ISessionLayerStore>(sp => sp.GetRequiredService<GatewayAuthKeyAndLayerStore>());
+        services.AddMyTelegramLayerTranscoding();
         services.AddEventHandlers();
     }
 
@@ -17,6 +23,7 @@ public static class MyTelegramGatewayServerExtensions
     {
         services.AddSubscription<EncryptedMessageResponse, EncryptedMessageResponseEventHandler>();
         services.AddSubscription<UnencryptedMessageResponse, UnencryptedMessageResponseEventHandler>();
+        services.AddSubscription<AuthKeyCreatedIntegrationEvent, AuthKeyCreatedEventHandler>();
         services.AddSubscription<AuthKeyNotFoundEvent, AuthKeyNotFoundEventHandler>();
         services.AddSubscription<TransportErrorEvent, TransportErrorEventHandler>();
         services.AddSubscription<PingTimeoutEvent, PingTimeoutEventHandler>();

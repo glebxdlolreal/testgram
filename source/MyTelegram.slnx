@@ -26,6 +26,7 @@
     <Project Path="src/MyTelegram.EventBus.RabbitMQ/MyTelegram.EventBus.RabbitMQ.csproj" />
     <Project Path="src/MyTelegram.EventBus/MyTelegram.EventBus.csproj" />
     <Project Path="src/MyTelegram.EventFlow.MongoDB/MyTelegram.EventFlow.MongoDB.csproj" />
+    <Project Path="src/MyTelegram.LayerTranscoding/MyTelegram.LayerTranscoding.csproj" />
     <Project Path="src/MyTelegram.MTProto/MyTelegram.MTProto.csproj" />
     <Project Path="src/MyTelegram.Schema/MyTelegram.Schema.csproj" />
     <Project Path="src/MyTelegram.SourceGenerators/MyTelegram.SourceGenerators.csproj" />
@@ -44,6 +45,7 @@
     <Project Path="test/MyTelegram.AuthServer.Tests/MyTelegram.AuthServer.Tests.csproj" />
     <Project Path="test/MyTelegram.Domain.IntegrationTests/MyTelegram.Domain.IntegrationTests.csproj" />
     <Project Path="test/MyTelegram.Domain.Tests/MyTelegram.Domain.Tests.csproj" />
+    <Project Path="test/MyTelegram.LayerTranscoding.Tests/MyTelegram.LayerTranscoding.Tests.csproj" />
     <Project Path="test/MyTelegram.Messenger.Tests/MyTelegram.Messenger.Tests.csproj" />
     <Project Path="test/MyTelegram.MTProto.Tests/MyTelegram.MTProto.Tests.csproj" />
     <Project Path="test/MyTelegram.Push.Tests/MyTelegram.Push.Tests.csproj" />

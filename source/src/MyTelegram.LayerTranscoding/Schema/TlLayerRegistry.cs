@@ -1,0 +1,191 @@
+using System.Reflection;
+using System.Text.Json;
+
+namespace MyTelegram.LayerTranscoding.Schema;
+
+public interface ITlLayerRegistry
+{
+    int CanonicalLayer { get; }
+    int MinSupportedLayer { get; }
+    int MaxSupportedLayer { get; }
+    IReadOnlyList<int> ExactLayers { get; }
+    TlLayerSchema CanonicalServerSchema { get; }
+    bool IsValidLayer(int layer);
+    int ResolveEffectiveLayer(int requestedLayer);
+    TlLayerSchema GetSchema(int layer);
+    bool TryResolveInvokeWithLayerLegacy(uint constructorId, out int layer);
+}
+
+public sealed class TlLayerRegistry : ITlLayerRegistry
+{
+    private const string EmbeddedResourceName = "MyTelegram.LayerTranscoding.Resources.tl-schemas-bundle.bin.gz";
+
+    /// <summary>
+    /// Historical layer-specific wrappers used in Layers 2..18 before generic invokeWithLayer#da9b0d0d (Layer 23+).
+    /// </summary>
+    public static readonly FrozenDictionary<uint, int> LegacyInvokeWithLayerConstructors =
+        new Dictionary<uint, int>
+        {
+            [0x289dd1f6] = 2,   // invokeWithLayer2
+            [0xb7475268] = 3,   // invokeWithLayer3
+            [0x417a57ae] = 5,   // invokeWithLayer5
+            [0x3a64d54d] = 6,   // invokeWithLayer6
+            [0xa5be56d3] = 7,   // invokeWithLayer7
+            [0xe9abd9fd] = 8,   // invokeWithLayer8
+            [0x76715a63] = 9,   // invokeWithLayer9
+            [0x39620c41] = 10,  // invokeWithLayer10
+            [0xa6b88fdf] = 11,  // invokeWithLayer11
+            [0xdda60d3c] = 12,  // invokeWithLayer12
+            [0x427c8ea2] = 13,  // invokeWithLayer13
+            [0x2b9b08fa] = 14,  // invokeWithLayer14
+            [0xb4418b64] = 15,  // invokeWithLayer15
+            [0xcf5f0987] = 16,  // invokeWithLayer16
+            [0x50858a19] = 17,  // invokeWithLayer17
+            [0x1c900537] = 18,  // invokeWithLayer18
+        }.ToFrozenDictionary();
+
+    private readonly TlDefinition[] _allDefs;
+    private readonly FrozenDictionary<int, int[]> _layerDefIndices;
+    private readonly int[] _sortedLayers;
+    private readonly int[] _canonicalExtras;
+    private readonly ConcurrentDictionary<int, TlLayerSchema> _schemaCache = new();
+
+    public int CanonicalLayer { get; }
+    public int MinSupportedLayer { get; }
+    public int MaxSupportedLayer { get; }
+    public IReadOnlyList<int> ExactLayers => _sortedLayers;
+    public TlLayerSchema CanonicalServerSchema { get; }
+
+    public TlLayerRegistry()
+        : this(LoadEmbeddedBundle())
+    {
+    }
+
+    private TlLayerRegistry(SchemaBundleDto bundle)
+    {
+        CanonicalLayer = bundle.CanonicalLayer;
+        MinSupportedLayer = bundle.MinLayer;
+        MaxSupportedLayer = bundle.MaxLayer;
+
+        _allDefs = new TlDefinition[bundle.Defs.Length];
+        for (var i = 0; i < bundle.Defs.Length; i++)
+        {
+            _allDefs[i] = TlSchemaParser.ParseTaggedLine(bundle.Defs[i]);
+        }
+
+        var map = new Dictionary<int, int[]>(bundle.Layers.Count);
+        foreach (var kvp in bundle.Layers)
+        {
+            if (int.TryParse(kvp.Key, out var layerNum))
+            {
+                map[layerNum] = kvp.Value;
+            }
+        }
+
+        _layerDefIndices = map.ToFrozenDictionary();
+        _sortedLayers = map.Keys.OrderBy(k => k).ToArray();
+        _canonicalExtras = bundle.CanonicalExtras ?? [];
+
+        // Build canonical server schema: Layer 224 + Testgram server overrides (e.g. account.uploadWallPaper#dd853661,
+        // messages.getPersonalChannelHistory#55fb0996). Applying canonicalExtras last ensures name lookups prefer the
+        // constructor IDs accepted by SessionServer/MyTelegram.Schema while both IDs stay indexed in ById.
+        var canonicalIndices = _layerDefIndices[CanonicalLayer];
+        var canonicalDefs = new List<TlDefinition>(canonicalIndices.Length + _canonicalExtras.Length);
+        foreach (var idx in canonicalIndices)
+        {
+            canonicalDefs.Add(_allDefs[idx]);
+        }
+
+        foreach (var idx in _canonicalExtras)
+        {
+            canonicalDefs.Add(_allDefs[idx]);
+        }
+
+        CanonicalServerSchema = new TlLayerSchema(CanonicalLayer, canonicalDefs);
+    }
+
+    public bool IsValidLayer(int layer) => layer >= MinSupportedLayer && layer <= MaxSupportedLayer;
+
+    public int ResolveEffectiveLayer(int requestedLayer)
+    {
+        if (!IsValidLayer(requestedLayer))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(requestedLayer),
+                requestedLayer,
+                $"Layer must be between {MinSupportedLayer} and {MaxSupportedLayer}.");
+        }
+
+        if (_layerDefIndices.ContainsKey(requestedLayer))
+        {
+            return requestedLayer;
+        }
+
+        // Unpublished intermediate Telegram layer number (e.g. 19..22, 24..45, 69, 94, 141, 157):
+        // map to the nearest preceding published schema layer.
+        var idx = Array.BinarySearch(_sortedLayers, requestedLayer);
+        var lowerIdx = (~idx) - 1;
+        return lowerIdx >= 0 ? _sortedLayers[lowerIdx] : _sortedLayers[0];
+    }
+
+    public TlLayerSchema GetSchema(int layer)
+    {
+        var effectiveLayer = ResolveEffectiveLayer(layer);
+        return _schemaCache.GetOrAdd(effectiveLayer, BuildSchema);
+    }
+
+    public bool TryResolveInvokeWithLayerLegacy(uint constructorId, out int layer)
+        => LegacyInvokeWithLayerConstructors.TryGetValue(constructorId, out layer);
+
+    private TlLayerSchema BuildSchema(int effectiveLayer)
+    {
+        var indices = _layerDefIndices[effectiveLayer];
+        var defs = new List<TlDefinition>(indices.Length + 2);
+        var hasGenericInvokeWithLayer = false;
+        var hasModernInitConnection = false;
+
+        for (var i = 0; i < indices.Length; i++)
+        {
+            var d = _allDefs[indices[i]];
+            defs.Add(d);
+            if (d.ConstructorId == ObjectIdConsts.InvokeWithLayer) hasGenericInvokeWithLayer = true;
+            if (d.ConstructorId == ObjectIdConsts.InitConnectionId) hasModernInitConnection = true;
+        }
+
+        // Allow modern invokeWithLayer#da9b0d0d / initConnection#c1cd5ea9 wrappers even when targeting Layers 2..22
+        if (!hasGenericInvokeWithLayer && CanonicalServerSchema.TryGetById(ObjectIdConsts.InvokeWithLayer, out var invDef))
+        {
+            defs.Add(invDef);
+        }
+
+        if (!hasModernInitConnection && CanonicalServerSchema.TryGetById(ObjectIdConsts.InitConnectionId, out var initDef))
+        {
+            defs.Add(initDef);
+        }
+
+        return new TlLayerSchema(effectiveLayer, defs);
+    }
+
+    private static SchemaBundleDto LoadEmbeddedBundle()
+    {
+        var asm = typeof(TlLayerRegistry).Assembly;
+        using var stream = asm.GetManifestResourceStream(EmbeddedResourceName)
+            ?? throw new InvalidOperationException($"Embedded TL schema bundle '{EmbeddedResourceName}' not found.");
+        using var gz = new GZipStream(stream, CompressionMode.Decompress);
+        var dto = JsonSerializer.Deserialize<SchemaBundleDto>(gz, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        });
+        return dto ?? throw new InvalidOperationException("Failed to deserialize TL schema bundle.");
+    }
+
+    private sealed class SchemaBundleDto
+    {
+        public int CanonicalLayer { get; set; }
+        public int MinLayer { get; set; }
+        public int MaxLayer { get; set; }
+        public string[] Defs { get; set; } = [];
+        public Dictionary<string, int[]> Layers { get; set; } = new();
+        public int[]? CanonicalExtras { get; set; }
+    }
+}

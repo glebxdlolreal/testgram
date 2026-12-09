@@ -1,0 +1,11 @@
+global using Microsoft.Extensions.Logging.Abstractions;
+global using MyTelegram.Abstractions;
+global using MyTelegram.Core;
+global using MyTelegram.LayerTranscoding.Codec;
+global using MyTelegram.LayerTranscoding.MtProto;
+global using MyTelegram.LayerTranscoding.Schema;
+global using MyTelegram.LayerTranscoding.Transcoding;
+global using MyTelegram.Schema;
+global using MyTelegram.Schema.Extensions;
+global using Shouldly;
+global using Xunit;

@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="EventFlow.MongoDB" />
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
+    <PackageReference Include="SharpCompress" />
+    <PackageReference Include="Snappier" />
     <PackageReference Include="Serilog.Extensions.Hosting" />
     <PackageReference Include="Serilog.Sinks.Console" />
     <PackageReference Include="Serilog.Sinks.Async" />
@@ -31,6 +35,7 @@
     <ProjectReference Include="..\MyTelegram.Core\MyTelegram.Core.csproj" />
     <!--<ProjectReference Include="..\MyTelegram.EventBus.Rebus\MyTelegram.EventBus.Rebus.csproj" />-->
     <ProjectReference Include="..\MyTelegram.EventBus.RabbitMQ\MyTelegram.EventBus.RabbitMQ.csproj" />
+    <ProjectReference Include="..\MyTelegram.LayerTranscoding\MyTelegram.LayerTranscoding.csproj" />
     <ProjectReference Include="..\MyTelegram.MTProto\MyTelegram.MTProto.csproj" />
   </ItemGroup>
 

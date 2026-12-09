@@ -1,6 +1,10 @@
-﻿namespace MyTelegram.GatewayServer.BackgroundServices;
+﻿using MyTelegram.LayerTranscoding.MtProto;
 
-public class MessageDataProcessor(IEventBus eventBus)
+namespace MyTelegram.GatewayServer.BackgroundServices;
+
+public class MessageDataProcessor(
+    IEventBus eventBus,
+    MtProtoLayerProxy? layerProxy = null)
     : IDataProcessor<UnencryptedMessage>,
         IDataProcessor<EncryptedMessage>, ITransientDependency
 {
@@ -8,7 +12,10 @@ public class MessageDataProcessor(IEventBus eventBus)
     {
         try
         {
-            await eventBus.PublishAsync(data);
+            var outbound = layerProxy != null
+                ? await layerProxy.TransformClientToServerAsync(data, cancellationToken).ConfigureAwait(false)
+                : data;
+            await eventBus.PublishAsync(outbound).ConfigureAwait(false);
         }
         finally
         {
@@ -20,7 +27,7 @@ public class MessageDataProcessor(IEventBus eventBus)
     {
         try
         {
-            await eventBus.PublishAsync(data);
+            await eventBus.PublishAsync(data).ConfigureAwait(false);
         }
         finally
         {

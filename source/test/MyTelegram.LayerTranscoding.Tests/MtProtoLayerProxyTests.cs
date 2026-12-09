@@ -1,0 +1,293 @@
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using MyTelegram.GatewayServer.Serializers;
+
+namespace MyTelegram.LayerTranscoding.Tests;
+
+public sealed class MtProtoLayerProxyTests
+{
+    private static (MtProtoLayerProxy Proxy, MtProtoEnvelopeCrypto Crypto, InMemoryAuthKeyStore KeyStore, InMemorySessionLayerStore LayerStore, TlLayerRegistry Registry) CreateSut()
+    {
+        var registry = new TlLayerRegistry();
+        var id32 = new Id32Mapper();
+        var rules = new SemanticRuleEngine();
+        var transcoder = new LayerTranscoder(registry, id32, rules);
+        var aes = new MyTelegram.Core.AesHelper();
+        var crypto = new MtProtoEnvelopeCrypto(aes);
+        var keyStore = new InMemoryAuthKeyStore();
+        var layerStore = new InMemorySessionLayerStore(registry.CanonicalLayer);
+        var proxy = new MtProtoLayerProxy(crypto, transcoder, keyStore, layerStore, NullLogger<MtProtoLayerProxy>.Instance);
+        return (proxy, crypto, keyStore, layerStore, registry);
+    }
+
+    private static (long AuthKeyId, byte[] AuthKey) CreateRandomAuthKey()
+    {
+        var key = new byte[256];
+        RandomNumberGenerator.Fill(key);
+        var helper = new AuthKeyIdHelper();
+        return (helper.GetAuthKeyId(key), key);
+    }
+
+    [Fact]
+    public async Task MsgContainer_WithInvokeWithLayer237_AndSecondRpc_TranscodesBothInOrder()
+    {
+        var (proxy, crypto, keyStore, _, registry) = CreateSut();
+        var (authKeyId, authKey) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
+
+        var l237 = registry.GetSchema(237);
+        var getCfg = new TlObject(l237.FunctionsByName["help.getConfig"], new Dictionary<string, TlValue>());
+        var init = new TlObject(l237.FunctionsByName["initConnection"], new Dictionary<string, TlValue>
+        {
+            ["api_id"] = new TlInt(2040),
+            ["device_model"] = new TlString("Desktop"),
+            ["system_version"] = new TlString("Linux"),
+            ["app_version"] = new TlString("5.0"),
+            ["system_lang_code"] = new TlString("en"),
+            ["lang_pack"] = new TlString("tdesktop"),
+            ["lang_code"] = new TlString("en"),
+            ["query"] = getCfg,
+        }, genericQuery: getCfg);
+        var inv = new TlObject(l237.FunctionsByName["invokeWithLayer"], new Dictionary<string, TlValue>
+        {
+            ["layer"] = new TlInt(237),
+            ["query"] = init,
+        }, genericQuery: init);
+
+        // Second RPC in the SAME container uses Layer 237 contacts.search (changed ctor ID vs L224!)
+        var searchDef237 = l237.FunctionsByName["contacts.search"];
+        var searchObj = new TlObject(searchDef237, new Dictionary<string, TlValue>
+        {
+            ["q"] = new TlString("alice"),
+            ["limit"] = new TlInt(10),
+        });
+
+        var invBytes = Serialize(inv);
+        var searchBytes = Serialize(searchObj);
+
+        // Build msg_container with entry 0 = invokeWithLayer(237, help.getConfig), entry 1 = contacts.search (L237)
+        var cw = new TlBinaryWriter();
+        cw.WriteUInt32(MtProtoServiceMessages.MsgContainer);
+        cw.WriteInt32(2);
+        cw.WriteInt64(1001L); cw.WriteInt32(1); cw.WriteInt32(invBytes.Length); cw.WriteRawBytes(invBytes);
+        cw.WriteInt64(1005L); cw.WriteInt32(3); cw.WriteInt32(searchBytes.Length); cw.WriteRawBytes(searchBytes);
+
+        var clientEnv = new MtProtoEnvelope(Salt: 77L, SessionId: 8888L, MessageId: 2000L, SeqNo: 0, MessageData: cw.ToArray(), IsMtProto1: false);
+        var (msgKey, enc) = crypto.EncryptV2Parts(authKey, clientEnv, MtProtoDirection.ClientToServer);
+        var incoming = new EncryptedMessage(authKeyId, msgKey, enc, "conn1", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1700000000);
+
+        var toServer = await proxy.TransformClientToServerAsync(incoming);
+        crypto.TryDecrypt(authKey, toServer.MsgKey.Span, toServer.EncryptedData.Span, MtProtoDirection.ClientToServer, out var serverEnv).ShouldBeTrue();
+        serverEnv.SessionId.ShouldBe(8888L);
+        serverEnv.MessageId.ShouldBe(2000L);
+
+        // Verify both container entries are now canonical Layer 224!
+        var cr = new TlBinaryReader(serverEnv.MessageData);
+        cr.ReadUInt32().ShouldBe(MtProtoServiceMessages.MsgContainer);
+        cr.ReadInt32().ShouldBe(2);
+
+        cr.ReadInt64().ShouldBe(1001L);
+        cr.ReadInt32().ShouldBe(1);
+        var b0 = cr.ReadFixedBytes(cr.ReadInt32());
+        var r0 = new TlBinaryReader(b0);
+        var o0 = r0.ReadBoxedObject(registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
+        ((TlInt)o0.Fields["layer"]).Value.ShouldBe(224);
+
+        cr.ReadInt64().ShouldBe(1005L);
+        cr.ReadInt32().ShouldBe(3);
+        var b1 = cr.ReadFixedBytes(cr.ReadInt32());
+        var r1 = new TlBinaryReader(b1);
+        var o1 = r1.ReadBoxedObject(registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
+        o1.Definition.Name.ShouldBe("contacts.search");
+        o1.Definition.ConstructorId.ShouldBe(registry.CanonicalServerSchema.FunctionsByName["contacts.search"].ConstructorId);
+        ((TlString)o1.Fields["q"]).Value.ShouldBe("alice");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    [InlineData(99999)]
+    public async Task InvalidLayer_UsesCarrierAndReturnsConnectionLayerInvalidWithoutDesyncingSeqNo(int badLayer)
+    {
+        var (proxy, crypto, keyStore, _, registry) = CreateSut();
+        var (authKeyId, authKey) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
+
+        var l224 = registry.GetSchema(224);
+        var getCfg = new TlObject(l224.FunctionsByName["help.getConfig"], new Dictionary<string, TlValue>());
+        var inv = new TlObject(l224.FunctionsByName["invokeWithLayer"], new Dictionary<string, TlValue>
+        {
+            ["layer"] = new TlInt(badLayer),
+            ["query"] = getCfg,
+        }, genericQuery: getCfg);
+
+        var env = new MtProtoEnvelope(11L, 22L, 5001L, 1, Serialize(inv), false);
+        var (mk, enc) = crypto.EncryptV2Parts(authKey, env, MtProtoDirection.ClientToServer);
+        var transformed = await proxy.TransformClientToServerAsync(
+            new EncryptedMessage(authKeyId, mk, enc, "c1", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1));
+
+        // Server receives safe help.getConfig carrier with exact same msg_id=5001, seq_no=1
+        crypto.TryDecrypt(authKey, transformed.MsgKey.Span, transformed.EncryptedData.Span, MtProtoDirection.ClientToServer, out var srvEnv).ShouldBeTrue();
+        srvEnv.MessageId.ShouldBe(5001L);
+        srvEnv.SeqNo.ShouldBe(1);
+        srvEnv.MessageData.ShouldBe(MtProtoServiceMessages.HelpGetConfigCarrierBytes);
+
+        // Server answers rpc_result(5001, boolTrue) with server msg_id=5002, seq_no=1
+        var rpcRes = new TlBinaryWriter();
+        rpcRes.WriteUInt32(MtProtoServiceMessages.RpcResult);
+        rpcRes.WriteInt64(5001L);
+        rpcRes.WriteUInt32(TlSchemaParser.BoolTrueConstructorId);
+        var srvRespEnv = new MtProtoEnvelope(11L, 22L, 5002L, 1, rpcRes.ToArray(), false);
+        var srvRespPacket = crypto.EncryptPacket(authKeyId, authKey, srvRespEnv, MtProtoDirection.ServerToClient);
+
+        var clientResp = await proxy.TransformServerToClientAsync(new EncryptedMessageResponse(authKeyId, srvRespPacket, "c1", 1));
+        crypto.TryDecrypt(authKey, clientResp.Data.Span.Slice(8, 16), clientResp.Data.Span[24..], MtProtoDirection.ServerToClient, out var outEnv).ShouldBeTrue();
+        outEnv.MessageId.ShouldBe(5002L);
+        outEnv.SeqNo.ShouldBe(1);
+
+        var r = new TlBinaryReader(outEnv.MessageData);
+        r.ReadUInt32().ShouldBe(MtProtoServiceMessages.RpcResult);
+        r.ReadInt64().ShouldBe(5001L);
+        r.ReadUInt32().ShouldBe(MtProtoServiceMessages.RpcError);
+        r.ReadInt32().ShouldBe(400);
+        r.ReadString().ShouldBe("CONNECTION_LAYER_INVALID");
+    }
+
+    [Fact]
+    public async Task UnsupportedLayer237Method_ReturnsHonest400MethodInvalid()
+    {
+        var (proxy, crypto, keyStore, layerStore, registry) = CreateSut();
+        var (authKeyId, authKey) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
+        await layerStore.SetLayerAsync(authKeyId, 33L, 237);
+
+        var l237 = registry.GetSchema(237);
+        var feedDef = l237.FunctionsByName["feed.getInterestCategories"];
+        var req = new TlObject(feedDef, new Dictionary<string, TlValue> { ["hash"] = new TlLong(0) });
+
+        var env = new MtProtoEnvelope(1L, 33L, 7001L, 3, Serialize(req), false);
+        var (mk, enc) = crypto.EncryptV2Parts(authKey, env, MtProtoDirection.ClientToServer);
+        var toServer = await proxy.TransformClientToServerAsync(
+            new EncryptedMessage(authKeyId, mk, enc, "c1", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1));
+
+        crypto.TryDecrypt(authKey, toServer.MsgKey.Span, toServer.EncryptedData.Span, MtProtoDirection.ClientToServer, out var srvEnv).ShouldBeTrue();
+        srvEnv.MessageData.ShouldBe(MtProtoServiceMessages.HelpGetConfigCarrierBytes);
+
+        var rpcRes = new TlBinaryWriter();
+        rpcRes.WriteUInt32(MtProtoServiceMessages.RpcResult);
+        rpcRes.WriteInt64(7001L);
+        rpcRes.WriteUInt32(TlSchemaParser.BoolTrueConstructorId);
+        var srvPacket = crypto.EncryptPacket(authKeyId, authKey, new MtProtoEnvelope(1L, 33L, 7002L, 3, rpcRes.ToArray(), false), MtProtoDirection.ServerToClient);
+
+        var toClient = await proxy.TransformServerToClientAsync(new EncryptedMessageResponse(authKeyId, srvPacket, "c1", 3));
+        crypto.TryDecrypt(authKey, toClient.Data.Span.Slice(8, 16), toClient.Data.Span[24..], MtProtoDirection.ServerToClient, out var outEnv).ShouldBeTrue();
+        var r = new TlBinaryReader(outEnv.MessageData);
+        r.ReadUInt32().ShouldBe(MtProtoServiceMessages.RpcResult);
+        r.ReadInt64().ShouldBe(7001L);
+        r.ReadUInt32().ShouldBe(MtProtoServiceMessages.RpcError);
+        r.ReadInt32().ShouldBe(400);
+        r.ReadString().ShouldBe("METHOD_INVALID");
+    }
+
+    [Fact]
+    public async Task MultiSessionPushFanout_DeliversLayer132_Layer224FastPath_AndLayer237Simultaneously()
+    {
+        var (proxy, crypto, keyStore, layerStore, registry) = CreateSut();
+        var (ak132, key132) = CreateRandomAuthKey();
+        var (ak224, key224) = CreateRandomAuthKey();
+        var (ak237, key237) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(ak132, key132, true);
+        await keyStore.SetAuthKeyAsync(ak224, key224, true);
+        await keyStore.SetAuthKeyAsync(ak237, key237, true);
+        await layerStore.SetLayerAsync(ak132, 100L, 132);
+        await layerStore.SetLayerAsync(ak224, 200L, 224);
+        await layerStore.SetLayerAsync(ak237, 300L, 237);
+
+        var push = new TUpdates
+        {
+            Date = 1_700_000_500,
+            Seq = 5,
+            Chats = [],
+            Users = [],
+            Updates =
+            [
+                new TUpdateNewMessage
+                {
+                    Pts = 21,
+                    PtsCount = 1,
+                    Message = new TMessage
+                    {
+                        Id = 55,
+                        PeerId = new TPeerChannel { ChannelId = 800_000_000_009 },
+                        Date = 1_700_000_500,
+                        Message = "Broadcast to all layers!",
+                    }
+                }
+            ]
+        };
+        var canonicalPushBytes = push.ToBytes();
+
+        // Layer 224: zero-copy pass-through (reference equal!)
+        var pkt224 = crypto.EncryptPacket(ak224, key224, new MtProtoEnvelope(1L, 200L, 9001L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
+        var resp224In = new EncryptedMessageResponse(ak224, pkt224, "c224", 1);
+        var resp224Out = await proxy.TransformServerToClientAsync(resp224In);
+        ReferenceEquals(resp224Out, resp224In).ShouldBeTrue();
+
+        // Layer 132: transcoded to 32-bit PeerChannel ID
+        var pkt132 = crypto.EncryptPacket(ak132, key132, new MtProtoEnvelope(1L, 100L, 9002L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
+        var resp132Out = await proxy.TransformServerToClientAsync(new EncryptedMessageResponse(ak132, pkt132, "c132", 1));
+        crypto.TryDecrypt(key132, resp132Out.Data.Span.Slice(8, 16), resp132Out.Data.Span[24..], MtProtoDirection.ServerToClient, out var env132).ShouldBeTrue();
+        var r132 = new TlBinaryReader(env132.MessageData);
+        var u132 = r132.ReadBoxedObject(registry.GetSchema(132)).ShouldBeOfType<TlObject>();
+        u132.Definition.Name.ShouldBe("updates");
+        r132.Remaining.ShouldBe(0);
+
+        // Layer 237: transcoded to Layer 237 message#7600b9d3
+        var pkt237 = crypto.EncryptPacket(ak237, key237, new MtProtoEnvelope(1L, 300L, 9003L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
+        var resp237Out = await proxy.TransformServerToClientAsync(new EncryptedMessageResponse(ak237, pkt237, "c237", 1));
+        crypto.TryDecrypt(key237, resp237Out.Data.Span.Slice(8, 16), resp237Out.Data.Span[24..], MtProtoDirection.ServerToClient, out var env237).ShouldBeTrue();
+        var r237 = new TlBinaryReader(env237.MessageData);
+        var u237 = r237.ReadBoxedObject(registry.GetSchema(237)).ShouldBeOfType<TlObject>();
+        var upd0 = u237.Fields["updates"].ShouldBeOfType<TlVector>().Items[0].ShouldBeOfType<TlObject>();
+        upd0.Fields["message"].ShouldBeOfType<TlObject>().Definition.ConstructorId.ShouldBe(0x7600b9d3u);
+        r237.Remaining.ShouldBe(0);
+    }
+
+    [Fact]
+    public void AuthKeyCreatedIntegrationEventSerializer_RoundTripsExactWireLayout()
+    {
+        var key = new byte[256];
+        RandomNumberGenerator.Fill(key);
+        var answer = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+        var evt = new AuthKeyCreatedIntegrationEvent("conn-42", ConnectionType.Generic, 9999L, key, 12345L, true, answer, 1);
+
+        var ser = new AuthKeyCreatedIntegrationEventEventDataSerializer();
+        var bw = new ArrayBufferWriter<byte>();
+        ser.Serialize(bw, evt);
+
+        var restored = ser.Deserialize(bw.WrittenMemory);
+        try
+        {
+            restored.ConnectionId.ShouldBe("conn-42");
+            restored.ConnectionType.ShouldBe(ConnectionType.Generic);
+            restored.ReqMsgId.ShouldBe(9999L);
+            restored.Data.ToArray().ShouldBe(key);
+            restored.ServerSalt.ShouldBe(12345L);
+            restored.IsPermanent.ShouldBeTrue();
+            restored.SetClientDhParamsAnswer.ToArray().ShouldBe(answer);
+            restored.DcId.ShouldBe(1);
+        }
+        finally
+        {
+            restored.MemoryOwner?.Dispose();
+        }
+    }
+
+    private static byte[] Serialize(TlValue v)
+    {
+        var w = new TlBinaryWriter();
+        w.WriteValue(v);
+        return w.ToArray();
+    }
+}

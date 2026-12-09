@@ -1,8 +1,11 @@
 ﻿// See https://aka.ms/new-console-template for more information
 
 using Microsoft.AspNetCore.HttpOverrides;
+using MongoDB.Driver;
 using MyTelegram.EventBus.RabbitMQ.Extensions;
 using MyTelegram.GatewayServer.Middlewares;
+using MyTelegram.LayerTranscoding.MtProto;
+using MyTelegram.LayerTranscoding.Schema;
 
 Console.Title = "MyTelegram gateway server";
 
@@ -70,6 +73,41 @@ var appConfig = builder.Configuration.GetRequiredSection("App").Get<MyTelegramGa
 if (appConfig == null)
 {
     Log.Error("Get app config failed.");
+}
+
+// Optional Redis connection for cross-restart auth-key & session-layer caching
+var redisConfig = builder.Configuration["Redis:Configuration"];
+if (!string.IsNullOrWhiteSpace(redisConfig))
+{
+    try
+    {
+        var muxOptions = StackExchange.Redis.ConfigurationOptions.Parse(redisConfig);
+        muxOptions.AbortOnConnectFail = false;
+        builder.Services.AddSingleton<StackExchange.Redis.IConnectionMultiplexer>(_ => StackExchange.Redis.ConnectionMultiplexer.Connect(muxOptions));
+        Log.Information("Gateway Redis layer/auth-key cache configured");
+    }
+    catch (Exception ex)
+    {
+        Log.Warning(ex, "Failed to configure Gateway Redis connection; falling back to in-memory/MongoDB");
+    }
+}
+
+// Optional MongoDB read-model database for loading pre-existing permanent auth keys & device layers
+var mongoConn = builder.Configuration.GetConnectionString("Default");
+var mongoDbName = appConfig?.ReadModelDatabaseName ?? appConfig?.DatabaseName;
+if (!string.IsNullOrWhiteSpace(mongoConn) && !string.IsNullOrWhiteSpace(mongoDbName))
+{
+    try
+    {
+        var mongoClient = new MongoClient(mongoConn);
+        var mongoDb = mongoClient.GetDatabase(mongoDbName);
+        builder.Services.AddSingleton(mongoDb);
+        Log.Information("Gateway MongoDB auth-key/layer fallback configured for database {Database}", mongoDbName);
+    }
+    catch (Exception ex)
+    {
+        Log.Warning(ex, "Failed to configure Gateway MongoDB connection");
+    }
 }
 
 builder.Services.AddHostedService<EncryptedDataProcessorBackgroundService>();
@@ -193,6 +231,17 @@ builder.WebHost.ConfigureKestrel(options =>
 builder.Services.AddConnections();
 
 var app = builder.Build();
+
+var layerProxy = app.Services.GetRequiredService<MtProtoLayerProxy>();
+layerProxy.Enabled = appConfig?.LayerTranscoding?.Enabled ?? true;
+var layerRegistry = app.Services.GetRequiredService<ITlLayerRegistry>();
+Log.Information(
+    "Layer transcoding {State}: canonical={CanonicalLayer}, supported={MinLayer}..{MaxLayer} ({Count} exact schemas)",
+    layerProxy.Enabled ? "enabled" : "disabled",
+    layerRegistry.CanonicalLayer,
+    layerRegistry.MinSupportedLayer,
+    layerRegistry.MaxSupportedLayer,
+    layerRegistry.ExactLayers.Count);
 
 if (appConfig?.UseForwardedHeaders == true)
 {

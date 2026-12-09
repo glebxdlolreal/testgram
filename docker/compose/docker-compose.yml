@@ -314,6 +314,10 @@ services:
       #RabbitMQ__EventBus__ClientName: ${RabbitMQ__EventBus__ClientName}
       RabbitMQ__EventBus__ExchangeName: ${RabbitMQ__EventBus__ExchangeName}
       Redis__Configuration: ${Redis__Configuration}
+      ConnectionStrings__Default: ${ConnectionStrings__Default}
+      App__DatabaseName: ${App__DatabaseName}
+      App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
+      App__TempAuthKeyExpirationMinutes: ${App__TempAuthKeyExpirationMinutes:-1500}
     depends_on:
       rabbitmq:
         condition: service_healthy
