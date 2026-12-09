@@ -59,11 +59,28 @@ internal sealed class EditConnectedStarRefBotHandler(
         if (connection.Contains("revoked") && connection["revoked"].AsBoolean)
             RpcErrors.RpcErrors400.StarrefHashRevoked.ThrowRpcError();
 
-        // Revoke the link
+        // Revoke the link and cascade revocation to all star_referrals issued through it
         if (obj.Revoked)
         {
             var update = Builders<BsonDocument>.Update.Set("revoked", true);
             await connectionsCol.UpdateOneAsync(filter, update);
+
+            var referralsCol = mongoDatabase.GetCollection<BsonDocument>("star_referrals");
+            var linkId = connection.TryGetValue("link_id", out var linkVal) && linkVal.IsString
+                ? linkVal.AsString
+                : null;
+            var botIdForCascade = connection["bot_id"].ToInt64();
+
+            var referralFilter = !string.IsNullOrEmpty(linkId)
+                ? Builders<BsonDocument>.Filter.Eq("link_id", linkId)
+                : Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("bot_id", botIdForCascade),
+                    Builders<BsonDocument>.Filter.Or(
+                        Builders<BsonDocument>.Filter.Eq("affiliate_peer_id", peer.PeerId),
+                        Builders<BsonDocument>.Filter.Eq("peer_user_id", peer.PeerId),
+                        Builders<BsonDocument>.Filter.Eq("peer_channel_id", peer.PeerId)));
+
+            await referralsCol.UpdateManyAsync(referralFilter, Builders<BsonDocument>.Update.Set("revoked", true));
         }
 
         // Return updated connection

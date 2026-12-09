@@ -629,37 +629,12 @@ public sealed class PaidMediaService(
         }
     }
 
-    private async Task<(long Amount, int Permille, long PeerId, PeerType PeerType)> ResolveAffiliateAsync(
+    private Task<(long Amount, int Permille, long PeerId, PeerType PeerType)> ResolveAffiliateAsync(
         long userId,
         long botId,
         long totalAmount)
     {
-        var referral = await mongoDatabase.GetCollection<BsonDocument>("star_referrals")
-            .Find(Builders<BsonDocument>.Filter.And(
-                Builders<BsonDocument>.Filter.Eq("user_id", userId),
-                Builders<BsonDocument>.Filter.Eq("bot_id", botId),
-                Builders<BsonDocument>.Filter.Eq("revoked", false)))
-            .FirstOrDefaultAsync();
-
-        if (referral == null)
-        {
-            return (0, 0, 0, PeerType.User);
-        }
-
-        var permille = referral["commission_permille"].AsInt32;
-        var amount = totalAmount * permille / 1000;
-
-        if (referral.Contains("peer_user_id") && !referral["peer_user_id"].IsBsonNull && referral["peer_user_id"].AsInt64 > 0)
-        {
-            return (amount, permille, referral["peer_user_id"].AsInt64, PeerType.User);
-        }
-
-        if (referral.Contains("peer_channel_id") && !referral["peer_channel_id"].IsBsonNull && referral["peer_channel_id"].AsInt64 > 0)
-        {
-            return (amount, permille, referral["peer_channel_id"].AsInt64, PeerType.Channel);
-        }
-
-        return (0, 0, 0, PeerType.User);
+        return StarRefAffiliateHelper.ResolveAffiliateAsync(mongoDatabase, userId, botId, totalAmount);
     }
 
     private async Task CreditAffiliateIfAnyAsync(
@@ -703,13 +678,7 @@ public sealed class PaidMediaService(
             await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, affiliatePeerId);
         }
 
-        var connectionsCol = mongoDatabase.GetCollection<BsonDocument>("connected_star_ref_bots");
-        await connectionsCol.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.And(
-                Builders<BsonDocument>.Filter.Eq("bot_id", botId),
-                affiliatePeerType == PeerType.User
-                    ? Builders<BsonDocument>.Filter.Eq("peer_user_id", affiliatePeerId)
-                    : Builders<BsonDocument>.Filter.Eq("peer_channel_id", affiliatePeerId)),
-            Builders<BsonDocument>.Update.Inc("participants", 1).Inc("revenue", commissionAmount));
+        await StarRefAffiliateHelper.IncrementConnectionRevenueAsync(
+            mongoDatabase, botId, affiliatePeerId, affiliatePeerType, commissionAmount);
     }
 }

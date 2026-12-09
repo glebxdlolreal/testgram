@@ -2,6 +2,7 @@ using MyTelegram.Messenger.Services.SecretChat;
 using MyTelegram.Schema.Updates;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Updates;
+
 /// <summary>
 /// Get new <a href="https://corefork.telegram.org/api/updates">updates</a>.
 /// Possible errors
@@ -25,17 +26,21 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Updates;
 /// </remarks>
 internal sealed class GetDifferenceHandler(
     MyTelegram.Messenger.Services.Bots.IBotQtsCounter botQtsCounter,
-    IMessageAppService messageAppService, IPtsHelper ptsHelper, IQueryProcessor queryProcessor, IAckCacheService ackCacheService, IDifferenceConverterService differenceConverterService, ISecretChatMessageStore secretChatMessageStore, IChannelAppService? channelAppService = null) : RpcResultObjectHandler<RequestGetDifference, IDifference>
+    IMessageAppService messageAppService,
+    IPtsHelper ptsHelper,
+    IQueryProcessor queryProcessor,
+    IAckCacheService ackCacheService,
+    IDifferenceConverterService differenceConverterService,
+    ISecretChatMessageStore secretChatMessageStore,
+    IChannelAppService? channelAppService = null)
+    : RpcResultObjectHandler<RequestGetDifference, IDifference>
 {
     protected override async Task<IDifference> HandleCoreAsync(IRequestInput input, RequestGetDifference obj)
     {
         var userId = input.UserId;
         if (userId == 0)
         {
-            return new TDifferenceEmpty
-            {
-                Date = CurrentDate
-            };
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
         }
 
         var cachedPts = ptsHelper.GetCachedPts(userId);
@@ -53,6 +58,10 @@ internal sealed class GetDifferenceHandler(
         var limit = obj.PtsTotalLimit is > 0
             ? Math.Min(obj.PtsTotalLimit.Value, MyTelegramConsts.DefaultPtsTotalLimit)
             : MyTelegramConsts.DefaultPtsTotalLimit;
+        // Honor pts_limit independently as the per-page cap for user pts updates.
+        var ptsLimit = obj.PtsLimit is > 0
+            ? Math.Min(obj.PtsLimit.Value, limit)
+            : limit;
 
         // A session that is further behind than a page-by-page catch-up can realistically close is
         // told to resync from scratch. Paging only advances the server cursor once the client acks
@@ -76,7 +85,11 @@ internal sealed class GetDifferenceHandler(
             ? []
             : await queryProcessor.ProcessAsync(
                 new GetUpdatesByGlobalSeqNoQuery(input.UserId, input.PermAuthKeyId, globalSeqNo, limit, obj.Qts));
-        var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, input.UserId, obj.Pts, obj.Date, limit));
+        var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, input.UserId, obj.Pts, obj.Date, ptsLimit));
+        if (updatesReadModels.Count > ptsLimit)
+        {
+            updatesReadModels = updatesReadModels.Take(ptsLimit).ToList();
+        }
         var messageIds = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.NewMessages).Select(p => p.MessageId ?? 0).ToList();
         // all channel updates
         var channelUpdatesReadModels = await queryProcessor.ProcessAsync(new GetChannelUpdatesByGlobalSeqNoQuery(joinedChannelIdList.ToList(), globalSeqNo, limit, input.UserId));
@@ -95,7 +108,7 @@ internal sealed class GetDifferenceHandler(
         // Replayed bot updates (business messages and the like) name their users and chats too.
         users.AddRange(userUpdates.SelectMany(p => p.Users ?? []));
         chats.AddRange(userUpdates.SelectMany(p => p.Chats ?? []));
-        var dto = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(input.UserId, input.UserId, obj.Pts, limit, messageIds, users, chats));
+        var dto = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(input.UserId, input.UserId, obj.Pts, ptsLimit, messageIds, users, chats));
         var allUpdateList = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []).ToList();
         allUpdateList.AddRange(channelUpdatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []));
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
@@ -142,13 +155,16 @@ internal sealed class GetDifferenceHandler(
                 }
             }
         }
-        // Both replayed streams are capped by the same limit and truncate independently of each other.
+
+        // All replayed streams are capped by their limits and truncate independently of each other.
+        var ptsTruncated = updatesReadModels.Count >= ptsLimit;
         var channelTruncated = channelUpdatesReadModels.Count >= limit;
         var userTruncated = userUpdates.Count >= limit;
+        var maxDeliveredPts = updatesReadModels.Count > 0 ? updatesReadModels.Max(p => p.Pts) : obj.Pts;
         if (updatesReadModels.Count > 0 || channelUpdatesReadModels.Count > 0 || userUpdates.Count > 0)
         {
-            var maxPts = updatesReadModels.Count > 0 ? updatesReadModels.Max(p => p.Pts) : obj.Pts;
-            var channelMaxGlobalSeqNo = channelUpdatesReadModels.Count > 0 ? channelUpdatesReadModels.Max(p => p.GlobalSeqNo) : 0; //updatesReadModels.Max(p => p.GlobalSeqNo);
+            var maxPts = maxDeliveredPts;
+            var channelMaxGlobalSeqNo = channelUpdatesReadModels.Count > 0 ? channelUpdatesReadModels.Max(p => p.GlobalSeqNo) : 0;
             var userGlobalSeqNo = userUpdates.Count > 0 ? userUpdates.Max(p => p.GlobalSeqNo) : 0;
             var maxGlobalSeqNo = Math.Max(channelMaxGlobalSeqNo, userGlobalSeqNo);
 
@@ -208,8 +224,27 @@ internal sealed class GetDifferenceHandler(
             secretChatQts = Math.Max(secretChatQts, botQts);
         }
 
-        var r = differenceConverterService.ToDifference(input, dto, ptsReadModel, cachedPts, limit, allUpdateList, [], encryptedMessages, secretChatQts, encryptedMessagesTruncated, updatesTruncated: channelTruncated || userTruncated, layer: input.Layer);
-        //logger.LogInformation("{UserId},Layer={Layer},res:{@Res}", input.UserId, input.Layer, r);
+        var r = differenceConverterService.ToDifference(
+            input,
+            dto,
+            ptsReadModel,
+            cachedPts,
+            limit,
+            allUpdateList,
+            [],
+            encryptedMessages,
+            secretChatQts,
+            encryptedMessagesTruncated,
+            updatesTruncated: ptsTruncated || channelTruncated || userTruncated,
+            layer: input.Layer);
+
+        // When pts_limit sliced the user pts stream, report the highest pts actually delivered in
+        // IntermediateState so the client resumes from there rather than skipping past undelivered rows.
+        if (ptsTruncated && maxDeliveredPts > obj.Pts && r is TDifferenceSlice { IntermediateState: TState intermediateState })
+        {
+            intermediateState.Pts = maxDeliveredPts;
+        }
+
         return r;
     }
 }

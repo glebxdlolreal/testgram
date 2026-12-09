@@ -1568,7 +1568,7 @@ public partial class BotFatherBotService(
         foreach (var collection in new[]
                  {
                      "bot_info", "bot_commands", "bot_menu_buttons", BotDefaultAdminRights.Collection,
-                     "bot_preview_media", "bot_allowed_users", "bot_emoji_status_permissions",
+                     "bot_allowed_users", "bot_emoji_status_permissions",
                      BotCloudStorageService.CollectionName, BotRequestedButtonStore.CollectionName,
                      BotRequestedContactStore.CollectionName, "bot-url-auth-buttons"
                  })
@@ -1576,6 +1576,11 @@ public partial class BotFatherBotService(
             await mongoDatabase.GetCollection<BsonDocument>(collection)
                 .DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("BotId", botUserId));
         }
+
+        await mongoDatabase.GetCollection<BsonDocument>(BotPreviewMediaService.CollectionName)
+            .DeleteManyAsync(Builders<BsonDocument>.Filter.Or(
+                Builders<BsonDocument>.Filter.Eq("BotUserId", botUserId),
+                Builders<BsonDocument>.Filter.Eq("BotId", botUserId)));
 
         foreach (var collection in new[]
                  {

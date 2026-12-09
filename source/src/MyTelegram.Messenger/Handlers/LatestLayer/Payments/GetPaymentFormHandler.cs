@@ -599,6 +599,46 @@ internal sealed class GetPaymentFormHandler(
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
 
         var invoice = BotInvoiceHelper.ReadInvoice(storedInvoice);
+        var botTlUser = userConverterService.ToUser(input, botUser!, layer: input.Layer);
+
+        if (!string.Equals(storedInvoice.Currency, BotInvoiceHelper.StarsCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            var hasProvider = !string.IsNullOrWhiteSpace(storedInvoice.Provider) ||
+                              !string.IsNullOrWhiteSpace(options.Value.Stripe.SecretKey);
+            if (!hasProvider || storedInvoice.TotalAmount <= 0)
+            {
+                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            }
+
+            var form = await premiumCardCheckout.CreateAsync(
+                input.UserId,
+                storedInvoice.TotalAmount,
+                storedInvoice.Currency,
+                string.IsNullOrWhiteSpace(storedInvoice.Title) ? "Bot invoice" : storedInvoice.Title,
+                intent =>
+                {
+                    intent.PremiumKind = PremiumCardCheckout.KindThirdPartyBotInvoice;
+                    intent.BotInvoiceId = storedInvoice.Id;
+                });
+
+            return new TPaymentForm
+            {
+                FormId = form.FormId,
+                BotId = storedInvoice.BotId,
+                ProviderId = storedInvoice.BotId,
+                Title = storedInvoice.Title,
+                Description = storedInvoice.Description,
+                Photo = BotInvoiceHelper.ReadPhoto(storedInvoice),
+                NativeProvider = form.NativeProvider,
+                NativeParams = new TDataJSON { Data = form.NativeParamsJson },
+                Url = string.Empty,
+                Invoice = invoice,
+                CanSaveCredentials = true,
+                SavedCredentials = await GetSavedCredentialsAsync(input.UserId),
+                Users = new TVector<IUser>(botTlUser),
+            };
+        }
+
         // A subscription form pins its price for payments.sendStarsForm; one-off invoices keep
         // their unpersisted ids.
         var formId = invoice.SubscriptionPeriod is { } period && !string.IsNullOrEmpty(storedInvoice.Slug)
@@ -614,7 +654,7 @@ internal sealed class GetPaymentFormHandler(
             Description = storedInvoice.Description,
             Photo = BotInvoiceHelper.ReadPhoto(storedInvoice),
             Invoice = invoice,
-            Users = new TVector<IUser>(userConverterService.ToUser(input, botUser!, layer: input.Layer)),
+            Users = new TVector<IUser>(botTlUser),
         };
     }
 }

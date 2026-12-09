@@ -13,6 +13,10 @@ public class StarGiftDocument
     public long Stars { get; set; }
     public long ConvertStars { get; set; }
     public long? UpgradeStars { get; set; }
+    [BsonIgnoreIfNull]
+    public List<StarGiftUpgradePriceStep>? UpgradePrices { get; set; }
+    [BsonIgnoreIfNull]
+    public List<StarGiftUpgradePriceStep>? NextUpgradePrices { get; set; }
     public bool Limited { get; set; }
     public bool SoldOut { get; set; }
     public bool Birthday { get; set; }
@@ -78,4 +82,10 @@ public class StarGiftDocument
     // Chat theme released for collectibles of this gift type.
     public bool ThemeAvailable { get; set; }
     public UniqueGiftThemeSettings[]? ThemeSettings { get; set; }
+}
+
+public sealed class StarGiftUpgradePriceStep
+{
+    public int Date { get; set; }
+    public long UpgradeStars { get; set; }
 }

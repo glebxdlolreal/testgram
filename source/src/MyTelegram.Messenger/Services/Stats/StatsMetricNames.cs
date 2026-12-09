@@ -52,6 +52,12 @@ public static class StatsMetricNames
     /// <summary>Story publication count (channel-level; denominator of the per-story means).</summary>
     public const string StoryPosts = "story_posts";
 
+    /// <summary>Instant View page view count (channel-level, feeds iv_interactions_graph).</summary>
+    public const string IvViews = "iv_views";
+
+    /// <summary>Instant View page share/forward count (channel-level, feeds iv_interactions_graph).</summary>
+    public const string IvShares = "iv_shares";
+
     /// <summary>Join count with a breakdown keyed by join source (invite link, search, ...).</summary>
     public const string JoinsBySource = "joins_by_source";
 

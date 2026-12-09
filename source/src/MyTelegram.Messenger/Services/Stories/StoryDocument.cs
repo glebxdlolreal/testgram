@@ -36,10 +36,16 @@ public class StoryDocument
     public bool Deleted { get; set; }
 
     /// <summary>
-    /// Every story goes to the archive on creation (Telegram semantics); <see cref="Pinned"/>
-    /// additionally keeps it on the profile after expiry.
+    /// Set to <c>true</c> once the story expires and moves into the archive (and for pinned stories,
+    /// kept on the profile too).
     /// </summary>
     public bool Archived { get; set; }
+
+    /// <summary>
+    /// Tracks whether <c>StoryArchiveBackgroundService</c> has already processed this story's
+    /// expiration and emitted the corresponding expiration update.
+    /// </summary>
+    public bool ExpiredNotified { get; set; }
 
     public bool IsLive { get; set; }
     public bool CloseFriends { get; set; }

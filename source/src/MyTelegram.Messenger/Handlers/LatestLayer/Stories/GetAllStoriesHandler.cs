@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Stories;
@@ -7,15 +9,13 @@ using MyTelegram.Schema.Stories;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Stories;
 
 /// <summary>
-/// Fetch the List of active (or hidden) stories, see <a href="https://corefork.telegram.org/api/stories#watching-stories">here »</a> for more info on watching stories.
+/// Fetch the list of active (or hidden) stories, see <a href="https://corefork.telegram.org/api/stories#watching-stories">here »</a> for more info on watching stories.
+/// Computes a deterministic <c>state</c> hash and returns <c>stories.allStoriesNotModified</c> when
+/// unchanged; honors per-peer <c>hidden: false</c> overrides even when <c>allHidden == true</c>.
 /// <para><c>See <a href="https://corefork.telegram.org/method/stories.getAllStories"/> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
-/// <para>
-/// Only stories the caller could actually see are returned: those of their contacts and of channels they
-/// are in, minus anything the story's privacy rules exclude.
-/// </para>
 /// </remarks>
 internal sealed class GetAllStoriesHandler(
     IMongoDatabase mongoDatabase,
@@ -25,7 +25,6 @@ internal sealed class GetAllStoriesHandler(
     IFileReferenceHelper fileReferenceHelper)
     : RpcResultObjectHandler<RequestGetAllStories, IAllStories>
 {
-    /// <summary>Peers returned per page; the client pages with the <c>next</c> flag and <c>state</c>.</summary>
     private const int PeerPageSize = 100;
 
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -39,10 +38,10 @@ internal sealed class GetAllStoriesHandler(
     {
         var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var (hiddenPeers, allHidden) = await LoadHiddenAsync(input.UserId);
+        var (perPeerHidden, allHidden) = await LoadHiddenAsync(input.UserId);
 
-        var contactIds = await queryProcessor.ProcessAsync(new GetContactUserIdListQuery(input.UserId));
-        var channelIds = await queryProcessor.ProcessAsync(new GetChannelIdListByUserIdQuery(input.UserId));
+        var contactIds = await queryProcessor.ProcessAsync(new GetContactUserIdListQuery(input.UserId)) ?? [];
+        var channelIds = await queryProcessor.ProcessAsync(new GetChannelIdListByUserIdQuery(input.UserId)) ?? [];
 
         // The caller's own stories always belong in their own list.
         var visibleUserIds = contactIds.Append(input.UserId).Distinct().ToList();
@@ -57,16 +56,27 @@ internal sealed class GetAllStoriesHandler(
 
         var groups = visible
             .GroupBy(s => (OwnerPeerId: s.OwnerPeerId, OwnerPeerType: s.OwnerPeerType))
-            .Where(g => IsInRequestedSection(g.Key.OwnerPeerId, g.Key.OwnerPeerType, hiddenPeers, allHidden, obj.Hidden))
-            // Peers with the freshest story first, which is the order clients render the bar in.
+            .Where(g => IsInRequestedSection(g.Key.OwnerPeerId, g.Key.OwnerPeerType, perPeerHidden, allHidden, obj.Hidden))
             .OrderByDescending(g => g.Max(s => s.Date))
             .ToList();
+
+        var readsMap = await LoadReadsAsync(input.UserId);
+        var stateHash = ComputeStateHash(obj.Hidden, allHidden, groups, readsMap, context.StealthMode);
+
+        // When refreshing (next == false) and the caller already has the exact same state, short-circuit.
+        if (!obj.Next && !string.IsNullOrEmpty(obj.State) && string.Equals(obj.State, stateHash, StringComparison.Ordinal))
+        {
+            return new TAllStoriesNotModified
+            {
+                State = stateHash,
+                StealthMode = BuildStealthMode(context.StealthMode)
+            };
+        }
 
         var totalPeerCount = groups.Count;
         var offset = ParseOffset(obj.State, obj.Next);
         var page = groups.Skip(offset).Take(PeerPageSize).ToList();
 
-        var readsMap = await LoadReadsAsync(input.UserId);
         var pagedStories = page.SelectMany(g => g).ToList();
         var sentReactions = await storyResponseBuilder.GetSentReactionsAsync(pagedStories, input.UserId);
 
@@ -107,9 +117,56 @@ internal sealed class GetAllStoriesHandler(
             StealthMode = BuildStealthMode(context.StealthMode),
             HasMore = hasMore,
             Count = totalPeerCount,
-            State = (hasMore ? consumed : 0).ToString(),
+            State = hasMore ? $"{stateHash}:{consumed}" : stateHash,
             PeerStories = peerStoriesList
         };
+    }
+
+    private static string ComputeStateHash(
+        bool requestedHidden,
+        bool allHidden,
+        List<IGrouping<(long OwnerPeerId, int OwnerPeerType), StoryDocument>> groups,
+        Dictionary<(long, int), int> readsMap,
+        StoryStealthDocument? stealth)
+    {
+        var sb = new StringBuilder();
+        sb.Append(requestedHidden ? '1' : '0')
+            .Append('|')
+            .Append(allHidden ? '1' : '0')
+            .Append('|')
+            .Append(stealth?.ActiveUntilDate ?? 0)
+            .Append('|')
+            .Append(stealth?.CooldownUntilDate ?? 0);
+
+        foreach (var group in groups)
+        {
+            readsMap.TryGetValue((group.Key.OwnerPeerId, group.Key.OwnerPeerType), out var maxReadId);
+            sb.Append(';')
+                .Append(group.Key.OwnerPeerType)
+                .Append(':')
+                .Append(group.Key.OwnerPeerId)
+                .Append(':')
+                .Append(maxReadId);
+
+            foreach (var s in group.OrderBy(x => x.StoryId))
+            {
+                sb.Append(',')
+                    .Append(s.StoryId)
+                    .Append(':')
+                    .Append(s.Date)
+                    .Append(':')
+                    .Append(s.ExpireDate)
+                    .Append(':')
+                    .Append(s.Edited ? '1' : '0')
+                    .Append(':')
+                    .Append(s.Pinned ? '1' : '0')
+                    .Append(':')
+                    .Append(s.Caption ?? string.Empty);
+            }
+        }
+
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
+        return Convert.ToHexString(hashBytes.AsSpan(0, 12)).ToLowerInvariant();
     }
 
     private async Task<List<StoryDocument>> LoadCandidateStoriesAsync(
@@ -149,20 +206,16 @@ internal sealed class GetAllStoriesHandler(
     }
 
     /// <summary>
-    /// Reads both the per-peer hidden flags and the global one written by stories.toggleAllStoriesHidden.
-    /// <para>
-    /// Keyed on the (peerId, peerType) pair because a user and a channel can share an id: keying on
-    /// peerId alone would let hiding one also hide the other. Documents written before peerType was
-    /// stored are treated as user peers, which is what the old write path only ever produced.
-    /// </para>
+    /// Reads both explicit per-peer hidden overrides (<c>true</c> and <c>false</c>) and the global
+    /// <c>allHidden</c> flag written by <c>stories.toggleAllStoriesHidden</c>.
     /// </summary>
-    private async Task<(HashSet<(long, int)> hiddenPeers, bool allHidden)> LoadHiddenAsync(long userId)
+    private async Task<(Dictionary<(long, int), bool> perPeerHidden, bool allHidden)> LoadHiddenAsync(long userId)
     {
         var docs = await _hiddenCollection
             .Find(Builders<BsonDocument>.Filter.Eq("userId", userId))
             .ToListAsync();
 
-        var hiddenPeers = new HashSet<(long, int)>();
+        var perPeerHidden = new Dictionary<(long, int), bool>();
         var allHidden = false;
 
         foreach (var doc in docs)
@@ -172,37 +225,39 @@ internal sealed class GetAllStoriesHandler(
                 continue;
             }
 
-            var peerId = doc["peerId"].AsInt64;
+            var peerId = doc["peerId"].ToInt64();
             var hidden = doc["hidden"].AsBoolean;
 
             if (peerId == ToggleAllStoriesHiddenHandler.AllPeersId)
             {
                 allHidden = hidden;
             }
-            else if (hidden)
+            else
             {
                 var peerType = doc.Contains("peerType") && doc["peerType"].IsInt32
                     ? doc["peerType"].AsInt32
                     : StoryHelper.PeerTypeUser;
-                hiddenPeers.Add((peerId, peerType));
+                perPeerHidden[(peerId, peerType)] = hidden;
             }
         }
 
-        return (hiddenPeers, allHidden);
+        return (perPeerHidden, allHidden);
     }
 
     /// <summary>
-    /// Decides whether a peer belongs to the requested section. The global "hide all" flag flips the
-    /// default for peers with no explicit per-peer setting.
+    /// Decides whether a peer belongs to the requested section. An explicit per-peer setting
+    /// (<c>hidden: false</c> or <c>hidden: true</c>) overrides the global <c>allHidden</c> default.
     /// </summary>
     private static bool IsInRequestedSection(
         long ownerPeerId,
         int ownerPeerType,
-        HashSet<(long, int)> hiddenPeers,
+        Dictionary<(long, int), bool> perPeerHidden,
         bool allHidden,
         bool requestedHidden)
     {
-        var isHidden = allHidden || hiddenPeers.Contains((ownerPeerId, ownerPeerType));
+        var isHidden = perPeerHidden.TryGetValue((ownerPeerId, ownerPeerType), out var explicitHidden)
+            ? explicitHidden
+            : allHidden;
         return isHidden == requestedHidden;
     }
 
@@ -221,17 +276,23 @@ internal sealed class GetAllStoriesHandler(
                 continue;
             }
 
-            readsMap[(doc["ownerPeerId"].AsInt64, doc["ownerPeerType"].AsInt32)] =
-                doc.Contains("maxReadId") ? doc["maxReadId"].AsInt32 : 0;
+            readsMap[(doc["ownerPeerId"].ToInt64(), doc["ownerPeerType"].AsInt32)] =
+                doc.Contains("maxReadId") ? doc["maxReadId"].ToInt32() : 0;
         }
 
         return readsMap;
     }
 
-    /// <summary>The pagination cursor is simply the peer offset to resume from.</summary>
     private static int ParseOffset(string? state, bool next)
     {
-        return next && int.TryParse(state, out var parsed) && parsed > 0 ? parsed : 0;
+        if (!next || string.IsNullOrEmpty(state))
+        {
+            return 0;
+        }
+
+        var colonIdx = state.LastIndexOf(':');
+        var raw = colonIdx >= 0 ? state[(colonIdx + 1)..] : state;
+        return int.TryParse(raw, out var parsed) && parsed > 0 ? parsed : 0;
     }
 
     private static IStoriesStealthMode BuildStealthMode(StoryStealthDocument? stealth)

@@ -1,4 +1,12 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using JsonSerializer = System.Text.Json.JsonSerializer;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Options;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
+
 /// <summary>
 /// Look for updates of telegram's terms of service
 /// <para><c>See <a href="https://corefork.telegram.org/method/help.getTermsOfServiceUpdate"/> </c></para>
@@ -6,36 +14,78 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetTermsOfServiceUpdateHandler : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetTermsOfServiceUpdate, MyTelegram.Schema.Help.ITermsOfServiceUpdate>
+internal sealed class GetTermsOfServiceUpdateHandler(
+    IMongoDatabase mongoDatabase,
+    IOptionsMonitor<TermsOfServiceOptions>? tosOptions = null,
+    IOptionsMonitor<HelpBrandingOptions>? brandingOptions = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetTermsOfServiceUpdate, MyTelegram.Schema.Help.ITermsOfServiceUpdate>
 {
-    protected override Task<ITermsOfServiceUpdate> HandleCoreAsync(IRequestInput input, RequestGetTermsOfServiceUpdate obj)
+    protected override async Task<ITermsOfServiceUpdate> HandleCoreAsync(
+        IRequestInput input,
+        RequestGetTermsOfServiceUpdate obj)
     {
-        var userId = input.UserId;
-        if (userId > 0)
+        var cfg = tosOptions?.CurrentValue ?? new TermsOfServiceOptions();
+        var checkInterval = Math.Max(60, cfg.CheckIntervalSeconds);
+        var expires = (int)DateTimeOffset.UtcNow.AddSeconds(checkInterval).ToUnixTimeSeconds();
+
+        if (!cfg.Enabled)
         {
-            var alreadyRegisteredTermsOfService = new TTermsOfServiceUpdateEmpty
-            {
-                Expires = (int)DateTimeOffset.UtcNow.AddDays(10).ToUnixTimeSeconds()
-            };
-            return Task.FromResult<ITermsOfServiceUpdate>(alreadyRegisteredTermsOfService);
+            return new TTermsOfServiceUpdateEmpty { Expires = expires };
         }
 
-        var r = new TTermsOfServiceUpdate
+        var brand = brandingOptions?.CurrentValue.BrandName;
+        if (string.IsNullOrWhiteSpace(brand))
         {
-            Expires = (int)((DateTimeOffset)DateTime.UtcNow.AddDays(10)).ToUnixTimeSeconds(),
-            //TermsOfService=new TTermsOfService()
+            brand = "Telegram";
+        }
+
+        var text = !string.IsNullOrWhiteSpace(cfg.Text)
+            ? cfg.Text
+            : $"By signing up for {brand}, you agree not to:\n\n- Use our service to send spam or scam users.\n- Promote violence on publicly viewable {brand} bots, groups or channels.\n- Post illegal pornographic content on publicly viewable {brand} bots, groups or channels.\n\nWe reserve the right to update these Terms of Service later.";
+
+        var termsHash = ComputeTermsHash(cfg.TermsVersion, text);
+
+        if (input.UserId > 0)
+        {
+            var collection = mongoDatabase.GetCollection<UserTermsOfServiceAcceptanceDocument>(
+                AcceptTermsOfServiceHandler.CollectionName);
+            var acceptance = await collection.Find(x => x.UserId == input.UserId).FirstOrDefaultAsync();
+            if (acceptance != null
+                && acceptance.TermsVersion >= cfg.TermsVersion
+                && (string.IsNullOrEmpty(acceptance.TermsHash)
+                    || string.Equals(acceptance.TermsHash, termsHash, StringComparison.OrdinalIgnoreCase)))
+            {
+                return new TTermsOfServiceUpdateEmpty { Expires = expires };
+            }
+        }
+
+        var termsIdPayload = JsonSerializer.Serialize(new
+        {
+            country = string.IsNullOrWhiteSpace(cfg.Country) ? "US" : cfg.Country.Trim().ToUpperInvariant(),
+            min_age = cfg.MinAgeConfirm.HasValue && cfg.MinAgeConfirm.Value > 0,
+            terms_key = string.IsNullOrWhiteSpace(cfg.TermsKey) ? "TERMS_OF_SERVICE" : cfg.TermsKey,
+            terms_lang = string.IsNullOrWhiteSpace(cfg.TermsLang) ? "en" : cfg.TermsLang,
+            terms_version = cfg.TermsVersion,
+            terms_hash = termsHash
+        });
+
+        return new TTermsOfServiceUpdate
+        {
+            Expires = expires,
             TermsOfService = new TTermsOfService
             {
+                Popup = cfg.Popup,
+                Id = new TDataJSON { Data = termsIdPayload },
+                Text = text,
                 Entities = [],
-                //Popup = false,
-                Id = new TDataJSON
-                {
-                    Data = "{\"country\":\"US\",\"min_age\":false,\"terms_key\":\"TERMS_OF_SERVICE\",\"terms_lang\":\"en\",\"terms_version\":1,\"terms_hash\":\"7dca806cb8d387c07c778ce9ef6aac04\"}"
-                },
-                Text = "By signing up for MyTelegram, you agree not to:\n\n- Use our service to send spam or scam users.\n- Promote violence on publicly viewable MyTelegram bots, groups or channels.\n- Post pornographic content on publicly viewable MyTelegram bots, groups or channels.\n\nWe reserve the right to update these Terms of Service later."
-            //MinAgeConfirm = 0
+                MinAgeConfirm = cfg.MinAgeConfirm is > 0 ? cfg.MinAgeConfirm : null
             }
         };
-        return Task.FromResult<ITermsOfServiceUpdate>(r);
+    }
+
+    internal static string ComputeTermsHash(int version, string text)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"v{version}:{text}"));
+        return Convert.ToHexString(bytes[..16]).ToLowerInvariant();
     }
 }

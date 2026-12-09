@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Schema;
 
@@ -18,7 +19,8 @@ public class StoryAccessService(
     IUserAppService userAppService,
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IBlockCacheAppService blockCacheAppService)
+    IBlockCacheAppService blockCacheAppService,
+    IBusinessConnectionStore? businessConnectionStore = null)
     : IStoryAccessService, ITransientDependency
 {
     private readonly IMongoCollection<CloseFriendDocument> _closeFriendCollection =
@@ -36,10 +38,23 @@ public class StoryAccessService(
         switch (peerType)
         {
             case StoryHelper.PeerTypeUser:
-                // A user's stories can only be managed by that user. Business-connection posting on
-                // behalf of another user is not supported here, so any other user id is a bad peer.
+                if (BusinessConnectionScope.CurrentBotId is { } businessBotId)
+                {
+                    await EnsureBusinessBotCanManageStoriesAsync(peerId, businessBotId);
+                    break;
+                }
+
                 if (peerId != userId)
                 {
+                    // Also allow a connected business bot invoking directly on behalf of a business account
+                    // if it has an active business connection with ManageStories rights.
+                    var callerUser = await userAppService.GetAsync((long?)userId);
+                    if (callerUser is { Bot: true, BotBusiness: true } &&
+                        await HasBusinessManageStoriesRightAsync(peerId, userId))
+                    {
+                        break;
+                    }
+
                     RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
                 }
                 break;
@@ -70,13 +85,56 @@ public class StoryAccessService(
 
     public async Task<bool> CanActAsPeerAsync(long peerId, int peerType, long userId, StoryRight right)
     {
+        if (peerType == StoryHelper.PeerTypeUser)
+        {
+            if (BusinessConnectionScope.CurrentBotId is { } businessBotId)
+            {
+                return await HasBusinessManageStoriesRightAsync(peerId, businessBotId);
+            }
+
+            if (peerId == userId)
+            {
+                return true;
+            }
+
+            return await HasBusinessManageStoriesRightAsync(peerId, userId);
+        }
+
         return peerType switch
         {
-            StoryHelper.PeerTypeUser => peerId == userId,
             StoryHelper.PeerTypeChannel => await channelAdminRightsChecker.HasChatAdminRightAsync(
                 peerId, userId, RightSelector(right)),
             _ => false
         };
+    }
+
+    private async Task EnsureBusinessBotCanManageStoriesAsync(long ownerUserId, long botId)
+    {
+        if (!await HasBusinessManageStoriesRightAsync(ownerUserId, botId))
+        {
+            RpcErrors.RpcErrors403.BotAccessForbidden.ThrowRpcError();
+        }
+    }
+
+    private async Task<bool> HasBusinessManageStoriesRightAsync(long ownerUserId, long botId)
+    {
+        if (businessConnectionStore != null)
+        {
+            var conn = await businessConnectionStore.GetByUserAsync(ownerUserId);
+            return conn != null && conn.BotId == botId && conn.Rights.ManageStories;
+        }
+
+        var doc = await mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("connected_business_bots")
+            .Find(Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("UserId", ownerUserId) &
+                  Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("BotId", botId))
+            .FirstOrDefaultAsync();
+        if (doc == null || !doc.TryGetValue("Rights", out var rightsVal) || !rightsVal.IsBsonDocument)
+        {
+            return false;
+        }
+
+        var rights = rightsVal.AsBsonDocument;
+        return rights.TryGetValue("ManageStories", out var ms) && ms.IsBoolean && ms.AsBoolean;
     }
 
     public async Task<(long peerId, int peerType)> ResolveReadablePeerAsync(IInputPeer? peer, long userId)

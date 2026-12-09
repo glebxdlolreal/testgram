@@ -29,12 +29,17 @@ internal sealed class GetBotMenuButtonHandler(
         }
 
         var collection = mongoDatabase.GetCollection<BsonDocument>("bot_menu_buttons");
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("BotId", input.UserId),
-            Builders<BsonDocument>.Filter.Eq("UserId", targetUserId.HasValue ? (BsonValue)targetUserId.Value : BsonNull.Value)
-        );
+        BsonDocument? doc = null;
+        if (targetUserId.HasValue)
+        {
+            doc = await collection.Find(
+                Builders<BsonDocument>.Filter.Eq("BotId", input.UserId) &
+                Builders<BsonDocument>.Filter.Eq("UserId", targetUserId.Value)).FirstOrDefaultAsync();
+        }
 
-        var doc = await collection.Find(filter).FirstOrDefaultAsync();
+        doc ??= await collection.Find(
+            Builders<BsonDocument>.Filter.Eq("BotId", input.UserId) &
+            Builders<BsonDocument>.Filter.Eq("UserId", BsonNull.Value)).FirstOrDefaultAsync();
 
         if (doc != null && doc.Contains("Button") && doc["Button"].IsBsonDocument)
         {

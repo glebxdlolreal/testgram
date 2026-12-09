@@ -107,72 +107,20 @@ internal sealed class SendPaymentFormHandler(
             await starsPurchaseGate.EnsureAllowedAsync(input.UserId, intent.RecipientUserId);
         }
 
-        var stripe = options.Value.Stripe;
-        var credentialsJson = (obj.Credentials as TInputPaymentCredentials)?.Data?.Data ?? "{}";
-
-        // Nothing below may settle until the money is known to have moved. Both of the conditions
-        // guarding the Stripe call — an unconfigured server, credentials carrying no token — leave
-        // that unknown, and each used to fall straight through to the credit.
-        var chargeVerified = false;
-
-        if (!string.IsNullOrEmpty(stripe.SecretKey))
+        var tipAmount = obj.TipAmount ?? 0;
+        var charge = await premiumCardCheckout.ChargeAsync(intent, obj.Credentials, tipAmount);
+        if (!string.IsNullOrEmpty(charge.VerificationUrl))
         {
-            string? stripeTokenId = null;
-            try { var doc = JsonDocument.Parse(credentialsJson).RootElement; if (doc.TryGetProperty("id", out var idProp)) stripeTokenId = idProp.GetString(); } catch { }
-
-            if (!string.IsNullOrEmpty(stripeTokenId))
-            {
-                var (existingStatus, _, _) = await StripeHelper.GetPaymentIntentAsync(stripe.SecretKey, intent!.PaymentIntentId);
-                if (existingStatus != "succeeded" && existingStatus != "requires_capture")
-                {
-                    var paymentMethodId = await ConfirmPaymentIntentAsync(stripe.SecretKey, intent.PaymentIntentId, stripeTokenId!);
-                    var (status, _, _) = await StripeHelper.GetPaymentIntentAsync(stripe.SecretKey, intent.PaymentIntentId);
-                    if (status != "succeeded" && status != "requires_capture")
-                        RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
-
-                    // Save card for future use
-                    if (paymentMethodId != null)
-                    {
-                        var title = await StripeHelper.GetPaymentMethodTitleAsync(stripe.SecretKey, paymentMethodId);
-                        if (title != null)
-                        {
-                            try
-                            {
-                                var credCol = mongoDatabase.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials");
-                                await credCol.ReplaceOneAsync(
-                                    x => x.UserId == input.UserId && x.PaymentMethodId == paymentMethodId,
-                                    new SavedPaymentCredentialDocument { UserId = input.UserId, PaymentMethodId = paymentMethodId, Title = title, CreatedAt = DateTime.UtcNow },
-                                    new ReplaceOptions { IsUpsert = true });
-                            }
-                            catch (MongoWriteException ex) when (ex.WriteError?.Code == 11000)
-                            {
-                                // Ignore duplicate key error - card already saved
-                                logger.LogWarning("Duplicate payment credential ignored: {PaymentMethodId}", paymentMethodId);
-                            }
-                        }
-                    }
-                }
-
-                chargeVerified = true;
-            }
-        }
-
-        if (!chargeVerified)
-        {
-            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            return new TPaymentVerificationNeeded { Url = charge.VerificationUrl };
         }
 
         // Check if this is a giveaway payment
-        bool isGiveaway = intent!.GiveawayPurpose != null;
+        bool isGiveaway = intent.GiveawayPurpose != null;
         logger.LogInformation("[SendPaymentForm] isGiveaway={IsGiveaway}, GiveawayPurpose length={Length}", isGiveaway, intent.GiveawayPurpose?.Length ?? 0);
 
         if (isGiveaway)
         {
             logger.LogInformation("[SendPaymentForm] Launching giveaway...");
-            // Direct client payment → launch giveaway immediately
-            // Bot/Fragment flow would use different invoice type or come from specific bot
-
-            await col.DeleteOneAsync(x => x.Id == intent.Id);
 
             var purposeBytes = intent.GiveawayPurpose!;
             var buffer = new ReadOnlyMemory<byte>(purposeBytes);
@@ -202,32 +150,15 @@ internal sealed class SendPaymentFormHandler(
         }
 
         var giftPurpose = (obj.Invoice as TInputInvoiceStars)?.Purpose as TInputStorePaymentStarsGift;
-        await StarsPurchaseHelper.CreditAsync(mongoDatabase, messageAppService, objectMessageSender, input, intent!.RecipientUserId, intent.Stars,
+        var settledAmount = (intent.Currency != null ? intent.Amount : giftPurpose?.Amount ?? 0) + tipAmount;
+        await StarsPurchaseHelper.CreditAsync(mongoDatabase, messageAppService, objectMessageSender, input, intent.RecipientUserId, intent.Stars,
             intent.Currency ?? giftPurpose?.Currency ?? StarsCatalog.Currency,
-            intent.Currency != null ? intent.Amount : giftPurpose?.Amount ?? 0, intent.PaymentIntentId);
-
-        await col.DeleteOneAsync(x => x.Id == intent.Id);
+            settledAmount, intent.PaymentIntentId);
 
         return new TPaymentResult
         {
             Updates = new TUpdates { Updates = new TVector<IUpdate>(), Users = new TVector<IUser>(), Chats = new TVector<IChat>(), Date = DateTime.UtcNow.ToTimestamp(), Seq = 0 }
         };
-    }
-
-    private static readonly HttpClient Http = new();
-
-    private static async Task<string?> ConfirmPaymentIntentAsync(string secretKey, string paymentIntentId, string tokenId)
-    {
-        var paymentMethodId = await StripeHelper.CreatePaymentMethodAsync(secretKey, tokenId);
-        var request = new HttpRequestMessage(HttpMethod.Post, $"https://api.stripe.com/v1/payment_intents/{paymentIntentId}/confirm");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secretKey);
-        request.Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["payment_method"] = paymentMethodId });
-        var response = await Http.SendAsync(request);
-        var json = await response.Content.ReadAsStringAsync();
-        var doc = JsonDocument.Parse(json).RootElement;
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Stripe confirm error: {doc.GetProperty("error").GetProperty("message").GetString()}");
-        return paymentMethodId;
     }
 
     // Removed: HandlePremiumGiftStarsAsync - now handled by SendStarsFormHandler
@@ -250,7 +181,11 @@ internal sealed class SendPaymentFormHandler(
         // Re-checked at settlement: the switch may have been thrown after the form was issued.
         await premiumPurchaseGate.EnsureAllowedAsync([input.UserId, .. recipients]);
 
-        await premiumCardCheckout.ChargeAsync(intent, obj.Credentials);
+        var charge = await premiumCardCheckout.ChargeAsync(intent, obj.Credentials, obj.TipAmount ?? 0);
+        if (!string.IsNullOrEmpty(charge.VerificationUrl))
+        {
+            return new TPaymentVerificationNeeded { Url = charge.VerificationUrl };
+        }
 
         var currency = intent.Currency ?? invoice.Option.Currency;
         switch (intent.PremiumKind)
@@ -336,6 +271,17 @@ internal sealed class SendPaymentFormHandler(
             return await premiumBotService.PayAsync(input, storedInvoice, obj);
         }
 
-        return await botInvoicePaymentService.PayAsync(input, obj.Invoice, obj.RequestedInfoId, obj.ShippingOptionId);
+        if (storedInvoice != null &&
+            !string.Equals(storedInvoice.Currency, BotInvoiceHelper.StarsCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            return await botInvoicePaymentService.PayFiatAsync(input, storedInvoice, obj);
+        }
+
+        return await botInvoicePaymentService.PayAsync(
+            input,
+            obj.Invoice,
+            obj.RequestedInfoId,
+            obj.ShippingOptionId,
+            obj.TipAmount ?? 0);
     }
 }

@@ -1,9 +1,13 @@
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+
 /// <summary>
-/// Generate an <a href="https://corefork.telegram.org/api/links#invoice-links">invoice deep link</a>
+/// Generate an <a href="https://corefork.telegram.org/api/links#invoice-links">invoice deep link</a>.
+/// Supports both Telegram Stars (<c>XTR</c>) invoices and third-party bot fiat invoices when a
+/// <c>provider_token</c> or server-configured Stripe provider is available.
 /// Possible errors
 /// Code Type Description
 /// 400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.
@@ -22,7 +26,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// </remarks>
 internal sealed class ExportInvoiceHandler(
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor)
+    IQueryProcessor queryProcessor,
+    IOptions<MyTelegramMessengerServerOptions>? options = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestExportInvoice, MyTelegram.Schema.Payments.IExportedInvoice>
 {
     protected override async Task<MyTelegram.Schema.Payments.IExportedInvoice> HandleCoreAsync(
@@ -46,19 +51,35 @@ internal sealed class ExportInvoiceHandler(
             return null!;
         }
 
-        // Only Telegram Stars invoices can be settled here: there is no per bot payment provider, so a
-        // fiat link would lead to a form nothing can charge.
-        if (details.Currency != BotInvoiceHelper.StarsCurrency ||
-            BotInvoiceHelper.GetTotalAmount(details) <= 0)
-        {
-            RpcErrors.RpcErrors400.StarsInvoiceInvalid.ThrowRpcError();
-        }
+        var currency = details.Currency?.Trim().ToUpperInvariant() ?? string.Empty;
+        var totalAmount = BotInvoiceHelper.GetTotalAmount(details);
+        var isStars = currency == BotInvoiceHelper.StarsCurrency;
 
-        // Subscription invoices: a 30 day period and at most stars_subscription_amount_max per period.
-        // See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
-        if (!BotInvoiceHelper.IsValidSubscription(details))
+        if (isStars)
         {
-            RpcErrors.RpcErrors400.StarsInvoiceInvalid.ThrowRpcError();
+            if (totalAmount <= 0 || !BotInvoiceHelper.IsValidSubscription(details))
+            {
+                RpcErrors.RpcErrors400.StarsInvoiceInvalid.ThrowRpcError();
+            }
+        }
+        else
+        {
+            if (details.SubscriptionPeriod.HasValue)
+            {
+                RpcErrors.RpcErrors400.StarsInvoiceInvalid.ThrowRpcError();
+            }
+
+            if (currency.Length != 3 || !currency.All(char.IsAsciiLetter) || totalAmount <= 0)
+            {
+                RpcErrors.RpcErrors400.CurrencyTotalAmountInvalid.ThrowRpcError();
+            }
+
+            var hasProviderToken = !string.IsNullOrWhiteSpace(invoiceMedia.Provider);
+            var hasConfiguredStripe = !string.IsNullOrWhiteSpace(options?.Value.Stripe.SecretKey);
+            if (!hasProviderToken && !hasConfiguredStripe)
+            {
+                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+            }
         }
 
         if (invoiceMedia.Payload.Length == 0)
@@ -79,7 +100,6 @@ internal sealed class ExportInvoiceHandler(
             }
         }
 
-        // A link only invoice has no message to hang off, so it is addressed purely by its slug.
         var storedInvoice = BotInvoiceHelper.Create(
             invoiceMedia,
             botId: input.UserId,

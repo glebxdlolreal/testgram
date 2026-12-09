@@ -1,4 +1,22 @@
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Options;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
+
+[BsonIgnoreExtraElements]
+internal sealed class PromoDataDismissalDocument
+{
+    [BsonId]
+    public string Id { get; set; } = string.Empty;
+
+    public long UserId { get; set; }
+    public long PeerId { get; set; }
+    public int PeerType { get; set; }
+    public string PsaType { get; set; } = string.Empty;
+    public int DismissedAt { get; set; }
+}
+
 /// <summary>
 /// Hide MTProxy/Public Service Announcement information
 /// <para><c>See <a href="https://corefork.telegram.org/method/help.hidePromoData"/> </c></para>
@@ -6,10 +24,42 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class HidePromoDataHandler : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestHidePromoData, IBool>
+internal sealed class HidePromoDataHandler(
+    IMongoDatabase mongoDatabase,
+    IPeerHelper peerHelper,
+    IOptionsMonitor<HelpPromoOptions>? promoOptions = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestHidePromoData, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Help.RequestHidePromoData obj)
+    public const string CollectionName = "promo_data_dismissals";
+
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Help.RequestHidePromoData obj)
     {
-        return Task.FromResult<IBool>(new TBoolTrue());
+        var peer = obj.Peer is null or TInputPeerEmpty
+            ? null
+            : peerHelper.GetPeer(obj.Peer, input.UserId);
+
+        var peerId = peer?.PeerId ?? 0L;
+        var peerType = peer != null ? (int)peer.PeerType : 0;
+        var psaType = promoOptions?.CurrentValue.PsaType ?? string.Empty;
+
+        var doc = new PromoDataDismissalDocument
+        {
+            Id = $"{input.UserId}:{peerId}:{psaType}",
+            UserId = input.UserId,
+            PeerId = peerId,
+            PeerType = peerType,
+            PsaType = psaType,
+            DismissedAt = CurrentDate
+        };
+
+        var collection = mongoDatabase.GetCollection<PromoDataDismissalDocument>(CollectionName);
+        await collection.ReplaceOneAsync(
+            x => x.Id == doc.Id,
+            doc,
+            new ReplaceOptions { IsUpsert = true });
+
+        return new TBoolTrue();
     }
 }

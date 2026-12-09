@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Stats;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Schema;
 
@@ -18,7 +19,8 @@ internal sealed class DeleteStoriesHandler(
     IMongoDatabase mongoDatabase,
     IStoryAccessService storyAccessService,
     IStoryAlbumService storyAlbumService,
-    IStoryUpdatesSender storyUpdatesSender)
+    IStoryUpdatesSender storyUpdatesSender,
+    IPublicForwardStore? publicForwardStore = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Stories.RequestDeleteStories, TVector<int>>
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -61,6 +63,17 @@ internal sealed class DeleteStoriesHandler(
             await storyAlbumService.RefreshIconAsync(peerId, peerType, albumId);
         }
 
+        // Soft-remove any deleted repost stories from the public forwards index.
+        if (publicForwardStore != null)
+        {
+            foreach (var story in stories.Where(s => s.FwdFromStoryId.HasValue && s.FwdFromPeerId > 0))
+            {
+                await publicForwardStore.RemoveAsync(
+                    new ForwardSourceKey(ForwardSourceType.Story, story.FwdFromPeerId, story.FwdFromStoryId!.Value),
+                    new ForwardRefKey(story.OwnerPeerId, story.StoryId));
+            }
+        }
+
         var peer = StoryHelper.CreatePeer(peerType, peerId);
         var updates = new TVector<IUpdate>();
         foreach (var story in stories)
@@ -82,7 +95,7 @@ internal sealed class DeleteStoriesHandler(
 
         // Viewers need to drop the story from their feed, and so do the deleter's other sessions.
         await storyUpdatesSender.PushStoryUpdateAsync(stories[0], deletionUpdates, excludeUserId: input.UserId);
-        await storyUpdatesSender.PushToUserAsync(input.UserId, deletionUpdates, input.AuthKeyId);
+        await storyUpdatesSender.PushToUserAsync(input.UserId, deletionUpdates, input.PermAuthKeyId);
 
         return new TVector<int>(stories.Select(s => s.StoryId).ToList());
     }

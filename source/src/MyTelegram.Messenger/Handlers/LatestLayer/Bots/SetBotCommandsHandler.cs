@@ -1,7 +1,9 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
+
 /// <summary>
 /// Set bot command list
 /// Possible errors
@@ -19,67 +21,45 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// </remarks>
 internal sealed class SetBotCommandsHandler(
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestSetBotCommands, IBool>
+    IQueryProcessor queryProcessor)
+    : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestSetBotCommands, IBool>
 {
-    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestSetBotCommands obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Bots.RequestSetBotCommands obj)
     {
         var userReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
-        if (userReadModel == null || !userReadModel.Bot)
+        if (userReadModel == null || !userReadModel.Bot || userReadModel.IsDeleted == true)
+        {
             RpcErrors.RpcErrors400.UserBotRequired.ThrowRpcError();
+        }
 
-        if (!string.IsNullOrEmpty(obj.LangCode) && obj.LangCode.Length > 10)
+        var langCode = BotCommandScopeHelper.NormalizeLangCode(obj.LangCode);
+        if (langCode.Length > 10)
+        {
             RpcErrors.RpcErrors400.LangCodeInvalid.ThrowRpcError();
+        }
 
         foreach (var command in obj.Commands)
         {
             if (command is TBotCommand botCommand)
             {
                 if (string.IsNullOrWhiteSpace(botCommand.Command) || botCommand.Command.Length > 32)
+                {
                     RpcErrors.RpcErrors400.BotCommandInvalid.ThrowRpcError();
+                }
 
                 if (string.IsNullOrWhiteSpace(botCommand.Description) || botCommand.Description.Length > 256)
+                {
                     RpcErrors.RpcErrors400.BotCommandDescriptionInvalid.ThrowRpcError();
+                }
             }
         }
 
+        var (scopeType, peerId, scopeUserId) = BotCommandScopeHelper.ResolveScope(input, obj.Scope);
+
         var collection = mongoDatabase.GetCollection<BsonDocument>("bot_commands");
-        var scopeType = obj.Scope.GetType().Name;
-        long? peerId = null;
-
-        if (obj.Scope is TBotCommandScopePeer scopePeer)
-        {
-            peerId = scopePeer.Peer switch
-            {
-                TInputPeerUser peerUser => peerUser.UserId,
-                TInputPeerChat peerChat => peerChat.ChatId,
-                TInputPeerChannel peerChannel => peerChannel.ChannelId,
-                _ => null
-            };
-        }
-        else if (obj.Scope is TBotCommandScopePeerUser scopePeerUser)
-        {
-            peerId = scopePeerUser.Peer switch
-            {
-                TInputPeerUser peerUser => peerUser.UserId,
-                _ => null
-            };
-        }
-        else if (obj.Scope is TBotCommandScopePeerAdmins scopePeerAdmins)
-        {
-            peerId = scopePeerAdmins.Peer switch
-            {
-                TInputPeerChat peerChat => peerChat.ChatId,
-                TInputPeerChannel peerChannel => peerChannel.ChannelId,
-                _ => null
-            };
-        }
-
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("BotId", input.UserId),
-            Builders<BsonDocument>.Filter.Eq("ScopeType", scopeType),
-            Builders<BsonDocument>.Filter.Eq("PeerId", peerId.HasValue ? (BsonValue)peerId.Value : BsonNull.Value),
-            Builders<BsonDocument>.Filter.Eq("LangCode", obj.LangCode ?? "")
-        );
+        var filter = BotCommandScopeHelper.BuildFilter(input.UserId, scopeType, peerId, scopeUserId, langCode);
 
         var commandsArray = new BsonArray();
         foreach (var command in obj.Commands)
@@ -98,7 +78,8 @@ internal sealed class SetBotCommandsHandler(
             .Set("BotId", input.UserId)
             .Set("ScopeType", scopeType)
             .Set("PeerId", peerId.HasValue ? (BsonValue)peerId.Value : BsonNull.Value)
-            .Set("LangCode", obj.LangCode ?? "")
+            .Set("UserId", scopeUserId.HasValue ? (BsonValue)scopeUserId.Value : BsonNull.Value)
+            .Set("LangCode", langCode)
             .Set("Commands", commandsArray)
             .Set("UpdatedAt", DateTime.UtcNow);
 

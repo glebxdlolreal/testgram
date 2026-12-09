@@ -10,13 +10,24 @@ public enum ForwardSourceType
 }
 
 /// <summary>
+/// The kind of item that performed the public forward: a forwarded channel message
+/// (<c>publicForwardMessage</c> / <c>storyViewPublicForward</c>) or a public story repost
+/// (<c>publicForwardStory</c> / <c>storyViewPublicRepost</c>).
+/// </summary>
+public enum ForwardTargetType
+{
+    Message = 0,
+    Story = 1
+}
+
+/// <summary>
 /// Identifies the source message or story whose public forwards are tracked.
 /// <para><c>ItemId</c> is the source message id or story id.</para>
 /// </summary>
 public readonly record struct ForwardSourceKey(ForwardSourceType Type, long OwnerPeerId, long ItemId);
 
 /// <summary>
-/// Identifies a single recorded public forward by its forwarding message,
+/// Identifies a single recorded public forward by its forwarding message or story,
 /// used as the dedupe/removal key for a given source.
 /// </summary>
 public readonly record struct ForwardRefKey(long ForwardingPeerId, int ForwardingMsgId);
@@ -24,10 +35,17 @@ public readonly record struct ForwardRefKey(long ForwardingPeerId, int Forwardin
 /// <summary>
 /// A recorded public forward of a source message or story.
 /// </summary>
-/// <param name="ForwardingPeerId">The public channel/chat (with a username) that forwarded the source.</param>
-/// <param name="ForwardingMsgId">The message id of the forward inside the forwarding peer.</param>
+/// <param name="ForwardingPeerId">The public channel/chat (or user for public story repost) that forwarded/reposted the source.</param>
+/// <param name="ForwardingMsgId">The message id (or story id when <see cref="TargetType"/> is <see cref="ForwardTargetType.Story"/>) inside the forwarding peer.</param>
 /// <param name="OrderKey">A deterministic total-ordering key used as an opaque paging cursor.</param>
-public sealed record PublicForwardRecord(long ForwardingPeerId, int ForwardingMsgId, long OrderKey);
+/// <param name="TargetType">Whether this entry points to a forwarded message or a reposted story.</param>
+/// <param name="ForwardingPeerType">Peer type of <paramref name="ForwardingPeerId"/> (defaults to <see cref="PeerType.Channel"/>).</param>
+public sealed record PublicForwardRecord(
+    long ForwardingPeerId,
+    int ForwardingMsgId,
+    long OrderKey,
+    ForwardTargetType TargetType = ForwardTargetType.Message,
+    PeerType ForwardingPeerType = PeerType.Channel);
 
 /// <summary>
 /// A single page of public forwards for a source.

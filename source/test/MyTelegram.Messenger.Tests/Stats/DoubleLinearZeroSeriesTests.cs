@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using MyTelegram.Messenger.Services.Stats;
 using MyTelegram.Schema;
 
@@ -35,30 +36,40 @@ public class DoubleLinearZeroSeriesTests
     private static readonly List<long> XAxis = [1_785_715_200_000, 1_785_801_600_000, 1_785_888_000_000];
 
     [Fact]
-    public void A_line_pair_whose_second_series_is_all_zero_yields_statsGraphError()
+    public void A_line_pair_whose_second_series_is_all_zero_drops_the_zero_series_and_serves_positive_series()
     {
         // The real shape from this server: the channel has views on every day but no shares at all.
+        // Filtering out the zero series preserves views without risking DoubleLinearChartData divide-by-zero.
         var spec = new GraphSpec(GraphKind.Line, XAxis,
         [
             new GraphSeries("views", "Views", "primary", [11L, 6L, 2L]),
             new GraphSeries("shares", "Shares", "secondary", [0L, 0L, 0L]),
         ], PairedScale: true);
 
-        var error = BuildInline(spec).ShouldBeOfType<TStatsGraphError>();
-        error.Error.ShouldNotBeNullOrEmpty();
+        var graph = BuildInline(spec).ShouldBeOfType<TStatsGraph>();
+        var root = JsonNode.Parse(graph.Json.Data).ShouldBeOfType<JsonObject>();
+        var columns = root["columns"].ShouldBeOfType<JsonArray>();
+        columns.Count.ShouldBe(2); // "x" + "views" only
+        ((JsonArray)columns[1]!)[0]!.GetValue<string>().ShouldBe("views");
+        root["y_scaled"]!.GetValue<bool>().ShouldBeFalse();
     }
 
     [Fact]
-    public void A_line_pair_whose_first_series_is_all_zero_yields_statsGraphError()
+    public void A_line_pair_whose_first_series_is_all_zero_drops_the_zero_series_and_serves_positive_series()
     {
-        // Order must not matter: linesK is computed for every series, so either being zero divides by zero.
+        // Order must not matter: whichever series has no positive values is dropped so no zero maxValue reaches the client.
         var spec = new GraphSpec(GraphKind.Line, XAxis,
         [
             new GraphSeries("iv_views", "IV views", "primary", [0L, 0L, 0L]),
             new GraphSeries("iv_shares", "IV shares", "secondary", [3L, 1L, 4L]),
         ], PairedScale: true);
 
-        BuildInline(spec).ShouldBeOfType<TStatsGraphError>();
+        var graph = BuildInline(spec).ShouldBeOfType<TStatsGraph>();
+        var root = JsonNode.Parse(graph.Json.Data).ShouldBeOfType<JsonObject>();
+        var columns = root["columns"].ShouldBeOfType<JsonArray>();
+        columns.Count.ShouldBe(2); // "x" + "iv_shares" only
+        ((JsonArray)columns[1]!)[0]!.GetValue<string>().ShouldBe("iv_shares");
+        root["y_scaled"]!.GetValue<bool>().ShouldBeFalse();
     }
 
     [Fact]
@@ -125,12 +136,29 @@ public class DoubleLinearZeroSeriesTests
     }
 
     [Fact]
-    public void A_line_pair_whose_series_is_only_negative_yields_statsGraphError()
+    public void A_line_pair_whose_series_is_only_negative_drops_non_positive_series()
     {
-        // maxValue only grows on positive samples, so an all-negative series also leaves it at 0.
+        // maxValue only grows on positive samples, so an all-negative series is omitted while positive series renders safely.
         var spec = new GraphSpec(GraphKind.Line, XAxis,
         [
             new GraphSeries("messages", "Messages", "primary", [11L, 6L, 2L]),
+            new GraphSeries("actions", "Actions", "secondary", [-1L, -4L, -2L]),
+        ], PairedScale: true);
+
+        var graph = BuildInline(spec).ShouldBeOfType<TStatsGraph>();
+        var root = JsonNode.Parse(graph.Json.Data).ShouldBeOfType<JsonObject>();
+        var columns = root["columns"].ShouldBeOfType<JsonArray>();
+        columns.Count.ShouldBe(2);
+        ((JsonArray)columns[1]!)[0]!.GetValue<string>().ShouldBe("messages");
+        root["y_scaled"]!.GetValue<bool>().ShouldBeFalse();
+    }
+
+    [Fact]
+    public void A_line_pair_whose_series_are_both_non_positive_yields_statsGraphError()
+    {
+        var spec = new GraphSpec(GraphKind.Line, XAxis,
+        [
+            new GraphSeries("messages", "Messages", "primary", [-1L, 0L, -2L]),
             new GraphSeries("actions", "Actions", "secondary", [-1L, -4L, -2L]),
         ], PairedScale: true);
 

@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.Schema.Payments;
 
@@ -115,10 +116,76 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
         if (!string.IsNullOrWhiteSpace(configuredUrl))
         {
             var currency = obj.Ton ? ChannelRevenueHelper.TonCurrency : ChannelRevenueHelper.StarsCurrency;
+            var txId = StarsBalanceHelper.NewTransactionId();
+            var nowUnix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var url = configuredUrl
                 .Replace("{peer_id}", wallet.PeerId.ToString(), StringComparison.OrdinalIgnoreCase)
                 .Replace("{currency}", currency, StringComparison.OrdinalIgnoreCase)
-                .Replace("{amount}", amount.ToString(), StringComparison.OrdinalIgnoreCase);
+                .Replace("{amount}", amount.ToString(), StringComparison.OrdinalIgnoreCase)
+                .Replace("{tx_id}", txId, StringComparison.OrdinalIgnoreCase);
+
+            // Atomically debit/hold the withdrawn amount and record a pending withdrawal transaction
+            // so concurrent withdrawal requests cannot double-spend the balance.
+            if (wallet.Kind == StarsWalletKind.Channel)
+            {
+                try
+                {
+                    await ChannelRevenueHelper.DebitAsync(
+                        mongoDatabase,
+                        wallet.PeerId,
+                        currency,
+                        amount,
+                        peerKind: StarsTransactionPeerKind.Fragment,
+                        pending: true,
+                        transactionDate: nowUnix,
+                        transactionUrl: url,
+                        transactionId: txId);
+                }
+                catch (InvalidOperationException)
+                {
+                    RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+                }
+
+                if (!obj.Ton)
+                {
+                    await StarsBalanceHelper.AddTransactionAsync(
+                        mongoDatabase,
+                        wallet.PeerId,
+                        -amount,
+                        peerKind: StarsTransactionPeerKind.Fragment,
+                        pending: true,
+                        transactionDate: nowUnix,
+                        transactionUrl: url,
+                        transactionId: txId);
+                }
+            }
+            else if (obj.Ton)
+            {
+                await TonBalanceHelper.DebitOrThrowAsync(mongoDatabase, wallet.PeerId, amount);
+                await TonBalanceHelper.AddTransactionAsync(
+                    mongoDatabase,
+                    wallet.PeerId,
+                    -amount,
+                    peerKind: StarsTransactionPeerKind.Fragment,
+                    pending: true,
+                    transactionDate: nowUnix,
+                    transactionUrl: url,
+                    transactionId: txId);
+            }
+            else
+            {
+                await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, wallet.PeerId, amount);
+                await StarsBalanceHelper.AddTransactionAsync(
+                    mongoDatabase,
+                    wallet.PeerId,
+                    -amount,
+                    peerKind: StarsTransactionPeerKind.Fragment,
+                    pending: true,
+                    transactionDate: nowUnix,
+                    transactionUrl: url,
+                    transactionId: txId);
+            }
+
             return new TStarsRevenueWithdrawalUrl { Url = url };
         }
 

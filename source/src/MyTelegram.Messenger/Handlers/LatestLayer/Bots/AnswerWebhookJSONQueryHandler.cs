@@ -1,4 +1,8 @@
+using System.Text.Json;
+using MyTelegram.Messenger.Services.Bots;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
+
 /// <summary>
 /// Answers a custom query; for bots only
 /// Possible errors
@@ -12,16 +16,45 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// Access: [User ✖] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class AnswerWebhookJSONQueryHandler(
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestAnswerWebhookJSONQuery, IBool>
+    IQueryProcessor queryProcessor,
+    IWebhookJsonQueryStore webhookJsonQueryStore)
+    : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestAnswerWebhookJSONQuery, IBool>
 {
-    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestAnswerWebhookJSONQuery obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Bots.RequestAnswerWebhookJSONQuery obj)
     {
         var userReadModel = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
-        if (userReadModel == null || !userReadModel.Bot)
+        if (userReadModel == null || !userReadModel.Bot || userReadModel.IsDeleted == true)
+        {
             RpcErrors.RpcErrors400.UserBotRequired.ThrowRpcError();
+        }
 
         if (obj.QueryId <= 0)
+        {
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
+        }
+
+        var rawJson = obj.Data?.Data;
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            RpcErrors.RpcErrors400.DataJsonInvalid.ThrowRpcError();
+        }
+
+        try
+        {
+            using var _ = JsonDocument.Parse(rawJson!);
+        }
+        catch (JsonException)
+        {
+            RpcErrors.RpcErrors400.DataJsonInvalid.ThrowRpcError();
+        }
+
+        var answered = await webhookJsonQueryStore.TryAnswerAsync(input.UserId, obj.QueryId, rawJson!);
+        if (!answered)
+        {
+            RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
+        }
 
         return new TBoolTrue();
     }

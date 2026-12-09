@@ -141,9 +141,12 @@ public class BroadcastStatsSlotDiagnosticsTests(ITestOutputHelper output)
             double.IsInfinity(value).ShouldBeFalse($"{name} formats as Infinity%");
         }
 
-        // The pair graphs must not be served with a zero series: DoubleLinearChartData divides by the
-        // series maximum. shares is untracked here, so interactions_graph has to be an error slot.
-        stats.InteractionsGraph.ShouldBeOfType<TStatsGraphError>();
+        // The pair graphs must never serialize a zero series: DoubleLinearChartData divides by the
+        // series maximum. With views populated and shares empty, interactions_graph renders only the
+        // positive views series safely (y_scaled=false), while all-zero iv_interactions_graph stays an error slot.
+        var interactions = stats.InteractionsGraph.ShouldBeOfType<TStatsGraph>();
+        interactions.Json.Data.ShouldContain("\"views\"");
+        interactions.Json.Data.ShouldNotContain("\"shares\"");
         stats.IvInteractionsGraph.ShouldBeOfType<TStatsGraphError>();
 
         // Everything the channel does have data for is served for real. growth_graph is the absolute

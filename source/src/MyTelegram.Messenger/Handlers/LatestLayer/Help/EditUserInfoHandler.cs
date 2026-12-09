@@ -1,4 +1,8 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Help;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
+
 /// <summary>
 /// Internal use
 /// Possible errors
@@ -10,10 +14,57 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class EditUserInfoHandler : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestEditUserInfo, MyTelegram.Schema.Help.IUserInfo>
+internal sealed class EditUserInfoHandler(
+    IMongoDatabase mongoDatabase,
+    IUserAppService userAppService,
+    IAccessHashHelper2 accessHashHelper,
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IFromMessagePeerResolver? fromMessagePeerResolver = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestEditUserInfo, MyTelegram.Schema.Help.IUserInfo>
 {
-    protected override Task<MyTelegram.Schema.Help.IUserInfo> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Help.RequestEditUserInfo obj)
+    protected override async Task<MyTelegram.Schema.Help.IUserInfo> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Help.RequestEditUserInfo obj)
     {
-        throw new NotImplementedException();
+        var caller = await HelpUserInfoHelper.EnsureSupportStaffAsync(input, userAppService, options);
+        var targetUserId = await HelpUserInfoHelper.ResolveTargetUserIdAsync(
+            input, obj.UserId, accessHashHelper, userAppService, fromMessagePeerResolver);
+
+        var message = obj.Message ?? string.Empty;
+        var entities = obj.Entities ?? [];
+        HelpUserInfoHelper.ValidateEntityBounds(message, entities);
+
+        var collection = mongoDatabase.GetCollection<HelpUserInfoDocument>(HelpUserInfoHelper.CollectionName);
+
+        if (string.IsNullOrEmpty(message))
+        {
+            await collection.DeleteOneAsync(x => x.UserId == targetUserId);
+            return new TUserInfoEmpty();
+        }
+
+        var now = CurrentDate;
+        var author = HelpUserInfoHelper.FormatAuthor(caller, input.UserId);
+        var doc = new HelpUserInfoDocument
+        {
+            UserId = targetUserId,
+            Message = message,
+            EntitiesBytes = entities.Count > 0 ? entities.ToBytes() : null,
+            Author = author,
+            AuthorUserId = input.UserId,
+            Date = now
+        };
+
+        await collection.ReplaceOneAsync(
+            x => x.UserId == targetUserId,
+            doc,
+            new ReplaceOptions { IsUpsert = true });
+
+        return new TUserInfo
+        {
+            Message = doc.Message,
+            Entities = entities,
+            Author = doc.Author,
+            Date = doc.Date
+        };
     }
 }
