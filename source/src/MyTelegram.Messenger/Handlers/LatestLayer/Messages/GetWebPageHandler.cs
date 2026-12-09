@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services.WebPages;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
 /// Get <a href="https://instantview.telegram.org/">instant view</a> page
 /// Possible errors
@@ -9,10 +12,25 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetWebPageHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetWebPage, MyTelegram.Schema.Messages.IWebPage>
+internal sealed class GetWebPageHandler(IWebPageScraperService webPageScraperService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetWebPage, MyTelegram.Schema.Messages.IWebPage>
 {
-    protected override Task<MyTelegram.Schema.Messages.IWebPage> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetWebPage obj)
+    protected override async Task<MyTelegram.Schema.Messages.IWebPage> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetWebPage obj)
     {
-        return Task.FromResult<MyTelegram.Schema.Messages.IWebPage>(new MyTelegram.Schema.Messages.TWebPage { Webpage = new TWebPageEmpty(), Users = new(), Chats = new() });
+        if (string.IsNullOrWhiteSpace(obj.Url) || webPageScraperService.NormalizeUrl(obj.Url) == null)
+        {
+            RpcErrors.RpcErrors400.WcConvertUrlInvalid.ThrowRpcError();
+        }
+
+        var webPage = await webPageScraperService.GetWebPageAsync(obj.Url, obj.Hash, input.UserId);
+
+        return new MyTelegram.Schema.Messages.TWebPage
+        {
+            Webpage = webPage ?? new TWebPageEmpty { Id = 0, Url = obj.Url },
+            Users = [],
+            Chats = []
+        };
     }
 }

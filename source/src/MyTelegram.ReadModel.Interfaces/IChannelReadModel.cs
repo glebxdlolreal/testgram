@@ -70,4 +70,6 @@ public interface IChannelReadModel : IReadModel
     int BoostsToUnblockRestrictions { get; }
     bool RestrictedSponsored { get; }
     long? EmojiStickerSetId { get; }
+    long? StickerSetId => null;
+    int? TtlPeriod => null;
 }

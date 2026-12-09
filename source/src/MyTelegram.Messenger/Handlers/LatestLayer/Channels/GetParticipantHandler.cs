@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Get info about a <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a> participant
@@ -15,77 +17,80 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetParticipantHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IChannelAppService channelAppService, IChatConverterService chatConverterService, IUserConverterService userConverterService, IPhotoAppService photoAppService) : RpcResultObjectHandler<RequestGetParticipant, MyTelegram.Schema.Channels.IChannelParticipant>
+internal sealed class GetParticipantHandler(
+    IQueryProcessor queryProcessor,
+    IPeerHelper peerHelper,
+    IChannelAppService channelAppService,
+    IChatConverterService chatConverterService,
+    IUserConverterService userConverterService,
+    IPhotoAppService photoAppService,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestGetParticipant, MyTelegram.Schema.Channels.IChannelParticipant>
 {
     protected override async Task<MyTelegram.Schema.Channels.IChannelParticipant> HandleCoreAsync(IRequestInput input, RequestGetParticipant obj)
     {
         var peer = peerHelper.GetPeer(obj.Participant, input.UserId);
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        channelReadModel.ThrowExceptionIfChannelDeleted();
+
+        if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel))
         {
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
-            channelReadModel.ThrowExceptionIfChannelDeleted();
-
-            if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel))
-            {
-                return null!;
-            }
-
-            // In a broadcast channel, only admins can query other participants
-            if (peer.PeerId != input.UserId &&
-                channelReadModel.Broadcast &&
-                channelReadModel.CreatorId != input.UserId &&
-                channelReadModel.AdminList.All(p => p.UserId != input.UserId))
-            {
-                RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
-            }
-
-            var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(inputChannel.ChannelId, peer.PeerId));
-            if (channelMemberReadModel == null)
-            {
-                // Monoforums don't require joining - return a self participant
-                if (channelReadModel.IsMonoforum)
-                {
-                    var monoforumUser = await userConverterService.GetUserAsync(input, input.UserId, false, false, input.Layer);
-                    var monoforumPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
-                    var monoforumChannel = chatConverterService.ToChannel(input, channelReadModel, monoforumPhoto, null, true, input.Layer);
-                    return new MyTelegram.Schema.Channels.TChannelParticipant
-                    {
-                        Chats = new TVector<IChat>(monoforumChannel),
-                        Participant = new TChannelParticipantSelf { UserId = input.UserId, InviterId = input.UserId, Date = 0 },
-                        Users = new TVector<IUser>(monoforumUser)
-                    };
-                }
-
-                // Item 9: when the caller asks about THEMSELVES in a public channel
-                // they haven't joined yet (e.g. opened by deep-link), return a
-                // channelParticipantLeft entry instead of erroring out with
-                // USER_NOT_PARTICIPANT. Without this, clients block secondary calls
-                // (messages.getStickers, etc.) thinking the user is banned.
-                var isSelfQuery = peer.PeerId == input.UserId;
-                var isPublicChannel = !string.IsNullOrEmpty(channelReadModel.UserName);
-                if (isSelfQuery && isPublicChannel)
-                {
-                    var selfUser = await userConverterService.GetUserAsync(input, input.UserId, false, false, input.Layer);
-                    var selfPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
-                    var selfChannel = chatConverterService.ToChannel(input, channelReadModel, selfPhoto, null, true, input.Layer);
-                    return new MyTelegram.Schema.Channels.TChannelParticipant
-                    {
-                        Chats = new TVector<IChat>(selfChannel),
-                        Participant = new TChannelParticipantLeft { Peer = new TPeerUser { UserId = input.UserId } },
-                        Users = new TVector<IUser>(selfUser),
-                    };
-                }
-
-                RpcErrors.RpcErrors400.UserNotParticipant.ThrowRpcError();
-            }
-
-            var userId = channelMemberReadModel?.UserId ?? input.UserId;
-            var user = await userConverterService.GetUserAsync(input, userId, false, false, input.Layer);
-            var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-            var r = chatConverterService.ToChannelParticipant(input, channelReadModel, photoReadModel, channelMemberReadModel!, user, input.Layer);
-            return r;
+            return null!;
         }
 
-        throw new NotImplementedException();
+        // In a broadcast channel, only admins can query other participants
+        if (peer.PeerId != input.UserId &&
+            channelReadModel.Broadcast &&
+            channelReadModel.CreatorId != input.UserId &&
+            channelReadModel.AdminList.All(p => p.UserId != input.UserId))
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, peer.PeerId));
+        if (channelMemberReadModel == null)
+        {
+            // Monoforums don't require joining - return a self participant
+            if (channelReadModel.IsMonoforum)
+            {
+                var monoforumUser = await userConverterService.GetUserAsync(input, input.UserId, false, false, input.Layer);
+                var monoforumPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
+                var monoforumChannel = chatConverterService.ToChannel(input, channelReadModel, monoforumPhoto, null, true, input.Layer);
+                return new MyTelegram.Schema.Channels.TChannelParticipant
+                {
+                    Chats = new TVector<IChat>(monoforumChannel),
+                    Participant = new TChannelParticipantSelf { UserId = input.UserId, InviterId = input.UserId, Date = 0 },
+                    Users = new TVector<IUser>(monoforumUser)
+                };
+            }
+
+            // Item 9: when the caller asks about THEMSELVES in a public channel
+            // they haven't joined yet (e.g. opened by deep-link), return a
+            // channelParticipantLeft entry instead of erroring out with
+            // USER_NOT_PARTICIPANT. Without this, clients block secondary calls
+            // (messages.getStickers, etc.) thinking the user is banned.
+            var isSelfQuery = peer.PeerId == input.UserId;
+            var isPublicChannel = !string.IsNullOrEmpty(channelReadModel.UserName);
+            if (isSelfQuery && isPublicChannel)
+            {
+                var selfUser = await userConverterService.GetUserAsync(input, input.UserId, false, false, input.Layer);
+                var selfPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
+                var selfChannel = chatConverterService.ToChannel(input, channelReadModel, selfPhoto, null, true, input.Layer);
+                return new MyTelegram.Schema.Channels.TChannelParticipant
+                {
+                    Chats = new TVector<IChat>(selfChannel),
+                    Participant = new TChannelParticipantLeft { Peer = new TPeerUser { UserId = input.UserId } },
+                    Users = new TVector<IUser>(selfUser),
+                };
+            }
+
+            RpcErrors.RpcErrors400.UserNotParticipant.ThrowRpcError();
+        }
+
+        var userId = channelMemberReadModel?.UserId ?? input.UserId;
+        var user = await userConverterService.GetUserAsync(input, userId, false, false, input.Layer);
+        var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
+        var r = chatConverterService.ToChannelParticipant(input, channelReadModel, photoReadModel, channelMemberReadModel!, user, input.Layer);
+        return r;
     }
 }

@@ -1,124 +1,258 @@
 using MongoDB.Driver;
-using MyTelegram.Domain.Aggregates.Dialog;
 using MyTelegram.Messenger.Helpers;
-using MyTelegram.Messenger.Services;
-using MyTelegram.Schema;
+using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Schema.Messages;
 
-// Fixed: InvalidCastException when disabling auto-delete (Period=0)
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-public class SetHistoryTTLHandler : RpcResultObjectHandler<RequestSetHistoryTTL, IUpdates>
+/// <summary>
+/// Set maximum Time-To-Live of all messages in the specified chat.
+/// Possible errors
+/// Code Type Description
+/// 400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.
+/// 400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information.
+/// 400 PEER_ID_INVALID The provided peer id is invalid.
+/// 400 TTL_PERIOD_INVALID The specified TTL period is invalid.
+/// <para><c>See <a href="https://corefork.telegram.org/method/messages.setHistoryTTL"/> </c></para>
+/// </summary>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+/// </remarks>
+internal sealed class SetHistoryTTLHandler(
+    IAccessHashHelper2 accessHashHelper2,
+    IFromMessagePeerResolver fromMessagePeerResolver,
+    IChannelAppService channelAppService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IQueryProcessor queryProcessor,
+    ICommandBus commandBus,
+    IEventBus eventBus,
+    IMongoDatabase mongoDatabase,
+    IMessageAppService messageAppService,
+    IObjectMessageSender objectMessageSender)
+    : RpcResultObjectHandler<RequestSetHistoryTTL, IUpdates>
 {
-    private readonly IPeerHelper _peerHelper;
-    private readonly IMongoDatabase _mongoDatabase;
-    private readonly IMessageAppService _messageAppService;
-
-    public SetHistoryTTLHandler(
-        IPeerHelper peerHelper,
-        IMongoDatabase mongoDatabase,
-        IMessageAppService messageAppService)
-    {
-        _peerHelper = peerHelper;
-        _mongoDatabase = mongoDatabase;
-        _messageAppService = messageAppService;
-    }
+    private const int MaxTtlPeriodSeconds = 31536000;
 
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSetHistoryTTL obj)
     {
-        var peer = obj.Peer;
-        long peerId;
-        PeerType peerType;
-
-        if (peer is TInputPeerChannel inputPeerChannel)
-        {
-            peerId = inputPeerChannel.ChannelId;
-            peerType = PeerType.Channel;
-        }
-        else if (peer is TInputPeerUser inputPeerUser)
-        {
-            peerId = inputPeerUser.UserId;
-            peerType = PeerType.User;
-        }
-        else if (peer is TInputPeerChat inputPeerChat)
-        {
-            peerId = inputPeerChat.ChatId;
-            peerType = PeerType.Chat;
-        }
-        else
-        {
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-            return null!;
-        }
-
         var period = obj.Period;
-        if (period < 0 || period > 31536000)
+        if (period < 0 || period > MaxTtlPeriodSeconds)
         {
             RpcErrors.RpcErrors400.TtlPeriodInvalid.ThrowRpcError();
         }
 
-        var dialogId = DialogId.Create(input.UserId, peerType, peerId);
-        var dialogCollection = _mongoDatabase.GetCollection<DialogReadModel>("eventflow-dialogreadmodel");
-        var filter = Builders<DialogReadModel>.Filter.Eq(d => d.Id, dialogId.Value);
-        var dialog = await dialogCollection.Find(filter).FirstOrDefaultAsync();
-
-        if (dialog != null && dialog.TtlPeriod == period)
+        Peer targetPeer;
+        switch (obj.Peer)
         {
-            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+            case TInputPeerSelf:
+                targetPeer = new Peer(PeerType.Self, input.UserId);
+                break;
+
+            case TInputPeerUser inputPeerUser:
+                await accessHashHelper2.CheckAccessHashAsync(input, inputPeerUser);
+                targetPeer = inputPeerUser.UserId == input.UserId
+                    ? new Peer(PeerType.Self, input.UserId)
+                    : new Peer(PeerType.User, inputPeerUser.UserId);
+                break;
+
+            case TInputPeerUserFromMessage userFromMessage:
+                var resolvedUserId = await fromMessagePeerResolver.ResolveUserIdAsync(
+                    input, userFromMessage.Peer, userFromMessage.MsgId, userFromMessage.UserId);
+                targetPeer = resolvedUserId == input.UserId
+                    ? new Peer(PeerType.Self, input.UserId)
+                    : new Peer(PeerType.User, resolvedUserId);
+                break;
+
+            case TInputPeerChannel inputPeerChannel:
+                await accessHashHelper2.CheckAccessHashAsync(input, inputPeerChannel);
+                targetPeer = new Peer(PeerType.Channel, inputPeerChannel.ChannelId);
+                break;
+
+            case TInputPeerChannelFromMessage channelFromMessage:
+                var resolvedChannelId = await fromMessagePeerResolver.ResolveChannelIdAsync(
+                    input, channelFromMessage.Peer, channelFromMessage.MsgId, channelFromMessage.ChannelId);
+                targetPeer = new Peer(PeerType.Channel, resolvedChannelId);
+                break;
+
+            case TInputPeerChat inputPeerChat:
+                if (inputPeerChat.ChatId <= 0)
+                {
+                    RpcErrors.RpcErrors400.ChatIdInvalid.ThrowRpcError();
+                }
+
+                // Basic groups are supergroup-backed channels in Testgram.
+                targetPeer = new Peer(PeerType.Channel, inputPeerChat.ChatId);
+                break;
+
+            default:
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                return null!;
         }
 
-        var update = Builders<DialogReadModel>.Update.Set(d => d.TtlPeriod, period);
-        await dialogCollection.UpdateOneAsync(filter, update);
+        var requestInfo = input.ToRequestInfo();
+        var now = CurrentDate;
 
-        if (peerType == PeerType.Channel)
+        if (targetPeer.PeerType == PeerType.Channel)
         {
-            await AdminLogHelper.LogChangeHistoryTTL(_mongoDatabase, peerId, input.UserId,
-                dialog?.TtlPeriod ?? 0, period);
+            var channelId = targetPeer.PeerId;
+            var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+            if (channelReadModel == null || channelReadModel.IsDeleted)
+            {
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                return null!;
+            }
+
+            await channelAdminRightsChecker.CheckAdminRightAsync(
+                channelId,
+                input.UserId,
+                r => r.DeleteMessages,
+                RpcErrors.RpcErrors403.ChatAdminRequired);
+
+            var channelFull = await channelAppService.GetChannelFullAsync(channelId);
+            var currentTtl = channelFull?.TtlPeriod ?? channelReadModel.TtlPeriod ?? 0;
+            if (currentTtl == period)
+            {
+                RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+            }
+
+            await commandBus.PublishAsync(new SetChannelTtlPeriodCommand(
+                ChannelId.Create(channelId),
+                requestInfo,
+                period));
+
+            channelAppService.InvalidateCache(channelId);
+            await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+
+            await AdminLogHelper.LogChangeHistoryTTL(mongoDatabase, channelId, input.UserId, currentTtl, period);
+
+            var action = new TMessageActionSetMessagesTTL
+            {
+                Period = period,
+                AutoSettingFrom = null
+            };
+            var sendInput = new SendMessageInput(
+                requestInfo with { ReqMsgId = 0 },
+                input.UserId,
+                targetPeer,
+                string.Empty,
+                Random.Shared.NextInt64(),
+                sendMessageType: SendMessageType.MessageService,
+                messageType: MessageType.Text,
+                messageAction: action);
+            await messageAppService.SendMessageAsync([sendInput]);
+
+            var updateObj = new TUpdatePeerHistoryTTL
+            {
+                Peer = new TPeerChannel { ChannelId = channelId },
+                TtlPeriod = period > 0 ? period : null
+            };
+            var updates = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(updateObj),
+                Users = new TVector<IUser>(),
+                Chats = new TVector<IChat>(),
+                Date = now,
+                Seq = 0
+            };
+
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.User, input.UserId),
+                updates,
+                excludeAuthKeyId: input.PermAuthKeyId);
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.Channel, channelId),
+                updates,
+                excludeUserId: input.UserId);
+
+            return updates;
         }
-
-        var action = new TMessageActionSetMessagesTTL { Period = period };
-        var toPeer = new Peer(peerType, peerId);
-
-        var sendInput = new SendMessageInput(
-            input.ToRequestInfo() with { ReqMsgId = 0 },
-            input.UserId,
-            toPeer,
-            string.Empty,
-            Random.Shared.NextInt64(),
-            sendMessageType: SendMessageType.MessageService,
-            messageType: MessageType.Text,
-            messageAction: action
-        );
-        await _messageAppService.SendMessageAsync([sendInput]);
-
-        // Create proper Peer object for the update
-        IPeer updatePeer;
-        if (peerType == PeerType.User)
+        else
         {
-            updatePeer = new TPeerUser { UserId = peerId };
+            var callerDialogId = DialogId.Create(input.UserId, targetPeer);
+            var callerDialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(callerDialogId.Value));
+            var currentTtl = callerDialog?.TtlPeriod ?? 0;
+            if (callerDialog != null && currentTtl == period)
+            {
+                RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+            }
+
+            // Update caller's dialog via EventFlow.
+            await commandBus.PublishAsync(new SetDialogTtlPeriodCommand(
+                callerDialogId,
+                requestInfo with { RequestId = Guid.NewGuid() },
+                input.UserId,
+                targetPeer,
+                period));
+
+            // In 1:1 chats, update the other participant's dialog as well so both sides stay in sync.
+            if (targetPeer.PeerType == PeerType.User && targetPeer.PeerId != input.UserId)
+            {
+                var otherDialogId = DialogId.Create(targetPeer.PeerId, PeerType.User, input.UserId);
+                await commandBus.PublishAsync(new SetDialogTtlPeriodCommand(
+                    otherDialogId,
+                    requestInfo with { RequestId = Guid.NewGuid() },
+                    targetPeer.PeerId,
+                    new Peer(PeerType.User, input.UserId),
+                    period));
+            }
+
+            var action = new TMessageActionSetMessagesTTL
+            {
+                Period = period,
+                AutoSettingFrom = null
+            };
+            var sendInput = new SendMessageInput(
+                requestInfo with { ReqMsgId = 0 },
+                input.UserId,
+                targetPeer,
+                string.Empty,
+                Random.Shared.NextInt64(),
+                sendMessageType: SendMessageType.MessageService,
+                messageType: MessageType.Text,
+                messageAction: action);
+            await messageAppService.SendMessageAsync([sendInput]);
+
+            var callerUpdate = new TUpdatePeerHistoryTTL
+            {
+                Peer = new TPeerUser { UserId = targetPeer.PeerId },
+                TtlPeriod = period > 0 ? period : null
+            };
+            var callerUpdates = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(callerUpdate),
+                Users = new TVector<IUser>(),
+                Chats = new TVector<IChat>(),
+                Date = now,
+                Seq = 0
+            };
+
+            // Push to caller's other sessions.
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.User, input.UserId),
+                callerUpdates,
+                excludeAuthKeyId: input.PermAuthKeyId);
+
+            // Push to the other participant in a 1:1 chat.
+            if (targetPeer.PeerType == PeerType.User && targetPeer.PeerId != input.UserId)
+            {
+                var otherUpdates = new TUpdates
+                {
+                    Updates = new TVector<IUpdate>(new TUpdatePeerHistoryTTL
+                    {
+                        Peer = new TPeerUser { UserId = input.UserId },
+                        TtlPeriod = period > 0 ? period : null
+                    }),
+                    Users = new TVector<IUser>(),
+                    Chats = new TVector<IChat>(),
+                    Date = now,
+                    Seq = 0
+                };
+                await objectMessageSender.PushMessageToPeerAsync(
+                    new Peer(PeerType.User, targetPeer.PeerId),
+                    otherUpdates);
+            }
+
+            return callerUpdates;
         }
-        else if (peerType == PeerType.Chat)
-        {
-            updatePeer = new TPeerChat { ChatId = peerId };
-        }
-        else // Channel
-        {
-            updatePeer = new TPeerChannel { ChannelId = peerId };
-        }
-
-        var updatePeerHistoryTTL = new TUpdatePeerHistoryTTL
-        {
-            Peer = updatePeer,
-            TtlPeriod = period
-        };
-
-        return new TUpdates
-        {
-            Updates = new TVector<IUpdate> { updatePeerHistoryTTL },
-            Users = new TVector<IUser>(),
-            Chats = new TVector<IChat>(),
-            Date = CurrentDate,
-            Seq = 0
-        };
     }
 }

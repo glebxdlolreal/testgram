@@ -596,6 +596,189 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
     }
 
 
+    /// <summary>
+    /// Transfers ownership of this channel/supergroup to another member.
+    /// See https://corefork.telegram.org/method/channels.editCreator
+    /// </summary>
+    public void EditChannelCreator(RequestInfo requestInfo, long newCreatorUserId, string newCreatorRank, int date)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (_state.CreatorId != requestInfo.UserId)
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        if (_state.IsMonoforum)
+        {
+            RpcErrors.RpcErrors400.ChannelMonoforumUnsupported.ThrowRpcError();
+        }
+
+        if (_state.CreatorId == newCreatorUserId)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        var oldCreatorUserId = _state.CreatorId;
+        var isNewAdmin = !_state.ChatAdmins.ContainsKey(newCreatorUserId);
+        Emit(new ChannelCreatorChangedEvent(
+            requestInfo,
+            _state.ChannelId,
+            oldCreatorUserId,
+            newCreatorUserId,
+            newCreatorRank,
+            isNewAdmin,
+            date));
+    }
+
+    /// <summary>
+    /// Associates (or clears) a regular stickerset for a supergroup.
+    /// See https://corefork.telegram.org/method/channels.setStickers
+    /// </summary>
+    public void SetChannelStickerSet(
+        RequestInfo requestInfo,
+        long? stickerSetId,
+        long? stickerSetAccessHash,
+        string? stickerSetTitle,
+        string? stickerSetShortName,
+        int stickerSetCount,
+        int stickerSetHash)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (_state.Broadcast)
+        {
+            RpcErrors.RpcErrors400.MegagroupRequired.ThrowRpcError();
+        }
+
+        CheckAdminRights(requestInfo, r => r.ChangeInfo);
+        Emit(new ChannelStickerSetUpdatedEvent(
+            requestInfo,
+            _state.ChannelId,
+            stickerSetId,
+            stickerSetAccessHash,
+            stickerSetTitle,
+            stickerSetShortName,
+            stickerSetCount,
+            stickerSetHash));
+    }
+
+    /// <summary>
+    /// Converts a supergroup to a broadcast group (gigagroup).
+    /// See https://corefork.telegram.org/method/channels.convertToGigagroup
+    /// </summary>
+    public void ConvertToGigagroup(RequestInfo requestInfo)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (_state.CreatorId != requestInfo.UserId)
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        if (_state.Broadcast)
+        {
+            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        }
+
+        if (_state.Forum)
+        {
+            RpcErrors.RpcErrors400.ForumEnabled.ThrowRpcError();
+        }
+
+        if (_state.Gigagroup)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        Emit(new ChannelConvertedToGigagroupEvent(requestInfo, _state.ChannelId));
+    }
+
+    /// <summary>
+    /// Enables or disables forum topics in a supergroup.
+    /// See https://corefork.telegram.org/method/channels.toggleForum
+    /// </summary>
+    public void ToggleForum(RequestInfo requestInfo, bool enabled, bool tabs)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        if (_state.CreatorId != requestInfo.UserId)
+        {
+            RpcErrors.RpcErrors400.ChatAdminRequired.ThrowRpcError();
+        }
+
+        if (_state.Broadcast)
+        {
+            RpcErrors.RpcErrors400.ChatIdInvalid.ThrowRpcError();
+        }
+
+        if (_state.LinkedChannelId.HasValue)
+        {
+            RpcErrors.RpcErrors400.ChatDiscussionUnallowed.ThrowRpcError();
+        }
+
+        var forumTabs = enabled && tabs;
+        if (_state.Forum == enabled && _state.ForumTabs == forumTabs)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        Emit(new ChannelForumToggledEvent(requestInfo, _state.ChannelId, enabled, forumTabs));
+    }
+
+    /// <summary>
+    /// Sets whether users must join a discussion group before commenting on linked channel posts.
+    /// See https://corefork.telegram.org/method/channels.toggleJoinToSend
+    /// </summary>
+    public void ToggleJoinToSend(RequestInfo requestInfo, bool enabled)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        CheckAdminRights(requestInfo, r => r.ChangeInfo);
+        if (_state.JoinToSend == enabled)
+        {
+            RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        Emit(new ChannelJoinToSendUpdatedEvent(requestInfo, _state.ChannelId, enabled));
+    }
+
+    /// <summary>
+    /// Sets the auto-delete message TTL period (in seconds, 0 disables) for this channel/supergroup.
+    /// See https://corefork.telegram.org/method/messages.setHistoryTTL
+    /// </summary>
+    public void SetChannelTtlPeriod(RequestInfo requestInfo, int ttlPeriod)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.IsDeleted)
+        {
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+        }
+
+        CheckAdminRights(requestInfo, r => r.DeleteMessages);
+        Emit(new ChannelTtlPeriodUpdatedEvent(requestInfo, _state.ChannelId, ttlPeriod));
+    }
+
     [DisableAutoGeneration]
     public void EnableMonoforum(RequestInfo requestInfo, long channelId, bool isMonoforum, bool broadcastMessagesAllowed, long? linkedMonoforumId, long? sendPaidMessagesStars = null)
     {
@@ -654,7 +837,9 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             _state.Level,
             _state.BoostsToUnblockRestrictions,
             _state.RestrictedSponsored,
-            _state.MainProfileTab
+            _state.MainProfileTab,
+            _state.Gigagroup,
+            _state.JoinToSend
         ));
     }
     protected override Task LoadSnapshotAsync(ChannelSnapshot snapshot,

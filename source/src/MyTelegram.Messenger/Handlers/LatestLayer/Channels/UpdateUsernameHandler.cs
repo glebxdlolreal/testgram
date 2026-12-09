@@ -3,6 +3,7 @@ using MyTelegram.Messenger.Services.Fragment;
 using EventFlow.Queries;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -24,66 +25,71 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class UpdateUsernameHandler(ICommandBus commandBus, IQueryProcessor queryProcessor, IChannelAppService channelAppService, IUsernameHelper usernameHelper, IChannelAdminRightsChecker channelAdminRightsChecker, IMongoDatabase mongoDatabase, IFragmentCollectibleCatalog collectibleCatalog, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateUsername, IBool>
+internal sealed class UpdateUsernameHandler(
+    ICommandBus commandBus,
+    IQueryProcessor queryProcessor,
+    IChannelAppService channelAppService,
+    IUsernameHelper usernameHelper,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IMongoDatabase mongoDatabase,
+    IFragmentCollectibleCatalog collectibleCatalog,
+    IPremiumLimitGuard premiumLimitGuard,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateUsername, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdateUsername obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+
+        if (!string.IsNullOrEmpty(obj.Username))
         {
-            if (!string.IsNullOrEmpty(obj.Username))
+            if (!usernameHelper.IsValidUsername(obj.Username))
             {
-                if (!usernameHelper.IsValidUsername(obj.Username))
-                {
-                    RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
-                }
-
-                // A username listed on Fragment that nobody holds can only be bought there.
-                if (await collectibleCatalog.IsUsernameForSaleAsync(obj.Username))
-                {
-                    RpcErrors.RpcErrors400.UsernamePurchaseAvailable.ThrowRpcError();
-                }
+                RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
             }
 
-            await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
-            var channelReadModel = await channelAppService.GetAsync(inputChannel.ChannelId);
-            var oldUserName = channelReadModel.UserName;
-            if (string.Equals(obj.Username ?? string.Empty, oldUserName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            // A username listed on Fragment that nobody holds can only be bought there.
+            if (await collectibleCatalog.IsUsernameForSaleAsync(obj.Username))
             {
-                RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
+                RpcErrors.RpcErrors400.UsernamePurchaseAvailable.ThrowRpcError();
             }
-
-            // Making a private channel public counts against channels_public_limit_default / _premium.
-            if (string.IsNullOrEmpty(oldUserName) && !string.IsNullOrEmpty(obj.Username))
-            {
-                await premiumLimitGuard.EnsureCanOwnPublicChannelAsync(input.UserId);
-            }
-
-            var userNameForId = string.IsNullOrEmpty(obj.Username) ? oldUserName : obj.Username;
-
-            // Self-heal orphaned usernames still pointing to already-deleted channels.
-            if (!string.IsNullOrEmpty(obj.Username))
-            {
-                var normalizedNew = obj.Username.ToLowerInvariant();
-                var existingUserName = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(normalizedNew));
-                if (existingUserName is { PeerType: PeerType.Channel } && existingUserName.PeerId != inputChannel.ChannelId)
-                {
-                    var existingOwner = await channelAppService.GetAsync(existingUserName.PeerId);
-                    if (existingOwner == null || existingOwner.IsDeleted)
-                    {
-                        await commandBus.PublishAsync(new DeleteUserNameCommand(UserNameId.Create(normalizedNew)));
-                    }
-                }
-            }
-
-            // Log username change in admin log
-            await AdminLogHelper.LogChangeUsername(mongoDatabase, inputChannel.ChannelId, input.UserId, oldUserName ?? string.Empty, obj.Username ?? string.Empty);
-
-            var command = new UpdateUserNameCommand(UserNameId.Create(userNameForId?.ToLower() ?? string.Empty), input.ToRequestInfo(), inputChannel.ChannelId.ToChannelPeer(), obj.Username, oldUserName);
-            await commandBus.PublishAsync(command);
-            return new TBoolTrue();
         }
 
-        RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-        return null!;
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+        var channelReadModel = await channelAppService.GetAsync(channelId);
+        var oldUserName = channelReadModel.UserName;
+        if (string.Equals(obj.Username ?? string.Empty, oldUserName ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+        {
+            RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
+        }
+
+        // Making a private channel public counts against channels_public_limit_default / _premium.
+        if (string.IsNullOrEmpty(oldUserName) && !string.IsNullOrEmpty(obj.Username))
+        {
+            await premiumLimitGuard.EnsureCanOwnPublicChannelAsync(input.UserId);
+        }
+
+        var userNameForId = string.IsNullOrEmpty(obj.Username) ? oldUserName : obj.Username;
+
+        // Self-heal orphaned usernames still pointing to already-deleted channels.
+        if (!string.IsNullOrEmpty(obj.Username))
+        {
+            var normalizedNew = obj.Username.ToLowerInvariant();
+            var existingUserName = await queryProcessor.ProcessAsync(new GetUserNameByNameQuery(normalizedNew));
+            if (existingUserName is { PeerType: PeerType.Channel } && existingUserName.PeerId != channelId)
+            {
+                var existingOwner = await channelAppService.GetAsync(existingUserName.PeerId);
+                if (existingOwner == null || existingOwner.IsDeleted)
+                {
+                    await commandBus.PublishAsync(new DeleteUserNameCommand(UserNameId.Create(normalizedNew)));
+                }
+            }
+        }
+
+        // Log username change in admin log
+        await AdminLogHelper.LogChangeUsername(mongoDatabase, channelId, input.UserId, oldUserName ?? string.Empty, obj.Username ?? string.Empty);
+
+        var command = new UpdateUserNameCommand(UserNameId.Create(userNameForId?.ToLower() ?? string.Empty), input.ToRequestInfo(), channelId.ToChannelPeer(), obj.Username, oldUserName);
+        await commandBus.PublishAsync(command);
+        return new TBoolTrue();
     }
 }

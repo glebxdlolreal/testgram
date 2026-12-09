@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -30,8 +31,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class ToggleAutotranslationHandler(
     ICommandBus commandBus,
-    IPeerHelper peerHelper,
-    IAccessHashHelper2 accessHashHelper2,
+    IChannelInputResolver channelInputResolver,
     IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IBoostLevelCalculator boostLevelCalculator,
@@ -45,9 +45,7 @@ internal sealed class ToggleAutotranslationHandler(
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Channels.RequestToggleAutotranslation obj)
     {
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-        var peer = ResolveChannel(obj, input.UserId);
-        var channelId = peer.PeerId;
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
 
         // change_info, like every sibling toggle: clients put this switch on the channel edit screen,
         // which an admin with change-info reaches, not only the owner.
@@ -75,37 +73,5 @@ internal sealed class ToggleAutotranslationHandler(
         await AdminLogHelper.LogToggleAutotranslation(mongoDatabase, channelId, input.UserId, obj.Enabled);
 
         return null!;
-    }
-
-    /// <summary>
-    /// Both <c>InputChannel</c> forms carry an access hash to check, which <see cref="IPeerHelper"/>
-    /// does; <c>inputChannelEmpty</c> names nothing.
-    /// </summary>
-    private Peer ResolveChannel(MyTelegram.Schema.Channels.RequestToggleAutotranslation obj, long selfUserId)
-    {
-        IInputPeer? inputPeer = obj.Channel switch
-        {
-            TInputChannel inputChannel => new TInputPeerChannel
-            {
-                ChannelId = inputChannel.ChannelId,
-                AccessHash = inputChannel.AccessHash
-            },
-            TInputChannelFromMessage fromMessage => new TInputPeerChannelFromMessage
-            {
-                Peer = fromMessage.Peer,
-                MsgId = fromMessage.MsgId,
-                ChannelId = fromMessage.ChannelId
-            },
-            _ => null
-        };
-
-        var peer = inputPeer == null ? null : peerHelper.GetPeer(inputPeer, selfUserId);
-
-        if (peer is not { PeerType: PeerType.Channel })
-        {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-        }
-
-        return peer!;
     }
 }

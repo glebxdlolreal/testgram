@@ -16,7 +16,10 @@ public class ChannelFullReadModel : IChannelFullReadModel,
     //IAmReadModelFor<ChannelAggregate,ChannelId,ChatInviteRequestPendingUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate,ChannelId, LinkedChannelChangedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelAvailableReactionsChangedEvent>,
-    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent>
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelStickerSetUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelTtlPeriodUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelCreatorChangedEvent>
 {
     public virtual string? About { get; private set; }
     public virtual int AdminsCount { get; private set; }
@@ -64,6 +67,12 @@ public class ChannelFullReadModel : IChannelFullReadModel,
     public List<long>? RecentRequesters { get; private set; }
     public bool ParticipantsHidden { get; private set; }
     public string? MainProfileTab { get; private set; }
+    public long? StickerSetId { get; private set; }
+    public long? StickerSetAccessHash { get; private set; }
+    public string? StickerSetTitle { get; private set; }
+    public string? StickerSetShortName { get; private set; }
+    public int StickerSetCount { get; private set; }
+    public int StickerSetHash { get; private set; }
 
     public Task ApplyAsync(IReadModelContext context,
         IDomainEvent<ChannelAggregate, ChannelId, ChannelAboutEditedEvent> domainEvent,
@@ -91,6 +100,7 @@ public class ChannelFullReadModel : IChannelFullReadModel,
         ChannelId = domainEvent.AggregateEvent.ChannelId;
         About = domainEvent.AggregateEvent.About;
         CanViewParticipants = true;
+        CanSetStickers = !domainEvent.AggregateEvent.Broadcast;
         TtlPeriod = domainEvent.AggregateEvent.TtlPeriod;
         MigratedFromChatId = domainEvent.AggregateEvent.MigratedFromChatId;
         MigratedFromMaxId = domainEvent.AggregateEvent.MigratedMaxId;
@@ -235,6 +245,34 @@ public class ChannelFullReadModel : IChannelFullReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
         MainProfileTab = domainEvent.AggregateEvent.MainProfileTab;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelStickerSetUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var e = domainEvent.AggregateEvent;
+        StickerSetId = e.StickerSetId;
+        StickerSetAccessHash = e.StickerSetAccessHash;
+        StickerSetTitle = e.StickerSetTitle;
+        StickerSetShortName = e.StickerSetShortName;
+        StickerSetCount = e.StickerSetCount;
+        StickerSetHash = e.StickerSetHash;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelTtlPeriodUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        TtlPeriod = domainEvent.AggregateEvent.TtlPeriod > 0 ? domainEvent.AggregateEvent.TtlPeriod : null;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelCreatorChangedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        if (domainEvent.AggregateEvent.IsNewAdmin)
+        {
+            AdminsCount++;
+        }
+
         return Task.CompletedTask;
     }
 }

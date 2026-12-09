@@ -1,48 +1,90 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+
 /// <summary>
-/// Get which users read a specific message: only available for groups and supergroups with less than <a href="https://corefork.telegram.org/api/config#chat-read-mark-size-threshold"><code>chat_read_mark_size_threshold</code> members</a>, read receipts will be stored for <a href="https://corefork.telegram.org/api/config#chat-read-mark-expire-period"><code>chat_read_mark_expire_period</code> seconds after the message was sent</a>, see <a href="https://corefork.telegram.org/api/config#client-configuration">client configuration for more info »</a>.
+/// Get which users read a specific message: only available for groups and supergroups with at most
+/// <a href="https://corefork.telegram.org/api/config#chat-read-mark-size-threshold"><code>chat_read_mark_size_threshold</code> members</a>;
+/// read receipts are stored for
+/// <a href="https://corefork.telegram.org/api/config#chat-read-mark-expire-period"><code>chat_read_mark_expire_period</code> seconds after the message was sent</a>.
 /// Possible errors
 /// Code Type Description
-/// 400 CHAT_TOO_BIG This method is not available for groups with more than <code>chat_read_mark_size_threshold</code> members, <a href="https://corefork.telegram.org/api/config#client-configuration">see client configuration »</a>.
+/// 400 CHAT_TOO_BIG This method is not available for groups with more than <code>chat_read_mark_size_threshold</code> members.
 /// 400 MSG_ID_INVALID Invalid message ID provided.
-/// 400 MSG_TOO_OLD <a href="https://corefork.telegram.org/api/config#chat-read-mark-expire-period"><code>chat_read_mark_expire_period</code> seconds</a> have passed since the message was sent, read receipts were deleted.
+/// 400 MSG_TOO_OLD <code>chat_read_mark_expire_period</code> seconds have passed since the message was sent, read receipts were deleted.
 /// 400 PEER_ID_INVALID The provided peer id is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.getMessageReadParticipants"/> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetMessageReadParticipantsHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetMessageReadParticipants, TVector<MyTelegram.Schema.IReadParticipantDate>>
+internal sealed class GetMessageReadParticipantsHandler(
+    IQueryProcessor queryProcessor,
+    IPeerHelper peerHelper,
+    IChannelAppService channelAppService,
+    IAccessHashHelper2 accessHashHelper2)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetMessageReadParticipants, TVector<MyTelegram.Schema.IReadParticipantDate>>
 {
-    protected override async Task<TVector<MyTelegram.Schema.IReadParticipantDate>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetMessageReadParticipants obj)
+    /// <summary>Matches <c>appConfig.chat_read_mark_size_threshold</c> in <c>AppConfigHelper.g.cs</c>.</summary>
+    internal const int ChatReadMarkSizeThreshold = 100;
+
+    protected override async Task<TVector<MyTelegram.Schema.IReadParticipantDate>> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestGetMessageReadParticipants obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer);
-        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
-
-        // Read receipts (who read a message, and when) are visible only to members. GetPeer validates
-        // no access hash and channel ids are sequential, so a non-member could otherwise enumerate a
-        // private group's read receipts. Gate membership as messages.getHistory does.
-        if (peer.PeerType == PeerType.Channel &&
-            await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, peer.PeerId))
+        if (obj.Peer is null or TInputPeerEmpty)
         {
-            return null!;
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.MsgId));
-        if (messageReadModel == null)
+        await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer == null || peer.PeerId <= 0 || peer.PeerType is not (PeerType.Channel or PeerType.Chat))
         {
-            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var chatReadMarkExpirePeriod = 604800; // 7days
-        var expireDate = messageReadModel!.Date + chatReadMarkExpirePeriod;
-        if (CurrentDate > expireDate)
+        var ownerPeerId = peer!.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+
+        if (peer.PeerType == PeerType.Channel)
         {
-            //RpcErrors.RpcErrors400.MsgTooOld.ThrowRpcError();
-            return[];
+            var channelReadModel = await channelAppService.GetAsync((long?)peer.PeerId);
+            if (channelReadModel == null || channelReadModel.IsDeleted || channelReadModel.Broadcast)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
+
+            // Read receipts are visible only to members.
+            if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel!))
+            {
+                return null!;
+            }
+
+            if ((channelReadModel!.ParticipantsCount ?? 0) > ChatReadMarkSizeThreshold)
+            {
+                RpcErrors.RpcErrors400.ChatTooBig.ThrowRpcError();
+            }
         }
 
-        var readModels = await queryProcessor.ProcessAsync(new GetMessageReadParticipantsQuery(input.UserId, peer.PeerId, obj.MsgId), default);
-        return[..readModels.Select(p => new TReadParticipantDate { Date = p.Date, UserId = p.ReaderPeerId, })];
+        if (obj.MsgId <= 0)
+        {
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
+        }
+
+        var messageReadModel = await queryProcessor.ProcessAsync(
+            new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.MsgId));
+        if (messageReadModel == null ||
+            (peer.PeerType != PeerType.Channel && messageReadModel.ToPeerId != peer.PeerId))
+        {
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
+        }
+
+        if (CurrentDate - messageReadModel!.Date > MyTelegramConsts.ChatReadMarkExpirePeriod)
+        {
+            RpcErrors.RpcErrors400.MsgTooOld.ThrowRpcError();
+        }
+
+        var readModels = await queryProcessor.ProcessAsync(
+            new GetMessageReadParticipantsQuery(input.UserId, peer.PeerId, obj.MsgId),
+            default);
+        return [.. readModels.Select(p => new TReadParticipantDate { Date = p.Date, UserId = p.ReaderPeerId })];
     }
 }

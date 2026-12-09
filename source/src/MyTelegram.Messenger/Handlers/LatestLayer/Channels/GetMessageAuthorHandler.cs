@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -14,37 +15,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class GetMessageAuthorHandler(
     IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
+    IChannelInputResolver channelInputResolver,
     IUserConverterService userConverterService,
     IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetMessageAuthor, MyTelegram.Schema.IUser>
 {
     protected override async Task<MyTelegram.Schema.IUser> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetMessageAuthor obj)
     {
-        IInputPeer inputPeer;
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            inputPeer = new TInputPeerChannel { ChannelId = inputChannel.ChannelId, AccessHash = inputChannel.AccessHash };
-        }
-        else if (obj.Channel is TInputChannelFromMessage inputChannelFromMessage)
-        {
-            inputPeer = new TInputPeerChannelFromMessage
-            {
-                Peer = inputChannelFromMessage.Peer,
-                MsgId = inputChannelFromMessage.MsgId,
-                ChannelId = inputChannelFromMessage.ChannelId
-            };
-        }
-        else
-        {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-            return null!;
-        }
-
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        var channelId = peer.PeerId;
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
 
         var channelCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
         var channelDoc = await channelCol.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).FirstOrDefaultAsync();

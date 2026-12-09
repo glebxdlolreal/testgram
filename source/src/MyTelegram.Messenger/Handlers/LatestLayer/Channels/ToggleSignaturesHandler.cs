@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Impl;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
@@ -19,23 +20,20 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class ToggleSignaturesHandler(
     ICommandBus commandBus,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleSignatures, MyTelegram.Schema.IUpdates>
+    IMongoDatabase mongoDatabase,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleSignatures, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleSignatures obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
-            await commandBus.PublishAsync(new ToggleSignatureCommand(ChannelId.Create(inputChannel.ChannelId), input.ToRequestInfo(), obj.SignaturesEnabled, obj.ProfilesEnabled));
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+        await commandBus.PublishAsync(new ToggleSignatureCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.SignaturesEnabled, obj.ProfilesEnabled));
 
-            // Log to admin log. Signatures and author profiles are two separate settings toggled by the
-            // same method, and the client renders them as two distinct entries.
-            await AdminLogHelper.LogToggleSignatures(mongoDatabase, inputChannel.ChannelId, input.UserId, obj.SignaturesEnabled);
-            await AdminLogHelper.LogToggleSignatureProfiles(mongoDatabase, inputChannel.ChannelId, input.UserId, obj.ProfilesEnabled);
+        // Log to admin log. Signatures and author profiles are two separate settings toggled by the
+        // same method, and the client renders them as two distinct entries.
+        await AdminLogHelper.LogToggleSignatures(mongoDatabase, channelId, input.UserId, obj.SignaturesEnabled);
+        await AdminLogHelper.LogToggleSignatureProfiles(mongoDatabase, channelId, input.UserId, obj.ProfilesEnabled);
 
-            return null !;
-        }
-
-        throw new NotImplementedException();
+        return null !;
     }
 }

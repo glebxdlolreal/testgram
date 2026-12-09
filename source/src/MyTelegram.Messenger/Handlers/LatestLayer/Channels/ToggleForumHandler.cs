@@ -1,8 +1,10 @@
-using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 /// <summary>
 /// Enable or disable <a href="https://corefork.telegram.org/api/forum">forum functionality</a> in a supergroup.
 /// Possible errors
@@ -18,75 +20,64 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class ToggleForumHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
+    IChannelInputResolver channelInputResolver,
+    IChannelAppService channelAppService,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IChatConverterService chatConverterService) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleForum, MyTelegram.Schema.IUpdates>
+    ICommandBus commandBus,
+    IEventBus eventBus,
+    IMongoDatabase mongoDatabase,
+    IChatConverterService chatConverterService,
+    IChannelUpdateNotifier channelUpdateNotifier)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleForum, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestToggleForum obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Channels.RequestToggleForum obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
 
-        IInputPeer inputPeer;
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            inputPeer = new TInputPeerChannel { ChannelId = inputChannel.ChannelId, AccessHash = inputChannel.AccessHash };
-        }
-        else if (obj.Channel is TInputChannelFromMessage inputChannelFromMessage)
-        {
-            inputPeer = new TInputPeerChannelFromMessage
-            {
-                Peer = inputChannelFromMessage.Peer,
-                MsgId = inputChannelFromMessage.MsgId,
-                ChannelId = inputChannelFromMessage.ChannelId
-            };
-        }
-        else
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted || channelReadModel.IsMonoforum)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        var channelId = peer.PeerId;
-        var collection = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        var channelDoc = await collection.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).FirstOrDefaultAsync();
-
-        if (channelDoc == null)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        if (channelDoc.Contains("Broadcast") && channelDoc["Broadcast"].AsBoolean)
+        if (channelReadModel.Broadcast)
+        {
             RpcErrors.RpcErrors400.ChatIdInvalid.ThrowRpcError();
+        }
 
-        if (channelDoc.Contains("LinkedChatId") && !channelDoc["LinkedChatId"].IsBsonNull)
+        if (channelReadModel.LinkedChatId.HasValue)
+        {
             RpcErrors.RpcErrors400.ChatDiscussionUnallowed.ThrowRpcError();
+        }
 
-        var currentForum = channelDoc.Contains("Forum") && channelDoc["Forum"].AsBoolean;
-        var currentTabs = channelDoc.Contains("ForumTabs") && channelDoc["ForumTabs"].AsBoolean;
         var newTabs = obj.Enabled && obj.Tabs;
-        if (currentForum == obj.Enabled && currentTabs == newTabs)
+        if (channelReadModel.Forum == obj.Enabled && channelReadModel.ForumTabs == newTabs)
+        {
             RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
 
-        var filter = Builders<BsonDocument>.Filter.Eq("ChannelId", channelId);
-        var update = Builders<BsonDocument>.Update
-            .Set("Forum", obj.Enabled)
-            .Set("ForumTabs", newTabs);
-        await collection.UpdateOneAsync(filter, update);
+        await commandBus.PublishAsync(new ToggleForumCommand(
+            ChannelId.Create(channelId),
+            input.ToRequestInfo(),
+            obj.Enabled,
+            newTabs));
 
-        // Create General topic when enabling forum
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+
+        // Create General topic when enabling forum.
         if (obj.Enabled)
         {
             await ForumTopicHelper.EnsureGeneralTopicAsync(mongoDatabase, channelId, input.UserId);
         }
 
-        // Log to admin log
         await AdminLogHelper.LogToggleForum(mongoDatabase, channelId, input.UserId, obj.Enabled);
+        await channelUpdateNotifier.NotifyChannelChangedAsync(input, channelId);
 
-        // Get updated channel; Forum and ForumTabs are set below because the cached read model may
-        // not have seen the direct write yet.
         var channel = await chatConverterService.GetChannelAsync(input, channelId, false, null, input.Layer);
         if (channel is TChannel tChannel)
         {
@@ -96,7 +87,7 @@ internal sealed class ToggleForumHandler(
 
         return new TUpdates
         {
-            Updates = new TVector<IUpdate>(),
+            Updates = new TVector<IUpdate>(new TUpdateChannel { ChannelId = channelId }),
             Users = new TVector<IUser>(),
             Chats = new TVector<IChat> { channel },
             Date = CurrentDate

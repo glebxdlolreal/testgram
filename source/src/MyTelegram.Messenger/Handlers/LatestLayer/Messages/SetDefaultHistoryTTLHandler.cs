@@ -1,31 +1,35 @@
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.HistoryTTL;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Messages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-public class SetDefaultHistoryTTLHandler : RpcResultObjectHandler<RequestSetDefaultHistoryTTL, IBool>
+/// <summary>
+/// Changes the default value of the Time-To-Live setting, applied to all new chats.
+/// Possible errors
+/// Code Type Description
+/// 400 TTL_PERIOD_INVALID The specified TTL period is invalid.
+/// <para><c>See <a href="https://corefork.telegram.org/method/messages.setDefaultHistoryTTL"/> </c></para>
+/// </summary>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+/// </remarks>
+internal sealed class SetDefaultHistoryTTLHandler(
+    IUserDefaultHistoryTtlStore defaultHistoryTtlStore)
+    : RpcResultObjectHandler<RequestSetDefaultHistoryTTL, IBool>
 {
-    private readonly IMongoDatabase _mongoDatabase;
+    public const int MaxTtlPeriodSeconds = 31536000;
 
-    public SetDefaultHistoryTTLHandler(IMongoDatabase mongoDatabase)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        RequestSetDefaultHistoryTTL obj)
     {
-        _mongoDatabase = mongoDatabase;
-    }
-
-    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSetDefaultHistoryTTL obj)
-    {
-        var period = obj.Period;
-        if (period < 0 || period > 31536000)
+        if (obj.Period < 0 || obj.Period > MaxTtlPeriodSeconds)
         {
             RpcErrors.RpcErrors400.TtlPeriodInvalid.ThrowRpcError();
         }
 
-        var userCollection = _mongoDatabase.GetCollection<UserReadModel>("users");
-        var filter = Builders<UserReadModel>.Filter.Eq(u => u.UserId, input.UserId);
-        var update = Builders<UserReadModel>.Update.Set(u => u.DefaultHistoryTTL, period);
-        await userCollection.UpdateOneAsync(filter, update);
-
+        await defaultHistoryTtlStore.SetAsync(input.UserId, obj.Period);
         return new TBoolTrue();
     }
 }

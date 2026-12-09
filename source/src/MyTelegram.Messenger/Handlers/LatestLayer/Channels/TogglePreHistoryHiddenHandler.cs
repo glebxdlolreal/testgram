@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -21,22 +22,19 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class TogglePreHistoryHiddenHandler(
     ICommandBus commandBus,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestTogglePreHistoryHidden, MyTelegram.Schema.IUpdates>
+    IMongoDatabase mongoDatabase,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestTogglePreHistoryHidden, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestTogglePreHistoryHidden obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
-            var command = new TogglePreHistoryHiddenCommand(ChannelId.Create(inputChannel.ChannelId), input.ToRequestInfo(), obj.Enabled, input.UserId);
-            await commandBus.PublishAsync(command);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelId, input.UserId);
+        var command = new TogglePreHistoryHiddenCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Enabled, input.UserId);
+        await commandBus.PublishAsync(command);
 
-            // Log to admin log
-            await AdminLogHelper.LogTogglePreHistoryHidden(mongoDatabase, inputChannel.ChannelId, input.UserId, obj.Enabled);
+        // Log to admin log
+        await AdminLogHelper.LogTogglePreHistoryHidden(mongoDatabase, channelId, input.UserId, obj.Enabled);
 
-            return null !;
-        }
-
-        throw new NotImplementedException();
+        return null !;
     }
 }

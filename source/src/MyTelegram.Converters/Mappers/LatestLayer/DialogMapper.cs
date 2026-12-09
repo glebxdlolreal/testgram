@@ -22,7 +22,7 @@ internal sealed class DialogMapper
         destination.TopMessage = source.TopMessage;
         destination.Pinned = source.Pinned;
         destination.UnreadCount = source.UnreadCount;
-        //destination.UnreadMark = source.u;
+        destination.UnreadMark = source.UnreadMark;
         destination.ReadInboxMaxId = source.ReadInboxMaxId;
         destination.ReadOutboxMaxId = source.ReadOutboxMaxId;
         destination.Peer = new Peer(source.ToPeerType, source.ToPeerId).ToPeer();

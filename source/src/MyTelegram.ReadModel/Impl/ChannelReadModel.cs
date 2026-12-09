@@ -49,7 +49,13 @@ public class ChannelReadModel : IChannelReadModel,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelEmojiStickersUpdatedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelSponsoredMessagesRestrictedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelLocationEditedEvent>,
-    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent>
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelCreatorChangedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelStickerSetUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelConvertedToGigagroupEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelForumToggledEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelJoinToSendUpdatedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelTtlPeriodUpdatedEvent>
 {
     public string? About { get; private set; }
     public long AccessHash { get; private set; }
@@ -124,6 +130,7 @@ public class ChannelReadModel : IChannelReadModel,
     public int BoostsToUnblockRestrictions { get; private set; }
     public bool RestrictedSponsored { get; private set; }
     public long? EmojiStickerSetId { get; private set; }
+    public long? StickerSetId { get; private set; }
 
     //public ReactionType ReactionType { get; private set; }
     //public bool AllowCustomReaction { get; private set; }
@@ -580,6 +587,68 @@ public class ChannelReadModel : IChannelReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelMainProfileTabUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
         MainProfileTab = domainEvent.AggregateEvent.MainProfileTab;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelCreatorChangedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var e = domainEvent.AggregateEvent;
+        var oldAdmin = AdminList.FirstOrDefault(p => p.UserId == e.OldCreatorUserId);
+        var existingNewAdmin = AdminList.FirstOrDefault(p => p.UserId == e.NewCreatorUserId);
+        var oldRank = oldAdmin?.Rank ?? string.Empty;
+        var newRank = !string.IsNullOrEmpty(e.NewCreatorRank)
+            ? e.NewCreatorRank
+            : existingNewAdmin?.Rank ?? string.Empty;
+
+        CreatorId = e.NewCreatorUserId;
+
+        var oldRights = ChatAdminRights.GetCreatorRights();
+        if (oldAdmin != null)
+        {
+            oldRights.Anonymous = oldAdmin.AdminRights.Anonymous;
+        }
+
+        var newRights = ChatAdminRights.GetCreatorRights();
+        if (existingNewAdmin != null)
+        {
+            newRights.Anonymous = existingNewAdmin.AdminRights.Anonymous;
+        }
+
+        AdminList.RemoveAll(p => p.UserId == e.OldCreatorUserId || p.UserId == e.NewCreatorUserId);
+        AdminList.Add(new ChatAdmin(e.NewCreatorUserId, true, e.OldCreatorUserId, oldRights, oldRank));
+        AdminList.Add(new ChatAdmin(e.NewCreatorUserId, true, e.NewCreatorUserId, newRights, newRank));
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelStickerSetUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        StickerSetId = domainEvent.AggregateEvent.StickerSetId;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelConvertedToGigagroupEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Gigagroup = true;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelForumToggledEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Forum = domainEvent.AggregateEvent.Enabled;
+        ForumTabs = domainEvent.AggregateEvent.ForumTabs;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelJoinToSendUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        JoinToSend = domainEvent.AggregateEvent.Enabled;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelTtlPeriodUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        TtlPeriod = domainEvent.AggregateEvent.TtlPeriod > 0 ? domainEvent.AggregateEvent.TtlPeriod : null;
         return Task.CompletedTask;
     }
 }

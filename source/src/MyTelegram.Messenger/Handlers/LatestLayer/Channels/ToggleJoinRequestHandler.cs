@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Set whether all users should <a href="https://corefork.telegram.org/api/invites#join-requests">request admin approval to join the group »</a>.
@@ -13,13 +15,16 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ToggleJoinRequestHandler(IPeerHelper peerHelper, ICommandBus commandBus, IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<RequestToggleJoinRequest, IUpdates>
+internal sealed class ToggleJoinRequestHandler(
+    IChannelInputResolver channelInputResolver,
+    ICommandBus commandBus,
+    IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<RequestToggleJoinRequest, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleJoinRequest obj)
     {
-        var peer = peerHelper.GetChannel(obj.Channel);
-        await channelAdminRightsChecker.CheckAdminRightAsync(peer.PeerId, input.UserId, p => p.ChangeInfo, RpcErrors.RpcErrors403.ChatAdminRequired);
-        var command = new ToggleJoinRequestCommand(ChannelId.Create(peer.PeerId), input.ToRequestInfo(), obj.Enabled);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.ChangeInfo, RpcErrors.RpcErrors403.ChatAdminRequired);
+        var command = new ToggleJoinRequestCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Enabled);
         await commandBus.PublishAsync(command);
         return null!;
     }

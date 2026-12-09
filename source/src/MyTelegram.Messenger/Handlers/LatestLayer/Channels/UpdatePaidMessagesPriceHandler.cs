@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.EventBus;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -17,16 +18,17 @@ internal sealed class UpdatePaidMessagesPriceHandler(
     IChannelAppService channelAppService,
     IChatConverterService chatConverterService,
     IMongoDatabase mongoDatabase,
-    IEventBus eventBus)
+    IEventBus eventBus,
+    IChannelInputResolver channelInputResolver)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
+        var channelPeer = await channelInputResolver.ResolveChannelPeerAsync(input, obj.Channel);
+        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(channelPeer.PeerId, input.UserId);
 
-        var channelPeer = peerHelper.GetChannel(obj.Channel);
         var channelReadModel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelPeer.PeerId));
         if (channelReadModel == null || !channelReadModel.Broadcast)
         {

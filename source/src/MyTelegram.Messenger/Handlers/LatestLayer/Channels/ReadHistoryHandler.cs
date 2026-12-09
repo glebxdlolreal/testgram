@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
 /// Mark <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a> history as read
@@ -11,34 +13,33 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ReadHistoryHandler(ICommandBus commandBus, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestReadHistory, IBool>
+internal sealed class ReadHistoryHandler(
+    ICommandBus commandBus,
+    IQueryProcessor queryProcessor,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestReadHistory, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestReadHistory obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(channelId, obj.MaxId).Value));
+        if (messageReadModel == null)
         {
-            var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(inputChannel.ChannelId, obj.MaxId).Value));
-            if (messageReadModel == null)
-            {
-                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-            }
-
-            var dialogReadModel = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, inputChannel.ChannelId.ToChannelPeer()).Value));
-            if (dialogReadModel == null)
-            {
-                return new TBoolTrue();
-            }
-
-            if (dialogReadModel!.ReadInboxMaxId >= obj.MaxId)
-            {
-                return new TBoolFalse();
-            }
-
-            var command = new UpdateReadChannelInboxCommand(DialogId.Create(input.UserId, PeerType.Channel, inputChannel.ChannelId), input.ToRequestInfo(), messageReadModel!.SenderUserId, obj.MaxId);
-            await commandBus.PublishAsync(command);
-            return null!;
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
-        return new TBoolTrue();
+        var dialogReadModel = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, channelId.ToChannelPeer()).Value));
+        if (dialogReadModel == null)
+        {
+            return new TBoolTrue();
+        }
+
+        if (dialogReadModel!.ReadInboxMaxId >= obj.MaxId)
+        {
+            return new TBoolFalse();
+        }
+
+        var command = new UpdateReadChannelInboxCommand(DialogId.Create(input.UserId, PeerType.Channel, channelId), input.ToRequestInfo(), messageReadModel!.SenderUserId, obj.MaxId);
+        await commandBus.PublishAsync(command);
+        return null!;
     }
 }

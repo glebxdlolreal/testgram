@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Channels;
 using RequestDeleteHistory = MyTelegram.Schema.Channels.RequestDeleteHistory;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -15,27 +16,27 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class DeleteHistoryHandler(IQueryProcessor queryProcessor, ICommandBus commandBus,  IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<RequestDeleteHistory, IUpdates> //, IShouldCacheRequest
+internal sealed class DeleteHistoryHandler(
+    IQueryProcessor queryProcessor,
+    ICommandBus commandBus,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestDeleteHistory, IUpdates> //, IShouldCacheRequest
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestDeleteHistory obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        if (obj.ForEveryone)
         {
-            if (obj.ForEveryone)
-            {
-                await channelAdminRightsChecker.CheckAdminRightAsync(inputChannel.ChannelId, input.UserId, adminRights => adminRights.DeleteMessages, RpcErrors.RpcErrors403.ChatAdminRequired);
-                await DeleteChannelHistoryForEveryoneAsync(inputChannel.ChannelId, input);
-            }
-            else
-            {
-                var command = new ClearChannelHistoryCommand(DialogId.Create(input.UserId, PeerType.Channel, inputChannel.ChannelId), input.ToRequestInfo(), obj.MaxId);
-                await commandBus.PublishAsync(command);
-            }
-
-            return null !;
+            await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, adminRights => adminRights.DeleteMessages, RpcErrors.RpcErrors403.ChatAdminRequired);
+            await DeleteChannelHistoryForEveryoneAsync(channelId, input);
+        }
+        else
+        {
+            var command = new ClearChannelHistoryCommand(DialogId.Create(input.UserId, PeerType.Channel, channelId), input.ToRequestInfo(), obj.MaxId);
+            await commandBus.PublishAsync(command);
         }
 
-        throw new NotImplementedException();
+        return null !;
     }
 
     private async Task DeleteChannelHistoryForEveryoneAsync(long channelId, IRequestInput input)

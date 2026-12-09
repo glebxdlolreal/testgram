@@ -34,6 +34,8 @@ internal sealed class ChannelConverter : IChannelConverter, ITransientDependency
         channel.Color = channelReadModel.Color.ToPeerColor();
         channel.ProfileColor = channelReadModel.ProfileColor.ToPeerColor();
         channel.Forum = channelReadModel.Forum;
+        channel.ForumTabs = channelReadModel.ForumTabs;
+        channel.Gigagroup = channelReadModel.Gigagroup;
 
         // NOTE: channelReadModel.BackgroundEmojiId is the peer color's pattern emoji
         // (https://core.telegram.org/api/colors) and is already exposed to clients

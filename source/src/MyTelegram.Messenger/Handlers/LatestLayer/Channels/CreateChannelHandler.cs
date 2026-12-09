@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.HistoryTTL;
 using MyTelegram.Messenger.Services.Premium;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
@@ -20,7 +21,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class CreateChannelHandler(ICommandBus commandBus, IIdGenerator idGenerator, IRandomHelper randomHelper, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestCreateChannel, MyTelegram.Schema.IUpdates>
+internal sealed class CreateChannelHandler(
+    ICommandBus commandBus,
+    IIdGenerator idGenerator,
+    IRandomHelper randomHelper,
+    IMongoDatabase mongoDatabase,
+    IPremiumLimitGuard premiumLimitGuard,
+    IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestCreateChannel, MyTelegram.Schema.IUpdates>
 {
     private const int MaxTitleLength = 128;
 
@@ -44,11 +51,21 @@ internal sealed class CreateChannelHandler(ICommandBus commandBus, IIdGenerator 
         // The creator becomes a member, so channels_limit applies.
         await premiumLimitGuard.EnsureCanJoinChannelAsync(input.UserId);
 
-        var ttl = obj.TtlPeriod;
-        var ttlFromDefaultSetting = false;
-        if (ttl == null || ttl == 0)
+        if (obj.TtlPeriod.HasValue && (obj.TtlPeriod.Value < 0 || obj.TtlPeriod.Value > 31536000))
         {
-            ttlFromDefaultSetting = ttl.HasValue;
+            RpcErrors.RpcErrors400.TtlPeriodInvalid.ThrowRpcError();
+        }
+
+        var ttl = obj.TtlPeriod is > 0 ? obj.TtlPeriod : null;
+        var ttlFromDefaultSetting = false;
+        if (!obj.TtlPeriod.HasValue && defaultHistoryTtlStore != null)
+        {
+            var defaultTtl = await defaultHistoryTtlStore.GetAsync(input.UserId);
+            if (defaultTtl > 0)
+            {
+                ttl = defaultTtl;
+                ttlFromDefaultSetting = true;
+            }
         }
 
         var channelId = await idGenerator.NextLongIdAsync(IdType.ChannelId);

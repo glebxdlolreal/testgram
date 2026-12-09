@@ -40,7 +40,9 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     IApply<ReadOutboxMaxIdUpdatedEvent>,
     IApply<TopMessageIdUpdatedEvent>,
     IApply<DialogUpdatedEvent>,
-    IApply<DialogFolderUpdatedEvent>
+    IApply<DialogFolderUpdatedEvent>,
+    IApply<DialogViewForumAsMessagesChangedEvent>,
+    IApply<DialogTtlPeriodUpdatedEvent>
 {
     public int ChannelHistoryMinId { get; private set; }
     public Draft? Draft { get; private set; }
@@ -66,6 +68,8 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     /// <summary>The messages counted by <see cref="UnreadReactionsCount"/>.</summary>
     public HashSet<int> UnreadReactionMessageIds { get; private set; } = [];
     public int UnreadPollVotesCount { get; private set; }
+    public bool ViewForumAsMessages { get; private set; }
+    public int? TtlPeriod { get; private set; }
 
     public string? MentionReadOperation { get; private set; }
 
@@ -150,6 +154,24 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
         TopMessageId = aggregateEvent.TopMessageId;
         OwnerId = aggregateEvent.OwnerUserId;
         ToPeer = aggregateEvent.ToPeer;
+        if (aggregateEvent.IsNew && aggregateEvent.DefaultHistoryTtl is > 0 && !TtlPeriod.HasValue)
+        {
+            TtlPeriod = aggregateEvent.DefaultHistoryTtl;
+        }
+    }
+
+    public void Apply(DialogViewForumAsMessagesChangedEvent aggregateEvent)
+    {
+        OwnerId = aggregateEvent.OwnerId;
+        ToPeer = aggregateEvent.ToPeer;
+        ViewForumAsMessages = aggregateEvent.Enabled;
+    }
+
+    public void Apply(DialogTtlPeriodUpdatedEvent aggregateEvent)
+    {
+        OwnerId = aggregateEvent.OwnerId;
+        ToPeer = aggregateEvent.ToPeer;
+        TtlPeriod = aggregateEvent.TtlPeriod > 0 ? aggregateEvent.TtlPeriod : null;
     }
 
     /// <summary>Whether the chat, or one of its topics, currently holds a draft.</summary>
@@ -350,5 +372,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
         UnreadReactionMessageIds = snapshot.UnreadReactionMessageIds == null ? [] : [.. snapshot.UnreadReactionMessageIds];
         UnreadPollVotesCount = snapshot.UnreadPollVotesCount;
         FolderId = snapshot.FolderId;
+        ViewForumAsMessages = snapshot.ViewForumAsMessages;
+        TtlPeriod = snapshot.TtlPeriod;
     }
 }

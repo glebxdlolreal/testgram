@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Services.Services;
 
@@ -28,13 +29,21 @@ internal sealed class UpdateEmojiStatusHandler(
     IAppConfigHelper appConfigHelper,
     IQueryProcessor queryProcessor,
     IEmojiStatusResolver emojiStatusResolver,
-    IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateEmojiStatus, MyTelegram.Schema.IUpdates>
+    IMongoDatabase mongoDatabase,
+    IChannelInputResolver? channelInputResolver = null) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdateEmojiStatus, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestUpdateEmojiStatus obj)
     {
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-
-        var channel = peerHelper.GetChannel(obj.Channel);
+        Peer channel;
+        if (channelInputResolver != null)
+        {
+            channel = await channelInputResolver.ResolveChannelPeerAsync(input, obj.Channel);
+        }
+        else
+        {
+            await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
+            channel = peerHelper.GetChannel(obj.Channel);
+        }
         await channelAdminRightsChecker.CheckAdminRightAsync(channel.PeerId, input.UserId,
             p => p.ChangeInfo, RpcErrors.RpcErrors400.ChatAdminRequired);
 

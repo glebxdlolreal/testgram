@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.HistoryTTL;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Creates a new chat.
@@ -16,15 +18,33 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class CreateChatHandler(ICommandBus commandBus, IIdGenerator idGenerator, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IPeerHelper peerHelper, IPrivacyAppService privacyAppService, IBlockCacheAppService blockCacheAppService) : RpcResultObjectHandler<Schema.Messages.RequestCreateChat, Schema.Messages.IInvitedUsers>
+internal sealed class CreateChatHandler(
+    ICommandBus commandBus,
+    IIdGenerator idGenerator,
+    IRandomHelper randomHelper,
+    IQueryProcessor queryProcessor,
+    IPeerHelper peerHelper,
+    IPrivacyAppService privacyAppService,
+    IBlockCacheAppService blockCacheAppService,
+    IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null) : RpcResultObjectHandler<Schema.Messages.RequestCreateChat, Schema.Messages.IInvitedUsers>
 {
     protected override async Task<Schema.Messages.IInvitedUsers> HandleCoreAsync(IRequestInput input, RequestCreateChat obj)
     {
-        var ttl = obj.TtlPeriod;
-        var ttlFromDefaultSetting = false;
-        if (ttl == null || ttl == 0)
+        if (obj.TtlPeriod.HasValue && (obj.TtlPeriod.Value < 0 || obj.TtlPeriod.Value > SetDefaultHistoryTTLHandler.MaxTtlPeriodSeconds))
         {
-            ttlFromDefaultSetting = ttl != null && ttl != 0;
+            RpcErrors.RpcErrors400.TtlPeriodInvalid.ThrowRpcError();
+        }
+
+        var ttl = obj.TtlPeriod is > 0 ? obj.TtlPeriod : null;
+        var ttlFromDefaultSetting = false;
+        if (!obj.TtlPeriod.HasValue && defaultHistoryTtlStore != null)
+        {
+            var defaultTtl = await defaultHistoryTtlStore.GetAsync(input.UserId);
+            if (defaultTtl > 0)
+            {
+                ttl = defaultTtl;
+                ttlFromDefaultSetting = true;
+            }
         }
 
         var memberUserIds = new List<long>();

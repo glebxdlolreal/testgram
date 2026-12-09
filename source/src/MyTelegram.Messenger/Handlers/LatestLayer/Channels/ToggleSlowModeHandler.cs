@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -20,29 +21,25 @@ internal sealed class ToggleSlowModeHandler(
     ICommandBus commandBus,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor)
+    IQueryProcessor queryProcessor,
+    IChannelInputResolver channelInputResolver)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleSlowMode, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleSlowMode obj)
     {
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            await channelAdminRightsChecker.CheckAdminRightAsync(obj.Channel, input.UserId, p => p.BanUsers);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.BanUsers);
 
-            // Get previous value for admin log
-            var collection = mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-channelreadmodel");
-            var channelDoc = await collection.Find(MongoDB.Driver.Builders<MongoDB.Bson.BsonDocument>.Filter.Eq("ChannelId", inputChannel.ChannelId)).FirstOrDefaultAsync();
-            var prevValue = channelDoc?.Contains("SlowModeDelay") == true ? channelDoc["SlowModeDelay"].AsInt32 : 0;
+        // Get previous value for admin log
+        var channelFull = await queryProcessor.ProcessAsync(new GetChannelFullByIdQuery(channelId));
+        var prevValue = channelFull?.SlowModeSeconds ?? 0;
 
-            var command = new ToggleSlowModeCommand(ChannelId.Create(inputChannel.ChannelId), input.ToRequestInfo(), obj.Seconds, input.UserId);
-            await commandBus.PublishAsync(command, CancellationToken.None);
+        var command = new ToggleSlowModeCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Seconds, input.UserId);
+        await commandBus.PublishAsync(command, CancellationToken.None);
 
-            // Log to admin log
-            await AdminLogHelper.LogToggleSlowMode(mongoDatabase, inputChannel.ChannelId, input.UserId, prevValue, obj.Seconds);
+        // Log to admin log
+        await AdminLogHelper.LogToggleSlowMode(mongoDatabase, channelId, input.UserId, prevValue, obj.Seconds);
 
-            return null !;
-        }
-
-        throw new NotImplementedException();
+        return null !;
     }
 }

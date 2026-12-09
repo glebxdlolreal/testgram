@@ -1,5 +1,6 @@
-using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Fragment;
+using MyTelegram.Messenger.Services.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -20,9 +21,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class CheckUsernameHandler(IQueryProcessor queryProcessor, IUsernameHelper usernameHelper,
-    IFragmentCollectibleCatalog collectibleCatalog, IChannelAppService channelAppService,
-    IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestCheckUsername, IBool>
+internal sealed class CheckUsernameHandler(
+    IQueryProcessor queryProcessor,
+    IUsernameHelper usernameHelper,
+    IFragmentCollectibleCatalog collectibleCatalog,
+    IChannelAppService channelAppService,
+    IPremiumLimitGuard premiumLimitGuard,
+    IChannelInputResolver? channelInputResolver = null) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestCheckUsername, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestCheckUsername obj)
     {
@@ -36,8 +41,11 @@ internal sealed class CheckUsernameHandler(IQueryProcessor queryProcessor, IUser
 
         // Clients check here before offering a public link (inputChannelEmpty while creating a channel),
         // and show the "too many public links" screen on CHANNELS_ADMIN_PUBLIC_TOO_MUCH.
-        var currentUserName = obj.Channel is TInputChannel inputChannel
-            ? (await channelAppService.GetAsync(inputChannel.ChannelId))?.UserName
+        long? channelId = channelInputResolver != null
+            ? await channelInputResolver.ResolveOptionalChannelIdAsync(input, obj.Channel)
+            : obj.Channel is TInputChannel ic ? ic.ChannelId : null;
+        var currentUserName = channelId.HasValue
+            ? (await channelAppService.GetAsync(channelId.Value))?.UserName
             : null;
         if (string.IsNullOrEmpty(currentUserName))
         {

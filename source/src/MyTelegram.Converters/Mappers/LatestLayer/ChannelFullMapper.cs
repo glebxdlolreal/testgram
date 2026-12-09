@@ -24,6 +24,18 @@ internal sealed class ChannelFullMapper
         destination.CanViewParticipants = source.CanViewParticipants;
         destination.CanSetUsername = source.CanSetUserName;
         destination.CanSetStickers = source.CanSetStickers;
+        if (source.StickerSetId is > 0 && !string.IsNullOrEmpty(source.StickerSetShortName))
+        {
+            destination.Stickerset = new TStickerSet
+            {
+                Id = source.StickerSetId.Value,
+                AccessHash = source.StickerSetAccessHash ?? 0,
+                Title = source.StickerSetTitle ?? source.StickerSetShortName,
+                ShortName = source.StickerSetShortName,
+                Count = source.StickerSetCount,
+                Hash = source.StickerSetHash
+            };
+        }
         destination.HiddenPrehistory = source.HiddenPreHistory;
         destination.CanViewStats = source.CanViewStats;
         destination.StatsDc = MyTelegramConsts.MainDcId;

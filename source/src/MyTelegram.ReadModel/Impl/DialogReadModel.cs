@@ -34,7 +34,11 @@ public class DialogReadModel : IDialogReadModel,
     IAmReadModelFor<DialogAggregate, DialogId, UnreadMentionsReadEvent>,
     IAmReadModelFor<DialogAggregate, DialogId, UnreadMentionsCountSyncedEvent>,
     IAmReadModelFor<DialogAggregate, DialogId, PollVoteCreatedEvent>,
-    IAmReadModelFor<DialogAggregate, DialogId, PollVotesReadEvent>
+    IAmReadModelFor<DialogAggregate, DialogId, PollVotesReadEvent>,
+    IAmReadModelFor<DialogAggregate, DialogId, DialogUnreadMarkChangedEvent>,
+    IAmReadModelFor<DialogAggregate, DialogId, DialogUpdatedEvent>,
+    IAmReadModelFor<DialogAggregate, DialogId, DialogViewForumAsMessagesChangedEvent>,
+    IAmReadModelFor<DialogAggregate, DialogId, DialogTtlPeriodUpdatedEvent>
 {
     public long MentionCountSourceSequence { get; private set; }
     public long AntiSpamEffectsSequence { get; private set; }
@@ -90,6 +94,7 @@ public class DialogReadModel : IDialogReadModel,
     public int UnreadPollVotesCount { get; private set; }
     public int? FolderId { get; private set; }
     public bool ViewForumAsMessages { get; private set; }
+    public bool UnreadMark { get; private set; }
 
     public Task ApplyAsync(IReadModelContext context,
         IDomainEvent<DialogAggregate, DialogId, PollVoteCreatedEvent> domainEvent,
@@ -505,6 +510,75 @@ public class DialogReadModel : IDialogReadModel,
     {
         FolderId = domainEvent.AggregateEvent.FolderId;
 
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<DialogAggregate, DialogId, DialogUnreadMarkChangedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        UnreadMark = domainEvent.AggregateEvent.UnreadMark;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<DialogAggregate, DialogId, DialogUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var e = domainEvent.AggregateEvent;
+        Id = domainEvent.AggregateIdentity.Value;
+        OwnerId = e.OwnerUserId;
+        ToPeerType = e.ToPeer.PeerType;
+        ToPeerId = e.ToPeer.PeerId;
+        if (e.TopMessageId > TopMessage)
+        {
+            TopMessage = e.TopMessageId;
+        }
+
+        if (e.Pts > Pts)
+        {
+            Pts = e.Pts;
+        }
+
+        if (!Version.HasValue)
+        {
+            CreationTime = DateTime.UtcNow;
+        }
+
+        if (e.IsNew && e.DefaultHistoryTtl is > 0 && (!TtlPeriod.HasValue || TtlPeriod == 0))
+        {
+            TtlPeriod = e.DefaultHistoryTtl;
+        }
+
+        IsDeleted = false;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<DialogAggregate, DialogId, DialogViewForumAsMessagesChangedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var e = domainEvent.AggregateEvent;
+        Id = domainEvent.AggregateIdentity.Value;
+        OwnerId = e.OwnerId;
+        ToPeerType = e.ToPeer.PeerType;
+        ToPeerId = e.ToPeer.PeerId;
+        if (!Version.HasValue)
+        {
+            CreationTime = DateTime.UtcNow;
+        }
+
+        ViewForumAsMessages = e.Enabled;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context, IDomainEvent<DialogAggregate, DialogId, DialogTtlPeriodUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        var e = domainEvent.AggregateEvent;
+        Id = domainEvent.AggregateIdentity.Value;
+        OwnerId = e.OwnerId;
+        ToPeerType = e.ToPeer.PeerType;
+        ToPeerId = e.ToPeer.PeerId;
+        if (!Version.HasValue)
+        {
+            CreationTime = DateTime.UtcNow;
+        }
+
+        TtlPeriod = e.TtlPeriod > 0 ? e.TtlPeriod : null;
         return Task.CompletedTask;
     }
 }

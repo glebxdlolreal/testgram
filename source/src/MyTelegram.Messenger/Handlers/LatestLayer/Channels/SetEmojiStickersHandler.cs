@@ -4,6 +4,7 @@ using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Stickers;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -27,7 +28,8 @@ internal sealed class SetEmojiStickersHandler(
     IStickerSetStore stickerSetStore,
     IMongoDatabase mongoDatabase,
     ICommandBus commandBus,
-    IEventBus eventBus)
+    IEventBus eventBus,
+    IChannelInputResolver? channelInputResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestSetEmojiStickers, IBool>
 {
     private const int DefaultMinLevel = 4;
@@ -36,15 +38,22 @@ internal sealed class SetEmojiStickersHandler(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestSetEmojiStickers obj)
     {
-        if (obj.Channel is not TInputChannel inputChannel)
+        long channelId;
+        if (channelInputResolver != null)
+        {
+            channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        }
+        else if (obj.Channel is TInputChannel inputChannel)
+        {
+            await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
+            channelId = inputChannel.ChannelId;
+        }
+        else
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        await accessHashHelper2.CheckAccessHashAsync(input, obj.Channel);
-
-        var channelId = inputChannel.ChannelId;
         var channelReadModel = await channelAppService.GetAsync((long?)channelId);
         if (channelReadModel == null || channelReadModel.Broadcast || channelReadModel.IsMonoforum)
         {

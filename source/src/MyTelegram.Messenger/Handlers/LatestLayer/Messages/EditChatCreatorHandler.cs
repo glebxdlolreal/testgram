@@ -1,17 +1,23 @@
-﻿
-namespace MyTelegram.Messenger.Handlers.Messages;
+﻿using MyTelegram.Messenger.Services.Channels;
+
+namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// Transfer chat/group/channel ownership.
+/// <para><c>See <a href="https://corefork.telegram.org/method/messages.editChatCreator"/> </c></para>
 /// </summary>
 /// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class EditChatCreatorHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditChatCreator, MyTelegram.Schema.IUpdates>, IObjectHandler
+internal sealed class EditChatCreatorHandler(
+    IChatOwnershipTransferService ownershipTransferService)
+    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditChatCreator, MyTelegram.Schema.IUpdates>
 {
-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestEditChatCreator obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Messages.RequestEditChatCreator obj)
     {
-        throw new NotImplementedException();
+        var channelId = await ownershipTransferService.ResolvePeerToChannelIdAsync(input, obj.Peer);
+        return await ownershipTransferService.TransferOwnershipAsync(input, channelId, obj.UserId, obj.Password);
     }
 }
-

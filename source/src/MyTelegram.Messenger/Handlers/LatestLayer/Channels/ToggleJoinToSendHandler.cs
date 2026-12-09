@@ -1,9 +1,10 @@
-using MongoDB.Bson;
-using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
+
 /// <summary>
-/// Set whether all users <a href="https://corefork.telegram.org/api/discussion#requiring-users-to-join-the-group">should join a discussion group in order to comment on a post »</a>
+/// Set whether all users <a href="https://corefork.telegram.org/api/discussion#requiring-users-to-join-the-group">should join a discussion group in order to comment on a post »</a>.
 /// Possible errors
 /// Code Type Description
 /// 400 CHANNEL_INVALID The provided channel is invalid.
@@ -16,53 +17,61 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class ToggleJoinToSendHandler(
-    IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
-    IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleJoinToSend, MyTelegram.Schema.IUpdates>
+    IChannelInputResolver channelInputResolver,
+    IChannelAppService channelAppService,
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    ICommandBus commandBus,
+    IEventBus eventBus,
+    IChatConverterService chatConverterService,
+    IChannelUpdateNotifier channelUpdateNotifier)
+    : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleJoinToSend, MyTelegram.Schema.IUpdates>
 {
-    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestToggleJoinToSend obj)
+    protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Channels.RequestToggleJoinToSend obj)
     {
-        await channelAdminRightsChecker.ThrowIfNotChannelOwnerAsync(obj.Channel, input.UserId);
+        var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, r => r.ChangeInfo);
 
-        IInputPeer inputPeer;
-        if (obj.Channel is TInputChannel inputChannel)
-        {
-            inputPeer = new TInputPeerChannel { ChannelId = inputChannel.ChannelId, AccessHash = inputChannel.AccessHash };
-        }
-        else if (obj.Channel is TInputChannelFromMessage inputChannelFromMessage)
-        {
-            inputPeer = new TInputPeerChannelFromMessage
-            {
-                Peer = inputChannelFromMessage.Peer,
-                MsgId = inputChannelFromMessage.MsgId,
-                ChannelId = inputChannelFromMessage.ChannelId
-            };
-        }
-        else
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
+        if (channelReadModel == null || channelReadModel.IsDeleted)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             return null!;
         }
 
-        var peer = peerHelper.GetPeer(inputPeer, input.UserId);
-        if (peer == null || peer.PeerType != PeerType.Channel)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+        if (channelReadModel.Broadcast)
+        {
+            RpcErrors.RpcErrors400.ChatIdInvalid.ThrowRpcError();
+        }
 
-        var channelId = peer.PeerId;
-        var collection = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        var channelDoc = await collection.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).FirstOrDefaultAsync();
-
-        if (channelDoc == null)
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-
-        var currentJoinToSend = channelDoc.Contains("JoinToSend") && channelDoc["JoinToSend"].AsBoolean;
-        if (currentJoinToSend == obj.Enabled)
+        if (channelReadModel.JoinToSend == obj.Enabled)
+        {
             RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
 
-        var filter = Builders<BsonDocument>.Filter.Eq("ChannelId", channelId);
-        var update = Builders<BsonDocument>.Update.Set("JoinToSend", obj.Enabled);
-        await collection.UpdateOneAsync(filter, update);
+        await commandBus.PublishAsync(new ToggleJoinToSendCommand(
+            ChannelId.Create(channelId),
+            input.ToRequestInfo(),
+            obj.Enabled));
 
-        return new TUpdates { Updates = new TVector<IUpdate>(), Chats = new TVector<IChat>(), Users = new TVector<IUser>(), Date = CurrentDate };
+        channelAppService.InvalidateCache(channelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
+        await channelUpdateNotifier.NotifyChannelChangedAsync(input, channelId);
+
+        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, null, input.Layer);
+        if (channel is TChannel tChannel)
+        {
+            tChannel.JoinToSend = obj.Enabled;
+        }
+
+        return new TUpdates
+        {
+            Updates = new TVector<IUpdate>(new TUpdateChannel { ChannelId = channelId }),
+            Chats = new TVector<IChat>(channel),
+            Users = new TVector<IUser>(),
+            Date = CurrentDate,
+            Seq = 0
+        };
     }
 }

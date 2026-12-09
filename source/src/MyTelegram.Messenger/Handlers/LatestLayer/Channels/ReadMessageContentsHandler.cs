@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Mentions;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -16,14 +17,14 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class ReadMessageContentsHandler(
     IQueryProcessor queryProcessor,
-    IPeerHelper peerHelper,
+    IChannelInputResolver channelInputResolver,
     IChannelAppService channelAppService,
     MentionReadIntentService mentionReadIntentService)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestReadMessageContents, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestReadMessageContents obj)
     {
-        var peer = peerHelper.GetChannel(obj.Channel);
+        var peer = await channelInputResolver.ResolveChannelPeerAsync(input, obj.Channel);
         var channel = await channelAppService.GetAsync((long?)peer.PeerId);
         if (channel == null)
         {

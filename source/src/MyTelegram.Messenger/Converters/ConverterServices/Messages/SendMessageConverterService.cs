@@ -69,7 +69,7 @@ internal sealed class SendMessageConverterService(
                         UserId = item.SenderPeer.PeerId,
                         Pts = item.Pts,
                         PtsCount = 1,
-                        Mentioned = true,
+                        Mentioned = item.MentionedUserIds?.Contains(item.OwnerPeer.PeerId) ?? false,
                         ReplyTo = item.InputReplyTo.ToMessageReplyHeader(item.ForumTopic),
                         Silent = item.Silent,
                         TtlPeriod = item.TtlPeriod
@@ -90,14 +90,51 @@ internal sealed class SendMessageConverterService(
                         ChatId = item.ToPeer.PeerId,
                         Pts = item.Pts,
                         PtsCount = 1,
+                        Mentioned = item.MentionedUserIds?.Contains(item.OwnerPeer.PeerId) ?? false,
                         ReplyTo = item.InputReplyTo.ToMessageReplyHeader(item.ForumTopic),
                         Silent = item.Silent,
                         TtlPeriod = item.TtlPeriod
                     };
                     return updates;
                 }
+            case PeerType.Channel:
+                {
+                    var updateNewChannelMessages = data.MessageItems.Select(p => (IUpdate)new TUpdateNewChannelMessage
+                    {
+                        Pts = p.Pts,
+                        PtsCount = 1,
+                        Message = messageConverterService.ToMessage(p.OwnerPeer.PeerId, p)
+                    });
+
+                    return new TUpdates
+                    {
+                        Chats = [],
+                        Date = item.Date,
+                        Users = [],
+                        Seq = 0,
+                        Updates = [.. updateNewChannelMessages]
+                    };
+                }
             default:
-                throw new NotImplementedException();
+                {
+                    logger.LogWarning("Unexpected inbox peer type {PeerType} for message {MessageId}; falling back to full updates",
+                        item.ToPeer.PeerType, item.MessageId);
+                    var fallbackUpdates = data.MessageItems.Select(p => (IUpdate)new TUpdateNewMessage
+                    {
+                        Pts = p.Pts,
+                        PtsCount = 1,
+                        Message = messageConverterService.ToMessage(p.OwnerPeer.PeerId, p)
+                    });
+
+                    return new TUpdates
+                    {
+                        Chats = [],
+                        Date = item.Date,
+                        Users = [],
+                        Seq = 0,
+                        Updates = [.. fallbackUpdates]
+                    };
+                }
         }
     }
 
@@ -231,7 +268,9 @@ internal sealed class SendMessageConverterService(
                 }
         }
 
-        throw new NotImplementedException();
+        logger.LogWarning("Unexpected outbox peer type {PeerType} for message {MessageId}; falling back to full updates",
+            item.ToPeer.PeerType, item.MessageId);
+        return CreateFullMessageUpdates(aggregateEvent, layer);
     }
 
     private IUpdates CreateClearHistoryUpdates(SendOutboxMessageCompletedSagaEvent aggregateEvent, int layer)

@@ -1,10 +1,11 @@
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 /// <summary>
-/// Get <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a> messages
+/// Get <a href="https://corefork.telegram.org/api/channel">channel/supergroup</a> messages.
 /// Possible errors
 /// Code Type Description
 /// 400 CHANNEL_INVALID The provided channel is invalid.
@@ -23,32 +24,43 @@ internal sealed class GetMessagesHandler(
     IMessageAppService messageAppService,
     IChannelAppService channelAppService,
     IGetHistoryConverterService getHistoryConverterService,
-    IFromMessagePeerResolver? fromMessagePeerResolver = null)
+    IFromMessagePeerResolver? fromMessagePeerResolver = null,
+    IChannelInputResolver? channelInputResolver = null,
+    IQueryProcessor? queryProcessor = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetMessages, MyTelegram.Schema.Messages.IMessages>
 {
     private const int MaxMessagesPerRequest = 200;
 
-    protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetMessages obj)
+    protected override async Task<IMessages> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Channels.RequestGetMessages obj)
     {
         long channelId = 0;
-        switch (obj.Channel)
+        if (channelInputResolver != null)
         {
-            case TInputChannel inputChannel:
-                channelId = inputChannel.ChannelId;
-                break;
-            case TInputChannelFromMessage inputChannelFromMessage when fromMessagePeerResolver != null:
-                channelId = await fromMessagePeerResolver.ResolveChannelIdAsync(
-                    input,
-                    inputChannelFromMessage.Peer,
-                    inputChannelFromMessage.MsgId,
-                    inputChannelFromMessage.ChannelId);
-                break;
-            default:
-                RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
-                break;
+            channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        }
+        else
+        {
+            switch (obj.Channel)
+            {
+                case TInputChannel inputChannel:
+                    channelId = inputChannel.ChannelId;
+                    break;
+                case TInputChannelFromMessage inputChannelFromMessage when fromMessagePeerResolver != null:
+                    channelId = await fromMessagePeerResolver.ResolveChannelIdAsync(
+                        input,
+                        inputChannelFromMessage.Peer,
+                        inputChannelFromMessage.MsgId,
+                        inputChannelFromMessage.ChannelId);
+                    break;
+                default:
+                    RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
+                    break;
+            }
         }
 
-        var channelReadModel = await channelAppService.GetAsync(channelId);
+        var channelReadModel = await channelAppService.GetAsync((long?)channelId);
         if (channelReadModel == null)
         {
             RpcErrors.RpcErrors400.ChannelIdInvalid.ThrowRpcError();
@@ -62,9 +74,38 @@ internal sealed class GetMessagesHandler(
         var idList = new List<int>();
         foreach (var inputMessage in obj.Id)
         {
-            if (inputMessage is TInputMessageID inputMessageId)
+            switch (inputMessage)
             {
-                idList.Add(inputMessageId.Id);
+                case TInputMessageID inputMessageId:
+                    idList.Add(inputMessageId.Id);
+                    break;
+
+                case TInputMessageReplyTo inputMessageReplyTo:
+                    if (queryProcessor != null && inputMessageReplyTo.Id > 0)
+                    {
+                        var sourceMsg = await queryProcessor.ProcessAsync(
+                            new GetMessageByPeerIdAndMessageIdQuery(channelId, inputMessageReplyTo.Id));
+                        if (sourceMsg?.ReplyToMsgId is > 0)
+                        {
+                            idList.Add(sourceMsg.ReplyToMsgId.Value);
+                        }
+                    }
+                    break;
+
+                case TInputMessagePinned:
+                    var channelFull = await channelAppService.GetChannelFullAsync(channelId);
+                    if (channelFull?.PinnedMsgId is > 0)
+                    {
+                        idList.Add(channelFull.PinnedMsgId.Value);
+                    }
+                    break;
+
+                case TInputMessageCallbackQuery inputMessageCallbackQuery:
+                    if (inputMessageCallbackQuery.Id > 0)
+                    {
+                        idList.Add(inputMessageCallbackQuery.Id);
+                    }
+                    break;
             }
         }
 
