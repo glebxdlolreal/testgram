@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services.AccountSettings;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Modify autosave settings
 /// Possible errors
@@ -9,11 +12,66 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SaveAutoSaveSettingsHandler(ILogger<SaveAutoSaveSettingsHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSaveAutoSaveSettings, IBool>
+internal sealed class SaveAutoSaveSettingsHandler(
+    IUserMediaSettingsStore mediaSettingsStore,
+    IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
+    IObjectMessageSender? objectMessageSender = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSaveAutoSaveSettings, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestSaveAutoSaveSettings obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestSaveAutoSaveSettings obj)
     {
-        logger.LogInformation("SaveAutoSaveSettingsHandler: {@Data}", obj);
-        return Task.FromResult<IBool>(new TBoolTrue());
+        if (obj.Settings == null)
+        {
+            RpcErrors.RpcErrors400.SettingsInvalid.ThrowRpcError();
+        }
+
+        Peer? targetPeer = null;
+        if (obj.Peer != null)
+        {
+            if (obj.Peer is TInputPeerEmpty)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
+
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
+            targetPeer = peerHelper.GetPeer(obj.Peer, input.UserId);
+            if (targetPeer.PeerId == 0)
+            {
+                RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            }
+        }
+        else if (!obj.Users && !obj.Chats && !obj.Broadcasts)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
+        await mediaSettingsStore.SaveAutoSaveSettingsAsync(
+            input.UserId,
+            obj.Users,
+            obj.Chats,
+            obj.Broadcasts,
+            targetPeer,
+            obj.Settings!);
+
+        if (objectMessageSender != null)
+        {
+            var updates = new TUpdates
+            {
+                Updates = [new TUpdateAutoSaveSettings()],
+                Users = [],
+                Chats = [],
+                Date = CurrentDate,
+                Seq = 0
+            };
+            await objectMessageSender.PushMessageToPeerAsync(
+                input.UserId.ToUserPeer(),
+                updates,
+                excludeAuthKeyId: input.PermAuthKeyId);
+        }
+
+        return new TBoolTrue();
     }
 }

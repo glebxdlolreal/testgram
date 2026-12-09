@@ -1,5 +1,6 @@
 ﻿using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
+using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Phone;
@@ -19,7 +20,8 @@ internal sealed class RequestCallHandler(
     IAccessHashHelper2 accessHashHelper2,
     IBlockCacheAppService blockCacheAppService,
     IPrivacyAppService privacyAppService,
-    IUserAppService userAppService)
+    IUserAppService userAppService,
+    IDeviceAuthorizationPolicy? deviceAuthorizationPolicy = null)
     : RpcResultObjectHandler<RequestRequestCall, MyTelegram.Schema.Phone.IPhoneCall>
 {
     private readonly IMongoCollection<CallSessionDocument> _callCollection =
@@ -88,6 +90,12 @@ internal sealed class RequestCallHandler(
         {
             RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError();
         }, PrivacyType.PhoneCall);
+
+        if (deviceAuthorizationPolicy != null &&
+            !await deviceAuthorizationPolicy.HasAnyDeviceAcceptingCallsAsync(calleeId))
+        {
+            RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError();
+        }
 
         var duplicateFilter = Builders<CallSessionDocument>.Filter.And(
             Builders<CallSessionDocument>.Filter.Eq(s => s.CallerId, input.UserId),

@@ -9,7 +9,16 @@ public class UserPasswordDocument
     public string? Hint { get; set; }
     public int G { get; set; } = SrpConstants.G;
     public byte[] P { get; set; } = SrpConstants.P2048;
+    /// <summary>Confirmed 2FA recovery email address.</summary>
     public string? RecoveryEmail { get; set; }
+
+    /// <summary>Pending recovery email waiting for confirmation via <c>account.confirmPasswordEmail</c>.</summary>
+    public string? UnconfirmedRecoveryEmail { get; set; }
+    public string? UnconfirmedEmailCode { get; set; }
+    public DateTime? UnconfirmedEmailCodeExpire { get; set; }
+    public int UnconfirmedEmailCodeFailedCount { get; set; }
+
+    /// <summary>Active code sent by <c>auth.requestPasswordRecovery</c> for password recovery.</summary>
     public string? RecoveryEmailCode { get; set; }
     public DateTime? RecoveryEmailCodeExpire { get; set; }
 

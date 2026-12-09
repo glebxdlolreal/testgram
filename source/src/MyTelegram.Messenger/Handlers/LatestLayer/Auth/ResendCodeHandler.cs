@@ -1,9 +1,10 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
+
 /// <summary>
 /// Resend the login code via another medium, the phone code type is determined by the return value of the previous auth.sendCode/auth.resendCode: see <a href="https://corefork.telegram.org/api/auth">login</a> for more info.
 /// Possible errors
 /// Code Type Description
-/// 400 EMAIL_INSTALL_MISSING  
+/// 400 EMAIL_INSTALL_MISSING
 /// 400 PHONE_CODE_EMPTY phone_code is missing.
 /// 400 PHONE_CODE_EXPIRED The phone code you provided has expired.
 /// 400 PHONE_CODE_HASH_EMPTY phone_code_hash is missing.
@@ -22,11 +23,8 @@ internal sealed class ResendCodeHandler(
     ICountryHelper countryHelper)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestResendCode, MyTelegram.Schema.Auth.ISentCode>
 {
-    /// <summary>
-    /// Delivery medium for a resend. The current server issues SMS login codes only
-    /// (see <see cref="SendCodeHandler"/>); the login-email medium is modelled here for when the
-    /// login-email verification flow is added (see the design "Reality note / SMS-only").
-    /// </summary>
+    private const int MaxResendsPerHash = 2;
+
     private enum ResendMedium
     {
         None,
@@ -37,46 +35,44 @@ internal sealed class ResendCodeHandler(
     protected override async Task<MyTelegram.Schema.Auth.ISentCode> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Auth.RequestResendCode obj)
     {
-        // Requirement 1.8: evaluate error conditions in the documented order and throw on the first
-        // applicable one, before publishing any command, so a rejected request mutates no state.
-
-        // (1) Requirement 1.3 — empty phone code hash.
+        // (1) empty phone code hash.
         if (string.IsNullOrEmpty(obj.PhoneCodeHash))
         {
             RpcErrors.RpcErrors400.PhoneCodeHashEmpty.ThrowRpcError();
         }
 
-        // (2) Requirement 1.4 — invalid phone number.
+        // (2) invalid phone number.
         var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
         CheckPhoneNumber(phoneNumber);
 
-        // (3) Requirement 1.5 — missing / expired / cancelled App_Code.
+        // (3) missing / expired / canceled App_Code.
         var appCode = await queryProcessor.ProcessAsync(new GetLatestAppCodeQuery(phoneNumber, obj.PhoneCodeHash));
         var now = DateTime.UtcNow.ToTimestamp();
-        if (appCode == null || appCode.Expire < now)
+        if (appCode == null || appCode.Expire < now || appCode.Canceled)
         {
             RpcErrors.RpcErrors400.PhoneCodeExpired.ThrowRpcError();
         }
 
-        // (4) Requirement 1.6 — a login-email delivery can only be resent when a login email is
-        // installed for the App_Code.
+        // (4) a login-email delivery can only be resent when a login email is installed for the App_Code.
         var recordedMedium = ResolveRecordedMedium(appCode!);
         if (recordedMedium == ResendMedium.LoginEmail && string.IsNullOrEmpty(appCode!.Email))
         {
             AuthExtraRpcErrors.EmailInstallMissing.ThrowRpcError();
         }
 
-        // (5) Requirement 1.7 — the medium the resend will use. When every option for the number
-        // has already been exhausted no alternate remains.
-        var (medium, nextMedium) = ResolveResendMedium(recordedMedium);
+        // (5) Enforce SEND_CODE_UNAVAILABLE once all available resend attempts for this code hash are exhausted.
+        if (appCode!.TotalSentCount >= MaxResendsPerHash)
+        {
+            RpcErrors.RpcErrors406.SendCodeUnavailable.ThrowRpcError();
+        }
+
+        var (medium, nextMedium) = ResolveResendMedium(appCode, recordedMedium);
         if (medium == ResendMedium.None)
         {
             RpcErrors.RpcErrors406.SendCodeUnavailable.ThrowRpcError();
         }
 
-        // (6) Requirement 1.1 / 1.2 — publish the resend (keeping the same phone_code_hash) and
-        // return a SentCode describing the delivery medium. NextType is set only when a further
-        // medium remains to advance to.
+        // (6) publish the resend (keeping the same phone_code_hash) and return a SentCode describing the delivery medium.
         var code = verificationCodeGenerator.Generate();
         var appCodeId = AppCodeId.Create(phoneNumber, obj.PhoneCodeHash);
         await commandBus.PublishAsync(new ResendCodeCommand(
@@ -88,7 +84,7 @@ internal sealed class ResendCodeHandler(
 
         return new TSentCode
         {
-            Type = ToSentCodeType(medium, code, appCode!.Email),
+            Type = ToSentCodeType(medium, code, appCode.Email),
             PhoneCodeHash = obj.PhoneCodeHash,
             Timeout = options.CurrentValue.VerificationCodeExpirationSeconds,
             NextType = ToCodeType(nextMedium)
@@ -133,23 +129,31 @@ internal sealed class ResendCodeHandler(
         }
     }
 
-    /// <summary>
-    /// Determine the medium of the App_Code's prior delivery (Requirement 1.2) from its recorded
-    /// state. A code with an associated login email was a login-email delivery; otherwise it is an
-    /// SMS delivery (the only medium the current server issues).
-    /// </summary>
     private static ResendMedium ResolveRecordedMedium(IAppCodeReadModel appCode)
     {
+        if (appCode.AppCodeType == AppCodeType.SignInEmailCode)
+        {
+            return ResendMedium.LoginEmail;
+        }
+
+        if (appCode.AppCodeType == AppCodeType.SignInAppCode)
+        {
+            return ResendMedium.Sms;
+        }
+
         return string.IsNullOrEmpty(appCode.Email) ? ResendMedium.Sms : ResendMedium.LoginEmail;
     }
 
-    /// <summary>
-    /// Resolve the medium the resend will use together with the following medium (next_type), from
-    /// the prior delivery medium. The current server is SMS-only, so the SMS medium resends via SMS
-    /// with no further medium, and a login-email delivery resends via login email.
-    /// </summary>
-    private static (ResendMedium medium, ResendMedium next) ResolveResendMedium(ResendMedium recordedMedium)
+    private static (ResendMedium medium, ResendMedium next) ResolveResendMedium(
+        IAppCodeReadModel appCode,
+        ResendMedium recordedMedium)
     {
+        // Escalate App -> SMS, or resend via recorded SMS / LoginEmail (when not yet exhausted).
+        if (appCode.AppCodeType == AppCodeType.SignInAppCode)
+        {
+            return (ResendMedium.Sms, ResendMedium.None);
+        }
+
         return recordedMedium switch
         {
             ResendMedium.LoginEmail => (ResendMedium.LoginEmail, ResendMedium.None),
@@ -182,7 +186,6 @@ internal sealed class ResendCodeHandler(
 
     private static ICodeType? ToCodeType(ResendMedium medium)
     {
-        // No further medium remains after the resend in the current SMS-only model.
-        return null;
+        return medium == ResendMedium.Sms ? new TCodeTypeSms() : null;
     }
 }

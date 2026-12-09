@@ -15,7 +15,7 @@ public class UnencryptedMessageHandler(
     private const uint ReqDhParamsConstructorId = 0xd712e4be;
     private const uint SetClientDhParamsConstructorId = 0xf5045f1f;
 
-    private static readonly ConcurrentDictionary<string, IResPQ> Step1Results = new();
+    private static readonly ConcurrentDictionary<string, (IResPQ ResPq, long MessageId)> Step1Results = new();
 
     public async Task HandleEventAsync(UnencryptedMessage eventData)
     {
@@ -86,14 +86,9 @@ public class UnencryptedMessageHandler(
             // arrive on the same TCP connection within a short period(50ms), only the last request will be responded to.
             if (r is IResPQ resPq)
             {
-                Step1Results[eventData.ConnectionId] = resPq;
-                _ = Task.Delay(options.CurrentValue.AuthStep1DelayMs).ContinueWith(async _ =>
-                {
-                    if (Step1Results.Remove(eventData.ConnectionId, out var newResPq))
-                    {
-                        await SendUnencryptResultToClientAsync(eventData, newResPq);
-                    }
-                });
+                Step1Results[eventData.ConnectionId] = (resPq, eventData.MessageId);
+                var delayMs = options.CurrentValue.AuthStep1DelayMs;
+                _ = SendDelayedStep1ResultAsync(eventData.AuthKeyId, eventData.ConnectionId, delayMs);
 
                 return;
             }
@@ -146,15 +141,45 @@ public class UnencryptedMessageHandler(
         }
     }
 
-    private async Task SendUnencryptResultToClientAsync(UnencryptedMessage unencryptedMessage, IObject result)
+    private async Task SendDelayedStep1ResultAsync(long authKeyId, string connectionId, int delayMs)
+    {
+        try
+        {
+            if (delayMs > 0)
+            {
+                await Task.Delay(delayMs);
+            }
+
+            if (Step1Results.TryRemove(connectionId, out var pending))
+            {
+                await SendUnencryptResultToClientAsync(authKeyId, connectionId, pending.MessageId, pending.ResPq);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to send delayed step-1 ResPQ response, connectionId: {ConnectionId}",
+                connectionId);
+        }
+    }
+
+    private Task SendUnencryptResultToClientAsync(UnencryptedMessage unencryptedMessage, IObject result)
+    {
+        return SendUnencryptResultToClientAsync(
+            unencryptedMessage.AuthKeyId,
+            unencryptedMessage.ConnectionId,
+            unencryptedMessage.MessageId,
+            result);
+    }
+
+    private async Task SendUnencryptResultToClientAsync(long authKeyId, string connectionId, long messageId, IObject result)
     {
         using var writer = new ArrayPoolBufferWriter<byte>();
         result.Serialize(writer);
         var unencryptedResponse = new UnencryptedMessageResponse(
-            unencryptedMessage.AuthKeyId,
+            authKeyId,
             writer.WrittenMemory,
-            unencryptedMessage.ConnectionId,
-            unencryptedMessage.MessageId
+            connectionId,
+            messageId
         );
         await eventBus.PublishAsync(unencryptedResponse);
     }

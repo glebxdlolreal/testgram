@@ -2,21 +2,29 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Services.TwoFactor;
 
 public interface ITwoFactorService
 {
     Task<UserPasswordDocument?> GetPasswordAsync(long userId);
+    Task<bool> HasPasswordAsync(long userId);
+    string GenerateNumericCode();
     Task SetPasswordAsync(long userId, byte[] newAlgoSalt1, byte[] newAlgoSalt2, byte[] newPasswordHash, string? hint);
     Task RemovePasswordAsync(long userId);
     Task<(byte[] SrpB, long SrpId)> GenerateSrpParamsAsync(long userId);
     Task<bool> VerifySrpAsync(long userId, long srpId, byte[] a, byte[] m1);
     Task<long?> GetUserIdBySrpIdAsync(long srpId);
     Task SetRecoveryEmailAsync(long userId, string email, string code);
+    Task<string?> GetUnconfirmedRecoveryEmailAsync(long userId);
+    Task<RecoveryCodeCheckResult> ConfirmUnconfirmedEmailAsync(long userId, string code);
     Task<bool> ConfirmRecoveryEmailAsync(long userId, string code);
     Task CancelRecoveryEmailAsync(long userId);
+    Task ClearRecoveryEmailAsync(long userId);
     Task<string?> GetRecoveryEmailAsync(long userId);
+    Task SetPasswordRecoveryCodeAsync(long userId, string code);
+    Task<RecoveryCodeCheckResult> ConsumeRecoveryCodeAsync(long userId, string code);
     Task<bool> RequestPasswordResetAsync(long userId);
     Task DeclinePasswordResetAsync(long userId);
     Task<bool> CanResetPasswordAsync(long userId);
@@ -27,6 +35,17 @@ public interface ITwoFactorService
     Task<bool> HasPendingRecoveryEmailCodeAsync(long userId);
     Task<RecoveryCodeCheckResult> CheckRecoveryCodeAsync(long userId, string code);
     string? GetRecoveryEmailPattern(string? email);
+
+    /// <summary>
+    /// Creates a CSPRNG 32-byte temporary payment password, stores its SHA-256 hash in <c>tmp_passwords</c>,
+    /// and returns the raw bytes with its Unix expiration timestamp.
+    /// </summary>
+    Task<(byte[] TmpPassword, int ValidUntil)> CreateTmpPasswordAsync(long userId, int periodSeconds);
+
+    /// <summary>
+    /// Validates a temporary payment password against <c>tmp_passwords</c> for the given user.
+    /// </summary>
+    Task<bool> ValidateTmpPasswordAsync(long userId, ReadOnlyMemory<byte> tmpPassword);
 
     /// <summary>
     /// The stored <c>secureSecretSettings</c>, or null when the user has never set up Telegram Passport.
@@ -46,19 +65,38 @@ public enum RecoveryCodeCheckResult
     ExpiredOrMissing
 }
 
-public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSessionCache> cacheManager)
+public class TwoFactorService(
+    IMongoDatabase mongoDatabase,
+    ICacheManager<SrpSessionCache> cacheManager,
+    ICommandBus? commandBus = null,
+    IUserAppService? userAppService = null,
+    IEventBus? eventBus = null)
     : ITwoFactorService, ISingletonDependency
 {
     private const string CollectionName = "user-password";
+    private const string TmpPasswordsCollectionName = "tmp_passwords";
 
     /// <summary>Wrong recovery-code guesses tolerated before the pending code is discarded.</summary>
     private const int MaxRecoveryCodeFailedCount = 5;
 
+    private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(10);
+
+    private int _tmpPasswordIndexEnsured;
+
     private IMongoCollection<UserPasswordDocument> Collection =>
         mongoDatabase.GetCollection<UserPasswordDocument>(CollectionName);
 
+    private IMongoCollection<TmpPasswordDocument> TmpPasswordsCollection =>
+        mongoDatabase.GetCollection<TmpPasswordDocument>(TmpPasswordsCollectionName);
+
     public async Task<UserPasswordDocument?> GetPasswordAsync(long userId) =>
         await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
+
+    public async Task<bool> HasPasswordAsync(long userId) =>
+        await Collection.Find(p => p.Id == userId).AnyAsync();
+
+    public string GenerateNumericCode() =>
+        RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
     public async Task SetPasswordAsync(long userId, byte[] salt1, byte[] salt2, byte[] passwordHash, string? hint)
     {
@@ -77,8 +115,13 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
             P = SrpConstants.P2048,
             PasswordUpdatedAt = DateTime.UtcNow,
             RecoveryEmail = existing?.RecoveryEmail,
+            UnconfirmedRecoveryEmail = existing?.UnconfirmedRecoveryEmail,
+            UnconfirmedEmailCode = existing?.UnconfirmedEmailCode,
+            UnconfirmedEmailCodeExpire = existing?.UnconfirmedEmailCodeExpire,
+            UnconfirmedEmailCodeFailedCount = existing?.UnconfirmedEmailCodeFailedCount ?? 0,
             RecoveryEmailCode = existing?.RecoveryEmailCode,
             RecoveryEmailCodeExpire = existing?.RecoveryEmailCodeExpire,
+            RecoveryEmailCodeFailedCount = existing?.RecoveryEmailCodeFailedCount ?? 0,
             IsPasswordResetRequested = existing?.IsPasswordResetRequested ?? false,
             PasswordResetRequestedAt = existing?.PasswordResetRequestedAt,
             PasswordResetRetryAt = existing?.PasswordResetRetryAt,
@@ -91,10 +134,19 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
             SecureSecretId = existing?.SecureSecretId ?? 0
         };
         await Collection.ReplaceOneAsync(p => p.Id == userId, doc, new ReplaceOptions { IsUpsert = true });
+        await TmpPasswordsCollection.DeleteManyAsync(p => p.UserId == userId);
+        await SyncHasPasswordAsync(userId, hasPassword: true);
     }
 
-    public async Task RemovePasswordAsync(long userId) =>
-        await Collection.DeleteOneAsync(p => p.Id == userId);
+    public async Task RemovePasswordAsync(long userId)
+    {
+        var deleteResult = await Collection.DeleteOneAsync(p => p.Id == userId);
+        await TmpPasswordsCollection.DeleteManyAsync(p => p.UserId == userId);
+        if (deleteResult.DeletedCount > 0)
+        {
+            await SyncHasPasswordAsync(userId, hasPassword: false);
+        }
+    }
 
     public async Task<(byte[] SrpB, long SrpId)> GenerateSrpParamsAsync(long userId)
     {
@@ -219,31 +271,99 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
     {
         var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
         if (doc == null) return;
-        doc.RecoveryEmail = email;
-        doc.RecoveryEmailCode = code;
-        doc.RecoveryEmailCodeExpire = DateTime.UtcNow.Add(TimeSpan.FromMinutes(5));
-        doc.RecoveryEmailCodeFailedCount = 0;
+        // Keep confirmed RecoveryEmail untouched until the new address is confirmed via account.confirmPasswordEmail.
+        doc.UnconfirmedRecoveryEmail = email;
+        doc.UnconfirmedEmailCode = code;
+        doc.UnconfirmedEmailCodeExpire = DateTime.UtcNow.Add(CodeLifetime);
+        doc.UnconfirmedEmailCodeFailedCount = 0;
         await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
     }
 
-    public async Task<bool> ConfirmRecoveryEmailAsync(long userId, string code)
+    public async Task<string?> GetUnconfirmedRecoveryEmailAsync(long userId)
     {
         var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        var result = await CheckRecoveryCodeAsync(userId, code);
-        if (result != RecoveryCodeCheckResult.Ok) return false;
-        doc.RecoveryEmailCode = null;
-        doc.RecoveryEmailCodeExpire = null;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
-        return true;
+        if (doc == null || string.IsNullOrEmpty(doc.UnconfirmedRecoveryEmail) || string.IsNullOrEmpty(doc.UnconfirmedEmailCode))
+        {
+            return null;
+        }
+
+        if (doc.UnconfirmedEmailCodeExpire.HasValue && doc.UnconfirmedEmailCodeExpire.Value < DateTime.UtcNow)
+        {
+            return null;
+        }
+
+        return doc.UnconfirmedRecoveryEmail;
     }
+
+    public async Task<RecoveryCodeCheckResult> ConfirmUnconfirmedEmailAsync(long userId, string code)
+    {
+        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
+        if (doc == null || string.IsNullOrEmpty(doc.UnconfirmedRecoveryEmail) || string.IsNullOrEmpty(doc.UnconfirmedEmailCode))
+        {
+            return RecoveryCodeCheckResult.ExpiredOrMissing;
+        }
+
+        if (doc.UnconfirmedEmailCodeExpire.HasValue && doc.UnconfirmedEmailCodeExpire.Value < DateTime.UtcNow)
+        {
+            return RecoveryCodeCheckResult.ExpiredOrMissing;
+        }
+
+        if (doc.UnconfirmedEmailCodeFailedCount >= MaxRecoveryCodeFailedCount)
+        {
+            doc.UnconfirmedEmailCode = null;
+            doc.UnconfirmedEmailCodeExpire = null;
+            doc.UnconfirmedEmailCodeFailedCount = 0;
+            await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+            return RecoveryCodeCheckResult.ExpiredOrMissing;
+        }
+
+        var isValid = CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(doc.UnconfirmedEmailCode),
+            Encoding.UTF8.GetBytes(code ?? string.Empty));
+
+        if (!isValid)
+        {
+            doc.UnconfirmedEmailCodeFailedCount++;
+            await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+            return RecoveryCodeCheckResult.CodeInvalid;
+        }
+
+        doc.RecoveryEmail = doc.UnconfirmedRecoveryEmail;
+        doc.UnconfirmedRecoveryEmail = null;
+        doc.UnconfirmedEmailCode = null;
+        doc.UnconfirmedEmailCodeExpire = null;
+        doc.UnconfirmedEmailCodeFailedCount = 0;
+        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        return RecoveryCodeCheckResult.Ok;
+    }
+
+    public async Task<bool> ConfirmRecoveryEmailAsync(long userId, string code) =>
+        await ConfirmUnconfirmedEmailAsync(userId, code) == RecoveryCodeCheckResult.Ok;
 
     public async Task CancelRecoveryEmailAsync(long userId)
     {
         var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
         if (doc == null) return;
+        // Only cancel the pending unconfirmed email; never wipe an already confirmed RecoveryEmail.
+        doc.UnconfirmedRecoveryEmail = null;
+        doc.UnconfirmedEmailCode = null;
+        doc.UnconfirmedEmailCodeExpire = null;
+        doc.UnconfirmedEmailCodeFailedCount = 0;
+        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+    }
+
+    public async Task ClearRecoveryEmailAsync(long userId)
+    {
+        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
+        if (doc == null) return;
         doc.RecoveryEmail = null;
+        doc.UnconfirmedRecoveryEmail = null;
+        doc.UnconfirmedEmailCode = null;
+        doc.UnconfirmedEmailCodeExpire = null;
+        doc.UnconfirmedEmailCodeFailedCount = 0;
         doc.RecoveryEmailCode = null;
         doc.RecoveryEmailCodeExpire = null;
+        doc.RecoveryEmailCodeFailedCount = 0;
         await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
     }
 
@@ -251,6 +371,35 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
     {
         var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
         return doc?.RecoveryEmail;
+    }
+
+    public async Task SetPasswordRecoveryCodeAsync(long userId, string code)
+    {
+        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
+        if (doc == null) return;
+        // Password recovery code is separate from UnconfirmedRecoveryEmail so HasRecovery stays true.
+        doc.RecoveryEmailCode = code;
+        doc.RecoveryEmailCodeExpire = DateTime.UtcNow.Add(CodeLifetime);
+        doc.RecoveryEmailCodeFailedCount = 0;
+        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+    }
+
+    public async Task<RecoveryCodeCheckResult> ConsumeRecoveryCodeAsync(long userId, string code)
+    {
+        var result = await CheckRecoveryCodeAsync(userId, code);
+        if (result != RecoveryCodeCheckResult.Ok)
+        {
+            return result;
+        }
+
+        await Collection.UpdateOneAsync(
+            p => p.Id == userId,
+            Builders<UserPasswordDocument>.Update
+                .Set(p => p.RecoveryEmailCode, null)
+                .Set(p => p.RecoveryEmailCodeExpire, null)
+                .Set(p => p.RecoveryEmailCodeFailedCount, 0));
+
+        return RecoveryCodeCheckResult.Ok;
     }
 
     public async Task<bool> CanResetPasswordAsync(long userId)
@@ -321,11 +470,7 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
 
     public async Task<bool> HasPendingRecoveryEmailCodeAsync(long userId)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return false;
-        if (string.IsNullOrEmpty(doc.RecoveryEmailCode)) return false;
-        if (doc.RecoveryEmailCodeExpire.HasValue && doc.RecoveryEmailCodeExpire.Value < DateTime.UtcNow) return false;
-        return true;
+        return await GetUnconfirmedRecoveryEmailAsync(userId) != null;
     }
 
     public async Task<RecoveryCodeCheckResult> CheckRecoveryCodeAsync(long userId, string code)
@@ -384,6 +529,49 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
         return $"{email[0]}{new string('*', Math.Max(1, atIndex - 1))}@{email[(atIndex + 1)..]}";
     }
 
+    public async Task<(byte[] TmpPassword, int ValidUntil)> CreateTmpPasswordAsync(long userId, int periodSeconds)
+    {
+        await EnsureTmpPasswordIndexesAsync();
+
+        var rawBytes = RandomNumberGenerator.GetBytes(32);
+        var hash = SHA256.HashData(rawBytes);
+        var now = DateTime.UtcNow;
+        var validUntil = now.AddSeconds(periodSeconds);
+
+        var doc = new TmpPasswordDocument
+        {
+            Id = Convert.ToHexString(hash),
+            UserId = userId,
+            PasswordHash = hash,
+            CreatedAt = now,
+            ValidUntil = validUntil
+        };
+
+        await TmpPasswordsCollection.InsertOneAsync(doc);
+        return (rawBytes, (int)new DateTimeOffset(validUntil).ToUnixTimeSeconds());
+    }
+
+    public async Task<bool> ValidateTmpPasswordAsync(long userId, ReadOnlyMemory<byte> tmpPassword)
+    {
+        if (tmpPassword.Length != 32)
+        {
+            return false;
+        }
+
+        var hash = SHA256.HashData(tmpPassword.Span);
+        var id = Convert.ToHexString(hash);
+        var doc = await TmpPasswordsCollection
+            .Find(p => p.Id == id && p.UserId == userId)
+            .FirstOrDefaultAsync();
+
+        if (doc == null || doc.ValidUntil <= DateTime.UtcNow)
+        {
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(doc.PasswordHash, hash);
+    }
+
     public async Task<SecureSecretSetting?> GetSecureSettingsAsync(long userId)
     {
         var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
@@ -411,6 +599,44 @@ public class TwoFactorService(IMongoDatabase mongoDatabase, ICacheManager<SrpSes
                 .Set(p => p.SecureAlgoSalt, null)
                 .Set(p => p.SecureSecret, null)
                 .Set(p => p.SecureSecretId, 0L));
+    }
+
+    private async Task SyncHasPasswordAsync(long userId, bool hasPassword)
+    {
+        if (commandBus != null)
+        {
+            await commandBus.PublishAsync(new UpdateUserHasPasswordCommand(UserId.Create(userId), hasPassword));
+        }
+
+        userAppService?.InvalidateCache(userId);
+
+        if (eventBus != null)
+        {
+            await eventBus.PublishAsync(new UserCacheInvalidatedEvent(userId));
+        }
+    }
+
+    private async Task EnsureTmpPasswordIndexesAsync()
+    {
+        if (Interlocked.CompareExchange(ref _tmpPasswordIndexEnsured, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var ttlIndex = new CreateIndexModel<TmpPasswordDocument>(
+                Builders<TmpPasswordDocument>.IndexKeys.Ascending(p => p.ValidUntil),
+                new CreateIndexOptions { Name = "tmp_passwords_valid_until_ttl", ExpireAfter = TimeSpan.Zero });
+            var userIndex = new CreateIndexModel<TmpPasswordDocument>(
+                Builders<TmpPasswordDocument>.IndexKeys.Ascending(p => p.UserId),
+                new CreateIndexOptions { Name = "tmp_passwords_user_id" });
+            await TmpPasswordsCollection.Indexes.CreateManyAsync([ttlIndex, userIndex]);
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _tmpPasswordIndexEnsured, 0);
+        }
     }
 
     private static byte[] ToPaddedBytes(BigInteger n, int size)

@@ -15,9 +15,11 @@ using MyTelegram.EventBus;
 using MyTelegram.Messenger;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.ApiApps;
+using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Passkey;
+using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Queries;
 using MyTelegram.ReadModel.Interfaces;
@@ -71,8 +73,8 @@ public class AuthAndAuthorizationHandlersTests
         ex1.RpcError.Message.ShouldBe("API_ID_INVALID");
 
         var exportHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.ExportLoginTokenHandler",
-            new Mock<ICacheHelper<long, CacheLoginToken>>().Object,
-            new Mock<ICacheHelper<string, CacheLoginToken>>().Object,
+            new Mock<ILoginTokenStore>().Object,
+            new Mock<ITwoFactorService>().Object,
             new Mock<ICommandBus>().Object,
             new Mock<IRandomHelper>().Object,
             new Mock<IEventBus>().Object,
@@ -80,7 +82,8 @@ public class AuthAndAuthorizationHandlersTests
             new Mock<ILayeredService<IAuthorizationConverter>>().Object,
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
-            apiAppService.Object);
+            apiAppService.Object,
+            null);
         var ex2 = await Should.ThrowAsync<RpcException>(() =>
             InvokeAsync(exportHandler, CreateInput(), new RequestExportLoginToken { ApiId = 123, ApiHash = "bad", ExceptIds = [] }));
         ex2.RpcError.Message.ShouldBe("API_ID_INVALID");
@@ -132,7 +135,8 @@ public class AuthAndAuthorizationHandlersTests
             new Mock<IUserConverterService>().Object,
             new Mock<IVerificationCodeGenerator>().Object,
             new Mock<IEventBus>().Object,
-            apiAppService.Object);
+            apiAppService.Object,
+            null);
 
         var ex = await Should.ThrowAsync<RpcException>(() =>
             InvokeAsync(handler, CreateInput(), new RequestSendCode
@@ -260,7 +264,8 @@ public class AuthAndAuthorizationHandlersTests
             qp.Object,
             new Mock<IObjectMessageSender>().Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Account.ResetAuthorizationHandler>.Instance,
-            new Mock<IEventBus>().Object);
+            new Mock<IEventBus>().Object,
+            null);
 
         var hashEx = await Should.ThrowAsync<RpcException>(() =>
             InvokeAsync(resetHandler, CreateInput(userId: 2010001), new RequestResetAuthorization { Hash = 777777L }));
@@ -284,7 +289,7 @@ public class AuthAndAuthorizationHandlersTests
         SessionId: 1L,
         AccessHashKeyId: 300L);
 
-    private static object CreateMessengerHandler(string fullTypeName, params object[] args)
+    private static object CreateMessengerHandler(string fullTypeName, params object?[] args)
     {
         var type = typeof(MyTelegramMessengerServerOptions).Assembly.GetType(fullTypeName, throwOnError: true)!;
         return Activator.CreateInstance(type, args)!;

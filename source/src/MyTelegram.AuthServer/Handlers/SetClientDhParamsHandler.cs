@@ -27,7 +27,7 @@ public class SetClientDhParamsHandler(
             return dto.SetClientDhParamsAnswer;
         }
 
-        logger.HandshakeStep3(dto.IsPermanent ? "Perm" : "Temp", input.ConnectionId, input.AuthKeyId, input.ReqMsgId, input.ConnectionType == ConnectionType.Media);
+        logger.HandshakeStep3(dto.IsPermanent ? "Perm" : "Temp", input.ConnectionId, dto.AuthKeyId, input.ReqMsgId, input.ConnectionType == ConnectionType.Media);
 
         // Cached authentication data expires in 120 seconds
         var cacheKey = AuthKeyCacheItem.GetCacheKey(dto.AuthKeyId);

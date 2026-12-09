@@ -19,5 +19,9 @@ public record DeviceSnapshot(long PermAuthKeyId, long TempAuthKeyId,
     bool IsActive,
     Dictionary<string, string>? Parameters,
     long Hash,
-    int TempAuthKeyExpiresAt = 0
+    int TempAuthKeyExpiresAt = 0,
+    bool Confirmed = false,
+    bool EncryptedRequestsDisabled = false,
+    bool CallRequestsDisabled = false,
+    int DateActive = 0
 ) : ISnapshot;

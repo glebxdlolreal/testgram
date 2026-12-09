@@ -6,7 +6,9 @@ public class DeviceState : AggregateState<DeviceAggregate, DeviceId, DeviceState
     IApply<DeviceCreatedEvent>,
     IApply<BindUidToDeviceEvent>,
     IApply<DeviceAuthKeyUnRegisteredEvent>,
-    IApply<DeviceTempAuthKeyBoundEvent>
+    IApply<DeviceTempAuthKeyBoundEvent>,
+    IApply<DeviceAuthorizationSettingsUpdatedEvent>,
+    IApply<DeviceDateActiveUpdatedEvent>
 {
     public long PermAuthKeyId { get; private set; }
     public long TempAuthKeyId { get; private set; }
@@ -30,6 +32,9 @@ public class DeviceState : AggregateState<DeviceAggregate, DeviceId, DeviceState
     public int DateCreated { get; private set; }
     public int DateActive { get; private set; }
     public bool IsActive { get; private set; }
+    public bool Confirmed { get; private set; }
+    public bool EncryptedRequestsDisabled { get; private set; }
+    public bool CallRequestsDisabled { get; private set; }
     public void Apply(BindUidToDeviceEvent aggregateEvent)
     {
         UserId = aggregateEvent.UserId;
@@ -45,6 +50,18 @@ public class DeviceState : AggregateState<DeviceAggregate, DeviceId, DeviceState
         // (Requirement 3.2, 3.3).
         TempAuthKeyId = aggregateEvent.TempAuthKeyId;
         TempAuthKeyExpiresAt = aggregateEvent.ExpiresAt;
+    }
+
+    public void Apply(DeviceAuthorizationSettingsUpdatedEvent aggregateEvent)
+    {
+        Confirmed = aggregateEvent.NextConfirmed;
+        EncryptedRequestsDisabled = aggregateEvent.NextEncryptedDisabled;
+        CallRequestsDisabled = aggregateEvent.NextCallDisabled;
+    }
+
+    public void Apply(DeviceDateActiveUpdatedEvent aggregateEvent)
+    {
+        DateActive = aggregateEvent.DateActive;
     }
 
     public void LoadSnapshot(DeviceSnapshot snapshot)
@@ -67,8 +84,11 @@ public class DeviceState : AggregateState<DeviceAggregate, DeviceId, DeviceState
         Ip = snapshot.Ip;
         Layer = snapshot.Layer;
         DateCreated = snapshot.Date;
-        DateActive = snapshot.Date;
+        DateActive = snapshot.DateActive > 0 ? snapshot.DateActive : snapshot.Date;
         IsActive = snapshot.IsActive;
+        Confirmed = snapshot.Confirmed;
+        EncryptedRequestsDisabled = snapshot.EncryptedRequestsDisabled;
+        CallRequestsDisabled = snapshot.CallRequestsDisabled;
         Hash = snapshot.Hash;
         Parameters = snapshot.Parameters;
     }

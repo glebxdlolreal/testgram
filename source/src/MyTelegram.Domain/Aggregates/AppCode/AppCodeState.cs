@@ -113,10 +113,17 @@ public class AppCodeState : AggregateState<AppCodeAggregate, AppCodeId, AppCodeS
 
     public void Apply(AppCodeCreatedEvent aggregateEvent)
     {
+        UserId = aggregateEvent.UserId;
         PhoneNumber = aggregateEvent.PhoneNumber;
         PhoneCodeHash = aggregateEvent.PhoneCodeHash;
         Code = aggregateEvent.Code;
         Expire = aggregateEvent.Expire;
+        Email = aggregateEvent.Email;
+        AppCodeType = aggregateEvent.AppCodeType == AppCodeType.Unknown
+            ? AppCodeType.SignInSmsCode
+            : aggregateEvent.AppCodeType;
+        TotalSentCount = 1;
+        TodaySentCount = 1;
         FailedCount = 0;
     }
 

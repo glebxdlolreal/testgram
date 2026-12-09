@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services.Auth;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Verify a new phone number to associate to the current account
 /// Possible errors
@@ -16,17 +19,25 @@ internal sealed class SendChangePhoneCodeHandler(
     ICommandBus commandBus,
     IQueryProcessor queryProcessor,
     IVerificationCodeGenerator verificationCodeGenerator,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    ISessionFreshnessChecker? freshnessChecker = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSendChangePhoneCode, MyTelegram.Schema.Auth.ISentCode>
 {
-    protected override async Task<MyTelegram.Schema.Auth.ISentCode> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestSendChangePhoneCode obj)
+    protected override async Task<MyTelegram.Schema.Auth.ISentCode> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestSendChangePhoneCode obj)
     {
+        if (freshnessChecker != null)
+        {
+            await freshnessChecker.EnsureFreshForChangePhoneAsync(input);
+        }
+
         var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
         if (!long.TryParse(phoneNumber, out _))
             RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
 
         var existing = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
-        if (existing != null)
+        if (existing != null && existing.IsDeleted != true)
             RpcErrors.RpcErrors400.PhoneNumberOccupied.ThrowRpcError();
 
         var code = verificationCodeGenerator.Generate();

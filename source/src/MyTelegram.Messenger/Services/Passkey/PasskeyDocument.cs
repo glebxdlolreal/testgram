@@ -11,4 +11,5 @@ public class PasskeyDocument
     public int CreatedAt { get; set; }
     public long? SoftwareEmojiId { get; set; }
     public int? LastUsageDate { get; set; }
+    public string? Aaguid { get; set; }
 }

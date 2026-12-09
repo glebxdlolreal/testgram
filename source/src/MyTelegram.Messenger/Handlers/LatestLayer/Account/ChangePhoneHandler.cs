@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
@@ -7,6 +8,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// Change the phone number of the current account.
 /// Possible errors
 /// Code Type Description
+/// 406 FRESH_CHANGE_PHONE_FORBIDDEN You can't change phone number right after logging in, please wait at least 24 hours.
 /// 400 PHONE_CODE_EMPTY phone_code is missing.
 /// 400 PHONE_CODE_EXPIRED The phone code you provided has expired.
 /// 400 PHONE_CODE_INVALID The provided phone code is invalid.
@@ -25,13 +27,19 @@ internal sealed class ChangePhoneHandler(
     ICacheManager<UserCacheItem> userCacheManager,
     IEventBus eventBus,
     IPeerSettingsService peerSettingsService,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    ISessionFreshnessChecker? freshnessChecker = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestChangePhone, MyTelegram.Schema.IUser>
 {
     protected override async Task<MyTelegram.Schema.IUser> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Account.RequestChangePhone obj)
     {
+        if (freshnessChecker != null)
+        {
+            await freshnessChecker.EnsureFreshForChangePhoneAsync(input);
+        }
+
         var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
         if (!long.TryParse(phoneNumber, out _))
         {
@@ -43,22 +51,34 @@ internal sealed class ChangePhoneHandler(
             RpcErrors.RpcErrors400.PhoneCodeEmpty.ThrowRpcError();
         }
 
+        if (string.IsNullOrWhiteSpace(obj.PhoneCodeHash))
+        {
+            RpcErrors.RpcErrors400.PhoneCodeHashEmpty.ThrowRpcError();
+        }
+
         var existing = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber));
-        if (existing != null && existing.UserId != input.UserId)
+        if (existing != null && existing.IsDeleted != true && existing.UserId != input.UserId)
         {
             RpcErrors.RpcErrors400.PhoneNumberOccupied.ThrowRpcError();
         }
 
         var appCode = await queryProcessor.ProcessAsync(new GetLatestAppCodeQuery(phoneNumber, obj.PhoneCodeHash));
-        if (appCode == null || appCode.Expire < DateTime.UtcNow.ToTimestamp())
+        if (appCode == null || appCode.Expire < DateTime.UtcNow.ToTimestamp() || appCode.Canceled)
         {
             RpcErrors.RpcErrors400.PhoneCodeExpired.ThrowRpcError();
         }
 
-        if (!string.Equals(appCode.Code, obj.PhoneCode, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(appCode!.Code, obj.PhoneCode, StringComparison.OrdinalIgnoreCase))
         {
             RpcErrors.RpcErrors400.PhoneCodeInvalid.ThrowRpcError();
         }
+
+        // Consume the AppCode immediately so it cannot be replayed.
+        await commandBus.PublishAsync(new CancelCodeCommand(
+            AppCodeId.Create(phoneNumber, obj.PhoneCodeHash),
+            input.ToRequestInfo() with { ReqMsgId = DateTime.UtcNow.Ticks, RequestId = Guid.NewGuid() },
+            phoneNumber,
+            obj.PhoneCodeHash), default);
 
         var currentUser = await userAppService.GetAsync(input.UserId);
         var oldPhone = currentUser?.PhoneNumber;

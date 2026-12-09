@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Services.Bots;
 
@@ -35,7 +36,8 @@ public class UrlAuthService(
     IUserAppService userAppService,
     IUserConverterService userConverterService,
     IBotWriteAccessService botWriteAccessService,
-    IEventBus eventBus) : IUrlAuthService, ITransientDependency
+    IEventBus eventBus,
+    IWebAuthorizationStore? webAuthorizationStore = null) : IUrlAuthService, ITransientDependency
 {
     public const string OAuthSessionCollection = "oauth_url_auth_sessions";
     private const string ButtonCollection = "bot-url-auth-buttons";
@@ -179,6 +181,16 @@ public class UrlAuthService(
         if (writeAllowed && target.RequestWriteAccess)
         {
             await GrantWriteAccessAndNotifyAsync(input, target.BotId, target.Domain);
+        }
+
+        if (webAuthorizationStore != null)
+        {
+            await webAuthorizationStore.RecordAsync(
+                input.UserId,
+                target.BotId,
+                target.Domain,
+                platform: input.DeviceType.ToString(),
+                ip: input.ClientIp);
         }
 
         var user = await userAppService.GetAsync(input.UserId);
@@ -417,6 +429,18 @@ public class UrlAuthService(
         if (grantedWrite)
         {
             await GrantWriteAccessAndNotifyAsync(input, botId.Value, domain);
+        }
+
+        if (webAuthorizationStore != null)
+        {
+            await webAuthorizationStore.RecordAsync(
+                input.UserId,
+                botId.Value,
+                domain,
+                browser: TryGetString(session!, "browser"),
+                platform: TryGetString(session!, "platform") ?? input.DeviceType.ToString(),
+                ip: TryGetString(session!, "ip") ?? input.ClientIp,
+                region: TryGetString(session!, "region"));
         }
 
         return new TUrlAuthResultAccepted

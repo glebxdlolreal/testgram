@@ -6,7 +6,8 @@ public class Step3Helper(
     IMtpHelper mtpHelper,
     ILogger<Step3Helper> logger,
     IAuthKeyIdHelper authKeyIdHelper,
-    ICacheManager<AuthCacheItem> cacheManager
+    ICacheManager<AuthCacheItem> cacheManager,
+    ICacheManager<AuthKeyCacheItem>? authKeyCacheManager = null
 ) : Step1To3Helper, IStep3Helper, ISingletonDependency
 {
     /// <summary>g_b is a 2048-bit value, so it can never need more than 256 bytes on the wire.</summary>
@@ -90,17 +91,42 @@ public class Step3Helper(
                 cachedAuthKey.IsPermanent,
                 CreateDhGenFailAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
                 cachedAuthKey.DcId,
-                true
+                true,
+                cachedAuthKey.ExpiresIn
+            );
+        }
+
+        var authKeyId = authKeyIdHelper.GetAuthKeyId(authKeyBytes);
+
+        // MTProto auth_key §9: auth_key_id == 0 (reserved for unencrypted messages) or a collision with
+        // an existing auth_key_id requires returning dh_gen_retry (new_nonce_hash2) without registering the key.
+        var hasCollision = authKeyId == 0 ||
+                           (authKeyCacheManager != null &&
+                            await authKeyCacheManager.GetAsync(AuthKeyCacheItem.GetCacheKey(authKeyId)) != null);
+        if (hasCollision)
+        {
+            logger.LogWarning("Auth key id collision or zero key id ({AuthKeyId:x}); replying with dh_gen_retry.", authKeyId);
+            return new Step3Output(
+                0,
+                [],
+                0,
+                cachedAuthKey.IsPermanent,
+                CreateDhGenRetryAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
+                cachedAuthKey.DcId,
+                true,
+                cachedAuthKey.ExpiresIn
             );
         }
 
         var dto = new Step3Output(
-            authKeyIdHelper.GetAuthKeyId(authKeyBytes),
+            authKeyId,
             authKeyBytes,
             mtpHelper.ComputeSalt(cachedAuthKey.NewNonce, dhInnerData.ServerNonce),
             cachedAuthKey.IsPermanent,
             CreateDhGenOkAnswer(req, cachedAuthKey.NewNonce, authKeyBytes),
-            cachedAuthKey.DcId
+            cachedAuthKey.DcId,
+            false,
+            cachedAuthKey.ExpiresIn
         );
 
         return dto;
@@ -174,9 +200,22 @@ public class Step3Helper(
         };
     }
 
-    // dh_gen_retry is deliberately not produced: the handshake state is single-use (the cache entry is
-    // dropped at the top of SetClientDhParamsAnswerAsync), so there is never a live attempt for the client
-    // to retry against. A client that wants another go restarts from req_pq.
+    internal TDhGenRetry CreateDhGenRetryAnswer(
+        RequestSetClientDHParams req,
+        byte[] newNonce,
+        byte[] authKey
+    )
+    {
+        var newNonceHash2 = CreateNewNonceHash(newNonce, authKey, 2);
+
+        return new TDhGenRetry
+        {
+            Nonce = req.Nonce,
+            ServerNonce = req.ServerNonce,
+            NewNonceHash2 = newNonceHash2
+        };
+    }
+
     private TDhGenFail CreateDhGenFailAnswer(
         RequestSetClientDHParams req,
         byte[] newNonce,

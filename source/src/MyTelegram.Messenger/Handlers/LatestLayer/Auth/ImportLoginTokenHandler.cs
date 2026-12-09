@@ -1,4 +1,8 @@
+using MyTelegram.Messenger.Services.Auth;
+using MyTelegram.Messenger.Services.TwoFactor;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
+
 /// <summary>
 /// Login using a redirected login token, generated in case of DC mismatch during <a href="https://corefork.telegram.org/api/qr-login">QR code login</a>.For more info, see <a href="https://corefork.telegram.org/api/qr-login">login via QR code</a>.
 /// Possible errors
@@ -12,37 +16,85 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
-internal sealed class ImportLoginTokenHandler(ICacheHelper<long, CacheLoginToken> authKeyCacheHelper,
-    ICacheHelper<string, CacheLoginToken> tokenCacheHelper,
+internal sealed class ImportLoginTokenHandler(
+    ILoginTokenStore loginTokenStore,
+    ITwoFactorService twoFactorService,
     IEventBus eventBus,
     IUserAppService userAppService,
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
-    IPhotoAppService photoAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportLoginToken, MyTelegram.Schema.Auth.ILoginToken>
+    IPhotoAppService photoAppService,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? options = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportLoginToken, MyTelegram.Schema.Auth.ILoginToken>
 {
-    protected override async Task<MyTelegram.Schema.Auth.ILoginToken> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestImportLoginToken obj)
+    protected override async Task<MyTelegram.Schema.Auth.ILoginToken> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Auth.RequestImportLoginToken obj)
     {
-        var tokenKey = CacheLoginToken.GetTokenKey(obj.Token);
-        if (!tokenCacheHelper.TryGetValue(tokenKey, out var loginToken) ||
-            loginToken == null ||
-            !loginToken.Token.AsSpan().SequenceEqual(obj.Token.Span))
+        if (obj.Token.Length == 0)
         {
             RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
             return null!;
         }
 
-        if (!tokenCacheHelper.TryRemove(tokenKey, out loginToken) || loginToken == null)
+        var loginToken = await loginTokenStore.ConsumeByTokenAsync(obj.Token);
+        if (loginToken == null || !loginToken.Token.AsSpan().SequenceEqual(obj.Token.Span))
         {
-            RpcErrors.RpcErrors400.AuthTokenAlreadyAccepted.ThrowRpcError();
+            RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
             return null!;
         }
 
-        authKeyCacheHelper.TryRemove(loginToken.AuthKeyId, out _);
+        var now = DateTime.UtcNow.ToTimestamp();
+        if (loginToken.ExpireDate > 0 && loginToken.ExpireDate < now)
+        {
+            RpcErrors.RpcErrors400.AuthTokenExpired.ThrowRpcError();
+            return null!;
+        }
+
+        var thisDcId = options?.CurrentValue.ThisDcId ?? 0;
+        if (loginToken.DcId > 0 && thisDcId > 0 && loginToken.DcId != thisDcId)
+        {
+            var remainingSeconds = loginToken.ExpireDate > now ? loginToken.ExpireDate - now : MyTelegramConsts.QrCodeExpireSeconds;
+            await loginTokenStore.StoreAcceptedTokenAsync(loginToken, TimeSpan.FromSeconds(remainingSeconds));
+            return new TLoginTokenMigrateTo
+            {
+                DcId = loginToken.DcId,
+                Token = loginToken.Token
+            };
+        }
+
         var userId = loginToken.UserId;
-        await eventBus.PublishAsync(new BindUserIdToSessionEvent(userId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         var userReadModel = await userAppService.GetAsync(userId);
+        if (userReadModel is { IsDeleted: true })
+        {
+            RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        var hasPassword = (userReadModel?.HasPassword ?? false) || await twoFactorService.HasPasswordAsync(userId);
+        if (hasPassword)
+        {
+            await eventBus.PublishAsync(new UserSignInSuccessEvent(
+                input.ReqMsgId,
+                input.AuthKeyId,
+                input.PermAuthKeyId,
+                userId,
+                PasswordState.WaitingForVerify,
+                true));
+            RpcErrors.RpcErrors401.SessionPasswordNeeded.ThrowRpcError();
+            return null!;
+        }
+
+        await eventBus.PublishAsync(new BindUserIdToSessionEvent(userId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
+        await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userId, PasswordState.None));
+
         var photos = await photoAppService.GetPhotosAsync(userReadModel);
-        ILayeredUser? user = userReadModel == null ? null : userConverterService.ToUser(input, userReadModel, photos);
+        ILayeredUser? user = userReadModel == null ? null : userConverterService.ToUser(input, userReadModel, photos, layer: input.Layer);
+        if (user != null)
+        {
+            user.Self = true;
+        }
+
         return new TLoginTokenSuccess
         {
             Authorization = layeredService.GetConverter(input.Layer).CreateAuthorization(user)

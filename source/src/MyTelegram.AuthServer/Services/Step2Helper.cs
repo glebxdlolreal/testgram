@@ -60,19 +60,22 @@ public class Step2Helper(
 
         var isPermanentAuthKey = false;
         int? dcId = null;
+        int? expiresIn = null;
         switch (tInnerData)
         {
             case TPQInnerData:
                 isPermanentAuthKey = true;
                 break;
-            case TPQInnerDataDc:
+            case TPQInnerDataDc pqInnerDataDc:
                 isPermanentAuthKey = true;
+                dcId = pqInnerDataDc.Dc;
                 break;
-            case TPQInnerDataTemp:
-
+            case TPQInnerDataTemp pqInnerDataTemp:
+                expiresIn = pqInnerDataTemp.ExpiresIn;
                 break;
             case TPQInnerDataTempDc pqInnerDataTempDc:
                 dcId = pqInnerDataTempDc.Dc;
+                expiresIn = pqInnerDataTempDc.ExpiresIn;
                 break;
         }
 
@@ -86,7 +89,8 @@ public class Step2Helper(
             NewNonce = tInnerData.NewNonce,
             A = aAndGa.a,
             Ga = aAndGa.ga,
-            DcId = dcId
+            DcId = dcId,
+            ExpiresIn = expiresIn
         };
 
         var serverDhInnerData = new TServerDHInnerData

@@ -28,9 +28,13 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     IApply<UserFirstNameUpdatedEvent>,
     IApply<UserMainProfileTabUpdatedEvent>,
     IApply<UserPhoneNumberChangedEvent>,
-    IApply<UserDeletedEvent>
+    IApply<UserDeletedEvent>,
+    IApply<UserHasPasswordUpdatedEvent>,
+    IApply<UserSensitiveEnabledUpdatedEvent>,
+    IApply<UserLoginEmailUpdatedEvent>
 {
     public string? About { get; private set; }
+    public string? Email { get; private set; }
     public string? MainProfileTab { get; private set; }
     public long AccessHash { get; private set; }
     public string FirstName { get; private set; } = null!;
@@ -186,6 +190,8 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         Verified = snapshot.Verified;
         About = snapshot.About;
         MainProfileTab = snapshot.MainProfileTab;
+        SensitiveEnabled = snapshot.SensitiveEnabled;
+        Email = snapshot.Email;
     }
 
     public void Apply(UserProfilePhotoUploadedEvent aggregateEvent)
@@ -306,6 +312,21 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         PhoneNumber = aggregateEvent.PhoneNumber;
     }
 
+    public void Apply(UserHasPasswordUpdatedEvent aggregateEvent)
+    {
+        HasPassword = aggregateEvent.HasPassword;
+    }
+
+    public void Apply(UserSensitiveEnabledUpdatedEvent aggregateEvent)
+    {
+        SensitiveEnabled = aggregateEvent.SensitiveEnabled;
+    }
+
+    public void Apply(UserLoginEmailUpdatedEvent aggregateEvent)
+    {
+        Email = string.IsNullOrWhiteSpace(aggregateEvent.Email) ? null : aggregateEvent.Email;
+    }
+
     /// <summary>
     /// Wipes the profile of a deleted account. Everything a client could render for the user is
     /// cleared here, so nothing survives in the aggregate snapshot after
@@ -333,6 +354,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         About = null;
         MainProfileTab = null;
         HasPassword = false;
+        Email = null;
         Premium = false;
         IsOnline = false;
     }

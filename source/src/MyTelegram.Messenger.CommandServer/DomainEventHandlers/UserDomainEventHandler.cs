@@ -112,7 +112,8 @@ public class UserDomainEventHandler(
                         false),
                     default);
 
-                if (importers.TryGetValue(row.SelfUserId, out var importer) &&
+                if (!created.NoJoinedNotifications &&
+                    importers.TryGetValue(row.SelfUserId, out var importer) &&
                     importer.IsDeleted != true &&
                     importer.ShowContactSignUpNotification)
                 {

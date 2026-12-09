@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Logging;
 using MyTelegram.Messenger.Services.Passkey;
+using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
 internal sealed class FinishPasskeyLoginHandler(
     IPasskeyService passkeyService,
+    ITwoFactorService twoFactorService,
     IUserAppService userAppService,
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
@@ -47,10 +49,14 @@ internal sealed class FinishPasskeyLoginHandler(
         await passkeyService.UpdateSignCountAsync(passkey.Id, loginResult.SignCount, now);
 
         var userReadModel = await userAppService.GetAsync(loginResult.UserId);
-        if (userReadModel == null)
+        if (userReadModel == null || userReadModel.IsDeleted == true)
+        {
             RpcErrors.RpcErrors400.CredentialInvalid.ThrowRpcError();
+            return null!;
+        }
 
-        if (userReadModel!.HasPassword)
+        var hasPassword = userReadModel.HasPassword || await twoFactorService.HasPasswordAsync(userReadModel.UserId);
+        if (hasPassword)
         {
             await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.WaitingForVerify, true));
             RpcErrors.RpcErrors401.SessionPasswordNeeded.ThrowRpcError();

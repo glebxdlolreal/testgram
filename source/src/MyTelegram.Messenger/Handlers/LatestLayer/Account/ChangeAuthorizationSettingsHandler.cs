@@ -1,4 +1,7 @@
+using MyTelegram.Domain.Aggregates.Device;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Change settings related to a session.
 /// Possible errors
@@ -9,10 +12,36 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ChangeAuthorizationSettingsHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestChangeAuthorizationSettings, IBool>
+internal sealed class ChangeAuthorizationSettingsHandler(
+    IQueryProcessor queryProcessor,
+    ICommandBus commandBus)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestChangeAuthorizationSettings, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestChangeAuthorizationSettings obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestChangeAuthorizationSettings obj)
     {
-        return Task.FromResult<IBool>(new TBoolTrue());
+        IDeviceReadModel? device;
+        if (obj.Hash == 0)
+        {
+            device = await queryProcessor.ProcessAsync(new GetDeviceByAuthKeyIdQuery(input.PermAuthKeyId));
+        }
+        else
+        {
+            device = await queryProcessor.ProcessAsync(new GetDeviceByHashQuery(input.UserId, obj.Hash));
+        }
+
+        if (device == null || !device.IsActive || device.UserId != input.UserId)
+        {
+            RpcErrors.RpcErrors400.HashInvalid.ThrowRpcError();
+        }
+
+        await commandBus.PublishAsync(new UpdateAuthorizationSettingsCommand(
+            DeviceId.Create(device!.PermAuthKeyId),
+            obj.Confirmed ? true : null,
+            obj.EncryptedRequestsDisabled,
+            obj.CallRequestsDisabled));
+
+        return new TBoolTrue();
     }
 }

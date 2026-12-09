@@ -3,8 +3,10 @@
 public class DeviceReadModel : IDeviceReadModel,
     IAmReadModelFor<DeviceAggregate, DeviceId, DeviceCreatedEvent>,
     IAmReadModelFor<DeviceAggregate, DeviceId, BindUidToDeviceEvent>,
-    IAmReadModelFor<DeviceAggregate, DeviceId, DeviceAuthKeyUnRegisteredEvent>
-//IAmReadModelFor<AuthKeyAggregate, AuthKeyId, BindTempAuthKeyToPermanentAuthKeyEvent>
+    IAmReadModelFor<DeviceAggregate, DeviceId, DeviceAuthKeyUnRegisteredEvent>,
+    IAmReadModelFor<DeviceAggregate, DeviceId, DeviceTempAuthKeyBoundEvent>,
+    IAmReadModelFor<DeviceAggregate, DeviceId, DeviceAuthorizationSettingsUpdatedEvent>,
+    IAmReadModelFor<DeviceAggregate, DeviceId, DeviceDateActiveUpdatedEvent>
 {
     public virtual long? Version { get; set; }
 
@@ -30,6 +32,33 @@ public class DeviceReadModel : IDeviceReadModel,
         CancellationToken cancellationToken)
     {
         IsActive = false;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<DeviceAggregate, DeviceId, DeviceTempAuthKeyBoundEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        TempAuthKeyId = domainEvent.AggregateEvent.TempAuthKeyId;
+        TempAuthKeyExpiresAt = domainEvent.AggregateEvent.ExpiresAt;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<DeviceAggregate, DeviceId, DeviceAuthorizationSettingsUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        Confirmed = domainEvent.AggregateEvent.NextConfirmed;
+        EncryptedRequestsDisabled = domainEvent.AggregateEvent.NextEncryptedDisabled;
+        CallRequestsDisabled = domainEvent.AggregateEvent.NextCallDisabled;
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<DeviceAggregate, DeviceId, DeviceDateActiveUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        DateActive = domainEvent.AggregateEvent.DateActive;
         return Task.CompletedTask;
     }
 
@@ -61,11 +90,10 @@ public class DeviceReadModel : IDeviceReadModel,
             DateCreated = domainEvent.AggregateEvent.Date;
         }
 
-        DateActive = DateCreated;
+        DateActive = domainEvent.AggregateEvent.Date;
 
         IsActive = true;
         Parameters = domainEvent.AggregateEvent.Parameters;
-        //JsonParameters = domainEvent.AggregateEvent.JsonParameters;
 
         return Task.CompletedTask;
     }
@@ -74,6 +102,7 @@ public class DeviceReadModel : IDeviceReadModel,
 
     public virtual long PermAuthKeyId { get; private set; }
     public virtual long TempAuthKeyId { get; private set; }
+    public virtual int TempAuthKeyExpiresAt { get; private set; }
     public virtual long UserId { get; private set; }
     public string? JsonParameters { get; private set; }
     public Dictionary<string, string>? Parameters { get; private set; } = [];
@@ -94,4 +123,7 @@ public class DeviceReadModel : IDeviceReadModel,
     public virtual int DateCreated { get; private set; }
     public virtual int DateActive { get; private set; }
     public virtual bool IsActive { get; private set; }
+    public virtual bool Confirmed { get; private set; }
+    public virtual bool EncryptedRequestsDisabled { get; private set; }
+    public virtual bool CallRequestsDisabled { get; private set; }
 }

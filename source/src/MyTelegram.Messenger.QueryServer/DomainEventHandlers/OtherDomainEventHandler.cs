@@ -2,6 +2,7 @@
 using MyTelegram.Domain.Aggregates.PeerNotifySetting;
 using MyTelegram.Messenger.Extensions;
 using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
@@ -18,6 +19,7 @@ public class OtherDomainEventHandler(
     ILayeredService<IAuthorizationConverter> layeredAuthorizationService,
     ILayeredService<IPeerNotifySettingsConverter> layeredPeerNotifySettingsService,
     ICacheManager<GlobalPrivacySettingsCacheItem> cacheManager,
+    ITwoFactorService twoFactorService,
     ILogger<OtherDomainEventHandler> logger)
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
@@ -99,15 +101,17 @@ public class OtherDomainEventHandler(
     {
         var tempAuthKeyId = domainEvent.AggregateEvent.TempAuthKeyId;
         var userId = domainEvent.AggregateEvent.UserId;
+        // Check both event-sourced HasPassword and MongoDB user-password for backward compatibility with existing accounts.
+        var hasPassword = domainEvent.AggregateEvent.HasPassword || await twoFactorService.HasPasswordAsync(userId);
         await eventBus.PublishAsync(new UserSignInSuccessEvent(
                 domainEvent.AggregateEvent.RequestInfo.ReqMsgId,
                 tempAuthKeyId,
                 domainEvent.AggregateEvent.PermAuthKeyId,
                 domainEvent.AggregateEvent.UserId,
-                domainEvent.AggregateEvent.HasPassword ? PasswordState.WaitingForVerify : PasswordState.None));
+                hasPassword ? PasswordState.WaitingForVerify : PasswordState.None));
         await NotifyNewAuthorizationAsync(domainEvent.AggregateEvent);
 
-        if (domainEvent.AggregateEvent.HasPassword)
+        if (hasPassword)
         {
             await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, RpcErrors.RpcErrors401.SessionPasswordNeeded.ToRpcError());
             return;

@@ -1,6 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services.Hashing;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
@@ -34,14 +34,12 @@ internal static class EmojiStatusesHelper
     }
 
     /// <summary>
-    /// Hash of a status list, following the
-    /// <a href="https://corefork.telegram.org/api/offsets#hash-generation">official algorithm</a> over
-    /// the custom emoji IDs, so a client-supplied hash actually matches and
-    /// <c>emojiStatusesNotModified</c> can be returned.
+    /// Hash of a status list using the official unsigned <see cref="VectorHashHelper"/> algorithm
+    /// over the custom emoji IDs, guaranteeing a non-zero hash for non-empty lists.
     /// </summary>
     public static long CalculateHash(IEnumerable<long> documentIds)
     {
-        return documentIds.Aggregate(0L, MessageSearchMongoHelper.CalcHash);
+        return VectorHashHelper.ComputeNonZeroHash(documentIds);
     }
 
     /// <summary>

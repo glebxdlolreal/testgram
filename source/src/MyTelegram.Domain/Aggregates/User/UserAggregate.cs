@@ -98,7 +98,8 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
         string firstName,
         string? lastName = null,
         string? userName = null,
-        bool bot = false
+        bool bot = false,
+        bool noJoinedNotifications = false
     )
     {
         Specs.AggregateIsNew.ThrowDomainErrorIfNotSatisfied(this);
@@ -115,8 +116,36 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
             userName,
             bot,
             accountTtl,
-            creationTime
+            creationTime,
+            noJoinedNotifications
         ));
+    }
+
+    /// <summary>
+    /// Updates whether the user has a Two-Step Verification (2FA) password enabled.
+    /// </summary>
+    public void UpdateUserHasPassword(bool hasPassword)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new UserHasPasswordUpdatedEvent(_state.UserId, hasPassword));
+    }
+
+    /// <summary>
+    /// Updates whether sensitive (NSFW) content viewing is enabled, via <c>account.setContentSettings</c>.
+    /// </summary>
+    public void UpdateUserSensitiveEnabled(RequestInfo requestInfo, bool sensitiveEnabled)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new UserSensitiveEnabledUpdatedEvent(requestInfo, _state.UserId, sensitiveEnabled));
+    }
+
+    /// <summary>
+    /// Sets or clears the user's verified login email (separate from the 2FA recovery email).
+    /// </summary>
+    public void UpdateUserLoginEmail(string? email)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new UserLoginEmailUpdatedEvent(_state.UserId, email));
     }
 
     public void SetSupport(bool support)
@@ -350,7 +379,9 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
             _state.Verified,
             _state.EmojiStatusCollectibleId,
             _state.About,
-            _state.MainProfileTab
+            _state.MainProfileTab,
+            _state.SensitiveEnabled,
+            _state.Email
         ));
     }
 

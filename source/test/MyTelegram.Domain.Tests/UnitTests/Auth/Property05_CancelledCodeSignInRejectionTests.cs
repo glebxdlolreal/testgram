@@ -42,7 +42,9 @@ public class Property05_CancelledCodeSignInRejectionTests
             testCase.StoredCode,
             expire: now + testCase.ExpireOffsetSeconds, // future -> not expired by time
             testCase.PhoneCodeHash,
-            creationTime: now);
+            creationTime: now,
+            email: null,
+            appCodeType: AppCodeType.SignInSmsCode);
         var canceledEvent = new AppCodeCanceledEvent(RequestInfo.Empty, testCase.PhoneNumber, testCase.PhoneCodeHash);
 
         var aggregate = new AppCodeAggregate(aggregateId);

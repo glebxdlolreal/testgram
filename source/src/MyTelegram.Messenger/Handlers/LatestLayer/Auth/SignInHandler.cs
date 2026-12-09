@@ -1,4 +1,7 @@
+using MyTelegram.Messenger.Services.Auth;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
+
 /// <summary>
 /// Signs in a user with a validated phone number.
 /// Possible errors
@@ -17,37 +20,149 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
-internal sealed class SignInHandler(ICommandBus commandBus, ILogger<SignInHandler> logger, IQueryProcessor queryProcessor, StackExchange.Redis.IConnectionMultiplexer redis) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignIn, MyTelegram.Schema.Auth.IAuthorization>
+internal sealed class SignInHandler(
+    ICommandBus commandBus,
+    ILogger<SignInHandler> logger,
+    IQueryProcessor queryProcessor,
+    StackExchange.Redis.IConnectionMultiplexer redis,
+    IOAuthIdTokenVerifier? oauthVerifier = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignIn, MyTelegram.Schema.Auth.IAuthorization>
 {
     private const int MaxAttemptsPerMinute = 5;
     private const int MaxAttemptsPerHour = 20;
 
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, RequestSignIn obj)
     {
-        // Rate limiting by phone number
         var phoneNumber = obj.PhoneNumber.ToPhoneNumber();
+        if (string.IsNullOrEmpty(phoneNumber) || !long.TryParse(phoneNumber, out _))
+        {
+            RpcErrors.RpcErrors406.PhoneNumberInvalid.ThrowRpcError();
+        }
+
+        if (string.IsNullOrWhiteSpace(obj.PhoneCodeHash))
+        {
+            RpcErrors.RpcErrors400.PhoneCodeHashEmpty.ThrowRpcError();
+        }
+
+        // Rate limiting by phone number
         await CheckRateLimitAsync(phoneNumber);
 
         var userId = 0L;
         var userReadModel = await queryProcessor.ProcessAsync(new GetUserByPhoneNumberQuery(phoneNumber), default);
+        if (userReadModel is { IsDeleted: true })
+        {
+            userReadModel = null;
+        }
+
         if (userReadModel == null)
         {
-            logger.LogInformation("Phone number: {PhoneNumber} does not exists, sign up required", phoneNumber);
+            logger.LogInformation("Phone number: {PhoneNumber} does not exist, sign up required", phoneNumber);
         }
         else
         {
             userId = userReadModel.UserId;
         }
 
-        var command = new CheckSignInCodeCommand(AppCodeId.Create(phoneNumber, obj.PhoneCodeHash), input.ToRequestInfo()with { UserId = userId }, obj.PhoneCode ?? string.Empty, userId);
+        string codeToVerify;
+        if (obj.EmailVerification != null)
+        {
+            codeToVerify = await ResolveEmailVerificationCodeAsync(phoneNumber, obj.PhoneCodeHash, userReadModel, obj.EmailVerification);
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(obj.PhoneCode))
+            {
+                RpcErrors.RpcErrors400.PhoneCodeEmpty.ThrowRpcError();
+            }
+
+            codeToVerify = obj.PhoneCode!;
+        }
+
+        var command = new CheckSignInCodeCommand(
+            AppCodeId.Create(phoneNumber, obj.PhoneCodeHash),
+            input.ToRequestInfo() with { UserId = userId },
+            codeToVerify,
+            userId);
         await commandBus.PublishAsync(command);
-        return null !;
+        return null!;
+    }
+
+    private async Task<string> ResolveEmailVerificationCodeAsync(
+        string phoneNumber,
+        string phoneCodeHash,
+        IUserReadModel? userReadModel,
+        IEmailVerification emailVerification)
+    {
+        switch (emailVerification)
+        {
+            case TEmailVerificationCode emailCode:
+                if (string.IsNullOrWhiteSpace(emailCode.Code))
+                {
+                    RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                }
+
+                return emailCode.Code;
+
+            case TEmailVerificationGoogle googleVerification:
+                return await VerifyOAuthEmailForSignInAsync(
+                    phoneNumber,
+                    phoneCodeHash,
+                    userReadModel,
+                    () => oauthVerifier == null
+                        ? Task.FromResult<OAuthVerifiedIdentity?>(null)
+                        : oauthVerifier.VerifyGoogleIdTokenAsync(googleVerification.Token));
+
+            case TEmailVerificationApple appleVerification:
+                return await VerifyOAuthEmailForSignInAsync(
+                    phoneNumber,
+                    phoneCodeHash,
+                    userReadModel,
+                    () => oauthVerifier == null
+                        ? Task.FromResult<OAuthVerifiedIdentity?>(null)
+                        : oauthVerifier.VerifyAppleIdTokenAsync(appleVerification.Token));
+
+            default:
+                RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+                return string.Empty;
+        }
+    }
+
+    private async Task<string> VerifyOAuthEmailForSignInAsync(
+        string phoneNumber,
+        string phoneCodeHash,
+        IUserReadModel? userReadModel,
+        Func<Task<OAuthVerifiedIdentity?>> verifyAsync)
+    {
+        var identity = await verifyAsync();
+        if (identity == null || !identity.EmailVerified)
+        {
+            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+        }
+
+        var appCode = await queryProcessor.ProcessAsync(new GetLatestAppCodeQuery(phoneNumber, phoneCodeHash));
+        var now = DateTime.UtcNow.ToTimestamp();
+        if (appCode == null || appCode.Expire < now || appCode.Canceled)
+        {
+            RpcErrors.RpcErrors400.PhoneCodeExpired.ThrowRpcError();
+        }
+
+        var expectedEmail = !string.IsNullOrWhiteSpace(appCode!.Email)
+            ? appCode.Email
+            : userReadModel?.Email;
+        if (string.IsNullOrWhiteSpace(expectedEmail) ||
+            !string.Equals(expectedEmail.Trim(), identity!.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            RpcErrors.RpcErrors400.EmailNotAllowed.ThrowRpcError();
+        }
+
+        // OAuth identity matched the account's verified login email; hand the stored code to AppCodeAggregate
+        // so the standard SignInSaga (including 2FA enforcement and device authorization) completes normally.
+        return appCode.Code;
     }
 
     private async Task CheckRateLimitAsync(string phoneNumber)
     {
         var db = redis.GetDatabase();
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         // Check per-minute limit
         var keyMinute = $"ratelimit:signin:minute:{phoneNumber}";
@@ -60,7 +175,7 @@ internal sealed class SignInHandler(ICommandBus commandBus, ILogger<SignInHandle
         if (countMinute > MaxAttemptsPerMinute)
         {
             var ttl = await db.KeyTimeToLiveAsync(keyMinute);
-            var waitSeconds = (int)(ttl?.TotalSeconds ?? 60);
+            var waitSeconds = Math.Max(1, (int)(ttl?.TotalSeconds ?? 60));
             logger.LogWarning("Rate limit exceeded for phone {Phone}: {Count} attempts in 1 minute", phoneNumber, countMinute);
             RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(waitSeconds);
         }
@@ -76,7 +191,7 @@ internal sealed class SignInHandler(ICommandBus commandBus, ILogger<SignInHandle
         if (countHour > MaxAttemptsPerHour)
         {
             var ttl = await db.KeyTimeToLiveAsync(keyHour);
-            var waitSeconds = (int)(ttl?.TotalSeconds ?? 3600);
+            var waitSeconds = Math.Max(1, (int)(ttl?.TotalSeconds ?? 3600));
             logger.LogWarning("Rate limit exceeded for phone {Phone}: {Count} attempts in 1 hour", phoneNumber, countHour);
             RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(waitSeconds);
         }

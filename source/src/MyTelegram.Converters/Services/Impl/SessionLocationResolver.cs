@@ -8,7 +8,7 @@ using MyTelegram.ReadModel.Interfaces;
 
 namespace MyTelegram.Converters.Services.Impl;
 
-internal sealed class SessionLocationResolver : ISessionLocationResolver, ITransientDependency, IDisposable
+internal sealed class SessionLocationResolver : ISessionLocationResolver, ISingletonDependency, IDisposable
 {
     private static readonly string[] CountryCodeKeys =
     [

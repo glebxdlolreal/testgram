@@ -10,4 +10,9 @@ public interface IAppCodeReadModel : IReadModel
     string PhoneCodeHash { get; }
     string PhoneNumber { get; }
     string? Email { get; }
+    long UserId => 0;
+    bool Canceled => false;
+    AppCodeType AppCodeType => AppCodeType.SignInSmsCode;
+    bool LoginEmailResetRequested => false;
+    int TotalSentCount => 1;
 }

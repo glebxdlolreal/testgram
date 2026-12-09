@@ -50,7 +50,9 @@ public class Property13_PaidAuthStateTransitionsTests
             code: "12345",
             expire: now + 600,
             testCase.PhoneCodeHash,
-            creationTime: now);
+            creationTime: now,
+            email: null,
+            appCodeType: AppCodeType.SignInSmsCode);
 
         var aggregate = new AppCodeAggregate(aggregateId);
         aggregate.ApplyEvents(new IDomainEvent[]

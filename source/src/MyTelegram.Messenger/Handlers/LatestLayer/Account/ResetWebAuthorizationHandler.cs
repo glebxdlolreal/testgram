@@ -1,6 +1,7 @@
-using MyTelegram.Domain.Aggregates.Device;
+using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Log out an active web <a href="https://corefork.telegram.org/widgets/login">telegram login</a> session
 /// Possible errors
@@ -11,20 +12,21 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ResetWebAuthorizationHandler(IQueryProcessor queryProcessor, ILogger<ResetAuthorizationHandler> logger, ICommandBus commandBus, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestResetWebAuthorization, IBool>
+internal sealed class ResetWebAuthorizationHandler(
+    IWebAuthorizationStore webAuthorizationStore,
+    ILogger<ResetWebAuthorizationHandler> logger)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestResetWebAuthorization, IBool>
 {
-    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestResetWebAuthorization obj)
+    protected override async Task<IBool> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestResetWebAuthorization obj)
     {
-        var deviceReadModel = await queryProcessor.ProcessAsync(new GetDeviceByHashQuery(input.UserId, obj.Hash));
-        if (deviceReadModel == null)
+        var deleted = await webAuthorizationStore.DeleteByHashAsync(input.UserId, obj.Hash);
+        if (!deleted)
         {
-            logger.LogWarning("Cannot find device, userId: {UserId}, hash: {Hash}", input.UserId, obj.Hash);
+            logger.LogWarning("Cannot find web authorization, userId: {UserId}, hash: {Hash}", input.UserId, obj.Hash);
             RpcErrors.RpcErrors400.HashInvalid.ThrowRpcError();
         }
-
-        await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(deviceReadModel!.PermAuthKeyId, deviceReadModel.UserId));
-        var command = new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(deviceReadModel.PermAuthKeyId), deviceReadModel.PermAuthKeyId, deviceReadModel.TempAuthKeyId);
-        await commandBus.PublishAsync(command);
 
         return new TBoolTrue();
     }

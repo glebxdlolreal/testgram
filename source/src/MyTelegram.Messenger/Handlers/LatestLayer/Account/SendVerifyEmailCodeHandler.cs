@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Email;
@@ -22,46 +23,120 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </remarks>
 internal sealed class SendVerifyEmailCodeHandler(
     IMongoDatabase database,
-    IEmailSender emailSender) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSendVerifyEmailCode, MyTelegram.Schema.Account.ISentEmailCode>
+    IEmailSender emailSender,
+    IUserAppService? userAppService = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSendVerifyEmailCode, MyTelegram.Schema.Account.ISentEmailCode>
 {
-    protected override async Task<MyTelegram.Schema.Account.ISentEmailCode> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestSendVerifyEmailCode obj)
+    protected override async Task<MyTelegram.Schema.Account.ISentEmailCode> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestSendVerifyEmailCode obj)
     {
-        // Validate email format
-        if (string.IsNullOrWhiteSpace(obj.Email) || !obj.Email.Contains("@"))
+        var normalizedEmail = obj.Email?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (!IsValidEmail(normalizedEmail))
         {
             RpcErrors.RpcErrors400.EmailInvalid.ThrowRpcError();
         }
 
-        // Generate 6-digit code
-        var code = Random.Shared.Next(100000, 999999).ToString();
+        string? phoneCodeHash = null;
+        switch (obj.Purpose)
+        {
+            case TEmailVerifyPurposeLoginSetup loginSetup:
+                var phoneNumber = loginSetup.PhoneNumber.ToPhoneNumber();
+                if (string.IsNullOrEmpty(phoneNumber) || !long.TryParse(phoneNumber, out _))
+                {
+                    RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+                }
+
+                if (string.IsNullOrWhiteSpace(loginSetup.PhoneCodeHash))
+                {
+                    RpcErrors.RpcErrors400.PhoneHashExpired.ThrowRpcError();
+                }
+
+                phoneCodeHash = loginSetup.PhoneCodeHash;
+                break;
+
+            case TEmailVerifyPurposeLoginChange:
+                if (input.UserId == 0)
+                {
+                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+                }
+
+                if (userAppService != null)
+                {
+                    var user = await userAppService.GetAsync((long?)input.UserId);
+                    if (user == null || string.IsNullOrWhiteSpace(user.Email))
+                    {
+                        RpcErrors.RpcErrors400.EmailNotSetup.ThrowRpcError();
+                    }
+                }
+                break;
+
+            case TEmailVerifyPurposePassport:
+                if (input.UserId == 0)
+                {
+                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+                }
+                break;
+
+            default:
+                RpcErrors.RpcErrors400.EmailNotAllowed.ThrowRpcError();
+                break;
+        }
+
+        // CSPRNG 6-digit numeric verification code (100000..999999 inclusive).
+        var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var expireDate = now + 300; // 5 minutes
+        var purposeName = obj.Purpose.GetType().Name;
 
-        // Store code in MongoDB
         var collection = database.GetCollection<BsonDocument>("email_verification_codes");
         var doc = new BsonDocument
         {
-            ["Email"] = obj.Email.ToLower(),
+            ["Email"] = normalizedEmail,
             ["Code"] = code,
-            ["Purpose"] = obj.Purpose.GetType().Name,
+            ["Purpose"] = purposeName,
             ["CreatedAt"] = now,
             ["ExpireDate"] = expireDate,
-            ["UserId"] = input.UserId
+            ["UserId"] = input.UserId,
+            ["FailedCount"] = 0
         };
+        if (phoneCodeHash != null)
+        {
+            doc["PhoneCodeHash"] = phoneCodeHash;
+        }
 
-        // Remove old codes for this email
-        await collection.DeleteManyAsync(
-            Builders<BsonDocument>.Filter.Eq("Email", obj.Email.ToLower())
-        );
-
+        // Scope cleanup strictly by (UserId, Purpose, Email) so one user never deletes another user's pending code.
+        var scopeFilter = Builders<BsonDocument>.Filter.And(
+            Builders<BsonDocument>.Filter.Eq("UserId", input.UserId),
+            Builders<BsonDocument>.Filter.Eq("Purpose", purposeName),
+            Builders<BsonDocument>.Filter.Eq("Email", normalizedEmail));
+        await collection.DeleteManyAsync(scopeFilter);
         await collection.InsertOneAsync(doc);
 
-        await emailSender.SendVerificationCodeAsync(obj.Email, "Testgram Email Verification", code);
+        await emailSender.SendVerificationCodeAsync(normalizedEmail, "Testgram Email Verification", code);
 
         return new TSentEmailCode
         {
-            EmailPattern = emailSender.MaskEmail(obj.Email),
+            EmailPattern = emailSender.MaskEmail(normalizedEmail),
             Length = 6
         };
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        if (string.IsNullOrWhiteSpace(email) || email.Any(char.IsWhiteSpace))
+        {
+            return false;
+        }
+
+        var at = email.IndexOf('@');
+        if (at <= 0 || at >= email.Length - 1 || email.IndexOf('@', at + 1) >= 0)
+        {
+            return false;
+        }
+
+        var domain = email[(at + 1)..];
+        var dot = domain.IndexOf('.');
+        return dot > 0 && dot < domain.Length - 1;
     }
 }

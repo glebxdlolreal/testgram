@@ -1,27 +1,49 @@
+using MyTelegram.Messenger.Services.Caching;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
+
 /// <summary>
 /// Set global privacy settings
 /// <para><c>See <a href="https://corefork.telegram.org/method/account.setGlobalPrivacySettings"/> </c></para>
 /// </summary>
-internal sealed class SetGlobalPrivacySettingsHandler(ICommandBus commandBus) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSetGlobalPrivacySettings, MyTelegram.Schema.IGlobalPrivacySettings>
+/// <remarks>
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
+/// </remarks>
+internal sealed class SetGlobalPrivacySettingsHandler(
+    ICommandBus commandBus,
+    IUserAppService? userAppService = null,
+    IEventBus? eventBus = null)
+    : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSetGlobalPrivacySettings, MyTelegram.Schema.IGlobalPrivacySettings>
 {
-    protected override async Task<IGlobalPrivacySettings> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestSetGlobalPrivacySettings obj)
+    protected override async Task<IGlobalPrivacySettings> HandleCoreAsync(
+        IRequestInput input,
+        MyTelegram.Schema.Account.RequestSetGlobalPrivacySettings obj)
     {
         var d = obj.Settings.DisallowedGifts as TDisallowedGiftsSettings;
-        var command = new UpdateGlobalPrivacySettingsCommand(UserId.Create(input.UserId), input.ToRequestInfo(), new GlobalPrivacySettings(
-            obj.Settings.ArchiveAndMuteNewNoncontactPeers,
-            obj.Settings.KeepArchivedUnmuted,
-            obj.Settings.KeepArchivedFolders,
-            obj.Settings.HideReadMarks,
-            obj.Settings.NewNoncontactPeersRequirePremium,
-            obj.Settings.NoncontactPeersPaidStars,
-            d?.DisallowUnlimitedStargifts ?? false,
-            d?.DisallowLimitedStargifts ?? false,
-            d?.DisallowUniqueStargifts ?? false,
-            d?.DisallowPremiumGifts ?? false,
-            d?.DisallowStargiftsFromChannels ?? false,
-            obj.Settings.DisplayGiftsButton));
+        var command = new UpdateGlobalPrivacySettingsCommand(
+            UserId.Create(input.UserId),
+            input.ToRequestInfo(),
+            new GlobalPrivacySettings(
+                obj.Settings.ArchiveAndMuteNewNoncontactPeers,
+                obj.Settings.KeepArchivedUnmuted,
+                obj.Settings.KeepArchivedFolders,
+                obj.Settings.HideReadMarks,
+                obj.Settings.NewNoncontactPeersRequirePremium,
+                obj.Settings.NoncontactPeersPaidStars,
+                d?.DisallowUnlimitedStargifts ?? false,
+                d?.DisallowLimitedStargifts ?? false,
+                d?.DisallowUniqueStargifts ?? false,
+                d?.DisallowPremiumGifts ?? false,
+                d?.DisallowStargiftsFromChannels ?? false,
+                obj.Settings.DisplayGiftsButton));
         await commandBus.PublishAsync(command);
+
+        userAppService?.InvalidateCache(input.UserId);
+        if (eventBus != null)
+        {
+            await eventBus.PublishAsync(new UserCacheInvalidatedEvent(input.UserId));
+        }
+
         return new TGlobalPrivacySettings
         {
             ArchiveAndMuteNewNoncontactPeers = obj.Settings.ArchiveAndMuteNewNoncontactPeers,
