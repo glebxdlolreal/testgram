@@ -97,11 +97,11 @@ internal sealed class GetRecentMeUrlsHandler(
 
         var chats = channelIds.Count == 0
             ? new List<IChat>()
-            : await chatConverterService.GetChannelListAsync(input, channelIds.ToList(), layer: input.Layer) ?? [];
+            : await chatConverterService.GetChannelListAsync(input, channelIds.ToList()) ?? [];
 
         var users = userIds.Count == 0
-            ? new List<ILayeredUser>()
-            : await userConverterService.GetUserListAsync(input, userIds.ToList(), layer: input.Layer) ?? [];
+            ? new List<TUser>()
+            : await userConverterService.GetUserListAsync(input, userIds.ToList()) ?? [];
 
         return new TRecentMeUrls
         {

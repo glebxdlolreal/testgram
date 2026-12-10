@@ -35,7 +35,7 @@ public class Track3StoriesTests
         input.SetupGet(x => x.UserId).Returns(userId);
         input.SetupGet(x => x.PermAuthKeyId).Returns(4001);
         input.SetupGet(x => x.AccessHashKeyId).Returns(4001);
-        input.SetupGet(x => x.Layer).Returns(224);
+        input.SetupGet(x => x.Layer).Returns(237);
         return input.Object;
     }
 
@@ -269,13 +269,13 @@ public class Track3StoriesTests
 
         var userConverter = new Mock<IUserConverterService>();
         userConverter.Setup(u => u.GetUserListAsync(
-                It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false, It.IsAny<int>()))
-            .ReturnsAsync(new List<ILayeredUser> { new TUser { Id = ViewerUserId, FirstName = "Viewer" } });
+                It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false))
+            .ReturnsAsync(new List<TUser> { new TUser { Id = ViewerUserId, FirstName = "Viewer" } });
 
         var chatConverter = new Mock<IChatConverterService>();
         chatConverter.Setup(c => c.GetChannelListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync(new List<IChat> { new TChannel { Id = RepostChannelId, Title = "Reposter", Photo = new TChatPhotoEmpty() } });
 
         var fileRef = new Mock<IFileReferenceHelper>();

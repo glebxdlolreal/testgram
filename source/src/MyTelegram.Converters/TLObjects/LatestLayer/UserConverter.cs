@@ -5,12 +5,12 @@ internal sealed class UserConverter(IObjectMapper objectMapper)
 {
     public override int Layer => Layers.LayerLatest;
 
-    public ILayeredUser ToUser(IUserReadModel userReadModel)
+    public TUser ToUser(IUserReadModel userReadModel)
     {
         return objectMapper.Map<IUserReadModel, TUser>(userReadModel);
     }
 
-    public List<ILayeredUser> ToUserList(IEnumerable<IUserReadModel> userReadModels)
+    public List<TUser> ToUserList(IEnumerable<IUserReadModel> userReadModels)
     {
         return userReadModels.Select(p => ToUser(p)).ToList();
     }

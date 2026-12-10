@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information.</c></para>
 /// <para><c>400 INPUT_USER_DEACTIVATED The specified user was deleted.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.unpinAllMessages" /></para>
 /// </summary>
 /// <remarks>
@@ -42,20 +42,22 @@ public sealed partial class RequestUnpinAllMessages : IRequest<MyTelegram.Schema
     /// </summary>
     public MyTelegram.Schema.IInputPeer? SavedPeerId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*TopMsgId != 0 && */TopMsgId.HasValue) { Flags = Flags.SetBit(0); }
-        if (SavedPeerId != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (/*TopMsgId != 0 && */TopMsgId.HasValue) { flags = flags.SetBit(0); }
+        if (SavedPeerId != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(TopMsgId.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(SavedPeerId); }
+        if (flags.IsBitSet(0)) { writer.Write(TopMsgId.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(SavedPeerId); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

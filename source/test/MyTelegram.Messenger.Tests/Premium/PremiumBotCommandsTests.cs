@@ -94,7 +94,8 @@ public class PremiumBotCommandsTests
 
         await bot.HandleMessageAsync(PremiumSubscriptionTests.Input(), "/gift");
         var ask = sent.ShouldHaveSingleItem();
-        var button = ask.ReplyMarkup.ShouldBeOfType<TReplyKeyboardMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardButtonRequestPeer>();
+        var button = ask.ReplyMarkup.ShouldBeOfType<TReplyKeyboardMarkup>().Rows[0].Buttons[0]
+            .ShouldBeOfType<TKeyboardButton>().Type.ShouldBeOfType<TButtonTypeRequestPeer>();
         button.ButtonId.ShouldBe(1);
         button.MaxQuantity.ShouldBe(10);
         button.PeerType.ShouldBeOfType<TRequestPeerTypeUser>().Bot.ShouldBe(false);
@@ -104,7 +105,9 @@ public class PremiumBotCommandsTests
         sent[1].Message.ShouldBe("🎁");
         var offer = sent[2];
         offer.Message.ShouldStartWith("Thank you, the contact has been received. Now you can choose a gift subscription for Friend:");
-        var links = offer.ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows.Select(r => r.Buttons[0].ShouldBeOfType<TKeyboardButtonUrl>().Url).ToList();
+        var links = offer.ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows
+            .Select(r => r.Buttons[0].ShouldBeOfType<TKeyboardInlineButton>().Type.ShouldBeOfType<TInlineButtonTypeUrl>().Url)
+            .ToList();
         links.Count.ShouldBe(3);
         links.ShouldAllBe(url => url.StartsWith("https://t.me/$premcodes"));
 
@@ -135,7 +138,7 @@ public class PremiumBotCommandsTests
 
         sent[1].Message.ShouldBe("⭐️");
         var links = sent[2].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows.SelectMany(r => r.Buttons)
-            .Select(b => b.ShouldBeOfType<TKeyboardButtonUrl>()).ToList();
+            .Select(b => b.ShouldBeOfType<TKeyboardInlineButton>().Type.ShouldBeOfType<TInlineButtonTypeUrl>()).ToList();
         links.Count.ShouldBe(StarsCatalog.TopupOffers.Length);
         links[0].Url.ShouldStartWith("https://t.me/$stars100_");
 
@@ -154,7 +157,8 @@ public class PremiumBotCommandsTests
             commandBus: bus.Object);
 
         await bot.HandleMessageAsync(PremiumSubscriptionTests.Input(), "/giveaway");
-        var buttons = sent[0].ReplyMarkup.ShouldBeOfType<TReplyKeyboardMarkup>().Rows.Select(r => r.Buttons[0].ShouldBeOfType<TKeyboardButtonRequestPeer>()).ToList();
+        var buttons = sent[0].ReplyMarkup.ShouldBeOfType<TReplyKeyboardMarkup>().Rows
+            .Select(r => r.Buttons[0].ShouldBeOfType<TKeyboardButton>().Type.ShouldBeOfType<TButtonTypeRequestPeer>()).ToList();
         buttons.Select(b => b.ButtonId).ShouldBe([2, 3]);
 
         await bot.HandleRequestedPeerAsync(PremiumSubscriptionTests.Input(), 2, [new Peer(PeerType.Channel, ChannelId)]);
@@ -168,7 +172,8 @@ public class PremiumBotCommandsTests
         var terms = sent[^1];
         terms.Message.ShouldStartWith("OK! Please select the duration of the Telegram Premium subscriptions you want to give away in Test:");
         terms.MessageId.ShouldNotBeNull();
-        var data = terms.ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardButtonCallback>().Data;
+        var data = System.Text.Encoding.UTF8.GetString(terms.ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0]
+            .ShouldBeOfType<TKeyboardInlineButton>().Type.ShouldBeOfType<TInlineButtonTypeCallback>().Data.Span);
         data.ShouldBe($"give/{ChannelId}/12");
 
         await bot.HandleCallbackAsync(PremiumSubscriptionTests.Input(), data);

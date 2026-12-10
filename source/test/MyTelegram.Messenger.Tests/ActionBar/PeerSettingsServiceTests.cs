@@ -383,7 +383,7 @@ public class PeerSettingsServiceTests
             })
             .Returns(Task.CompletedTask);
         var botTlUser = new TUser { Id = BotUserId, Bot = true, FirstName = "BizBot" };
-        h.UserConverter.Setup(c => c.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), BotUserId, true, false, 0))
+        h.UserConverter.Setup(c => c.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), BotUserId, true, false))
             .ReturnsAsync(botTlUser);
 
         var res = await h.Build().BuildForOwnerAsync(SelfUserId, 1, new Peer(PeerType.User, OtherUserId));

@@ -16,21 +16,23 @@ public sealed partial class TUrlAuthResultAccepted : IUrlAuthResult
     public int Flags { get; set; }
 
     /// <summary>
-    /// The URL name of the website on which the user has logged in.
+    /// If present, the URL to open in the external browser (may use a custom scheme for direct switching to another app); if absent, the login succeeded and clients should simply show a confirmation toast. <br/>Always set for <a href="https://corefork.telegram.org/api/url-authorization#bot-button-url-authorization">bot button URL authorization</a> and <a href="https://corefork.telegram.org/api/url-authorization#link-url-authorization">link URL authorization</a>.
     /// </summary>
     public string? Url { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Url != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Url != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Url); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Url); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

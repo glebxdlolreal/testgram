@@ -2,5 +2,5 @@
 
 public interface IUserResponseService
 {
-    ILayeredUser ToLayeredData(TUser latestLayerData, int layer);
+    TUser ToLayeredData(TUser latestLayerData, int layer);
 }

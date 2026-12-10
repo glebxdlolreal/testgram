@@ -51,9 +51,9 @@ public class DeletedBotUserTests
         deleted.BotInlinePlaceholder.ShouldBeNull();
 
         // Serializing must not trip over the bot flag's shared bot_info_version field.
-        deleted.ComputeFlag();
-        ((deleted.Flags >> 14) & 1).ShouldBe(0);
-        ((deleted.Flags >> 13) & 1).ShouldBe(1);
+        var flags = deleted.CalculateFlags();
+        ((flags >> 14) & 1).ShouldBe(0);
+        ((flags >> 13) & 1).ShouldBe(1);
     }
 
     private static IUserReadModel ReadModel(long userId, string? phone, bool bot = false)

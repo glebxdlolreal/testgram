@@ -39,6 +39,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 SWITCH_PM_TEXT_EMPTY The switch_pm.text field was empty.</c></para>
 /// <para><c>400 SWITCH_WEBVIEW_URL_INVALID The URL specified in switch_webview.url is invalid!</c></para>
 /// <para><c>400 URL_INVALID Invalid URL provided.</c></para>
+/// <para><c>403 USER_BOT_INVALID User accounts must provide the <code>bot</code> method parameter when calling this method. If there is no such method parameter, this method can only be invoked by bot accounts.</c></para>
 /// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
 /// <para><c>400 VIDEO_CONTENT_TYPE_INVALID The video's content type is invalid.</c></para>
 /// <para><c>400 VIDEO_TITLE_EMPTY The specified video title is empty.</c></para>
@@ -46,7 +47,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 WEBDOCUMENT_MIME_INVALID Invalid webdocument mime type provided.</c></para>
 /// <para><c>400 WEBDOCUMENT_SIZE_TOO_BIG Webdocument is too big!</c></para>
 /// <para><c>400 WEBDOCUMENT_URL_EMPTY The passed web document URL is empty.</c></para>
-/// <para><c>400 WEBDOCUMENT_URL_INVALID The specified webdocument URL is invalid. </c></para>
+/// <para><c>400 WEBDOCUMENT_URL_INVALID The specified webdocument URL is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.setInlineBotResults" /></para>
 /// </summary>
 /// <remarks>
@@ -105,26 +106,28 @@ public sealed partial class RequestSetInlineBotResults : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInlineBotWebView? SwitchWebview { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Gallery) { Flags = Flags.SetBit(0); }
-        if (Private) { Flags = Flags.SetBit(1); }
-        if (NextOffset != null) { Flags = Flags.SetBit(2); }
-        if (SwitchPm != null) { Flags = Flags.SetBit(3); }
-        if (SwitchWebview != null) { Flags = Flags.SetBit(4); }
+        var flags = 0;
+        if (Gallery) { flags = flags.SetBit(0); }
+        if (Private) { flags = flags.SetBit(1); }
+        if (NextOffset != null) { flags = flags.SetBit(2); }
+        if (SwitchPm != null) { flags = flags.SetBit(3); }
+        if (SwitchWebview != null) { flags = flags.SetBit(4); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(QueryId);
         writer.Write(Results);
         writer.Write(CacheTime);
-        if (Flags.IsBitSet(2)) { writer.Write(NextOffset); }
-        if (Flags.IsBitSet(3)) { writer.Write(SwitchPm); }
-        if (Flags.IsBitSet(4)) { writer.Write(SwitchWebview); }
+        if (flags.IsBitSet(2)) { writer.Write(NextOffset); }
+        if (flags.IsBitSet(3)) { writer.Write(SwitchPm); }
+        if (flags.IsBitSet(4)) { writer.Write(SwitchWebview); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

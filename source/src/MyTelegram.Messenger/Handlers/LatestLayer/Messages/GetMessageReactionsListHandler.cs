@@ -80,7 +80,7 @@ internal sealed class GetMessageReactionsListHandler(
 
         var userIds = page.Select(r => r.SenderUserId).Distinct().ToList();
         var users = userIds.Count > 0
-            ? await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer)
+            ? await userConverterService.GetUserListAsync(input, userIds, false, false)
             : [];
 
         string? nextOffset = (offset + page.Count < reactions.Count) ? (offset + page.Count).ToString() : null;

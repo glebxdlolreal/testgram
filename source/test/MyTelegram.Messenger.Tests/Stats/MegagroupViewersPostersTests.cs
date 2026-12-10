@@ -45,7 +45,7 @@ public class MegagroupViewersPostersTests
         var converter = new Mock<IUserConverterService>(MockBehavior.Loose);
         converter
             .Setup(x => x.GetUserListAsync(
-                It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
+                It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>()))
             .ReturnsAsync([]);
         return converter.Object;
     }

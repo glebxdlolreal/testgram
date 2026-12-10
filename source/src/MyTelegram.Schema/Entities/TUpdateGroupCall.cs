@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// A new groupcall was started
+/// Indicates that group call information changed, see <a href="https://corefork.telegram.org/api/group-calls#applying-group-call-updates">applying group call updates »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/updateGroupCall" /></para>
 /// </summary>
 [TlObject(0x9d2216e0)]
@@ -16,12 +16,12 @@ public sealed partial class TUpdateGroupCall : IUpdate
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether this update belongs to a <a href="https://corefork.telegram.org/api/group-calls#live-stories">live story »</a>
     /// </summary>
     public bool LiveStory { get; set; }
 
     /// <summary>
-    ///  
+    /// Peer associated with the group call
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer? Peer { get; set; }
@@ -32,18 +32,20 @@ public sealed partial class TUpdateGroupCall : IUpdate
     /// </summary>
     public MyTelegram.Schema.IGroupCall Call { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (LiveStory) { Flags = Flags.SetBit(2); }
-        if (Peer != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (LiveStory) { flags = flags.SetBit(2); }
+        if (Peer != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(Peer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(Peer); }
         writer.Write(Call);
     }
 

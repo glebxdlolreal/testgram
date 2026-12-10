@@ -59,7 +59,7 @@ internal sealed class GetUniqueStarGiftHandler(
 
         if (userIds.Count > 0)
         {
-            var userList = await userConverterService.GetUserListAsync(input, userIds.ToList(), layer: input.Layer);
+            var userList = await userConverterService.GetUserListAsync(input, userIds.ToList());
             foreach (var user in userList)
             {
                 users.Add(user);
@@ -68,7 +68,7 @@ internal sealed class GetUniqueStarGiftHandler(
 
         if (channelIds.Count > 0)
         {
-            var channelList = await chatConverterService.GetChannelListAsync(input, channelIds.ToList(), layer: input.Layer);
+            var channelList = await chatConverterService.GetChannelListAsync(input, channelIds.ToList());
             foreach (var channel in channelList)
             {
                 chats.Add(channel);

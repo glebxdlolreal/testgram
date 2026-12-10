@@ -35,14 +35,13 @@ public class ContactDomainEventHandler(
         var user = await userConverterService.GetUserAsync(req,
             targetUserId,
             skipSetContactProperties: false,
-            skipPrivacy: false,
-            req.Layer
+            skipPrivacy: false
         );
         user.Contact = true;
         user.FirstName = domainEvent.AggregateEvent.FirstName;
         user.LastName = domainEvent.AggregateEvent.LastName;
 
-        var built = await peerSettingsService.BuildAsync(req, targetPeer, req.Layer);
+        var built = await peerSettingsService.BuildAsync(req, targetPeer);
         var users = new List<IUser> { user };
         foreach (var extra in built.Users)
         {
@@ -100,11 +99,10 @@ public class ContactDomainEventHandler(
 
         var user = await userConverterService.GetUserAsync(req,
             targetUserId,
-            true, false,
-            req.Layer
+            true, false
         );
 
-        var built = await peerSettingsService.BuildAsync(req, targetPeer, req.Layer);
+        var built = await peerSettingsService.BuildAsync(req, targetPeer);
         var users = new List<IUser> { user };
         foreach (var extra in built.Users)
         {
@@ -138,8 +136,7 @@ public class ContactDomainEventHandler(
         var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo,
             domainEvent.AggregateEvent.TargetUserId,
             false,
-            false,
-            domainEvent.AggregateEvent.RequestInfo.Layer
+            false
         );
         var newPhotoId = domainEvent.AggregateEvent.PhotoId;
         if (newPhotoId == 0)
@@ -157,7 +154,7 @@ public class ContactDomainEventHandler(
         {
             photoReadModel = await photoAppService.GetAsync(newPhotoId);
         }
-        var photo = photoLayeredService.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
+        var photo = photoLayeredService.GetConverter(Layers.LayerLatest)
             .ToPhoto(photoReadModel);
         var r = new TPhoto
         {
@@ -206,7 +203,7 @@ public class ContactDomainEventHandler(
             .Select(p => new TImportedContact { ClientId = p.ClientId, UserId = p.UserId }).ToList();
         var userIds = importedContacts.Select(p => p.UserId).Distinct().ToList();
         var users = await userConverterService.GetUserListAsync(req,
-            userIds, skipSetContactProperties: false, skipCheckPrivacy: false, req.Layer
+            userIds, skipSetContactProperties: false, skipCheckPrivacy: false
         );
 
         foreach (var layeredUser in users)
@@ -228,7 +225,7 @@ public class ContactDomainEventHandler(
         var seenUserIds = userIds.ToHashSet();
         foreach (var userId in userIds)
         {
-            var built = await peerSettingsService.BuildAsync(req, new Peer(PeerType.User, userId), req.Layer);
+            var built = await peerSettingsService.BuildAsync(req, new Peer(PeerType.User, userId));
             updates.Add(new TUpdatePeerSettings
             {
                 Peer = new TPeerUser { UserId = userId },

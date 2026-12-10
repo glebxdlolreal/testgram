@@ -97,7 +97,7 @@ public class DraftDomainEventHandler(
     /// (<c>MessagesManager::on_update_dialog_draft_message</c>) — that is, only when it knows the user
     /// or the chat. Typing into a chat with no history is exactly that case.
     /// </summary>
-    private async Task<List<ILayeredUser>> GetUsersAsync(Peer peer)
+    private async Task<List<TUser>> GetUsersAsync(Peer peer)
     {
         // PeerType.Self is the Saved Messages chat: still a user, and its own draft.
         return peer.PeerType is PeerType.User or PeerType.Self

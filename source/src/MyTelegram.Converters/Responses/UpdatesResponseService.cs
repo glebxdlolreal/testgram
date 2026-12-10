@@ -43,7 +43,7 @@ public class UpdatesResponseService(
                         updates.Users[i] = userResponseService.ToLayeredData(user, layer); ;
                     }
 
-                    if (updates.Users[i] is ILayeredUser layeredUser)
+                    if (updates.Users[i] is TUser layeredUser)
                     {
                         layeredUser.AccessHash =
                             accessHashHelper2.GenerateAccessHash(userId, accessHashKeyId, layeredUser.Id, AccessHashType.User);
@@ -58,7 +58,7 @@ public class UpdatesResponseService(
                         updates.Chats[i] = channelResponseService.ToLayeredData(channel, layer);
                     }
 
-                    if (updates.Chats[i] is ILayeredChannel layeredChannel)
+                    if (updates.Chats[i] is TChannel layeredChannel)
                     {
                         layeredChannel.AccessHash = accessHashHelper2.GenerateAccessHash(userId, accessHashKeyId, layeredChannel.Id, AccessHashType.Channel);
                         if (layeredResponseExtraData != null && layeredResponseExtraData.BannedRights != 0)

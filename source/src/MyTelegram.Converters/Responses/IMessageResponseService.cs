@@ -4,8 +4,8 @@ namespace MyTelegram.Converters.Responses;
 
 public interface IMessageResponseService
 {
-    ILayeredMessage ToLayeredData(TMessage latestLayerData, int layer);
-    ILayeredServiceMessage ToLayeredData(TMessageService latestLayerData, int layer);
+    TMessage ToLayeredData(TMessage latestLayerData, int layer);
+    TMessageService ToLayeredData(TMessageService latestLayerData, int layer);
 
     [return: NotNullIfNotNull(nameof(message))]
     IMessage? ToLayeredData(IMessage? message, int layer);

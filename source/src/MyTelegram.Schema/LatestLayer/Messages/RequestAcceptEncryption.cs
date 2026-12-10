@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHAT_ID_INVALID The provided chat id is invalid.</c></para>
 /// <para><c>400 ENCRYPTION_ALREADY_ACCEPTED Secret chat already accepted.</c></para>
-/// <para><c>400 ENCRYPTION_ALREADY_DECLINED The secret chat was already declined. </c></para>
+/// <para><c>400 ENCRYPTION_ALREADY_DECLINED The secret chat was already declined.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.acceptEncryption" /></para>
 /// </summary>
 /// <remarks>
@@ -35,13 +35,9 @@ public sealed partial class RequestAcceptEncryption : IRequest<MyTelegram.Schema
     /// </summary>
     public long KeyFingerprint { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(GB);

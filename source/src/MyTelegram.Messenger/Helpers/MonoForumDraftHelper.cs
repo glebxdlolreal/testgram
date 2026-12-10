@@ -29,7 +29,7 @@ internal static class MonoForumDraftHelper
                 continue;
             }
 
-            result[savedPeerId.PeerId] = draftConverterService.ToDraftMessage(draft, layer);
+            result[savedPeerId.PeerId] = draftConverterService.ToDraftMessage(draft);
         }
 
         return result;

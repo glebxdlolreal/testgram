@@ -18,7 +18,7 @@ namespace MyTelegram.Services.Tests;
 public sealed class CoreWrappersAndInfraTests
 {
     [Fact]
-    public void ObjectIdConsts_All12UpdatedLayer224ConstructorsMatchSchema()
+    public void ObjectIdConsts_UpdatedLayer237ConstructorsMatchSchema()
     {
         var handlers = ObjectIdConsts.CommandServerHandlers;
 
@@ -33,27 +33,42 @@ public sealed class CoreWrappersAndInfraTests
         handlers.ShouldContainKey(new RequestSendMessage().ConstructorId);
         handlers.ShouldContainKey(new RequestSendStory().ConstructorId);
         handlers.ShouldContainKey(new RequestToggleForum().ConstructorId);
+        handlers.ShouldContainKey(new RequestToggleJoinRequest().ConstructorId);
         handlers.ShouldContainKey(new RequestUnpinAllMessages().ConstructorId);
         handlers.ShouldContainKey(new MyTelegram.Schema.Channels.RequestUpdateColor().ConstructorId);
         handlers.ShouldContainKey(new MyTelegram.Schema.Account.RequestUpdateColor().ConstructorId);
-        handlers.ShouldContainKey(new RequestEditCreator().ConstructorId);
         handlers.ShouldContainKey(new MyTelegram.Schema.Messages.RequestEditChatCreator().ConstructorId);
         handlers.ShouldContainKey(new MyTelegram.Schema.Messages.RequestCreateForumTopic().ConstructorId);
         handlers.ShouldContainKey(new MyTelegram.Schema.Messages.RequestEditForumTopic().ConstructorId);
+
+        // Layer 237 updated/new command CIDs
+        handlers.ShouldContainKey(new RequestJoinChannel().ConstructorId);
+        handlers.ShouldContainKey(new RequestImportChatInvite().ConstructorId);
+        handlers.ShouldContainKey(new RequestComposeMessageWithAI().ConstructorId);
+        handlers.ShouldContainKey(new MyTelegram.Schema.Bots.RequestSetCustomVerification().ConstructorId);
+        handlers.ShouldContainKey(new MyTelegram.Schema.Payments.RequestGetStarGiftWithdrawalUrl().ConstructorId);
+        handlers.ShouldContainKey(new MyTelegram.Schema.Account.RequestUploadWallPaper().ConstructorId);
+        handlers.ShouldContainKey(new RequestAcceptUrlAuth().ConstructorId);
+        handlers.ShouldContainKey(new RequestEditInlineBotMessage().ConstructorId);
+        handlers.ShouldContainKey(new MyTelegram.Schema.Auth.RequestReportMissingCode().ConstructorId);
+
+        ObjectIdConsts.InvokeAfterMsgId.ShouldBe(new RequestInvokeAfterMsg().ConstructorId);
     }
 
     [Fact]
-    public void ForwardMessagesLegacy_NoDuplicateHandlerRegistrationOn0x41d41ade()
+    public void ForwardMessagesLegacy_RemovedAndOnlyCanonicalPlusLayerNRemain()
     {
-        // ForwardMessagesLegacyHandler must NOT implement IObjectHandler anymore; only LayerN ForwardMessagesHandler owns 0x41d41ade.
+        // ForwardMessagesLegacyHandler was removed in Layer 237; only LayerN and LatestLayer ForwardMessagesHandler remain.
         var messengerAsm = typeof(GroupCallDocument).Assembly;
+        messengerAsm.GetTypes().Any(t => t.Name == "ForwardMessagesLegacyHandler").ShouldBeFalse();
+
         var handlers = messengerAsm.GetTypes()
             .Where(t => !t.IsAbstract && !t.IsInterface && typeof(IObjectHandler).IsAssignableFrom(t))
             .Where(t => t.Name.Contains("ForwardMessages", StringComparison.Ordinal))
             .ToList();
 
-        handlers.Any(t => t.Name == "ForwardMessagesLegacyHandler").ShouldBeFalse();
         handlers.Any(t => t.Namespace?.EndsWith("LayerN.Messages") == true && t.Name == "ForwardMessagesHandler").ShouldBeTrue();
+        handlers.Any(t => t.Namespace?.EndsWith("LatestLayer.Messages") == true && t.Name == "ForwardMessagesHandler").ShouldBeTrue();
     }
 
     [Fact]
@@ -234,5 +249,5 @@ public sealed class CoreWrappersAndInfraTests
     }
 
     private static IRequestInput CreateInput(long reqMsgId, uint objectId) =>
-        new RequestInput("conn-1", MyTelegram.Abstractions.ConnectionType.Generic, Guid.NewGuid(), objectId, reqMsgId, 1, 42, 100, 100, 224, 0, DeviceType.Desktop, "127.0.0.1", 1, 100);
+        new RequestInput("conn-1", MyTelegram.Abstractions.ConnectionType.Generic, Guid.NewGuid(), objectId, reqMsgId, 1, 42, 100, 100, Layers.LayerLatest, 0, DeviceType.Desktop, "127.0.0.1", 1, 100);
 }

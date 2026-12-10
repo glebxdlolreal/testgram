@@ -32,7 +32,8 @@ internal sealed class GetDifferenceHandler(
     IAckCacheService ackCacheService,
     IDifferenceConverterService differenceConverterService,
     ISecretChatMessageStore secretChatMessageStore,
-    IChannelAppService? channelAppService = null)
+    IChannelAppService? channelAppService = null,
+    ICommandBus? commandBus = null)
     : RpcResultObjectHandler<RequestGetDifference, IDifference>
 {
     protected override async Task<IDifference> HandleCoreAsync(IRequestInput input, RequestGetDifference obj)
@@ -187,6 +188,31 @@ internal sealed class GetDifferenceHandler(
             }
 
             await ackCacheService.AddRpcPtsToCacheAsync(input.ReqMsgId, maxPts, maxGlobalSeqNo, new Peer(PeerType.User, input.UserId), true);
+
+            // session-server:1.49.237+ no longer publishes ACK events (RpcMessageHasSentEvent /
+            // AcksDataReceivedEvent) back to Messenger, so advance PtsForAuthKeyId directly when the
+            // GlobalSeqNo or Pts cursor moves forward to prevent getDifference from replaying forever.
+            var newPtsForCursor = maxPts > (ptsForAuthKeyIdReadModel?.Pts ?? 0) ? maxPts : 0;
+            var newGlobalSeqNoForCursor = maxGlobalSeqNo > globalSeqNo ? maxGlobalSeqNo : 0;
+            if (commandBus != null &&
+                input.PermAuthKeyId != 0 &&
+                (newGlobalSeqNoForCursor > 0 || newPtsForCursor > 0))
+            {
+                try
+                {
+                    await commandBus.PublishAsync(new UpdatePtsForAuthKeyIdCommand(
+                        PtsId.Create(input.UserId, input.PermAuthKeyId),
+                        input.UserId,
+                        input.PermAuthKeyId,
+                        newPtsForCursor,
+                        0,
+                        newGlobalSeqNoForCursor));
+                }
+                catch (global::EventFlow.Exceptions.OptimisticConcurrencyException)
+                {
+                    // Another concurrent getDifference for the same auth key already advanced the cursor.
+                }
+            }
         }
 
         dto.MessageList = dto.MessageList.OrderBy(p => p.MessageId).ToList();
@@ -239,8 +265,7 @@ internal sealed class GetDifferenceHandler(
             encryptedMessages,
             secretChatQts,
             encryptedMessagesTruncated,
-            updatesTruncated: ptsTruncated || channelTruncated || userTruncated,
-            layer: input.Layer);
+            updatesTruncated: ptsTruncated || channelTruncated || userTruncated);
 
         // When pts_limit sliced the user pts stream, report the highest pts actually delivered in
         // IntermediateState so the client resumes from there rather than skipping past undelivered rows.

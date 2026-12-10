@@ -94,7 +94,7 @@ internal static class SecretChatTestHarness
         return new TInputEncryptedChat { ChatId = chatId, AccessHash = accessHash };
     }
 
-    public static TestRequestInput Input(long userId, long permAuthKeyId, int layer = 224)
+    public static TestRequestInput Input(long userId, long permAuthKeyId, int layer = 237)
     {
         return new TestRequestInput(userId, permAuthKeyId, layer);
     }
@@ -549,4 +549,7 @@ internal sealed class TestRequestInput(long userId, long permAuthKeyId, int laye
     public string ClientIp => string.Empty;
     public long SessionId => 0;
     public long AccessHashKeyId { get; set; }
+    public long InvokeAfterMsgId { get; set; }
+    public int DcId => 0;
+    public long TakeoutId { get; set; }
 }

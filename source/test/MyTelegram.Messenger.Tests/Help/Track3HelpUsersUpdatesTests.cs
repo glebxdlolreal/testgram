@@ -47,7 +47,7 @@ public class Track3HelpUsersUpdatesTests
         input.SetupGet(x => x.PermAuthKeyId).Returns(permAuthKeyId);
         input.SetupGet(x => x.AccessHashKeyId).Returns(permAuthKeyId);
         input.SetupGet(x => x.ReqMsgId).Returns(777);
-        input.SetupGet(x => x.Layer).Returns(224);
+        input.SetupGet(x => x.Layer).Returns(237);
         return input.Object;
     }
 
@@ -281,8 +281,8 @@ public class Track3HelpUsersUpdatesTests
         var userConverter = new Mock<IUserConverterService>();
         userConverter.Setup(u => u.GetUserListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .ReturnsAsync(new List<ILayeredUser> { new TUser { Id = TargetUserId, FirstName = "Alice" } });
+                It.IsAny<bool>(), It.IsAny<bool>()))
+            .ReturnsAsync(new List<TUser> { new TUser { Id = TargetUserId, FirstName = "Alice" } });
 
         var handler = new GetRecentMeUrlsHandler(
             store, mongo.Database, userConverter.Object, Mock.Of<IChatConverterService>());
@@ -316,7 +316,7 @@ public class Track3HelpUsersUpdatesTests
 
         var chatConverter = new Mock<IChatConverterService>();
         chatConverter.Setup(c => c.GetChannelAsync(
-                It.IsAny<IRequestWithAccessHashKeyId>(), ChannelId, false, false, It.IsAny<int>()))
+                It.IsAny<IRequestWithAccessHashKeyId>(), ChannelId, false, false, It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = ChannelId, Title = "Official News", Photo = new TChatPhotoEmpty() });
 
         var dismissed = new Mock<IDismissedSuggestionAppService>();

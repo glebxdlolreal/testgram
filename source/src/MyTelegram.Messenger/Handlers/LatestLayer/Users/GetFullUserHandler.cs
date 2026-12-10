@@ -56,7 +56,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         var peerSettingsResult = await peerSettingsService.BuildAsync(input, targetPeer, input.Layer);
 
         var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(input.Layer).ToPeerNotifySettings(peerNotifySettingReadModel?.NotifySettings ?? PeerNotifySettings.DefaultSettings);
-        var userFull = userConverterService.ToUserFull(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels, input.Layer);
+        var userFull = userConverterService.ToUserFull(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels);
         userFull.Settings = peerSettingsResult.Settings;
         userFull.NotifySettings = peerNotifySettings;
         var (isBlocked, isBlockedMyStoriesFrom) = input.UserId != targetUserId
@@ -91,7 +91,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             userFull.SponsoredEnabled = userReadModel.Premium &&
                 await sponsoredMessagesService.IsSponsoredEnabledForUserAsync(input.UserId);
         }
-        var user = userConverterService.ToUser(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels, input.Layer);
+        var user = userConverterService.ToUser(input, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel, privacyReadModels);
         if (input.UserId != targetUserId)
         {
             if (blockedByTarget && user is TUser { Deleted: false } blockedTargetUser)
@@ -187,7 +187,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
 
             if (themeUserIds.Count > 0)
             {
-                var themeUsers = await userConverterService.GetUserListAsync(input, themeUserIds.ToList(), layer: input.Layer);
+                var themeUsers = await userConverterService.GetUserListAsync(input, themeUserIds.ToList());
                 foreach (var themeUser in themeUsers)
                 {
                     if (themeUser is TUser themeTUser && addedUserIds.Add(themeTUser.Id))
@@ -464,7 +464,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         var channelTopMessageId = await queryProcessor.ProcessAsync(new GetChannelTopMessageIdQuery(channelId))
             ?? channelReadModel.TopMessageId;
 
-        var channel = await chatConverterService.GetChannelAsync(input, channelId, true, null, input.Layer, throwIfNotFound: false);
+        var channel = await chatConverterService.GetChannelAsync(input, channelId, true, null, throwIfNotFound: false);
         if (channel == null)
         {
             return null;
@@ -480,12 +480,12 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
     /// badge of the profile being opened: the full constructor on <c>userFull</c>, the bare icon on
     /// the <c>user</c> that travels with it.
     /// </summary>
-    private async Task SetBotVerificationAsync(long userId, IUserFull? userFull, ILayeredUser? user)
+    private async Task SetBotVerificationAsync(long userId, IUserFull? userFull, IUser? user)
     {
         var doc = await botVerificationStore.GetForUserAsync(userId);
         if (doc == null || doc.Icon == 0) return;
 
-        var bv = new TBotVerification { BotId = doc.BotId, Icon = doc.Icon, Description = doc.Description };
+        var bv = doc.ToBotVerification();
         if (userFull != null) userFull.BotVerification = bv;
         if (user is TUser tUser) tUser.BotVerificationIcon = doc.Icon;
     }
@@ -582,7 +582,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
                 Icon = settings.Icon,
                 Company = settings.Company,
                 CanModifyCustomDescription = settings.CanModifyCustomDescription,
-                CustomDescription = settings.CustomDescription
+                CustomDescription = settings.ToCustomDescriptionTextWithEntities()
             };
         }
 
@@ -598,9 +598,9 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             (managerVal.IsInt64 || managerVal.IsInt32))
         {
             var managerId = managerVal.ToInt64();
-            if (managerId > 0)
+            if (managerId > 0 && userFull is MyTelegram.Schema.TUserFull tUserFull)
             {
-                userFull.BotManagerId = managerId;
+                tUserFull.BotManagerId = managerId;
             }
         }
     }

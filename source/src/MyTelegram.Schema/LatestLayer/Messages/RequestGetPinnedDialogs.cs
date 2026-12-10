@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Get pinned dialogs
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 FOLDER_ID_INVALID Invalid folder ID. </c></para>
+/// <para><c>400 FOLDER_ID_INVALID Invalid folder ID.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getPinnedDialogs" /></para>
 /// </summary>
 /// <remarks>
@@ -22,13 +22,9 @@ public sealed partial class RequestGetPinnedDialogs : IRequest<MyTelegram.Schema
     /// </summary>
     public int FolderId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(FolderId);
     }

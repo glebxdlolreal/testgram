@@ -1,5 +1,6 @@
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Entities;
 using MyTelegram.Messenger.Services.Interfaces;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
@@ -61,13 +62,15 @@ internal sealed class SetCustomVerificationHandler(
             return new TBoolTrue();
         }
 
+        var (descriptionText, entitiesBytes) = ResolveDescription(settings!, obj.CustomDescription);
         var document = new BotVerificationDocument
         {
             Id = targetUserId != 0 ? $"verification-user-{targetUserId}" : $"verification-channel-{targetChannelId}",
             BotId = botId,
             Icon = settings!.Icon,
             Company = settings.Company,
-            Description = ResolveDescription(settings, obj.CustomDescription),
+            Description = descriptionText,
+            EntitiesBytes = entitiesBytes,
             UserId = targetUserId,
             ChannelId = targetChannelId
         };
@@ -185,24 +188,33 @@ internal sealed class SetCustomVerificationHandler(
     /// The bot's own description wins when it is allowed to set one, then the organisation's default,
     /// and finally the wording the official server falls back to.
     /// </summary>
-    private static string ResolveDescription(BotVerifierSettingsDocument settings, string? customDescription)
+    private static (string Text, byte[]? EntitiesBytes) ResolveDescription(
+        BotVerifierSettingsDocument settings,
+        ITextWithEntities? customDescription)
     {
-        if (settings.CanModifyCustomDescription && !string.IsNullOrWhiteSpace(customDescription))
+        if (customDescription != null)
         {
-            if (System.Text.Encoding.UTF8.GetByteCount(customDescription) > DescriptionLengthLimit)
+            MessageEntityValidator.Validate(customDescription.Text, customDescription.Entities);
+        }
+
+        if (settings.CanModifyCustomDescription &&
+            customDescription != null &&
+            !string.IsNullOrWhiteSpace(customDescription.Text))
+        {
+            if (System.Text.Encoding.UTF8.GetByteCount(customDescription.Text) > DescriptionLengthLimit)
             {
                 throw new RpcException(new RpcError(400, "DESCRIPTION_TOO_LONG"));
             }
 
-            return customDescription;
+            return (customDescription.Text, BotVerificationDocument.SerializeEntities(customDescription.Entities));
         }
 
         if (!string.IsNullOrWhiteSpace(settings.CustomDescription))
         {
-            return settings.CustomDescription;
+            return (settings.CustomDescription, settings.CustomDescriptionEntitiesBytes);
         }
 
-        return $"Was verified by organization \"{settings.Company}\"";
+        return ($"Was verified by organization \"{settings.Company}\"", null);
     }
 
     /// <summary>

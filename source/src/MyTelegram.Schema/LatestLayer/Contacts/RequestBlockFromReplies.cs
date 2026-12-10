@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Contacts;
 /// Stop getting notifications about <a href="https://corefork.telegram.org/api/discussion">discussion replies</a> of a certain user in <code>@replies</code>
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 MSG_ID_INVALID Invalid message ID provided. </c></para>
+/// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.blockFromReplies" /></para>
 /// </summary>
 /// <remarks>
@@ -42,18 +42,20 @@ public sealed partial class RequestBlockFromReplies : IRequest<MyTelegram.Schema
     /// </summary>
     public int MsgId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (DeleteMessage) { Flags = Flags.SetBit(0); }
-        if (DeleteHistory) { Flags = Flags.SetBit(1); }
-        if (ReportSpam) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (DeleteMessage) { flags = flags.SetBit(0); }
+        if (DeleteHistory) { flags = flags.SetBit(1); }
+        if (ReportSpam) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(MsgId);
     }
 

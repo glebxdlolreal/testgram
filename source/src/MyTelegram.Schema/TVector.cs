@@ -3,12 +3,27 @@
 [TlObject(0x1cb5c415)]
 public class TVector<T> : IObject, IList<T>
 {
-    private readonly List<T> _list;
     private static readonly ISerializer<T> Serializer = SerializerFactory.CreateSerializer<T>();
+    private readonly List<T> _list;
 
     public TVector()
     {
         _list = [];
+    }
+
+    private TVector(List<T> list)
+    {
+        _list = list;
+    }
+
+    /// <summary>
+    /// Creates an empty vector with pre-allocated capacity. Kept as a static factory instead of a
+    /// <c>TVector(int)</c> constructor because an <c>int</c> overload silently shadows
+    /// <c>TVector(params T[])</c> for single-element <c>new TVector&lt;int&gt;(id)</c> calls.
+    /// </summary>
+    public static TVector<T> WithCapacity(int capacity)
+    {
+        return new TVector<T>(new List<T>(capacity));
     }
 
     public TVector(IEnumerable<T> collection)
@@ -19,32 +34,6 @@ public class TVector<T> : IObject, IList<T>
     public TVector(params T[] items)
     {
         _list = new List<T>(items);
-    }
-
-    public uint ConstructorId => 0x1cb5c415;
-    public void Serialize(IBufferWriter<byte> writer)
-    {
-        writer.Write(ConstructorId);
-        writer.Write(_list.Count);
-        foreach (var item in _list)
-        {
-            Serializer.Serialize(item, writer);
-        }
-    }
-
-    public void Deserialize(ref ReadOnlyMemory<byte> buffer)
-    {
-        var count = buffer.ReadInt32();
-        TVectorCountGuard.Validate(count, buffer.Length);
-        if (count > 0)
-        {
-            _list.Capacity = count;
-            for (int i = 0; i < count; i++)
-            {
-                var item = Serializer.Deserialize(ref buffer);
-                _list.Add(item);
-            }
-        }
     }
 
     public IEnumerator<T> GetEnumerator()
@@ -60,11 +49,6 @@ public class TVector<T> : IObject, IList<T>
     public void Add(T item)
     {
         _list.Add(item);
-    }
-
-    public void AddRange(IEnumerable<T> items)
-    {
-        _list.AddRange(items);
     }
 
     public void Clear()
@@ -112,8 +96,68 @@ public class TVector<T> : IObject, IList<T>
         get => _list[index];
         set => _list[index] = value;
     }
-}
 
+    public uint ConstructorId => 0x1cb5c415;
+
+    public void Serialize(IBufferWriter<byte> writer)
+    {
+        writer.Write(ConstructorId);
+        writer.Write(_list.Count);
+        foreach (var item in _list)
+        {
+            Serializer.Serialize(item, writer);
+        }
+    }
+
+    public void Deserialize(ref ReadOnlyMemory<byte> buffer)
+    {
+        var count = buffer.ReadInt32();
+        TVectorCountGuard.Validate(count, buffer.Length);
+        if (count > 0)
+        {
+            _list.EnsureCapacity(_list.Count + count);
+            for (var i = 0; i < count; i++)
+            {
+                _list.Add(Serializer.Deserialize(ref buffer));
+            }
+        }
+    }
+
+    public int GetLength()
+    {
+        int length = 4 + 4; // ConstructorId + Count
+        foreach (var item in _list)
+        {
+            switch (item)
+            {
+                case IObject obj:
+                    length += obj.GetLength();
+                    break;
+                case int or uint or bool:
+                    length += 4;
+                    break;
+                case long or double:
+                    length += 8;
+                    break;
+                case string stringItem:
+                    length += stringItem.GetTLLength();
+                    break;
+                case byte[] bytesItem:
+                    length += bytesItem.GetTLLength();
+                    break;
+                case ReadOnlyMemory<byte> readOnlyMemoryItem:
+                    length += readOnlyMemoryItem.GetTLLength();
+                    break;
+            }
+        }
+        return length;
+    }
+
+    public void AddRange(IEnumerable<T> items)
+    {
+        _list.AddRange(items);
+    }
+}
 internal static class TVectorCountGuard
 {
     // Every vector element takes at least 4 bytes, so a count larger than remaining/4 is invalid.

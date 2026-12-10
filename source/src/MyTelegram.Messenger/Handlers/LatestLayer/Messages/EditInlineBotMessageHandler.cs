@@ -289,15 +289,15 @@ internal sealed class EditInlineBotMessageHandler(
 
         foreach (var row in inlineMarkup.Rows)
         {
-            if (row is not TKeyboardButtonRow buttonRow || buttonRow.Buttons == null)
+            if (row is not TKeyboardInlineButtonRow buttonRow || buttonRow.Buttons == null)
             {
                 continue;
             }
 
             foreach (var button in buttonRow.Buttons)
             {
-                if (button is TKeyboardButtonCallback cb &&
-                    (string.IsNullOrEmpty(cb.Data) || Encoding.UTF8.GetByteCount(cb.Data) > MaxCallbackButtonDataBytes))
+                if (button is TKeyboardInlineButton { Type: TInlineButtonTypeCallback cb } &&
+                    (cb.Data.IsEmpty || cb.Data.Length > MaxCallbackButtonDataBytes))
                 {
                     RpcErrors.RpcErrors400.ButtonDataInvalid.ThrowRpcError();
                 }

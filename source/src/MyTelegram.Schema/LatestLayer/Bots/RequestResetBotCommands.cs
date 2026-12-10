@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Bots;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 LANG_CODE_INVALID The specified language code is invalid.</c></para>
-/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot. </c></para>
+/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.resetBotCommands" /></para>
 /// </summary>
 /// <remarks>
@@ -29,13 +29,9 @@ public sealed partial class RequestResetBotCommands : IRequest<IBool>
     /// </summary>
     public string LangCode { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Scope);
         writer.Write(LangCode);

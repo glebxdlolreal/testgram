@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Empty draft
 /// <para>See <a href="https://corefork.telegram.org/constructor/draftMessageEmpty" /></para>
 /// </summary>
-[TlObject(0x1b0c841a)]
+[TlObject(0x22c44bc8)]
 public sealed partial class TDraftMessageEmpty : IDraftMessage
 {
-    public uint ConstructorId => 0x1b0c841a;
+    public uint ConstructorId => 0x22c44bc8;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -20,22 +20,32 @@ public sealed partial class TDraftMessageEmpty : IDraftMessage
     /// </summary>
     public int? Date { get; set; }
 
-    public void ComputeFlag()
+    /// <summary>
+    /// See <a href="https://corefork.telegram.org/type/InputAiComposeStyle" />
+    /// </summary>
+    public MyTelegram.Schema.IInputAiComposeStyle? AiStyle { get; set; }
+
+    public int CalculateFlags()
     {
-        if (/*Date != 0 && */Date.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*Date != 0 && */Date.HasValue) { flags = flags.SetBit(0); }
+        if (AiStyle != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Date.Value); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Date.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(AiStyle); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
     {
         Flags = buffer.ReadInt32();
         if (Flags.IsBitSet(0)) { Date = buffer.ReadInt32(); }
+        if (Flags.IsBitSet(1)) { AiStyle = buffer.Read<MyTelegram.Schema.IInputAiComposeStyle>(); }
     }
 }

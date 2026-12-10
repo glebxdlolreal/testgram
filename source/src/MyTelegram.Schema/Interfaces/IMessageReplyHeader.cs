@@ -13,6 +13,6 @@ namespace MyTelegram.Schema;
 /// </remarks>
 [JsonDerivedType(typeof(TMessageReplyHeader), nameof(TMessageReplyHeader))]
 [JsonDerivedType(typeof(TMessageReplyStoryHeader), nameof(TMessageReplyStoryHeader))]
-public interface IMessageReplyHeader : IObject
+public partial interface IMessageReplyHeader : IObject
 {
 }

@@ -221,12 +221,11 @@ public class BlockApiTests
                 It.IsAny<IReadOnlyCollection<IUserReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IContactReadModel>>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>>(),
-                It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>>()))
             .ReturnsAsync((IRequestWithAccessHashKeyId _, IReadOnlyCollection<IUserReadModel> list,
                 IReadOnlyCollection<IPhotoReadModel> _, IReadOnlyCollection<IContactReadModel> _,
-                IReadOnlyCollection<IPrivacyReadModel> _, int _) =>
-                list.Select(rm => (ILayeredUser)new TUser { Id = rm.UserId }).ToList());
+                IReadOnlyCollection<IPrivacyReadModel> _) =>
+                list.Select(rm => new TUser { Id = rm.UserId }).ToList());
 
         var handler = new GetBlockedHandler(
             blocks,
@@ -441,7 +440,7 @@ public class BlockApiTests
         userApp.Setup(u => u.GetAsync(UserA)).ReturnsAsync(targetRm.Object);
 
         var userConverter = new Mock<IUserConverterService>();
-        userConverter.Setup(u => u.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), UserA, false, false, 222))
+        userConverter.Setup(u => u.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), UserA, false, false))
             .ReturnsAsync(new TUser { Id = UserA });
 
         var peerHelper = new Mock<IPeerHelper>();

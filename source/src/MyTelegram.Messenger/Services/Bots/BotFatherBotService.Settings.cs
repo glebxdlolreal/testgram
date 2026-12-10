@@ -331,11 +331,14 @@ public partial class BotFatherBotService
                         "They will get full control of the bot: they will be able to access the bot's messages and even " +
                         "delete it. The transfer is permanent, so please consider it carefully."),
             InlineRows(
-                InlineRow(new TKeyboardButtonCallback
+                InlineRow(new TKeyboardInlineButton
                 {
                     Text = TransferConfirmation,
-                    Data = $"transfer_do:{username}:{recipientId}",
-                    RequiresPassword = true
+                    Type = new TInlineButtonTypeCallback
+                    {
+                        Data = System.Text.Encoding.UTF8.GetBytes($"transfer_do:{username}:{recipientId}"),
+                        RequiresPassword = true
+                    }
                 }),
                 InlineRow(Btn("Nope, nevermind", $"bot_select:{username}"))));
     }

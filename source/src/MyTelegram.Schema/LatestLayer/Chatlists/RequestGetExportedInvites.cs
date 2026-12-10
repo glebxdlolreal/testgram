@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Chatlists;
 /// List all <a href="https://corefork.telegram.org/api/links#chat-folder-links">chat folder deep links »</a> associated to a folder
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 FILTER_ID_INVALID The specified filter ID is invalid. </c></para>
+/// <para><c>400 FILTER_ID_INVALID The specified filter ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/chatlists.getExportedInvites" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestGetExportedInvites : IRequest<MyTelegram.Sche
     /// </summary>
     public MyTelegram.Schema.IInputChatlist Chatlist { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Chatlist);
     }

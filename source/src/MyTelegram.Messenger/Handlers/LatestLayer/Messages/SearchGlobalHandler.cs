@@ -78,7 +78,7 @@ internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, 
             MaxDate = obj.MaxDate,
             OffsetRate = obj.OffsetRate
         });
-        return getHistoryConverterService.ToMessages(input, getMessageOutput, input.Layer);
+        return getHistoryConverterService.ToMessages(input, getMessageOutput);
     }
 
     private static int NormalizeLimit(int limit)

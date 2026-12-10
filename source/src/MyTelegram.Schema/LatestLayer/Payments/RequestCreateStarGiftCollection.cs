@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Payments;
 /// Create a <a href="https://corefork.telegram.org/api/gifts#gift-collections">star gift collection »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.createStarGiftCollection" /></para>
 /// </summary>
 /// <remarks>
@@ -34,13 +34,9 @@ public sealed partial class RequestCreateStarGiftCollection : IRequest<MyTelegra
     /// </summary>
     public TVector<MyTelegram.Schema.IInputSavedStarGift> Stargift { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(Title);

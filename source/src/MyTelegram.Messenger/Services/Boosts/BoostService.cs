@@ -402,7 +402,6 @@ public sealed class BoostService(
                     channelId,
                     checkChannelMember: true,
                     channelMemberIsLeft: false,
-                    layer: Layers.LayerLatest,
                     throwIfNotFound: false);
                 if (chat != null)
                 {
@@ -453,7 +452,7 @@ public sealed class BoostService(
                 cancellationToken);
         var chats = channelIdList.Count == 0
             ? []
-            : await chatConverterService.GetChannelListAsync(input, channelIdList, channelMemberReadModels, input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, channelIdList, channelMemberReadModels);
 
         return new TMyBoosts
         {

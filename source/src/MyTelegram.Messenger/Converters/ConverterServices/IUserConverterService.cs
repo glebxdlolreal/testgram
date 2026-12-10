@@ -8,36 +8,35 @@ public interface IUserConverterService
     /// <c>true</c>, which silently leaked last seen, profile photos and phone numbers from
     /// every call site that forgot to pass the flag.
     /// </remarks>
-    Task<ILayeredUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId, bool skipSetContactProperties = true,
-        bool skipPrivacy = false, int layer = 0);
+    Task<TUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId, bool skipSetContactProperties = true,
+        bool skipPrivacy = false);
 
     /// <inheritdoc cref="GetUserAsync"/>
-    Task<List<ILayeredUser>> GetUserListAsync(IRequestWithAccessHashKeyId request, List<long> userIds, bool skipSetContactProperties = true,
-        bool skipCheckPrivacy = false, int layer = 0);
+    Task<List<TUser>> GetUserListAsync(IRequestWithAccessHashKeyId request, List<long> userIds, bool skipSetContactProperties = true,
+        bool skipCheckPrivacy = false);
 
-    Task<IUserFull> GetUserFullAsync(IRequestWithAccessHashKeyId request, long userId, int layer = 0);
+    Task<IUserFull> GetUserFullAsync(IRequestWithAccessHashKeyId request, long userId);
 
     IUserFull ToUserFull(IRequestWithAccessHashKeyId request,
         IUserReadModel userReadModel,
         IReadOnlyCollection<IPhotoReadModel>? photoReadModels,
         IReadOnlyCollection<IContactReadModel>? contactReadModels,
-        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels, int layer = 0);
-    ILayeredUser ToUser(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
-        IContactReadModel? contactReadModel = null, IContactReadModel? targetUserContactReadModel = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0);
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels);
+    TUser ToUser(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
+        IContactReadModel? contactReadModel = null, IContactReadModel? targetUserContactReadModel = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null);
 
-    List<ILayeredUser> ToUserList(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels,
+    List<TUser> ToUserList(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels,
         IReadOnlyCollection<IPhotoReadModel> photoReadModels,
         IReadOnlyCollection<IContactReadModel> contactReadModels,
-        IReadOnlyCollection<IPrivacyReadModel> privacyReadModels, int layer = 0);
+        IReadOnlyCollection<IPrivacyReadModel> privacyReadModels);
 
-    Task<List<ILayeredUser>> ToUserListAsync(IRequestWithAccessHashKeyId request,
+    Task<List<TUser>> ToUserListAsync(IRequestWithAccessHashKeyId request,
         IReadOnlyCollection<IUserReadModel> userReadModels,
         IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
         IReadOnlyCollection<IContactReadModel>? contactReadModels = null,
-        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null,
-        int layer = 0) =>
-        Task.FromResult(ToUserList(request, userReadModels, photoReadModels ?? [], contactReadModels ?? [], privacyReadModels ?? [], layer));
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null) =>
+        Task.FromResult(ToUserList(request, userReadModels, photoReadModels ?? [], contactReadModels ?? [], privacyReadModels ?? []));
 
-    Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<ILayeredUser> users,
+    Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<TUser> users,
         IReadOnlyCollection<IContactReadModel>? contactReadModels) => Task.CompletedTask;
 }

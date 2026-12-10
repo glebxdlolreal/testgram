@@ -35,9 +35,9 @@ internal sealed class JoinChannelHandler(
     IMongoDatabase mongoDatabase,
     IPremiumLimitGuard premiumLimitGuard,
     IChannelInputResolver channelInputResolver)
-    : RpcResultObjectHandler<RequestJoinChannel, IUpdates>
+    : RpcResultObjectHandler<RequestJoinChannel, MyTelegram.Schema.Messages.IChatInviteJoinResult>
 {
-    protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestJoinChannel obj)
+    protected override async Task<MyTelegram.Schema.Messages.IChatInviteJoinResult> HandleCoreAsync(IRequestInput input, RequestJoinChannel obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
         var channelReadModel = await channelAppService.GetAsync(channelId);

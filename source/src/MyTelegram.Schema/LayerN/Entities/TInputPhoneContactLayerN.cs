@@ -45,4 +45,9 @@ public sealed partial class TInputPhoneContactLayerN : IInputContact
         LastName = buffer.ReadString();
         Note = null;
     }
+
+    public int GetLength()
+    {
+        return 4 + 8 + Phone.GetTLLength() + FirstName.GetTLLength() + LastName.GetTLLength();
+    }
 }

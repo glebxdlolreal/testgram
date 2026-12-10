@@ -121,6 +121,6 @@ internal sealed class ChangePhoneHandler(
         }
 
         var updatedUser = await userAppService.GetAsync(input.UserId);
-        return userConverterService.ToUser(input, updatedUser!, layer: input.Layer);
+        return userConverterService.ToUser(input, updatedUser!);
     }
 }

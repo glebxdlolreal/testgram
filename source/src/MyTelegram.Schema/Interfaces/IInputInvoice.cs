@@ -39,6 +39,6 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TInputInvoicePremiumAuthCode), nameof(TInputInvoicePremiumAuthCode))]
 [JsonDerivedType(typeof(TInputInvoiceStarGiftDropOriginalDetails), nameof(TInputInvoiceStarGiftDropOriginalDetails))]
 [JsonDerivedType(typeof(TInputInvoiceStarGiftAuctionBid), nameof(TInputInvoiceStarGiftAuctionBid))]
-public interface IInputInvoice : IObject
+public partial interface IInputInvoice : IObject
 {
 }

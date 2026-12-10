@@ -2,7 +2,7 @@ using System.Threading;
 
 namespace MyTelegram.Messenger.Services;
 
-internal sealed record TakeoutSessionScope(
+public sealed record TakeoutSessionScope(
     long TakeoutId,
     bool Contacts = false,
     bool MessageUsers = false,

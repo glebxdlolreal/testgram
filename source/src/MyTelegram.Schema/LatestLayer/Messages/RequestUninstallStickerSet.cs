@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Uninstall a stickerset
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>406 STICKERSET_INVALID The provided sticker set is invalid. </c></para>
+/// <para><c>406 STICKERSET_INVALID The provided sticker set is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.uninstallStickerSet" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestUninstallStickerSet : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputStickerSet Stickerset { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Stickerset);
     }

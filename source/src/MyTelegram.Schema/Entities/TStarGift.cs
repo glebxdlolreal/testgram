@@ -7,7 +7,7 @@ namespace MyTelegram.Schema;
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGift" /></para>
 /// </summary>
 [TlObject(0x313a9547)]
-public sealed partial class TStarGift : ILayeredStarGift
+public sealed partial class TStarGift : IStarGift
 {
     public uint ConstructorId => 0x313a9547;
     /// <summary>
@@ -41,14 +41,16 @@ public sealed partial class TStarGift : ILayeredStarGift
     public bool LimitedPerUser { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, collectible gifts of this type may be used to generate a <a href="https://corefork.telegram.org/api/colors#collectible-message-palettes">message color palette and pattern »</a>.
     /// </summary>
     public bool PeerColorAvailable { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, this is a collectible gift that can only be bought through a <a href="https://corefork.telegram.org/api/auctions">collectible gift auction »</a>.
     /// </summary>
     public bool Auction { get; set; }
+
+    public bool New { get; set; }
 
     /// <summary>
     /// Identifier of the gift
@@ -133,83 +135,88 @@ public sealed partial class TStarGift : ILayeredStarGift
     public int? LockedUntilDate { get; set; }
 
     /// <summary>
-    ///  
+    /// Always set for gifts that can be bought on <a href="https://corefork.telegram.org/api/auctions">auctions »</a>, contains the <a href="https://corefork.telegram.org/api/links#auction-links">auction deep link slug »</a>.
     /// </summary>
     public string? AuctionSlug { get; set; }
 
     /// <summary>
-    ///  
+    /// Always set for gifts that can be bought on <a href="https://corefork.telegram.org/api/auctions">auctions »</a>, contains the number of gifts of this kind that are distributed on every round.
     /// </summary>
     public int? GiftsPerRound { get; set; }
 
     /// <summary>
-    ///  
+    /// Always set for gifts that can be bought on <a href="https://corefork.telegram.org/api/auctions">auctions »</a>, contains the UNIX timestamp indicating when will the auction start (or when the auction started, if it points to the past).
     /// </summary>
     public int? AuctionStartDate { get; set; }
 
     /// <summary>
-    ///  
+    /// Total number of possible <a href="https://corefork.telegram.org/api/gifts#listing-all-possible-collectible-variants">collectible variants »</a> for this gift type.
     /// </summary>
     public int? UpgradeVariants { get; set; }
 
     /// <summary>
-    ///  
+    /// Default background palette for this gift type, used when rendering gift cards and previews before a specific collectible backdrop is chosen.
     /// See <a href="https://corefork.telegram.org/type/StarGiftBackground" />
     /// </summary>
     public MyTelegram.Schema.IStarGiftBackground? Background { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Limited) { Flags = Flags.SetBit(0); }
-        if (SoldOut) { Flags = Flags.SetBit(1); }
-        if (Birthday) { Flags = Flags.SetBit(2); }
-        if (RequirePremium) { Flags = Flags.SetBit(7); }
-        if (LimitedPerUser) { Flags = Flags.SetBit(8); }
-        if (PeerColorAvailable) { Flags = Flags.SetBit(10); }
-        if (Auction) { Flags = Flags.SetBit(11); }
-        if (/*AvailabilityRemains != 0 && */AvailabilityRemains.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*AvailabilityTotal != 0 && */AvailabilityTotal.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*AvailabilityResale != 0 &&*/ AvailabilityResale.HasValue) { Flags = Flags.SetBit(4); }
-        if (/*UpgradeStars != 0 &&*/ UpgradeStars.HasValue) { Flags = Flags.SetBit(3); }
-        if (/*ResellMinStars != 0 &&*/ ResellMinStars.HasValue) { Flags = Flags.SetBit(4); }
-        if (Title != null) { Flags = Flags.SetBit(5); }
-        if (ReleasedBy != null) { Flags = Flags.SetBit(6); }
-        if (/*PerUserTotal != 0 && */PerUserTotal.HasValue) { Flags = Flags.SetBit(8); }
-        if (/*PerUserRemains != 0 && */PerUserRemains.HasValue) { Flags = Flags.SetBit(8); }
-        if (LockedUntilDate.HasValue) { Flags = Flags.SetBit(9); }
-        if (Auction && AuctionSlug != null) { Flags = Flags.SetBit(11); }
-        if (Auction && GiftsPerRound.HasValue) { Flags = Flags.SetBit(11); }
-        if (Auction && AuctionStartDate.HasValue) { Flags = Flags.SetBit(11); }
-        if (UpgradeVariants.HasValue) { Flags = Flags.SetBit(12); }
-        if (Background != null) { Flags = Flags.SetBit(13); }
+        var flags = 0;
+        if (Limited) { flags = flags.SetBit(0); }
+        if (SoldOut) { flags = flags.SetBit(1); }
+        if (Birthday) { flags = flags.SetBit(2); }
+        if (RequirePremium) { flags = flags.SetBit(7); }
+        if (LimitedPerUser) { flags = flags.SetBit(8); }
+        if (PeerColorAvailable) { flags = flags.SetBit(10); }
+        if (Auction) { flags = flags.SetBit(11); }
+        if (New) { flags = flags.SetBit(14); }
+        if (/*AvailabilityRemains != 0 && */AvailabilityRemains.HasValue) { flags = flags.SetBit(0); }
+        if (/*AvailabilityTotal != 0 && */AvailabilityTotal.HasValue) { flags = flags.SetBit(0); }
+        if (/*AvailabilityResale != 0 &&*/ AvailabilityResale.HasValue) { flags = flags.SetBit(4); }
+        if (/*FirstSaleDate != 0 && */FirstSaleDate.HasValue) { flags = flags.SetBit(1); }
+        if (/*LastSaleDate != 0 && */LastSaleDate.HasValue) { flags = flags.SetBit(1); }
+        if (/*UpgradeStars != 0 &&*/ UpgradeStars.HasValue) { flags = flags.SetBit(3); }
+        if (/*ResellMinStars != 0 &&*/ ResellMinStars.HasValue) { flags = flags.SetBit(4); }
+        if (Title != null) { flags = flags.SetBit(5); }
+        if (ReleasedBy != null) { flags = flags.SetBit(6); }
+        if (/*PerUserTotal != 0 && */PerUserTotal.HasValue) { flags = flags.SetBit(8); }
+        if (/*PerUserRemains != 0 && */PerUserRemains.HasValue) { flags = flags.SetBit(8); }
+        if (/*LockedUntilDate != 0 && */LockedUntilDate.HasValue) { flags = flags.SetBit(9); }
+        if (AuctionSlug != null) { flags = flags.SetBit(11); }
+        if (/*GiftsPerRound != 0 && */GiftsPerRound.HasValue) { flags = flags.SetBit(11); }
+        if (/*AuctionStartDate != 0 && */AuctionStartDate.HasValue) { flags = flags.SetBit(11); }
+        if (/*UpgradeVariants != 0 && */UpgradeVariants.HasValue) { flags = flags.SetBit(12); }
+        if (Background != null) { flags = flags.SetBit(13); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
         writer.Write(Sticker);
         writer.Write(Stars);
-        if (Flags.IsBitSet(0) && AvailabilityRemains.HasValue) { writer.Write(AvailabilityRemains.Value); }
-        if (Flags.IsBitSet(0) && AvailabilityTotal.HasValue) { writer.Write(AvailabilityTotal.Value); }
-        if (Flags.IsBitSet(4) && AvailabilityResale.HasValue) { writer.Write(AvailabilityResale.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(AvailabilityRemains.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(AvailabilityTotal.Value); }
+        if (flags.IsBitSet(4)) { writer.Write(AvailabilityResale.Value); }
         writer.Write(ConvertStars);
-        if (Flags.IsBitSet(1) && FirstSaleDate.HasValue) { writer.Write(FirstSaleDate.Value); }
-        if (Flags.IsBitSet(1) && LastSaleDate.HasValue) { writer.Write(LastSaleDate.Value); }
-        if (Flags.IsBitSet(3) && UpgradeStars.HasValue) { writer.Write(UpgradeStars.Value); }
-        if (Flags.IsBitSet(4) && ResellMinStars.HasValue) { writer.Write(ResellMinStars.Value); }
-        if (Flags.IsBitSet(5)) { writer.Write(Title); }
-        if (Flags.IsBitSet(6)) { writer.Write(ReleasedBy); }
-        if (Flags.IsBitSet(8) && PerUserTotal.HasValue) { writer.Write(PerUserTotal.Value); }
-        if (Flags.IsBitSet(8) && PerUserRemains.HasValue) { writer.Write(PerUserRemains.Value); }
-        if (Flags.IsBitSet(9) && LockedUntilDate.HasValue) { writer.Write(LockedUntilDate.Value); }
-        if (Flags.IsBitSet(11)) { writer.Write(AuctionSlug ?? ""); }
-        if (Flags.IsBitSet(11) && GiftsPerRound.HasValue) { writer.Write(GiftsPerRound.Value); }
-        if (Flags.IsBitSet(11) && AuctionStartDate.HasValue) { writer.Write(AuctionStartDate.Value); }
-        if (Flags.IsBitSet(12) && UpgradeVariants.HasValue) { writer.Write(UpgradeVariants.Value); }
-        if (Flags.IsBitSet(13)) { writer.Write(Background); }
+        if (flags.IsBitSet(1)) { writer.Write(FirstSaleDate.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(LastSaleDate.Value); }
+        if (flags.IsBitSet(3)) { writer.Write(UpgradeStars.Value); }
+        if (flags.IsBitSet(4)) { writer.Write(ResellMinStars.Value); }
+        if (flags.IsBitSet(5)) { writer.Write(Title); }
+        if (flags.IsBitSet(6)) { writer.Write(ReleasedBy); }
+        if (flags.IsBitSet(8)) { writer.Write(PerUserTotal.Value); }
+        if (flags.IsBitSet(8)) { writer.Write(PerUserRemains.Value); }
+        if (flags.IsBitSet(9)) { writer.Write(LockedUntilDate.Value); }
+        if (flags.IsBitSet(11)) { writer.Write(AuctionSlug); }
+        if (flags.IsBitSet(11)) { writer.Write(GiftsPerRound.Value); }
+        if (flags.IsBitSet(11)) { writer.Write(AuctionStartDate.Value); }
+        if (flags.IsBitSet(12)) { writer.Write(UpgradeVariants.Value); }
+        if (flags.IsBitSet(13)) { writer.Write(Background); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -222,6 +229,7 @@ public sealed partial class TStarGift : ILayeredStarGift
         if (Flags.IsBitSet(8)) { LimitedPerUser = true; }
         if (Flags.IsBitSet(10)) { PeerColorAvailable = true; }
         if (Flags.IsBitSet(11)) { Auction = true; }
+        if (Flags.IsBitSet(14)) { New = true; }
         Id = buffer.ReadInt64();
         Sticker = buffer.Read<MyTelegram.Schema.IDocument>();
         Stars = buffer.ReadInt64();

@@ -72,7 +72,7 @@ internal sealed class GetPeerDialogsHandler(
             if (channel is { IsDeleted: true })
             {
                 deletedChannelIds.Add(channelPeerId);
-                deletedChannelChats.Add(chatConverterService.ToChannel(input, channel, null, null, null, input.Layer));
+                deletedChannelChats.Add(chatConverterService.ToChannel(input, channel, null, null, null));
             }
         }
 
@@ -105,7 +105,7 @@ internal sealed class GetPeerDialogsHandler(
         var cachedPts = ptsHelper.GetCachedPts(input.UserId);
         output.PtsReadModel = pts;
         output.CachedPts = cachedPts;
-        var peerDialogs = dialogConverterService.ToPeerDialogs(input, output, input.Layer);
+        var peerDialogs = dialogConverterService.ToPeerDialogs(input, output);
         foreach (var dialog in peerDialogs.Dialogs)
         {
             switch (dialog)
@@ -123,7 +123,7 @@ internal sealed class GetPeerDialogsHandler(
         if (peerDialogs.Dialogs.Count == 0 && activePeerList.Count > 0)
         {
             var userIds = activePeerList.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).Distinct().ToList();
-            var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
+            var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
             var channels = output.ChannelList.ToDictionary(k => k.ChannelId, v => v);
             var notifySettingsConverter = peerNotifySettingsLayeredService?.GetConverter(input.Layer);
             var dialogs = new TVector<IDialog>();

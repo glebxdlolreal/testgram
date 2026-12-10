@@ -29,8 +29,7 @@ public class ChatlistPeerObjectsResolver(
         {
             var channelMembers = await queryProcessor.ProcessAsync(
                 new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
-            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds, channelMembers,
-                layer: input.Layer));
+            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds, channelMembers));
         }
 
         var userIds = peers.Where(p => p.PeerType is PeerType.User or PeerType.Self)
@@ -39,7 +38,7 @@ public class ChatlistPeerObjectsResolver(
             .ToList();
         if (userIds.Count > 0)
         {
-            users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer));
+            users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false));
         }
 
         return (chats, users);

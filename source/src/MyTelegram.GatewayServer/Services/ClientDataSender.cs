@@ -64,6 +64,30 @@ public class ClientDataSender(
         return Task.CompletedTask;
     }
 
+    public Task SendAsync(QuickAckEvent data)
+    {
+        if (!clientManager.TryGetClientData(data.ConnectionId, out var d))
+        {
+            logger.QuickAckDropped(data.QuickAckToken, data.ConnectionId);
+            return Task.CompletedTask;
+        }
+
+        var result = d.TransportState.QuickAck.TryAccept(data.QuickAckToken);
+        if (result != QuickAckAcceptResult.Accepted)
+        {
+            logger.QuickAckRejected(data.QuickAckToken, result, data.ConnectionId);
+            return Task.CompletedTask;
+        }
+
+        if (!d.TryEnqueueOutbound(new OutboundMessageItem(data.QuickAckToken), out var isOverflow) && isOverflow)
+        {
+            logger.OutgoingQueueFull(d.ConnectionId);
+            d.Abort();
+        }
+
+        return Task.CompletedTask;
+    }
+
     public int EncodeData(EncryptedMessageResponse data, ClientData d, Memory<byte> encodedBytes)
     {
         return messageEncoder.Encode(d, data, encodedBytes.Span);

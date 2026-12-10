@@ -152,9 +152,9 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
                     {
                         Rows =
                         [
-                            new TKeyboardButtonRow
+                            new TKeyboardInlineButtonRow
                             {
-                                Buttons = [new TKeyboardButtonCallback { Text = "Click", Data = "cb_1" }]
+                                Buttons = [new TKeyboardInlineButton { Text = "Click", Type = new TInlineButtonTypeCallback { Data = System.Text.Encoding.UTF8.GetBytes("cb_1") } }]
                             }
                         ]
                     }
@@ -313,9 +313,9 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         {
             Rows =
             [
-                new TKeyboardButtonRow
+                new TKeyboardInlineButtonRow
                 {
-                    Buttons = [new TKeyboardButtonCallback { Text = "Refresh", Data = "refresh_1" }]
+                    Buttons = [new TKeyboardInlineButton { Text = "Refresh", Type = new TInlineButtonTypeCallback { Data = System.Text.Encoding.UTF8.GetBytes("refresh_1") } }]
                 }
             ]
         };
@@ -366,9 +366,9 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
             {
                 Rows =
                 [
-                    new TKeyboardButtonRow
+                    new TKeyboardInlineButtonRow
                     {
-                        Buttons = [new TKeyboardButtonCallback { Text = "Too long", Data = new string('a', 65) }]
+                        Buttons = [new TKeyboardInlineButton { Text = "Too long", Type = new TInlineButtonTypeCallback { Data = System.Text.Encoding.UTF8.GetBytes(new string('a', 65)) } }]
                     }
                 ]
             }

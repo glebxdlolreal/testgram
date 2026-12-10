@@ -28,7 +28,10 @@ internal sealed class TakeoutFileForwarder(IFileDownloadLaneRouter fileDownloadL
             input.DeviceType,
             input.ClientIp,
             input.SessionId,
-            input.AccessHashKeyId);
+            input.AccessHashKeyId,
+            input.InvokeAfterMsgId,
+            input.DcId,
+            input.TakeoutId);
 
         return fileDownloadLaneRouter.ForwardAsync(downloadEvent);
     }

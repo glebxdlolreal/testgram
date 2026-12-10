@@ -111,7 +111,7 @@ public class ChannelUpdateNotifierTests
         var chatConverterService = new Mock<IChatConverterService>(MockBehavior.Loose);
         chatConverterService
             .Setup(p => p.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), ChannelId, It.IsAny<bool>(),
-                It.IsAny<bool?>(), It.IsAny<int>(), It.IsAny<bool>()))
+                It.IsAny<bool?>(), It.IsAny<bool>()))
             .ReturnsAsync(withChannel ? new TChannel { Id = ChannelId, Title = "channel" } : null!);
 
         var sender = new RecordingMessageSender();

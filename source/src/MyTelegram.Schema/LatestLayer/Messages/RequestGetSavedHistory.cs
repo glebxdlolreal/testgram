@@ -6,7 +6,9 @@ namespace MyTelegram.Schema.Messages;
 /// Fetch <a href="https://corefork.telegram.org/api/saved-messages">saved messages »</a> forwarded from a specific peer, or fetch messages from a <a href="https://corefork.telegram.org/api/monoforum">monoforum topic »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
+/// <para><c>400 PARENT_PEER_INVALID The specified <code>parent_peer</code> is invalid.</c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getSavedHistory" /></para>
 /// </summary>
 /// <remarks>
@@ -69,17 +71,19 @@ public sealed partial class RequestGetSavedHistory : IRequest<MyTelegram.Schema.
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (ParentPeer != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (ParentPeer != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(ParentPeer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(ParentPeer); }
         writer.Write(Peer);
         writer.Write(OffsetId);
         writer.Write(OffsetDate);

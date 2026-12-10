@@ -17,7 +17,7 @@ namespace MyTelegram.Schema.Photos;
 /// <para><c>400 PHOTO_FILE_MISSING Profile photo file missing.</c></para>
 /// <para><c>400 PHOTO_INVALID Photo invalid.</c></para>
 /// <para><c>400 STICKER_MIME_INVALID The specified sticker MIME type is invalid.</c></para>
-/// <para><c>400 VIDEO_FILE_INVALID The specified video file is invalid. </c></para>
+/// <para><c>400 VIDEO_FILE_INVALID The specified video file is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/photos.uploadProfilePhoto" /></para>
 /// </summary>
 /// <remarks>
@@ -67,26 +67,28 @@ public sealed partial class RequestUploadProfilePhoto : IRequest<MyTelegram.Sche
     /// </summary>
     public MyTelegram.Schema.IVideoSize? VideoEmojiMarkup { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Fallback) { Flags = Flags.SetBit(3); }
-        if (Bot != null) { Flags = Flags.SetBit(5); }
-        if (File != null) { Flags = Flags.SetBit(0); }
-        if (Video != null) { Flags = Flags.SetBit(1); }
-        if (VideoStartTs>0) { Flags = Flags.SetBit(2); }
-        if (VideoEmojiMarkup != null) { Flags = Flags.SetBit(4); }
+        var flags = 0;
+        if (Fallback) { flags = flags.SetBit(3); }
+        if (Bot != null) { flags = flags.SetBit(5); }
+        if (File != null) { flags = flags.SetBit(0); }
+        if (Video != null) { flags = flags.SetBit(1); }
+        if (VideoStartTs>0) { flags = flags.SetBit(2); }
+        if (VideoEmojiMarkup != null) { flags = flags.SetBit(4); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(5)) { writer.Write(Bot); }
-        if (Flags.IsBitSet(0)) { writer.Write(File); }
-        if (Flags.IsBitSet(1)) { writer.Write(Video); }
-        if (Flags.IsBitSet(2)) { writer.Write(VideoStartTs.Value); }
-        if (Flags.IsBitSet(4)) { writer.Write(VideoEmojiMarkup); }
+        writer.Write(flags);
+        if (flags.IsBitSet(5)) { writer.Write(Bot); }
+        if (flags.IsBitSet(0)) { writer.Write(File); }
+        if (flags.IsBitSet(1)) { writer.Write(Video); }
+        if (flags.IsBitSet(2)) { writer.Write(VideoStartTs.Value); }
+        if (flags.IsBitSet(4)) { writer.Write(VideoEmojiMarkup); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

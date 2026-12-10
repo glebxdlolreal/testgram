@@ -106,7 +106,7 @@ internal sealed class GetStoriesViewsHandler(
         {
             // The recent viewers referenced above must be resolvable by the client.
             var userList = await userConverterService.GetUserListAsync(
-                input, previewUserIds.ToList(), false, false, input.Layer);
+                input, previewUserIds.ToList(), false, false);
             foreach (var user in userList)
             {
                 users.Add((IUser)user);

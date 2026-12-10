@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Used to fetch <a href="https://corefork.telegram.org/api/auctions">auctions</a> using the ID of the linked <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputStarGiftAuction" /></para>
 /// </summary>
 [TlObject(0x2e16c98)]
@@ -10,17 +11,13 @@ public sealed partial class TInputStarGiftAuction : IInputStarGiftAuction
 {
     public uint ConstructorId => 0x2e16c98;
     /// <summary>
-    ///  
+    /// <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">Collectible gift ID</a>
     /// </summary>
     public long GiftId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(GiftId);
     }

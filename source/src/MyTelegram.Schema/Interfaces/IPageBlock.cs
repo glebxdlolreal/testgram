@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Represents an <a href="https://instantview.telegram.org/">instant view page element</a>
+/// Represents an <a href="https://instantview.telegram.org">instant view page element</a>
 /// <para>See <a href="https://corefork.telegram.org/type/PageBlock" /></para>
 /// </summary>
 /// <remarks>
@@ -37,6 +37,18 @@ namespace MyTelegram.Schema;
 /// <see cref="TPageBlockDetails"/> See <a href="https://corefork.telegram.org/constructor/pageBlockDetails" /><br/>
 /// <see cref="TPageBlockRelatedArticles"/> See <a href="https://corefork.telegram.org/constructor/pageBlockRelatedArticles" /><br/>
 /// <see cref="TPageBlockMap"/> See <a href="https://corefork.telegram.org/constructor/pageBlockMap" /><br/>
+/// <see cref="TPageBlockHeading1"/> See <a href="https://corefork.telegram.org/constructor/pageBlockHeading1" /><br/>
+/// <see cref="TPageBlockHeading2"/> See <a href="https://corefork.telegram.org/constructor/pageBlockHeading2" /><br/>
+/// <see cref="TPageBlockHeading3"/> See <a href="https://corefork.telegram.org/constructor/pageBlockHeading3" /><br/>
+/// <see cref="TPageBlockHeading4"/> See <a href="https://corefork.telegram.org/constructor/pageBlockHeading4" /><br/>
+/// <see cref="TPageBlockHeading5"/> See <a href="https://corefork.telegram.org/constructor/pageBlockHeading5" /><br/>
+/// <see cref="TPageBlockHeading6"/> See <a href="https://corefork.telegram.org/constructor/pageBlockHeading6" /><br/>
+/// <see cref="TPageBlockMath"/> See <a href="https://corefork.telegram.org/constructor/pageBlockMath" /><br/>
+/// <see cref="TPageBlockThinking"/> See <a href="https://corefork.telegram.org/constructor/pageBlockThinking" /><br/>
+/// <see cref="TInputPageBlockMap"/> See <a href="https://corefork.telegram.org/constructor/inputPageBlockMap" /><br/>
+/// <see cref="TPageBlockBlockquoteBlocks"/> See <a href="https://corefork.telegram.org/constructor/pageBlockBlockquoteBlocks" /><br/>
+/// <see cref="TPageBlockButtonRow"/> See <a href="https://corefork.telegram.org/constructor/pageBlockButtonRow" /><br/>
+/// <see cref="TPageBlockDocument"/> See <a href="https://corefork.telegram.org/constructor/pageBlockDocument" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TPageBlockUnsupported), nameof(TPageBlockUnsupported))]
 [JsonDerivedType(typeof(TPageBlockTitle), nameof(TPageBlockTitle))]
@@ -67,6 +79,18 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TPageBlockDetails), nameof(TPageBlockDetails))]
 [JsonDerivedType(typeof(TPageBlockRelatedArticles), nameof(TPageBlockRelatedArticles))]
 [JsonDerivedType(typeof(TPageBlockMap), nameof(TPageBlockMap))]
-public interface IPageBlock : IObject
+[JsonDerivedType(typeof(TPageBlockHeading1), nameof(TPageBlockHeading1))]
+[JsonDerivedType(typeof(TPageBlockHeading2), nameof(TPageBlockHeading2))]
+[JsonDerivedType(typeof(TPageBlockHeading3), nameof(TPageBlockHeading3))]
+[JsonDerivedType(typeof(TPageBlockHeading4), nameof(TPageBlockHeading4))]
+[JsonDerivedType(typeof(TPageBlockHeading5), nameof(TPageBlockHeading5))]
+[JsonDerivedType(typeof(TPageBlockHeading6), nameof(TPageBlockHeading6))]
+[JsonDerivedType(typeof(TPageBlockMath), nameof(TPageBlockMath))]
+[JsonDerivedType(typeof(TPageBlockThinking), nameof(TPageBlockThinking))]
+[JsonDerivedType(typeof(TInputPageBlockMap), nameof(TInputPageBlockMap))]
+[JsonDerivedType(typeof(TPageBlockBlockquoteBlocks), nameof(TPageBlockBlockquoteBlocks))]
+[JsonDerivedType(typeof(TPageBlockButtonRow), nameof(TPageBlockButtonRow))]
+[JsonDerivedType(typeof(TPageBlockDocument), nameof(TPageBlockDocument))]
+public partial interface IPageBlock : IObject
 {
 }

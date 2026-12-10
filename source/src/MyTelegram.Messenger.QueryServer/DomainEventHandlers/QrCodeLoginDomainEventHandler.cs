@@ -67,7 +67,7 @@ public class QrCodeLoginDomainEventHandler(
         else
         {
             authorization = authorizationLayeredService
-                .GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
+                .GetConverter(Layers.LayerLatest)
                 .ToAuthorization(deviceReadModel);
         }
 

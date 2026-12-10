@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Account;
 /// This method can be used to fetch info about a not-yet-cached business connection, and should not be invoked if the info is already cached or to fetch changes, as eventual changes will automatically be sent as new <a href="https://corefork.telegram.org/constructor/updateBotBusinessConnect">updateBotBusinessConnect</a> updates to the bot using the usual <a href="https://corefork.telegram.org/api/updates">update delivery methods »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 CONNECTION_ID_INVALID The specified connection ID is invalid. </c></para>
+/// <para><c>400 CONNECTION_ID_INVALID The specified connection ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.getBotBusinessConnection" /></para>
 /// </summary>
 /// <remarks>
@@ -25,13 +25,9 @@ public sealed partial class RequestGetBotBusinessConnection : IRequest<MyTelegra
     /// </summary>
     public string ConnectionId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ConnectionId);
     }

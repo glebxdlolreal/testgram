@@ -176,7 +176,7 @@ public sealed class ChatThemeService(
         var users = new TVector<MyTelegram.Schema.IUser>();
         if (userIds.Count > 0)
         {
-            var resolvedUsers = await userConverterService.GetUserListAsync(input, userIds.ToList(), layer: input.Layer);
+            var resolvedUsers = await userConverterService.GetUserListAsync(input, userIds.ToList());
             foreach (var u in resolvedUsers)
             {
                 users.Add(u);
@@ -186,7 +186,7 @@ public sealed class ChatThemeService(
         var chats = new TVector<MyTelegram.Schema.IChat>();
         if (channelIds.Count > 0)
         {
-            var resolvedChannels = await chatConverterService.GetChannelListAsync(input, channelIds.ToList(), layer: input.Layer);
+            var resolvedChannels = await chatConverterService.GetChannelListAsync(input, channelIds.ToList());
             foreach (var c in resolvedChannels)
             {
                 chats.Add(c);

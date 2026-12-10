@@ -85,6 +85,6 @@ internal sealed partial class CreateBotHandler(
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
-        return userConverterService.ToUser(input, createdBot!, layer: input.Layer);
+        return userConverterService.ToUser(input, createdBot!);
     }
 }

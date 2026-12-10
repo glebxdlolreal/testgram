@@ -3,6 +3,7 @@ using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Messenger.Services.Impl;
+using MyTelegram.Messenger.Services.Takeout;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -38,7 +39,8 @@ internal sealed class SearchHandler(
     IGetHistoryConverterService getHistoryConverterService,
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase,
-    IMessageEncryptionHelper messageEncryptionHelper) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSearch, IMessages>
+    IMessageEncryptionHelper messageEncryptionHelper,
+    ITakeoutSessionResolver? takeoutSessionResolver = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSearch, IMessages>
 {
     private const int MinTextSearchLength = 2;
     private const int MaxSearchLimit = 100;
@@ -132,8 +134,10 @@ internal sealed class SearchHandler(
             // or supergroup, getHistory returns CHANNEL_PRIVATE and clients fall back to
             // messages.search(peer, q="", from_id=inputPeerSelf) inside the takeout session to
             // export only the user's own messages.
+            var takeoutSession = TakeoutContext.CurrentSession ??
+                                 (takeoutSessionResolver != null ? await takeoutSessionResolver.ResolveAsync(input) : null);
             var allowTakeoutLeftSelfSearch =
-                TakeoutContext.CurrentSession != null &&
+                takeoutSession != null &&
                 fromPeer is { PeerType: PeerType.Self or PeerType.User } &&
                 fromPeer.PeerId == userId &&
                 await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(peer.PeerId, userId)) is { Left: true };
@@ -189,7 +193,7 @@ internal sealed class SearchHandler(
             }
         }
 
-        return getHistoryConverterService.ToMessages(input, getMessageOutput, input.Layer);
+        return getHistoryConverterService.ToMessages(input, getMessageOutput);
     }
 
     private async Task<IMessages> SearchSavedMessagesAsync(
@@ -385,7 +389,7 @@ internal sealed class SearchHandler(
             extraChannels,
             hasMoreData: false);
 
-        var converted = getHistoryConverterService.ToMessages(input, output, input.Layer);
+        var converted = getHistoryConverterService.ToMessages(input, output);
         var (messageList, chatList, userList) = GetSavedDialogsHandler.ExtractMessages(converted);
 
         if (hasMore || totalCount > messageList.Count)

@@ -14,7 +14,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>500 TRANSLATE_REQ_FAILED Translation failed, please try again later.</c></para>
 /// <para><c>400 TRANSLATE_REQ_QUOTA_EXCEEDED Translation is currently unavailable due to a temporary server-side lack of resources.</c></para>
 /// <para><c>406 TRANSLATIONS_DISABLED Translations are unavailable, a detailed and localized description for the error will be emitted via an <a href="https://corefork.telegram.org/api/errors#406-not-acceptable">updateServiceNotification as specified here »</a>.</c></para>
-/// <para><c>500 TRANSLATION_TIMEOUT A timeout occurred while translating the specified text. </c></para>
+/// <para><c>500 TRANSLATION_TIMEOUT A timeout occurred while translating the specified text.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.translateText" /></para>
 /// </summary>
 /// <remarks>
@@ -52,26 +52,31 @@ public sealed partial class RequestTranslateText : IRequest<MyTelegram.Schema.Me
     /// </summary>
     public string ToLang { get; set; }
 
+    /// <summary>
+    /// If set, rephrases the translation using the specified <a href="https://corefork.telegram.org/api/ai#ai-compose-tones">AI composer tone »</a> (pass the tone identifier)
+    /// </summary>
     public string? Tone { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Peer != null) { Flags = Flags.SetBit(0); }
-        if (Id?.Count > 0) { Flags = Flags.SetBit(0); }
-        if (Text?.Count > 0) { Flags = Flags.SetBit(1); }
-        if (Tone != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Peer != null) { flags = flags.SetBit(0); }
+        if (Id?.Count > 0) { flags = flags.SetBit(0); }
+        if (Text?.Count > 0) { flags = flags.SetBit(1); }
+        if (Tone != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Peer); }
-        if (Flags.IsBitSet(0)) { writer.Write(Id); }
-        if (Flags.IsBitSet(1)) { writer.Write(Text); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Peer); }
+        if (flags.IsBitSet(0)) { writer.Write(Id); }
+        if (flags.IsBitSet(1)) { writer.Write(Text); }
         writer.Write(ToLang);
-        if (Flags.IsBitSet(2)) { writer.Write(Tone); }
+        if (flags.IsBitSet(2)) { writer.Write(Tone); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

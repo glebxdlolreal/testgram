@@ -39,19 +39,17 @@ public sealed class ForumTopicsTrack2Tests
         mock.SetupGet(x => x.UserId).Returns(userId);
         mock.SetupGet(x => x.AuthKeyId).Returns(200L);
         mock.SetupGet(x => x.PermAuthKeyId).Returns(200L);
-        mock.SetupGet(x => x.Layer).Returns(224);
+        mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.ReqMsgId).Returns(777L);
         return mock.Object;
     }
 
     [Fact]
-    public async Task All7LegacyChannelsForumTopicHandlers_DelegateToForumTopicService()
+    public async Task All7CanonicalMessagesForumTopicHandlers_DelegateToForumTopicService()
     {
-        var resolver = new Mock<IChannelInputResolver>();
-        resolver.Setup(x => x.ResolveChannelIdAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputChannel>()))
-            .ReturnsAsync(ChannelIdValue);
-
         var svc = new Mock<IForumTopicService>();
+        svc.Setup(x => x.ResolvePeerToChannelIdAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputPeer>()))
+            .ReturnsAsync(ChannelIdValue);
         svc.Setup(x => x.CreateForumTopicAsync(It.IsAny<IRequestInput>(), ChannelIdValue, "News", 0x6FB9F0, null, 111L, null, false))
             .ReturnsAsync(new TUpdates { Updates = [], Chats = [], Users = [], Date = 1 });
         svc.Setup(x => x.EditForumTopicAsync(It.IsAny<IRequestInput>(), ChannelIdValue, 10, "Renamed", null, true, null))
@@ -67,31 +65,31 @@ public sealed class ForumTopicsTrack2Tests
         svc.Setup(x => x.ReorderPinnedForumTopicsAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<IList<int>>(), true))
             .ReturnsAsync(new TUpdates { Updates = [], Chats = [], Users = [], Date = 1 });
 
-        var ch = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 };
+        var peer = new TInputPeerChannel { ChannelId = ChannelIdValue, AccessHash = 1 };
 
-        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.CreateForumTopicHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestCreateForumTopic { Channel = ch, Title = "News", IconColor = 0x6FB9F0, RandomId = 111L }));
+        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.CreateForumTopicHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestCreateForumTopic { Peer = peer, Title = "News", IconColor = 0x6FB9F0, RandomId = 111L }));
 
-        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.EditForumTopicHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestEditForumTopic { Channel = ch, TopicId = 10, Title = "Renamed", Closed = true }));
+        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.EditForumTopicHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestEditForumTopic { Peer = peer, TopicId = 10, Title = "Renamed", Closed = true }));
 
-        var topics = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.GetForumTopicsHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestGetForumTopics { Channel = ch, Q = "q", Limit = 20 }));
+        var topics = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetForumTopicsHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestGetForumTopics { Peer = peer, Q = "q", Limit = 20 }));
         topics.Pts.ShouldBe(42);
 
-        var byId = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.GetForumTopicsByIDHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestGetForumTopicsByID { Channel = ch, Topics = [10] }));
+        var byId = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetForumTopicsByIDHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestGetForumTopicsByID { Peer = peer, Topics = [10] }));
         byId.Pts.ShouldBe(42);
 
-        var deleted = Unwrap<TAffectedHistory>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.DeleteTopicHistoryHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestDeleteTopicHistory { Channel = ch, TopMsgId = 10 }));
+        var deleted = Unwrap<TAffectedHistory>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.DeleteTopicHistoryHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestDeleteTopicHistory { Peer = peer, TopMsgId = 10 }));
         deleted.Pts.ShouldBe(43);
 
-        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.UpdatePinnedForumTopicHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestUpdatePinnedForumTopic { Channel = ch, TopicId = 10, Pinned = true }));
+        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.UpdatePinnedForumTopicHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestUpdatePinnedForumTopic { Peer = peer, TopicId = 10, Pinned = true }));
 
-        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Channels.ReorderPinnedForumTopicsHandler(resolver.Object, svc.Object)
-            .HandleAsync(MakeInput(), new MyTelegram.Schema.Channels.RequestReorderPinnedForumTopics { Channel = ch, Order = [10, 1], Force = true }));
+        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.ReorderPinnedForumTopicsHandler(svc.Object)
+            .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestReorderPinnedForumTopics { Peer = peer, Order = [10, 1], Force = true }));
     }
 
     [RequiresMongoDbFact]
@@ -170,17 +168,17 @@ public sealed class ForumTopicsTrack2Tests
         ptsHelper.Setup(x => x.GetCachedPts(ChannelIdValue)).Returns(88);
 
         var msgConverter = new Mock<IMessageConverterService>(MockBehavior.Loose);
-        msgConverter.Setup(x => x.ToMessageList(It.IsAny<long>(), It.IsAny<IReadOnlyCollection<IMessageReadModel>>(), It.IsAny<IReadOnlyCollection<IPollReadModel>>(), It.IsAny<IReadOnlyCollection<IPollAnswerVoterReadModel>>(), It.IsAny<IReadOnlyCollection<IUserReactionReadModel>>(), It.IsAny<int>()))
+        msgConverter.Setup(x => x.ToMessageList(It.IsAny<long>(), It.IsAny<IReadOnlyCollection<IMessageReadModel>>(), It.IsAny<IReadOnlyCollection<IPollReadModel>>(), It.IsAny<IReadOnlyCollection<IPollAnswerVoterReadModel>>(), It.IsAny<IReadOnlyCollection<IUserReactionReadModel>>()))
             .Returns([new TMessage { Id = 15, PeerId = new TPeerChannel { ChannelId = ChannelIdValue }, Message = "hi", Date = 1700000100 }]);
 
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<int>()))
+        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = ChannelIdValue, Title = "Forum" });
-        chatConverter.Setup(x => x.GetChannelListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>(), It.IsAny<int>()))
+        chatConverter.Setup(x => x.GetChannelListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>()))
             .ReturnsAsync([new TChannel { Id = ChannelIdValue, Title = "Forum" }]);
 
         var userConverter = new Mock<IUserConverterService>(MockBehavior.Loose);
-        userConverter.Setup(x => x.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
+        userConverter.Setup(x => x.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>()))
             .ReturnsAsync([new TUser { Id = UserId, FirstName = "Owner" }]);
 
         var pushedUpdates = new List<(Peer Peer, IObject Data)>();

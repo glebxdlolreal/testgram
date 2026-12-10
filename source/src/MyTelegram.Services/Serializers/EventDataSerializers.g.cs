@@ -29,6 +29,8 @@ public class AcksDataReceivedEventEventDataSerializer : IEventDataSerializer<Ack
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
     }
 
     public AcksDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -49,6 +51,8 @@ public class AcksDataReceivedEventEventDataSerializer : IEventDataSerializer<Ack
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -58,7 +62,7 @@ public class AcksDataReceivedEventEventDataSerializer : IEventDataSerializer<Ack
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new AcksDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new AcksDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId)
         {
             MemoryOwner = owner
         };
@@ -500,6 +504,9 @@ public class DataReceivedEventEventDataSerializer : IEventDataSerializer<DataRec
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public DataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -520,6 +527,9 @@ public class DataReceivedEventEventDataSerializer : IEventDataSerializer<DataRec
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -529,7 +539,7 @@ public class DataReceivedEventEventDataSerializer : IEventDataSerializer<DataRec
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new DataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new DataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -545,6 +555,7 @@ public class DataResultResponseReceivedEventEventDataSerializer : IEventDataSeri
     public void Serialize(IBufferWriter<byte> writer, DataResultResponseReceivedEvent data)
     {
         writer.WriteString(data.ConnectionId);
+        writer.Write(data.PermAuthKeyId);
         writer.Write(data.TempAuthKeyId);
         writer.Write(data.SessionId);
         writer.Write(data.ReqMsgId);
@@ -554,6 +565,7 @@ public class DataResultResponseReceivedEventEventDataSerializer : IEventDataSeri
     public DataResultResponseReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
     {
         var connectionId = buffer.ReadString2() ?? string.Empty;
+        var permAuthKeyId = buffer.ReadInt64();
         var tempAuthKeyId = buffer.ReadInt64();
         var sessionId = buffer.ReadInt64();
         var reqMsgId = buffer.ReadInt64();
@@ -567,7 +579,7 @@ public class DataResultResponseReceivedEventEventDataSerializer : IEventDataSeri
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new DataResultResponseReceivedEvent(connectionId, tempAuthKeyId, sessionId, reqMsgId, data)
+        return new DataResultResponseReceivedEvent(connectionId, permAuthKeyId, tempAuthKeyId, sessionId, reqMsgId, data)
         {
             MemoryOwner = owner
         };
@@ -677,6 +689,9 @@ public class DownloadDataReceivedEventEventDataSerializer : IEventDataSerializer
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public DownloadDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -697,6 +712,9 @@ public class DownloadDataReceivedEventEventDataSerializer : IEventDataSerializer
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -706,7 +724,7 @@ public class DownloadDataReceivedEventEventDataSerializer : IEventDataSerializer
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new DownloadDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new DownloadDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -745,6 +763,7 @@ public class FileDataResultResponseReceivedEventEventDataSerializer : IEventData
     public void Serialize(IBufferWriter<byte> writer, FileDataResultResponseReceivedEvent data)
     {
         writer.WriteString(data.ConnectionId);
+        writer.Write(data.PermAuthKeyId);
         writer.Write(data.TempAuthKeyId);
         writer.Write(data.SessionId);
         writer.Write(data.ReqMsgId);
@@ -754,6 +773,7 @@ public class FileDataResultResponseReceivedEventEventDataSerializer : IEventData
     public FileDataResultResponseReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
     {
         var connectionId = buffer.ReadString2() ?? string.Empty;
+        var permAuthKeyId = buffer.ReadInt64();
         var tempAuthKeyId = buffer.ReadInt64();
         var sessionId = buffer.ReadInt64();
         var reqMsgId = buffer.ReadInt64();
@@ -767,7 +787,7 @@ public class FileDataResultResponseReceivedEventEventDataSerializer : IEventData
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new FileDataResultResponseReceivedEvent(connectionId, tempAuthKeyId, sessionId, reqMsgId, data)
+        return new FileDataResultResponseReceivedEvent(connectionId, permAuthKeyId, tempAuthKeyId, sessionId, reqMsgId, data)
         {
             MemoryOwner = owner
         };
@@ -859,7 +879,6 @@ public class LayeredAuthKeyIdMessageCreatedIntegrationEventEventDataSerializer :
         writer.Write(data.Data);
         writer.Write(data.Pts);
         writer.Write(data.Qts);
-        writer.Write(data.GlobalSeqNo);
     }
 
     public LayeredAuthKeyIdMessageCreatedIntegrationEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -868,7 +887,6 @@ public class LayeredAuthKeyIdMessageCreatedIntegrationEventEventDataSerializer :
         var data = buffer.ReadMemory();
         var pts = buffer.ReadInt32();
         var qts = buffer.ReadNullableInt32();
-        var globalSeqNo = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -878,7 +896,7 @@ public class LayeredAuthKeyIdMessageCreatedIntegrationEventEventDataSerializer :
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new LayeredAuthKeyIdMessageCreatedIntegrationEvent(authKeyId, data, pts, qts, globalSeqNo)
+        return new LayeredAuthKeyIdMessageCreatedIntegrationEvent(authKeyId, data, pts, qts)
         {
             MemoryOwner = owner
         };
@@ -902,7 +920,6 @@ public class LayeredPushMessageCreatedIntegrationEventEventDataSerializer : IEve
         writer.Write(data.OnlySendToThisAuthKeyId);
         writer.Write(data.Pts);
         writer.Write(data.Qts);
-        writer.Write(data.GlobalSeqNo);
         writer.Write(data.PushData);
         writer.Write(data.ExcludeUserIds);
         writer.WritePushDataTrailer(data.PushData);
@@ -919,7 +936,6 @@ public class LayeredPushMessageCreatedIntegrationEventEventDataSerializer : IEve
         var onlySendToThisAuthKeyId = buffer.ReadNullableInt64();
         var pts = buffer.ReadInt32();
         var qts = buffer.ReadNullableInt32();
-        var globalSeqNo = buffer.ReadInt64();
         var pushData = buffer.ReadPushData();
         var excludeUserIds = buffer.ReadList();
         buffer.ReadPushDataTrailer(pushData);
@@ -932,7 +948,7 @@ public class LayeredPushMessageCreatedIntegrationEventEventDataSerializer : IEve
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new LayeredPushMessageCreatedIntegrationEvent(peerType, peerId, data, excludeAuthKeyId, excludeUserId, onlySendToUserId, onlySendToThisAuthKeyId, pts, qts, globalSeqNo, pushData, excludeUserIds)
+        return new LayeredPushMessageCreatedIntegrationEvent(peerType, peerId, data, excludeAuthKeyId, excludeUserId, onlySendToUserId, onlySendToThisAuthKeyId, pts, qts, pushData, excludeUserIds)
         {
             MemoryOwner = owner
         };
@@ -963,6 +979,9 @@ public class MessengerCommandDataReceivedEventEventDataSerializer : IEventDataSe
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public MessengerCommandDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -983,6 +1002,9 @@ public class MessengerCommandDataReceivedEventEventDataSerializer : IEventDataSe
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -992,7 +1014,7 @@ public class MessengerCommandDataReceivedEventEventDataSerializer : IEventDataSe
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new MessengerCommandDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new MessengerCommandDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -1023,6 +1045,9 @@ public class MessengerDataReceivedEventEventDataSerializer : IEventDataSerialize
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public MessengerDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1043,6 +1068,9 @@ public class MessengerDataReceivedEventEventDataSerializer : IEventDataSerialize
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1052,7 +1080,7 @@ public class MessengerDataReceivedEventEventDataSerializer : IEventDataSerialize
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new MessengerDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new MessengerDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -1083,6 +1111,9 @@ public class MessengerQueryDataReceivedEventEventDataSerializer : IEventDataSeri
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public MessengerQueryDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1103,6 +1134,9 @@ public class MessengerQueryDataReceivedEventEventDataSerializer : IEventDataSeri
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1112,7 +1146,7 @@ public class MessengerQueryDataReceivedEventEventDataSerializer : IEventDataSeri
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new MessengerQueryDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new MessengerQueryDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -1353,7 +1387,6 @@ public class PushMessageToPeerEventEventDataSerializer : IEventDataSerializer<Pu
         writer.Write(data.ExcludeUid);
         writer.Write(data.OnlySendToThisAuthKeyId);
         writer.Write(data.Pts);
-        writer.Write(data.GlobalSeqNo);
     }
 
     public PushMessageToPeerEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1365,7 +1398,6 @@ public class PushMessageToPeerEventEventDataSerializer : IEventDataSerializer<Pu
         var excludeUid = buffer.ReadInt64();
         var onlySendToThisAuthKeyId = buffer.ReadInt64();
         var pts = buffer.ReadInt32();
-        var globalSeqNo = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1375,7 +1407,7 @@ public class PushMessageToPeerEventEventDataSerializer : IEventDataSerializer<Pu
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new PushMessageToPeerEvent(peerType, peerId, data, excludeAuthKeyId, excludeUid, onlySendToThisAuthKeyId, pts, globalSeqNo)
+        return new PushMessageToPeerEvent(peerType, peerId, data, excludeAuthKeyId, excludeUid, onlySendToThisAuthKeyId, pts)
         {
             MemoryOwner = owner
         };
@@ -1400,6 +1432,29 @@ public class PushNotificationCreatedEventEventDataSerializer : IEventDataSeriali
         buffer.ReadPushDataTrailer(data);
 
         return new PushNotificationCreatedEvent(data);
+    }
+}
+
+public class QuickAckEventEventDataSerializer : IEventDataSerializer<QuickAckEvent>, ITransientDependency
+{
+    public object Deserialize(Type type, ReadOnlyMemory<byte> buffer)
+    {
+        return Deserialize(buffer);
+    }
+    public void Serialize(IBufferWriter<byte> writer, QuickAckEvent data)
+    {
+        writer.Write(data.AuthKeyId);
+        writer.WriteString(data.ConnectionId);
+        writer.Write(data.QuickAckToken);
+    }
+
+    public QuickAckEvent Deserialize(ReadOnlyMemory<byte> buffer)
+    {
+        var authKeyId = buffer.ReadInt64();
+        var connectionId = buffer.ReadString2() ?? string.Empty;
+        var quickAckToken = buffer.ReadUInt32();
+
+        return new QuickAckEvent(authKeyId, connectionId, quickAckToken);
     }
 }
 
@@ -1517,6 +1572,9 @@ public class StickerDataReceivedEventEventDataSerializer : IEventDataSerializer<
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public StickerDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1537,6 +1595,9 @@ public class StickerDataReceivedEventEventDataSerializer : IEventDataSerializer<
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1546,7 +1607,7 @@ public class StickerDataReceivedEventEventDataSerializer : IEventDataSerializer<
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new StickerDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new StickerDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -1568,6 +1629,10 @@ public class TakeoutCacheItemEventDataSerializer : IEventDataSerializer<TakeoutC
         writer.WriteBool(data.MessageChannels);
         writer.WriteBool(data.Files);
         writer.Write(data.FileMaxSize);
+        writer.Write(data.TakeoutId);
+        writer.Write(data.UserId);
+        writer.Write(data.CreatedAt);
+        writer.Write(data.LastActiveAt);
     }
 
     public TakeoutCacheItem Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1579,8 +1644,12 @@ public class TakeoutCacheItemEventDataSerializer : IEventDataSerializer<TakeoutC
         var messageChannels = buffer.ReadBoolean();
         var files = buffer.ReadBoolean();
         var fileMaxSize = buffer.ReadNullableInt64();
+        var takeoutId = buffer.ReadInt64();
+        var userId = buffer.ReadInt64();
+        var createdAt = buffer.ReadInt64();
+        var lastActiveAt = buffer.ReadInt64();
 
-        return new TakeoutCacheItem(contacts, messageUsers, messageChats, messageMegagroups, messageChannels, files, fileMaxSize);
+        return new TakeoutCacheItem(contacts, messageUsers, messageChats, messageMegagroups, messageChannels, files, fileMaxSize, takeoutId, userId, createdAt, lastActiveAt);
     }
 }
 
@@ -1652,6 +1721,9 @@ public class UpdatesDataReceivedEventEventDataSerializer : IEventDataSerializer<
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public UpdatesDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1672,6 +1744,9 @@ public class UpdatesDataReceivedEventEventDataSerializer : IEventDataSerializer<
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1681,7 +1756,7 @@ public class UpdatesDataReceivedEventEventDataSerializer : IEventDataSerializer<
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new UpdatesDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new UpdatesDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -1712,6 +1787,9 @@ public class UploadDataReceivedEventEventDataSerializer : IEventDataSerializer<U
         writer.WriteString(data.ClientIp);
         writer.Write(data.SessionId);
         writer.Write(data.AccessHashKeyId);
+        writer.Write(data.InvokeAfterMsgId);
+        writer.Write(data.DcId);
+        writer.Write(data.TakeoutId);
     }
 
     public UploadDataReceivedEvent Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1732,6 +1810,9 @@ public class UploadDataReceivedEventEventDataSerializer : IEventDataSerializer<U
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var sessionId = buffer.ReadInt64();
         var accessHashKeyId = buffer.ReadInt64();
+        var invokeAfterMsgId = buffer.ReadInt64();
+        var dcId = buffer.ReadInt32();
+        var takeoutId = buffer.ReadInt64();
 
         var rentLength = data.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1741,7 +1822,7 @@ public class UploadDataReceivedEventEventDataSerializer : IEventDataSerializer<U
         data = dataMemory;
         memory = memory.Slice(data.Length);
 
-        return new UploadDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId)
+        return new UploadDataReceivedEvent(connectionId, connectionType, requestId, objectId, userId, reqMsgId, seqNumber, authKeyId, permAuthKeyId, data, layer, date, deviceType, clientIp, sessionId, accessHashKeyId, invokeAfterMsgId, dcId, takeoutId)
         {
             MemoryOwner = owner
         };
@@ -1864,6 +1945,7 @@ public class EncryptedMessageEventDataSerializer : IEventDataSerializer<Encrypte
         writer.WriteString(data.ClientIp);
         writer.Write(data.RequestId);
         writer.Write(data.Date);
+        writer.WriteBool(data.QuickAckRequested);
     }
 
     public EncryptedMessage Deserialize(ReadOnlyMemory<byte> buffer)
@@ -1877,6 +1959,7 @@ public class EncryptedMessageEventDataSerializer : IEventDataSerializer<Encrypte
         var clientIp = buffer.ReadString2() ?? string.Empty;
         var requestId = buffer.ReadGuid();
         var date = buffer.ReadInt64();
+        var quickAckRequested = buffer.ReadBoolean();
 
         var rentLength = msgKey.Length + encryptedData.Length;
         var owner = MemoryPool<byte>.Shared.Rent(rentLength);
@@ -1890,7 +1973,7 @@ public class EncryptedMessageEventDataSerializer : IEventDataSerializer<Encrypte
         encryptedData = encryptedDataMemory;
         memory = memory.Slice(encryptedData.Length);
 
-        return new EncryptedMessage(authKeyId, msgKey, encryptedData, connectionId, connectionType, dcId, clientIp, requestId, date)
+        return new EncryptedMessage(authKeyId, msgKey, encryptedData, connectionId, connectionType, dcId, clientIp, requestId, date, quickAckRequested)
         {
             MemoryOwner = owner
         };

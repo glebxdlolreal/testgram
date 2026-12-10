@@ -12,7 +12,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.</c></para>
 /// <para><c>400 STARGIFT_ALREADY_CONVERTED The specified star gift was already converted to Stars.</c></para>
 /// <para><c>400 STARGIFT_ALREADY_UPGRADED The specified gift was already upgraded to a collectible gift.</c></para>
-/// <para><c>400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set. </c></para>
+/// <para><c>400 STARGIFT_UPGRADE_UNAVAILABLE A received gift can only be upgraded to a collectible gift if the <a href="https://corefork.telegram.org/constructor/messageActionStarGift">messageActionStarGift</a>/<a href="https://corefork.telegram.org/constructor/savedStarGift">savedStarGift</a>.<code>can_upgrade</code> flag is set.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.upgradeStarGift" /></para>
 /// </summary>
 /// <remarks>
@@ -39,16 +39,18 @@ public sealed partial class RequestUpgradeStarGift : IRequest<MyTelegram.Schema.
     /// </summary>
     public MyTelegram.Schema.IInputSavedStarGift Stargift { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (KeepOriginalDetails) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (KeepOriginalDetails) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Stargift);
     }
 

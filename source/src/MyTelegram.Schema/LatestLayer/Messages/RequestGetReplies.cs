@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 TOPIC_ID_INVALID The specified topic ID is invalid. </c></para>
+/// <para><c>400 TOPIC_ID_INVALID The specified topic ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getReplies" /></para>
 /// </summary>
 /// <remarks>
@@ -67,13 +67,9 @@ public sealed partial class RequestGetReplies : IRequest<MyTelegram.Schema.Messa
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(MsgId);

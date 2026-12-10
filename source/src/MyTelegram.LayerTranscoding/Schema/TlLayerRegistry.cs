@@ -107,9 +107,8 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
 
         _historicalDefsById = historicalById.ToFrozenDictionary();
 
-        // Build canonical server schema: Layer 224 + Testgram server overrides (e.g. account.uploadWallPaper#dd853661,
-        // messages.getPersonalChannelHistory#55fb0996). Applying canonicalExtras last ensures name lookups prefer the
-        // constructor IDs accepted by SessionServer/MyTelegram.Schema while both IDs stay indexed in ById.
+        // Build canonical server schema (Layer 237, plus any configured canonicalExtras overrides).
+        // Applying canonicalExtras last ensures name lookups prefer any explicit overrides while all IDs stay indexed in ById.
         var canonicalIndices = _layerDefIndices[CanonicalLayer];
         var canonicalDefs = new List<TlDefinition>(canonicalIndices.Length + _canonicalExtras.Length);
         foreach (var idx in canonicalIndices)

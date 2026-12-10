@@ -81,7 +81,7 @@ internal sealed class GetChatsHandler(
             var channelMemberReadModels =
                 await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, accessibleChannelIds));
             var chats = await chatConverterService.GetChannelListAsync(input, accessibleChannelIds,
-                channelMemberReadModels, layer: input.Layer);
+                channelMemberReadModels);
 
             foreach (var chat in chats)
             {

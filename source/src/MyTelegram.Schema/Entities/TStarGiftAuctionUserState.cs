@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Contains information about the current user's state in an <a href="https://corefork.telegram.org/api/auctions">auction »</a>.The <code>bid_amount</code>, <code>bid_date</code>, <code>bid_peer</code> and <code>min_bid_amount</code> flags of <a href="https://corefork.telegram.org/constructor/starGiftAuctionUserState">starGiftAuctionUserState</a> will all be set if the user placed a bid in the auction.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftAuctionUserState" /></para>
 /// </summary>
 [TlObject(0x2eeed1c4)]
@@ -15,54 +16,56 @@ public sealed partial class TStarGiftAuctionUserState : IStarGiftAuctionUserStat
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, the placed bid was returned to the user, because it was outbid so much that it fell out of the top <a href="https://corefork.telegram.org/constructor/starGiftAuctionState">starGiftAuctionState</a>.<code>gifts_left</code> positions, meaning that even if no new bids are placed, the user will never receive any gifts, so the bid was completely removed from the auction, and in order to participate again the user must manually make a new bid.
     /// </summary>
     public bool Returned { get; set; }
 
     /// <summary>
-    ///  
+    /// Contains the amount of the placed bid in <a href="https://corefork.telegram.org/api/stars">Telegram Stars</a>.
     /// </summary>
     public long? BidAmount { get; set; }
 
     /// <summary>
-    ///  
+    /// Contains a UNIX timestamp, indicating when the bid was placed.
     /// </summary>
     public int? BidDate { get; set; }
 
     /// <summary>
-    ///  
+    /// Contains the minumum allowed bid amount in <a href="https://corefork.telegram.org/api/stars">Telegram Stars</a>, if set overrides <a href="https://corefork.telegram.org/constructor/starGiftAuctionState">starGiftAuctionState</a>.<code>min_bid_amount</code> for the current user.
     /// </summary>
     public long? MinBidAmount { get; set; }
 
     /// <summary>
-    ///  
+    /// Contains the peer that will receive the gift, if you end up winning this round
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer? BidPeer { get; set; }
 
     /// <summary>
-    ///  
+    /// Contains the number of gifts that were purchased so far in the auction by the current user.
     /// </summary>
     public int AcquiredCount { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Returned) { Flags = Flags.SetBit(1); }
-        if (/*BidAmount != 0 &&*/ BidAmount.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*BidDate != 0 && */BidDate.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*MinBidAmount != 0 &&*/ MinBidAmount.HasValue) { Flags = Flags.SetBit(0); }
-        if (BidPeer != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Returned) { flags = flags.SetBit(1); }
+        if (/*BidAmount != 0 &&*/ BidAmount.HasValue) { flags = flags.SetBit(0); }
+        if (/*BidDate != 0 && */BidDate.HasValue) { flags = flags.SetBit(0); }
+        if (/*MinBidAmount != 0 &&*/ MinBidAmount.HasValue) { flags = flags.SetBit(0); }
+        if (BidPeer != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0) && BidAmount.HasValue) { writer.Write(BidAmount.Value); }
-        if (Flags.IsBitSet(0) && BidDate.HasValue) { writer.Write(BidDate.Value); }
-        if (Flags.IsBitSet(0) && MinBidAmount.HasValue) { writer.Write(MinBidAmount.Value); }
-        if (Flags.IsBitSet(0) && BidPeer != null) { writer.Write(BidPeer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(BidAmount.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(BidDate.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(MinBidAmount.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(BidPeer); }
         writer.Write(AcquiredCount);
     }
 

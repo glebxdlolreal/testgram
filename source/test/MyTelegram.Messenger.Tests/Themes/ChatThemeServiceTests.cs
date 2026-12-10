@@ -274,13 +274,13 @@ public class ChatThemeServiceTests
             .Returns(Task.CompletedTask);
 
         var userConvMock = new Mock<IUserConverterService>();
-        userConvMock.Setup(c => c.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .ReturnsAsync((IRequestInput _, List<long> ids, bool _, bool _, int _) =>
-                ids.Select(id => (ILayeredUser)new TUser { Id = id, FirstName = $"U{id}" }).ToList());
+        userConvMock.Setup(c => c.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>()))
+            .ReturnsAsync((IRequestInput _, List<long> ids, bool _, bool _) =>
+                ids.Select(id => new TUser { Id = id, FirstName = $"U{id}" }).ToList());
 
         var chatConvMock = new Mock<IChatConverterService>();
         chatConvMock.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync([]);
 
         var service = new ChatThemeService(

@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 MESSAGE_TOO_LONG The provided message is too long.</c></para>
 /// <para><c>400 QUERY_ID_INVALID The query ID is invalid.</c></para>
 /// <para><c>400 URL_INVALID Invalid URL provided.</c></para>
-/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot. </c></para>
+/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.setBotCallbackAnswer" /></para>
 /// </summary>
 /// <remarks>
@@ -50,21 +50,23 @@ public sealed partial class RequestSetBotCallbackAnswer : IRequest<IBool>
     /// </summary>
     public int CacheTime { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Alert) { Flags = Flags.SetBit(1); }
-        if (Message != null) { Flags = Flags.SetBit(0); }
-        if (Url != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Alert) { flags = flags.SetBit(1); }
+        if (Message != null) { flags = flags.SetBit(0); }
+        if (Url != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(QueryId);
-        if (Flags.IsBitSet(0)) { writer.Write(Message); }
-        if (Flags.IsBitSet(2)) { writer.Write(Url); }
+        if (flags.IsBitSet(0)) { writer.Write(Message); }
+        if (flags.IsBitSet(2)) { writer.Write(Url); }
         writer.Write(CacheTime);
     }
 

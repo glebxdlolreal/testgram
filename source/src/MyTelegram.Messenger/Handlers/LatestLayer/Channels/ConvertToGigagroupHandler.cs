@@ -63,7 +63,7 @@ internal sealed class ConvertToGigagroupHandler(
 
         await channelUpdateNotifier.NotifyChannelChangedAsync(input, channelId);
 
-        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer);
+        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, false);
         if (channel is TChannel tChannel)
         {
             tChannel.Gigagroup = true;

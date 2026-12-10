@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Get info about multiple <a href="https://corefork.telegram.org/api/wallpapers">wallpapers</a>
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 WALLPAPER_INVALID The specified wallpaper is invalid. </c></para>
+/// <para><c>400 WALLPAPER_INVALID The specified wallpaper is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.getMultiWallPapers" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestGetMultiWallPapers : IRequest<TVector<MyTeleg
     /// </summary>
     public TVector<MyTelegram.Schema.IInputWallPaper> Wallpapers { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Wallpapers);
     }

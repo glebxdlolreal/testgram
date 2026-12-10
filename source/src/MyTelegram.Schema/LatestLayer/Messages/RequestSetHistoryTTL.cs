@@ -6,9 +6,10 @@ namespace MyTelegram.Schema.Messages;
 /// Set maximum Time-To-Live of all messages in the specified chat
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
+/// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 TTL_PERIOD_INVALID The specified TTL period is invalid. </c></para>
+/// <para><c>400 TTL_PERIOD_INVALID The specified TTL period is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.setHistoryTTL" /></para>
 /// </summary>
 /// <remarks>
@@ -30,13 +31,9 @@ public sealed partial class RequestSetHistoryTTL : IRequest<MyTelegram.Schema.IU
     /// </summary>
     public int Period { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(Period);

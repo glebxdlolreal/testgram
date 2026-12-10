@@ -9,8 +9,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 CHAT_ID_EMPTY The provided chat ID is empty.</c></para>
 /// <para><c>400 ENCRYPTION_ALREADY_ACCEPTED Secret chat already accepted.</c></para>
 /// <para><c>400 ENCRYPTION_ALREADY_DECLINED The secret chat was already declined.</c></para>
-/// <para><c>500 ENCRYPTION_DECLINE_ADMIN_FAILED  </c></para>
-/// <para><c>400 ENCRYPTION_ID_INVALID The provided secret chat ID is invalid. </c></para>
+/// <para><c>400 ENCRYPTION_ID_INVALID The provided secret chat ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.discardEncryption" /></para>
 /// </summary>
 /// <remarks>
@@ -36,16 +35,18 @@ public sealed partial class RequestDiscardEncryption : IRequest<IBool>
     /// </summary>
     public int ChatId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (DeleteHistory) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (DeleteHistory) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ChatId);
     }
 

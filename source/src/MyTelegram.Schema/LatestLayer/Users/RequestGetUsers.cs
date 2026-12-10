@@ -12,7 +12,7 @@ namespace MyTelegram.Schema.Users;
 /// <para><c>400 FROM_MESSAGE_BOT_DISABLED Bots can't use fromMessage min constructors.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels. </c></para>
+/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/users.getUsers" /></para>
 /// </summary>
 /// <remarks>
@@ -29,13 +29,9 @@ public sealed partial class RequestGetUsers : IRequest<TVector<MyTelegram.Schema
     /// </summary>
     public TVector<MyTelegram.Schema.IInputUser> Id { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
     }

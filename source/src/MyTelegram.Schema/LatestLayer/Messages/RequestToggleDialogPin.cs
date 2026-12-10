@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
 /// <para><c>400 PEER_HISTORY_EMPTY You can't pin an empty chat with a user.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 PINNED_DIALOGS_TOO_MUCH Too many pinned dialogs. </c></para>
+/// <para><c>400 PINNED_DIALOGS_TOO_MUCH Too many pinned dialogs.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.toggleDialogPin" /></para>
 /// </summary>
 /// <remarks>
@@ -36,16 +36,18 @@ public sealed partial class RequestToggleDialogPin : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputDialogPeer Peer { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Pinned) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Pinned) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
     }
 

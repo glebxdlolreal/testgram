@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Stories;
+using MyTelegram.Messenger.Services.Takeout;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Stories;
 
@@ -23,7 +24,8 @@ internal sealed class GetStoriesArchiveHandler(
     IMongoDatabase mongoDatabase,
     IStoryAccessService storyAccessService,
     IStoryResponseBuilder storyResponseBuilder,
-    IFileReferenceHelper fileReferenceHelper)
+    IFileReferenceHelper fileReferenceHelper,
+    ITakeoutSessionResolver? takeoutSessionResolver = null)
     : RpcResultObjectHandler<RequestGetStoriesArchive, IStories>
 {
     private const int MaxLimit = 100;
@@ -47,7 +49,9 @@ internal sealed class GetStoriesArchiveHandler(
         // export all of the user's stories, so include active stories as well inside TakeoutContext.
         var currentTime = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var baseFilter = TakeoutContext.CurrentSession != null
+        var takeout = TakeoutContext.CurrentSession ??
+                      (takeoutSessionResolver != null ? await takeoutSessionResolver.ResolveAsync(input) : null);
+        var baseFilter = takeout != null
             ? filterBuilder.And(
                 filterBuilder.Eq(s => s.OwnerPeerId, peerId),
                 filterBuilder.Eq(s => s.OwnerPeerType, peerType),

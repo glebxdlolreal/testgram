@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 ORDER_INVALID The specified username order is invalid.</c></para>
-/// <para><c>400 USERNAME_NOT_MODIFIED The username was not modified. </c></para>
+/// <para><c>400 USERNAME_NOT_MODIFIED The username was not modified.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.reorderUsernames" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestReorderUsernames : IRequest<IBool>
     /// </summary>
     public TVector<string> Order { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Order);
     }

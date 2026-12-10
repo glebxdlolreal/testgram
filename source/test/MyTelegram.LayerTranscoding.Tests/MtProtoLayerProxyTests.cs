@@ -30,9 +30,84 @@ public sealed class MtProtoLayerProxyTests
     }
 
     [Fact]
-    public async Task MsgContainer_WithInvokeWithLayer237_AndSecondRpc_TranscodesBothInOrder()
+    public async Task MsgContainer_WithInvokeWithLayer224_AndSecondRpc_TranscodesBothInOrder()
     {
         var (proxy, crypto, keyStore, _, registry) = CreateSut();
+        var (authKeyId, authKey) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
+
+        var l224 = registry.GetSchema(224);
+        var getCfg = new TlObject(l224.FunctionsByName["help.getConfig"], new Dictionary<string, TlValue>());
+        var init = new TlObject(l224.FunctionsByName["initConnection"], new Dictionary<string, TlValue>
+        {
+            ["api_id"] = new TlInt(2040),
+            ["device_model"] = new TlString("Desktop"),
+            ["system_version"] = new TlString("Linux"),
+            ["app_version"] = new TlString("5.0"),
+            ["system_lang_code"] = new TlString("en"),
+            ["lang_pack"] = new TlString("tdesktop"),
+            ["lang_code"] = new TlString("en"),
+            ["query"] = getCfg,
+        }, genericQuery: getCfg);
+        var inv = new TlObject(l224.FunctionsByName["invokeWithLayer"], new Dictionary<string, TlValue>
+        {
+            ["layer"] = new TlInt(224),
+            ["query"] = init,
+        }, genericQuery: init);
+
+        // Second RPC in the SAME container uses Layer 224 contacts.search#11f812d8 (changed ctor ID vs L237 #05f58d0f!)
+        var searchDef224 = l224.FunctionsByName["contacts.search"];
+        var searchObj = new TlObject(searchDef224, new Dictionary<string, TlValue>
+        {
+            ["q"] = new TlString("alice"),
+            ["limit"] = new TlInt(10),
+        });
+
+        var invBytes = Serialize(inv);
+        var searchBytes = Serialize(searchObj);
+
+        // Build msg_container with entry 0 = invokeWithLayer(224, help.getConfig), entry 1 = contacts.search (L224)
+        var cw = new TlBinaryWriter();
+        cw.WriteUInt32(MtProtoServiceMessages.MsgContainer);
+        cw.WriteInt32(2);
+        cw.WriteInt64(1001L); cw.WriteInt32(1); cw.WriteInt32(invBytes.Length); cw.WriteRawBytes(invBytes);
+        cw.WriteInt64(1005L); cw.WriteInt32(3); cw.WriteInt32(searchBytes.Length); cw.WriteRawBytes(searchBytes);
+
+        var clientEnv = new MtProtoEnvelope(Salt: 77L, SessionId: 8888L, MessageId: 2000L, SeqNo: 0, MessageData: cw.ToArray(), IsMtProto1: false);
+        var (msgKey, enc) = crypto.EncryptV2Parts(authKey, clientEnv, MtProtoDirection.ClientToServer);
+        var incoming = new EncryptedMessage(authKeyId, msgKey, enc, "conn1", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1700000000);
+
+        var toServer = await proxy.TransformClientToServerAsync(incoming);
+        crypto.TryDecrypt(authKey, toServer.MsgKey.Span, toServer.EncryptedData.Span, MtProtoDirection.ClientToServer, out var serverEnv).ShouldBeTrue();
+        serverEnv.SessionId.ShouldBe(8888L);
+        serverEnv.MessageId.ShouldBe(2000L);
+
+        // Verify both container entries are now canonical Layer 237!
+        var cr = new TlBinaryReader(serverEnv.MessageData);
+        cr.ReadUInt32().ShouldBe(MtProtoServiceMessages.MsgContainer);
+        cr.ReadInt32().ShouldBe(2);
+
+        cr.ReadInt64().ShouldBe(1001L);
+        cr.ReadInt32().ShouldBe(1);
+        var b0 = cr.ReadFixedBytes(cr.ReadInt32());
+        var r0 = new TlBinaryReader(b0);
+        var o0 = r0.ReadBoxedObject(registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
+        ((TlInt)o0.Fields["layer"]).Value.ShouldBe(237);
+
+        cr.ReadInt64().ShouldBe(1005L);
+        cr.ReadInt32().ShouldBe(3);
+        var b1 = cr.ReadFixedBytes(cr.ReadInt32());
+        var r1 = new TlBinaryReader(b1);
+        var o1 = r1.ReadBoxedObject(registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
+        o1.Definition.Name.ShouldBe("contacts.search");
+        o1.Definition.ConstructorId.ShouldBe(registry.CanonicalServerSchema.FunctionsByName["contacts.search"].ConstructorId);
+        ((TlString)o1.Fields["q"]).Value.ShouldBe("alice");
+    }
+
+    [Fact]
+    public async Task Layer237_ZeroRewritePassthrough_ForInboundAndOutbound()
+    {
+        var (proxy, crypto, keyStore, layerStore, registry) = CreateSut();
         var (authKeyId, authKey) = CreateRandomAuthKey();
         await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
 
@@ -55,53 +130,62 @@ public sealed class MtProtoLayerProxyTests
             ["query"] = init,
         }, genericQuery: init);
 
-        // Second RPC in the SAME container uses Layer 237 contacts.search (changed ctor ID vs L224!)
-        var searchDef237 = l237.FunctionsByName["contacts.search"];
-        var searchObj = new TlObject(searchDef237, new Dictionary<string, TlValue>
+        // 1. Inbound invokeWithLayer(237, initConnection(help.getConfig)): exact same ciphertext untouched!
+        var env1 = new MtProtoEnvelope(11L, 999L, 3001L, 1, Serialize(inv), false);
+        var (mk1, enc1) = crypto.EncryptV2Parts(authKey, env1, MtProtoDirection.ClientToServer);
+        var msg1 = new EncryptedMessage(authKeyId, mk1, enc1, "c237", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1);
+        var out1 = await proxy.TransformClientToServerAsync(msg1);
+        ReferenceEquals(out1, msg1).ShouldBeTrue();
+        (await layerStore.GetLayerAsync(authKeyId, 999L)).ShouldBe(237);
+        (await layerStore.MayRequireEgressTranscodingAsync(authKeyId)).ShouldBeFalse();
+
+        // 2. Subsequent native L237 RPC (account.uploadWallPaper#e39a8f03): also zero-rewrite passthrough!
+        var uploadWpDef = l237.FunctionsByName["account.uploadWallPaper"];
+        uploadWpDef.ConstructorId.ShouldBe(0xe39a8f03u);
+        var uploadWpReq = new TlObject(uploadWpDef, new Dictionary<string, TlValue>
         {
-            ["q"] = new TlString("alice"),
-            ["limit"] = new TlInt(10),
+            ["file"] = new TlObject(l237.TypesByName["inputFile"], new Dictionary<string, TlValue>
+            {
+                ["id"] = new TlLong(1),
+                ["parts"] = new TlInt(1),
+                ["name"] = new TlString("wp.jpg"),
+                ["md5_checksum"] = new TlString(string.Empty),
+            }),
+            ["mime_type"] = new TlString("image/jpeg"),
+            ["settings"] = new TlObject(l237.TypesByName["wallPaperSettings"], new Dictionary<string, TlValue>()),
         });
+        var env2 = new MtProtoEnvelope(11L, 999L, 3005L, 3, Serialize(uploadWpReq), false);
+        var (mk2, enc2) = crypto.EncryptV2Parts(authKey, env2, MtProtoDirection.ClientToServer);
+        var msg2 = new EncryptedMessage(authKeyId, mk2, enc2, "c237", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1);
+        var out2 = await proxy.TransformClientToServerAsync(msg2);
+        ReferenceEquals(out2, msg2).ShouldBeTrue();
 
-        var invBytes = Serialize(inv);
-        var searchBytes = Serialize(searchObj);
+        // 3. Outbound rpc_result: zero-copy reference-equal passthrough!
+        var rpcRes = new TlBinaryWriter();
+        rpcRes.WriteUInt32(MtProtoServiceMessages.RpcResult);
+        rpcRes.WriteInt64(3001L);
+        rpcRes.WriteUInt32(TlSchemaParser.BoolTrueConstructorId);
+        var srvPkt = crypto.EncryptPacket(authKeyId, authKey, new MtProtoEnvelope(11L, 999L, 3002L, 1, rpcRes.ToArray(), false), MtProtoDirection.ServerToClient);
+        var respIn = new EncryptedMessageResponse(authKeyId, srvPkt, "c237", 1);
+        var respOut = await proxy.TransformServerToClientAsync(respIn);
+        ReferenceEquals(respOut, respIn).ShouldBeTrue();
 
-        // Build msg_container with entry 0 = invokeWithLayer(237, help.getConfig), entry 1 = contacts.search (L237)
-        var cw = new TlBinaryWriter();
-        cw.WriteUInt32(MtProtoServiceMessages.MsgContainer);
-        cw.WriteInt32(2);
-        cw.WriteInt64(1001L); cw.WriteInt32(1); cw.WriteInt32(invBytes.Length); cw.WriteRawBytes(invBytes);
-        cw.WriteInt64(1005L); cw.WriteInt32(3); cw.WriteInt32(searchBytes.Length); cw.WriteRawBytes(searchBytes);
-
-        var clientEnv = new MtProtoEnvelope(Salt: 77L, SessionId: 8888L, MessageId: 2000L, SeqNo: 0, MessageData: cw.ToArray(), IsMtProto1: false);
-        var (msgKey, enc) = crypto.EncryptV2Parts(authKey, clientEnv, MtProtoDirection.ClientToServer);
-        var incoming = new EncryptedMessage(authKeyId, msgKey, enc, "conn1", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1700000000);
-
-        var toServer = await proxy.TransformClientToServerAsync(incoming);
-        crypto.TryDecrypt(authKey, toServer.MsgKey.Span, toServer.EncryptedData.Span, MtProtoDirection.ClientToServer, out var serverEnv).ShouldBeTrue();
-        serverEnv.SessionId.ShouldBe(8888L);
-        serverEnv.MessageId.ShouldBe(2000L);
-
-        // Verify both container entries are now canonical Layer 224!
-        var cr = new TlBinaryReader(serverEnv.MessageData);
-        cr.ReadUInt32().ShouldBe(MtProtoServiceMessages.MsgContainer);
-        cr.ReadInt32().ShouldBe(2);
-
-        cr.ReadInt64().ShouldBe(1001L);
-        cr.ReadInt32().ShouldBe(1);
-        var b0 = cr.ReadFixedBytes(cr.ReadInt32());
-        var r0 = new TlBinaryReader(b0);
-        var o0 = r0.ReadBoxedObject(registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
-        ((TlInt)o0.Fields["layer"]).Value.ShouldBe(224);
-
-        cr.ReadInt64().ShouldBe(1005L);
-        cr.ReadInt32().ShouldBe(3);
-        var b1 = cr.ReadFixedBytes(cr.ReadInt32());
-        var r1 = new TlBinaryReader(b1);
-        var o1 = r1.ReadBoxedObject(registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
-        o1.Definition.Name.ShouldBe("contacts.search");
-        o1.Definition.ConstructorId.ShouldBe(registry.CanonicalServerSchema.FunctionsByName["contacts.search"].ConstructorId);
-        ((TlString)o1.Fields["q"]).Value.ShouldBe("alice");
+        // 4. Historical CID sent on an L237 session (Android DrKLO updates.getDifference#25939651) falls through
+        //    and gets normalized to L237 #19c2f763 without enabling egress transcoding!
+        var legacyGetDiff = new TlBinaryWriter();
+        legacyGetDiff.WriteUInt32(0x25939651u);
+        legacyGetDiff.WriteUInt32(0u);
+        legacyGetDiff.WriteInt32(10);
+        legacyGetDiff.WriteInt32(1_700_000_000);
+        legacyGetDiff.WriteInt32(0);
+        var env3 = new MtProtoEnvelope(11L, 999L, 3009L, 5, legacyGetDiff.ToArray(), false);
+        var (mk3, enc3) = crypto.EncryptV2Parts(authKey, env3, MtProtoDirection.ClientToServer);
+        var msg3 = new EncryptedMessage(authKeyId, mk3, enc3, "c237", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1);
+        var out3 = await proxy.TransformClientToServerAsync(msg3);
+        ReferenceEquals(out3, msg3).ShouldBeFalse();
+        crypto.TryDecrypt(authKey, out3.MsgKey.Span, out3.EncryptedData.Span, MtProtoDirection.ClientToServer, out var srvEnv3).ShouldBeTrue();
+        BinaryPrimitives.ReadUInt32LittleEndian(srvEnv3.MessageData).ShouldBe(0x19c2f763u);
+        (await layerStore.MayRequireEgressTranscodingAsync(authKeyId)).ShouldBeFalse();
     }
 
     [Theory]
@@ -114,9 +198,9 @@ public sealed class MtProtoLayerProxyTests
         var (authKeyId, authKey) = CreateRandomAuthKey();
         await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
 
-        var l224 = registry.GetSchema(224);
-        var getCfg = new TlObject(l224.FunctionsByName["help.getConfig"], new Dictionary<string, TlValue>());
-        var inv = new TlObject(l224.FunctionsByName["invokeWithLayer"], new Dictionary<string, TlValue>
+        var l237 = registry.GetSchema(237);
+        var getCfg = new TlObject(l237.FunctionsByName["help.getConfig"], new Dictionary<string, TlValue>());
+        var inv = new TlObject(l237.FunctionsByName["invokeWithLayer"], new Dictionary<string, TlValue>
         {
             ["layer"] = new TlInt(badLayer),
             ["query"] = getCfg,
@@ -155,16 +239,16 @@ public sealed class MtProtoLayerProxyTests
     }
 
     [Fact]
-    public async Task UnsupportedLayer237Method_ReturnsHonest400MethodInvalid()
+    public async Task UnsupportedLegacyOrUnbundledMethod_ReturnsHonest400MethodInvalid()
     {
         var (proxy, crypto, keyStore, layerStore, registry) = CreateSut();
         var (authKeyId, authKey) = CreateRandomAuthKey();
         await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
-        await layerStore.SetLayerAsync(authKeyId, 33L, 237);
+        await layerStore.SetLayerAsync(authKeyId, 33L, 71);
 
-        var l237 = registry.GetSchema(237);
-        var feedDef = l237.FunctionsByName["feed.getInterestCategories"];
-        var req = new TlObject(feedDef, new Dictionary<string, TlValue> { ["hash"] = new TlLong(0) });
+        var l71 = registry.GetSchema(71);
+        var obsoleteDef = l71.FunctionsByName["contacts.exportCard"];
+        var req = new TlObject(obsoleteDef, new Dictionary<string, TlValue>());
 
         var env = new MtProtoEnvelope(1L, 33L, 7001L, 3, Serialize(req), false);
         var (mk, enc) = crypto.EncryptV2Parts(authKey, env, MtProtoDirection.ClientToServer);
@@ -191,7 +275,7 @@ public sealed class MtProtoLayerProxyTests
     }
 
     [Fact]
-    public async Task MultiSessionPushFanout_DeliversLayer132_Layer224FastPath_AndLayer237Simultaneously()
+    public async Task MultiSessionPushFanout_DeliversLayer132_Layer224_AndLayer237FastPathSimultaneously()
     {
         var (proxy, crypto, keyStore, layerStore, registry) = CreateSut();
         var (ak132, key132) = CreateRandomAuthKey();
@@ -228,11 +312,11 @@ public sealed class MtProtoLayerProxyTests
         };
         var canonicalPushBytes = push.ToBytes();
 
-        // Layer 224: zero-copy pass-through (reference equal!)
-        var pkt224 = crypto.EncryptPacket(ak224, key224, new MtProtoEnvelope(1L, 200L, 9001L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
-        var resp224In = new EncryptedMessageResponse(ak224, pkt224, "c224", 1);
-        var resp224Out = await proxy.TransformServerToClientAsync(resp224In);
-        ReferenceEquals(resp224Out, resp224In).ShouldBeTrue();
+        // Layer 237: zero-copy pass-through (reference equal!)
+        var pkt237 = crypto.EncryptPacket(ak237, key237, new MtProtoEnvelope(1L, 300L, 9003L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
+        var resp237In = new EncryptedMessageResponse(ak237, pkt237, "c237", 1);
+        var resp237Out = await proxy.TransformServerToClientAsync(resp237In);
+        ReferenceEquals(resp237Out, resp237In).ShouldBeTrue();
 
         // Layer 132: transcoded to 32-bit PeerChannel ID
         var pkt132 = crypto.EncryptPacket(ak132, key132, new MtProtoEnvelope(1L, 100L, 9002L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
@@ -243,15 +327,15 @@ public sealed class MtProtoLayerProxyTests
         u132.Definition.Name.ShouldBe("updates");
         r132.Remaining.ShouldBe(0);
 
-        // Layer 237: transcoded to Layer 237 message#7600b9d3
-        var pkt237 = crypto.EncryptPacket(ak237, key237, new MtProtoEnvelope(1L, 300L, 9003L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
-        var resp237Out = await proxy.TransformServerToClientAsync(new EncryptedMessageResponse(ak237, pkt237, "c237", 1));
-        crypto.TryDecrypt(key237, resp237Out.Data.Span.Slice(8, 16), resp237Out.Data.Span[24..], MtProtoDirection.ServerToClient, out var env237).ShouldBeTrue();
-        var r237 = new TlBinaryReader(env237.MessageData);
-        var u237 = r237.ReadBoxedObject(registry.GetSchema(237)).ShouldBeOfType<TlObject>();
-        var upd0 = u237.Fields["updates"].ShouldBeOfType<TlVector>().Items[0].ShouldBeOfType<TlObject>();
-        upd0.Fields["message"].ShouldBeOfType<TlObject>().Definition.ConstructorId.ShouldBe(0x7600b9d3u);
-        r237.Remaining.ShouldBe(0);
+        // Layer 224: transcoded to Layer 224 message#3ae56482
+        var pkt224 = crypto.EncryptPacket(ak224, key224, new MtProtoEnvelope(1L, 200L, 9001L, 1, canonicalPushBytes, false), MtProtoDirection.ServerToClient);
+        var resp224Out = await proxy.TransformServerToClientAsync(new EncryptedMessageResponse(ak224, pkt224, "c224", 1));
+        crypto.TryDecrypt(key224, resp224Out.Data.Span.Slice(8, 16), resp224Out.Data.Span[24..], MtProtoDirection.ServerToClient, out var env224).ShouldBeTrue();
+        var r224 = new TlBinaryReader(env224.MessageData);
+        var u224 = r224.ReadBoxedObject(registry.GetSchema(224)).ShouldBeOfType<TlObject>();
+        var upd0 = u224.Fields["updates"].ShouldBeOfType<TlVector>().Items[0].ShouldBeOfType<TlObject>();
+        upd0.Fields["message"].ShouldBeOfType<TlObject>().Definition.ConstructorId.ShouldBe(0x3ae56482u);
+        r224.Remaining.ShouldBe(0);
     }
 
     [Fact]
@@ -314,7 +398,7 @@ public sealed class MtProtoLayerProxyTests
     [Fact]
     public async Task LayerUpgradeOnSameAuthKey_UpdatesReusedSiblingPushSessionLayer()
     {
-        var store = new InMemorySessionLayerStore(canonicalLayer: 224);
+        var store = new InMemorySessionLayerStore(canonicalLayer: 237);
         const long authKeyId = 0x12345678L;
         const long mainSid1 = 0x1111L;
         const long pushSid = 0x2222L;
@@ -324,12 +408,12 @@ public sealed class MtProtoLayerProxyTests
         await store.SetLayerAsync(authKeyId, mainSid1, 224);
         await store.SetLayerAsync(authKeyId, pushSid, 224);
         (await store.GetLayerAsync(authKeyId, pushSid)).ShouldBe(224);
+        (await store.MayRequireEgressTranscodingAsync(authKeyId)).ShouldBeTrue();
 
         // Client upgrades in-place to Layer 237 on a new main session while reusing pushSid
         await store.SetLayerAsync(authKeyId, mainSid2, 237);
         (await store.GetLayerAsync(authKeyId, pushSid)).ShouldBe(237);
         (await store.GetLayerAsync(authKeyId, mainSid2)).ShouldBe(237);
-        (await store.MayRequireEgressTranscodingAsync(authKeyId)).ShouldBeTrue();
     }
 
     private sealed class StubMissAuthKeyStore(bool authoritative) : IAuthKeyStore

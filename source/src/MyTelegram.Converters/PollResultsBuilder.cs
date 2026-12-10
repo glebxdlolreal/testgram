@@ -16,8 +16,8 @@ public static class PollResultsBuilder
     /// <param name="chosenOptions">Options the requesting peer picked, for the chosen flag.</param>
     /// <param name="recentVoterPeerIds">Most recent voters, newest first; only used for public polls.</param>
     /// <param name="selfUserId">Requesting user, used to decide whether hidden results may be revealed.</param>
-    public static IPollResults Build(
-        IPollResults pollResults,
+    public static TPollResults Build(
+        TPollResults pollResults,
         IPollReadModel pollReadModel,
         IList<string>? chosenOptions,
         IReadOnlyCollection<long>? recentVoterPeerIds = null,

@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// JSON value
+/// JSON valueAPI schema:
 /// <para>See <a href="https://corefork.telegram.org/type/JSONValue" /></para>
 /// </summary>
 /// <remarks>
@@ -21,6 +21,6 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TJsonString), nameof(TJsonString))]
 [JsonDerivedType(typeof(TJsonArray), nameof(TJsonArray))]
 [JsonDerivedType(typeof(TJsonObject), nameof(TJsonObject))]
-public interface IJSONValue : IObject
+public partial interface IJSONValue : IObject
 {
 }

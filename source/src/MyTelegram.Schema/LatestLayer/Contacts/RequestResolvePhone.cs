@@ -3,10 +3,10 @@
 namespace MyTelegram.Schema.Contacts;
 
 /// <summary>
-/// Resolve a phone number to get user info, if their privacy settings allow it.
+/// Resolve a phone number to get user info, if their privacy settings allow it.Make sure to implement client-side ratelimiting/debounce for this method, allowing at most 1 call every 3 seconds.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PHONE_NOT_OCCUPIED No user is associated to the specified phone number. </c></para>
+/// <para><c>400 PHONE_NOT_OCCUPIED No user is associated to the specified phone number.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.resolvePhone" /></para>
 /// </summary>
 /// <remarks>
@@ -22,13 +22,9 @@ public sealed partial class RequestResolvePhone : IRequest<MyTelegram.Schema.Con
     /// </summary>
     public string Phone { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Phone);
     }

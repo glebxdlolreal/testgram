@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Info on members is unavailable
+/// The full list of members of <a href="https://corefork.telegram.org/api/channel#basic-groups">basic groups »</a> is not available to you, because you were banned.
 /// <para>See <a href="https://corefork.telegram.org/constructor/chatParticipantsForbidden" /></para>
 /// </summary>
 [TlObject(0x8763d3e1)]
@@ -26,18 +26,20 @@ public sealed partial class TChatParticipantsForbidden : IChatParticipants
     /// </summary>
     public MyTelegram.Schema.IChatParticipant? SelfParticipant { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (SelfParticipant != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (SelfParticipant != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ChatId);
-        if (Flags.IsBitSet(0)) { writer.Write(SelfParticipant); }
+        if (flags.IsBitSet(0)) { writer.Write(SelfParticipant); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -87,6 +87,6 @@ internal sealed class GetRepliesHandler(
             }
         }
 
-        return getHistoryConverterService.ToMessages(input, getMessageOutput, input.Layer);
+        return getHistoryConverterService.ToMessages(input, getMessageOutput);
     }
 }

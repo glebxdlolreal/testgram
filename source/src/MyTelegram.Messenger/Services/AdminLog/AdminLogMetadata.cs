@@ -183,10 +183,7 @@ public static class AdminLogMetadata
     {
         if (rights is TChatBannedRights banned)
         {
-            // Flags is only populated by ComputeFlag() during serialization, so a freshly built object
-            // may still carry a zero mask while the booleans are set.
-            banned.ComputeFlag();
-            return banned.Flags;
+            return banned.CalculateFlags();
         }
 
         return 0;
@@ -203,8 +200,7 @@ public static class AdminLogMetadata
 
         if (rights is TChatAdminRights adminRights)
         {
-            adminRights.ComputeFlag();
-            return adminRights.Flags;
+            return adminRights.CalculateFlags();
         }
 
         return 0;

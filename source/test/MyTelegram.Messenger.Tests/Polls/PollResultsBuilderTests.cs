@@ -169,9 +169,9 @@ public class PollResultsBuilderTests
         };
     }
 
-    private static IPollAnswerVoters OptionOf(IPollResults results, string option)
+    private static TPollAnswerVoters OptionOf(IPollResults results, string option)
     {
-        return results.Results!.Single(p =>
+        return (TPollAnswerVoters)results.Results!.Single(p =>
             Encoding.UTF8.GetString(((TPollAnswerVoters)p).Option.Span) == option);
     }
 

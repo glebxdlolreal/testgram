@@ -28,6 +28,8 @@ namespace MyTelegram.Schema;
 /// <see cref="TInputMediaPaidMedia"/> See <a href="https://corefork.telegram.org/constructor/inputMediaPaidMedia" /><br/>
 /// <see cref="TInputMediaTodo"/> See <a href="https://corefork.telegram.org/constructor/inputMediaTodo" /><br/>
 /// <see cref="TInputMediaStakeDice"/> See <a href="https://corefork.telegram.org/constructor/inputMediaStakeDice" /><br/>
+/// <see cref="TInputMediaWidget"/> See <a href="https://corefork.telegram.org/constructor/inputMediaWidget" /><br/>
+/// <see cref="TInputMediaWidgetId"/> See <a href="https://corefork.telegram.org/constructor/inputMediaWidgetId" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TInputMediaEmpty), nameof(TInputMediaEmpty))]
 [JsonDerivedType(typeof(TInputMediaUploadedPhoto), nameof(TInputMediaUploadedPhoto))]
@@ -49,6 +51,8 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TInputMediaPaidMedia), nameof(TInputMediaPaidMedia))]
 [JsonDerivedType(typeof(TInputMediaTodo), nameof(TInputMediaTodo))]
 [JsonDerivedType(typeof(TInputMediaStakeDice), nameof(TInputMediaStakeDice))]
-public interface IInputMedia : IObject
+[JsonDerivedType(typeof(TInputMediaWidget), nameof(TInputMediaWidget))]
+[JsonDerivedType(typeof(TInputMediaWidgetId), nameof(TInputMediaWidgetId))]
+public partial interface IInputMedia : IObject
 {
 }

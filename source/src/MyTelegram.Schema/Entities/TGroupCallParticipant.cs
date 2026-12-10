@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Info about a group call participant
+/// Describes a group call participant and their current state, see <a href="https://corefork.telegram.org/api/group-calls#applying-group-call-updates">applying group call updates »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/groupCallParticipant" /></para>
 /// </summary>
 [TlObject(0x2a3dc7ac)]
@@ -21,7 +21,7 @@ public sealed partial class TGroupCallParticipant : IGroupCallParticipant
     public bool Muted { get; set; }
 
     /// <summary>
-    /// Whether the participant has left
+    /// Whether the participant left the media layer; in conferences, another participant must then prune them from the E2E blockchain
     /// </summary>
     public bool Left { get; set; }
 
@@ -36,7 +36,7 @@ public sealed partial class TGroupCallParticipant : IGroupCallParticipant
     public bool JustJoined { get; set; }
 
     /// <summary>
-    /// If set, and <a href="https://corefork.telegram.org/constructor/updateGroupCallParticipants">updateGroupCallParticipants</a>.version &lt; locally stored call.version, info about this participant should be ignored. If (...), and <a href="https://corefork.telegram.org/constructor/updateGroupCallParticipants">updateGroupCallParticipants</a>.version &gt; call.version+1, the participant list should be refetched using <a href="https://corefork.telegram.org/method/phone.getGroupParticipants">phone.getGroupParticipants</a>.
+    /// If set, the application logic for this update is slightly different, see <a href="https://corefork.telegram.org/api/group-calls#applying-group-call-updates">here »</a> for more info on the full flow.
     /// </summary>
     public bool Versioned { get; set; }
 
@@ -66,7 +66,7 @@ public sealed partial class TGroupCallParticipant : IGroupCallParticipant
     public bool VideoJoined { get; set; }
 
     /// <summary>
-    /// Peer information
+    /// Peer represented by this participant
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer Peer { get; set; }
@@ -82,12 +82,12 @@ public sealed partial class TGroupCallParticipant : IGroupCallParticipant
     public int? ActiveDate { get; set; }
 
     /// <summary>
-    /// Source ID
+    /// Source ID of the participant's main audio stream
     /// </summary>
     public int Source { get; set; }
 
     /// <summary>
-    /// Volume, if not set the volume is set to 100%.
+    /// Volume, between <code>1</code> and <code>20000</code>; <code>10000</code> represents 100% volume. If not set, the volume is set to 100%.
     /// </summary>
     public int? Volume { get; set; }
 
@@ -114,46 +114,48 @@ public sealed partial class TGroupCallParticipant : IGroupCallParticipant
     public MyTelegram.Schema.IGroupCallParticipantVideo? Presentation { get; set; }
 
     /// <summary>
-    ///  
+    /// Total Stars donated by this participant in a live story
     /// </summary>
     public long? PaidStarsTotal { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Muted) { Flags = Flags.SetBit(0); }
-        if (Left) { Flags = Flags.SetBit(1); }
-        if (CanSelfUnmute) { Flags = Flags.SetBit(2); }
-        if (JustJoined) { Flags = Flags.SetBit(4); }
-        if (Versioned) { Flags = Flags.SetBit(5); }
-        if (Min) { Flags = Flags.SetBit(8); }
-        if (MutedByYou) { Flags = Flags.SetBit(9); }
-        if (VolumeByAdmin) { Flags = Flags.SetBit(10); }
-        if (Self) { Flags = Flags.SetBit(12); }
-        if (VideoJoined) { Flags = Flags.SetBit(15); }
-        if (/*ActiveDate != 0 && */ActiveDate.HasValue) { Flags = Flags.SetBit(3); }
-        if (/*Volume != 0 && */Volume.HasValue) { Flags = Flags.SetBit(7); }
-        if (About != null) { Flags = Flags.SetBit(11); }
-        if (/*RaiseHandRating != 0 &&*/ RaiseHandRating.HasValue) { Flags = Flags.SetBit(13); }
-        if (Video != null) { Flags = Flags.SetBit(6); }
-        if (Presentation != null) { Flags = Flags.SetBit(14); }
-        if (/*PaidStarsTotal != 0 &&*/ PaidStarsTotal.HasValue) { Flags = Flags.SetBit(16); }
+        var flags = 0;
+        if (Muted) { flags = flags.SetBit(0); }
+        if (Left) { flags = flags.SetBit(1); }
+        if (CanSelfUnmute) { flags = flags.SetBit(2); }
+        if (JustJoined) { flags = flags.SetBit(4); }
+        if (Versioned) { flags = flags.SetBit(5); }
+        if (Min) { flags = flags.SetBit(8); }
+        if (MutedByYou) { flags = flags.SetBit(9); }
+        if (VolumeByAdmin) { flags = flags.SetBit(10); }
+        if (Self) { flags = flags.SetBit(12); }
+        if (VideoJoined) { flags = flags.SetBit(15); }
+        if (/*ActiveDate != 0 && */ActiveDate.HasValue) { flags = flags.SetBit(3); }
+        if (/*Volume != 0 && */Volume.HasValue) { flags = flags.SetBit(7); }
+        if (About != null) { flags = flags.SetBit(11); }
+        if (/*RaiseHandRating != 0 &&*/ RaiseHandRating.HasValue) { flags = flags.SetBit(13); }
+        if (Video != null) { flags = flags.SetBit(6); }
+        if (Presentation != null) { flags = flags.SetBit(14); }
+        if (/*PaidStarsTotal != 0 &&*/ PaidStarsTotal.HasValue) { flags = flags.SetBit(16); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Date);
-        if (Flags.IsBitSet(3)) { writer.Write(ActiveDate.Value); }
+        if (flags.IsBitSet(3)) { writer.Write(ActiveDate.Value); }
         writer.Write(Source);
-        if (Flags.IsBitSet(7)) { writer.Write(Volume.Value); }
-        if (Flags.IsBitSet(11)) { writer.Write(About); }
-        if (Flags.IsBitSet(13)) { writer.Write(RaiseHandRating.Value); }
-        if (Flags.IsBitSet(6)) { writer.Write(Video); }
-        if (Flags.IsBitSet(14)) { writer.Write(Presentation); }
-        if (Flags.IsBitSet(16)) { writer.Write(PaidStarsTotal.Value); }
+        if (flags.IsBitSet(7)) { writer.Write(Volume.Value); }
+        if (flags.IsBitSet(11)) { writer.Write(About); }
+        if (flags.IsBitSet(13)) { writer.Write(RaiseHandRating.Value); }
+        if (flags.IsBitSet(6)) { writer.Write(Video); }
+        if (flags.IsBitSet(14)) { writer.Write(Presentation); }
+        if (flags.IsBitSet(16)) { writer.Write(PaidStarsTotal.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

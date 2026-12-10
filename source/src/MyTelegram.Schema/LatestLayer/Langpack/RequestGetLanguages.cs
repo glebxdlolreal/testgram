@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Langpack;
 /// Get information about all languages in a localization pack
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 LANG_PACK_INVALID The provided language pack is invalid. </c></para>
+/// <para><c>400 LANG_PACK_INVALID The provided language pack is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/langpack.getLanguages" /></para>
 /// </summary>
 /// <remarks>
@@ -22,13 +22,9 @@ public sealed partial class RequestGetLanguages : IRequest<TVector<MyTelegram.Sc
     /// </summary>
     public string LangPack { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(LangPack);
     }

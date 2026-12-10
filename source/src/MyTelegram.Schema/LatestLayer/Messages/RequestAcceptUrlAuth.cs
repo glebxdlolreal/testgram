@@ -9,10 +9,10 @@ namespace MyTelegram.Schema.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-[TlObject(0x67a3f0de)]
+[TlObject(0x18dd4e92)]
 public sealed partial class RequestAcceptUrlAuth : IRequest<MyTelegram.Schema.IUrlAuthResult>
 {
-    public uint ConstructorId => 0x67a3f0de;
+    public uint ConstructorId => 0x18dd4e92;
 
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -25,7 +25,7 @@ public sealed partial class RequestAcceptUrlAuth : IRequest<MyTelegram.Schema.IU
     public bool WriteAllowed { get; set; }
 
     /// <summary>
-    ///  
+    /// Set this flag to share the user's phone number with the bot (if requested via <a href="https://corefork.telegram.org/constructor/urlAuthResultRequest">urlAuthResultRequest</a>.<code>request_phone_number</code> and consented to by the user)
     /// </summary>
     public bool SharePhoneNumber { get; set; }
 
@@ -51,31 +51,40 @@ public sealed partial class RequestAcceptUrlAuth : IRequest<MyTelegram.Schema.IU
     public string? Url { get; set; }
 
     /// <summary>
-    ///  
+    /// If <a href="https://corefork.telegram.org/constructor/urlAuthResultRequest">urlAuthResultRequest</a>.<code>match_codes</code> was set, the emoji or code selected by the user from the provided list; must always be provided when <code>match_codes</code> is set, even if <code>match_codes_first</code> was set and the code was already validated via <a href="https://corefork.telegram.org/method/messages.checkUrlAuthMatchCode">messages.checkUrlAuthMatchCode</a>
     /// </summary>
     public string? MatchCode { get; set; }
 
-    public void ComputeFlag()
+    /// <summary>
+    /// See <a href="https://corefork.telegram.org/type/InputTonConnectOauthSession" />
+    /// </summary>
+    public MyTelegram.Schema.IInputTonConnectOauthSession? TonconnectSession { get; set; }
+
+    public int CalculateFlags()
     {
-        if (WriteAllowed) { Flags = Flags.SetBit(0); }
-        if (SharePhoneNumber) { Flags = Flags.SetBit(3); }
-        if (Peer != null) { Flags = Flags.SetBit(1); }
-        if (/*MsgId != 0 && */MsgId.HasValue) { Flags = Flags.SetBit(1); }
-        if (/*ButtonId != 0 && */ButtonId.HasValue) { Flags = Flags.SetBit(1); }
-        if (Url != null) { Flags = Flags.SetBit(2); }
-        if (MatchCode != null) { Flags = Flags.SetBit(4); }
+        var flags = 0;
+        if (WriteAllowed) { flags = flags.SetBit(0); }
+        if (SharePhoneNumber) { flags = flags.SetBit(3); }
+        if (Peer != null) { flags = flags.SetBit(1); }
+        if (/*MsgId != 0 && */MsgId.HasValue) { flags = flags.SetBit(1); }
+        if (/*ButtonId != 0 && */ButtonId.HasValue) { flags = flags.SetBit(1); }
+        if (Url != null) { flags = flags.SetBit(2); }
+        if (MatchCode != null) { flags = flags.SetBit(4); }
+        if (TonconnectSession != null) { flags = flags.SetBit(5); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(Peer); }
-        if (Flags.IsBitSet(1)) { writer.Write(MsgId.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(ButtonId.Value); }
-        if (Flags.IsBitSet(2)) { writer.Write(Url); }
-        if (Flags.IsBitSet(4)) { writer.Write(MatchCode); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(Peer); }
+        if (flags.IsBitSet(1)) { writer.Write(MsgId.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(ButtonId.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(Url); }
+        if (flags.IsBitSet(4)) { writer.Write(MatchCode); }
+        if (flags.IsBitSet(5)) { writer.Write(TonconnectSession); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -88,5 +97,6 @@ public sealed partial class RequestAcceptUrlAuth : IRequest<MyTelegram.Schema.IU
         if (Flags.IsBitSet(1)) { ButtonId = buffer.ReadInt32(); }
         if (Flags.IsBitSet(2)) { Url = buffer.ReadString(); }
         if (Flags.IsBitSet(4)) { MatchCode = buffer.ReadString(); }
+        if (Flags.IsBitSet(5)) { TonconnectSession = buffer.Read<MyTelegram.Schema.IInputTonConnectOauthSession>(); }
     }
 }

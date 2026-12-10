@@ -65,7 +65,7 @@ internal sealed class CheckGiftCodeHandler(
         // Channel peer applies to BOTH giveaway codes (via_giveaway=true) and direct channel gift codes (via_giveaway=false).
         if (channelId > 0)
         {
-            var chat = await chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer, throwIfNotFound: false);
+            var chat = await chatConverterService.GetChannelAsync(input, channelId, false, false, throwIfNotFound: false);
             if (chat != null)
             {
                 fromPeer = new TPeerChannel { ChannelId = channelId };
@@ -88,7 +88,7 @@ internal sealed class CheckGiftCodeHandler(
             var userModels = await userAppService.GetListAsync(userIdsToLoad.ToList());
             foreach (var userModel in userModels)
             {
-                users.Add(userConverterService.ToUser(input, userModel, layer: input.Layer));
+                users.Add(userConverterService.ToUser(input, userModel));
             }
         }
 

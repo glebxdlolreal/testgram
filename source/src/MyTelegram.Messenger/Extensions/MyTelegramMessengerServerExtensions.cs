@@ -50,6 +50,7 @@ public static class MyTelegramMessengerServerExtensions
         {
             jsonOptions.TypeInfoResolverChain.Add(MyJsonSerializeContext.Default);
             jsonOptions.TypeInfoResolverChain.Add(MyMessengerJsonContext.Default);
+            jsonOptions.AddLegacyReplyMarkupCompat();
         });
 
         services.AddSystemTextJson(options =>

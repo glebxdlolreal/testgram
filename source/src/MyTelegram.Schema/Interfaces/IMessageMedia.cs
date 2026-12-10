@@ -27,6 +27,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TMessageMediaPaidMedia"/> See <a href="https://corefork.telegram.org/constructor/messageMediaPaidMedia" /><br/>
 /// <see cref="TMessageMediaToDo"/> See <a href="https://corefork.telegram.org/constructor/messageMediaToDo" /><br/>
 /// <see cref="TMessageMediaVideoStream"/> See <a href="https://corefork.telegram.org/constructor/messageMediaVideoStream" /><br/>
+/// <see cref="TMessageMediaWidget"/> See <a href="https://corefork.telegram.org/constructor/messageMediaWidget" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TMessageMediaEmpty), nameof(TMessageMediaEmpty))]
 [JsonDerivedType(typeof(TMessageMediaPhoto), nameof(TMessageMediaPhoto))]
@@ -47,6 +48,7 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TMessageMediaPaidMedia), nameof(TMessageMediaPaidMedia))]
 [JsonDerivedType(typeof(TMessageMediaToDo), nameof(TMessageMediaToDo))]
 [JsonDerivedType(typeof(TMessageMediaVideoStream), nameof(TMessageMediaVideoStream))]
-public interface IMessageMedia : IObject
+[JsonDerivedType(typeof(TMessageMediaWidget), nameof(TMessageMediaWidget))]
+public partial interface IMessageMedia : IObject
 {
 }

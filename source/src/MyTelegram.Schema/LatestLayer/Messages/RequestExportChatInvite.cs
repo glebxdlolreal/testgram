@@ -18,7 +18,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para><c>400 PRICING_CHAT_INVALID The pricing for the <a href="https://corefork.telegram.org/api/subscriptions">subscription</a> is invalid, the maximum price is specified in the <a href="https://corefork.telegram.org/api/config#stars-subscription-amount-max"><code>stars_subscription_amount_max</code> config key »</a>.</c></para>
 /// <para><c>400 SUBSCRIPTION_PERIOD_INVALID The specified subscription_pricing.period is invalid.</c></para>
-/// <para><c>400 USAGE_LIMIT_INVALID The specified usage limit is invalid. </c></para>
+/// <para><c>400 USAGE_LIMIT_INVALID The specified usage limit is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.exportChatInvite" /></para>
 /// </summary>
 /// <remarks>
@@ -71,26 +71,28 @@ public sealed partial class RequestExportChatInvite : IRequest<MyTelegram.Schema
     /// </summary>
     public MyTelegram.Schema.IStarsSubscriptionPricing? SubscriptionPricing { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (LegacyRevokePermanent) { Flags = Flags.SetBit(2); }
-        if (RequestNeeded) { Flags = Flags.SetBit(3); }
-        if (/*ExpireDate != 0 && */ExpireDate.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*UsageLimit != 0 && */UsageLimit.HasValue) { Flags = Flags.SetBit(1); }
-        if (Title != null) { Flags = Flags.SetBit(4); }
-        if (SubscriptionPricing != null) { Flags = Flags.SetBit(5); }
+        var flags = 0;
+        if (LegacyRevokePermanent) { flags = flags.SetBit(2); }
+        if (RequestNeeded) { flags = flags.SetBit(3); }
+        if (/*ExpireDate != 0 && */ExpireDate.HasValue) { flags = flags.SetBit(0); }
+        if (/*UsageLimit != 0 && */UsageLimit.HasValue) { flags = flags.SetBit(1); }
+        if (Title != null) { flags = flags.SetBit(4); }
+        if (SubscriptionPricing != null) { flags = flags.SetBit(5); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(ExpireDate.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(UsageLimit.Value); }
-        if (Flags.IsBitSet(4)) { writer.Write(Title); }
-        if (Flags.IsBitSet(5)) { writer.Write(SubscriptionPricing); }
+        if (flags.IsBitSet(0)) { writer.Write(ExpireDate.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(UsageLimit.Value); }
+        if (flags.IsBitSet(4)) { writer.Write(Title); }
+        if (flags.IsBitSet(5)) { writer.Write(SubscriptionPricing); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

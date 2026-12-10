@@ -31,17 +31,13 @@ public sealed partial class TUpdateChatParticipantAdd : IUpdate
     public int Date { get; set; }
 
     /// <summary>
-    /// Chat version number
+    /// Used similarly to <code>pts</code> values to deduplicate/update outdated chat information as specified <a href="https://corefork.telegram.org/api/peers#basic-group-updates">here »</a>.
     /// </summary>
     public int Version { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ChatId);
         writer.Write(UserId);

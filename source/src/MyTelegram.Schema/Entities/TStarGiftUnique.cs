@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Represents a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible star gift, see here »</a> for more info.The sticker that represents the gift is contained in a <a href="https://corefork.telegram.org/constructor/starGiftAttributeModel">starGiftAttributeModel</a> object in <code>attributes</code>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftUnique" /></para>
 /// </summary>
-[TlObject(0x85f0a9cd)]
-public sealed partial class TStarGiftUnique : ILayeredStarGiftUnique
+[TlObject(0x87214192)]
+public sealed partial class TStarGiftUnique : IStarGift
 {
-    public uint ConstructorId => 0x85f0a9cd;
+    public uint ConstructorId => 0x87214192;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -21,7 +21,7 @@ public sealed partial class TStarGiftUnique : ILayeredStarGiftUnique
     public bool RequirePremium { get; set; }
 
     /// <summary>
-    /// Whether the gift can be bought only using Toncoins.
+    /// Whether the gift can be bought only using Grams.
     /// </summary>
     public bool ResaleTonOnly { get; set; }
 
@@ -31,22 +31,32 @@ public sealed partial class TStarGiftUnique : ILayeredStarGiftUnique
     public bool ThemeAvailable { get; set; }
 
     /// <summary>
-    ///  
+    /// This gift was already used as an ingredient for <a href="https://corefork.telegram.org/api/gifts#crafting-collectible-gifts">crafting another collectible gift »</a>.
     /// </summary>
     public bool Burned { get; set; }
 
     /// <summary>
-    ///  
+    /// This collectible gift was obtained by <a href="https://corefork.telegram.org/api/gifts#crafting-collectible-gifts">crafting »</a>, not by upgrading a regular gift.
     /// </summary>
     public bool Crafted { get; set; }
 
+    public bool OnchainSale { get; set; }
+
+    public bool FixedSale { get; set; }
+
+    public bool MySale { get; set; }
+
+    public long? OfferMinAmount { get; set; }
+
+    public int? FeeBps { get; set; }
+
     /// <summary>
-    /// Identifier of the collectible gift.
+    /// Unique identifier of this collectible gift.
     /// </summary>
     public long Id { get; set; }
 
     /// <summary>
-    /// Unique ID of the gift.
+    /// ID of the regular gift from which this gift was upgraded (all collectible gifts upgraded from the same gift will have the same <code>gift_id</code>, with different attributes).
     /// </summary>
     public long GiftId { get; set; }
 
@@ -115,17 +125,17 @@ public sealed partial class TStarGiftUnique : ILayeredStarGiftUnique
     public MyTelegram.Schema.IPeer? ReleasedBy { get; set; }
 
     /// <summary>
-    /// Price of the gift.
+    /// Estimated price of the gift.
     /// </summary>
     public long? ValueAmount { get; set; }
 
     /// <summary>
-    /// Currency for the gift's price.
+    /// Currency for the gift's estimated price.
     /// </summary>
     public string? ValueCurrency { get; set; }
 
     /// <summary>
-    ///  
+    /// Estimated price of the gift in USD cents.
     /// </summary>
     public long? ValueUsdAmount { get; set; }
 
@@ -136,77 +146,86 @@ public sealed partial class TStarGiftUnique : ILayeredStarGiftUnique
     public MyTelegram.Schema.IPeer? ThemePeer { get; set; }
 
     /// <summary>
-    ///  
+    /// Can contain a <a href="https://corefork.telegram.org/api/colors#collectible-message-palettes">collectible message palette »</a>.
     /// See <a href="https://corefork.telegram.org/type/PeerColor" />
     /// </summary>
     public MyTelegram.Schema.IPeerColor? PeerColor { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, the gift is currently <a href="https://corefork.telegram.org/api/gifts#hosted-collectible-gifts">hosted on the specified user or channel profile »</a>, while ownership remains with the TON wallet in <code>owner_address</code>.
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer? HostId { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, you can <a href="https://corefork.telegram.org/api/gifts#collectible-gift-purchase-offers">send a purchase offer for this gift »</a>: the minimum offer price is specified in this flag.
     /// </summary>
     public int? OfferMinStars { get; set; }
 
     /// <summary>
-    ///  
+    /// Success probability, per 1000, contributed by this gift when it is used for <a href="https://corefork.telegram.org/api/gifts#crafting-collectible-gifts">crafting »</a>.
     /// </summary>
     public int? CraftChancePermille { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (RequirePremium) { Flags = Flags.SetBit(6); }
-        if (ResaleTonOnly) { Flags = Flags.SetBit(7); }
-        if (ThemeAvailable) { Flags = Flags.SetBit(9); }
-        if (Burned) { Flags = Flags.SetBit(14); }
-        if (Crafted) { Flags = Flags.SetBit(15); }
-        if (OwnerId != null) { Flags = Flags.SetBit(0); }
-        if (OwnerName != null) { Flags = Flags.SetBit(1); }
-        if (OwnerAddress != null) { Flags = Flags.SetBit(2); }
-        if (GiftAddress != null) { Flags = Flags.SetBit(3); }
-        if (ResellAmount?.Count > 0) { Flags = Flags.SetBit(4); }
-        if (ReleasedBy != null) { Flags = Flags.SetBit(5); }
-        if (/*ValueAmount != 0 &&*/ ValueAmount.HasValue) { Flags = Flags.SetBit(8); }
-        if (ValueCurrency != null) { Flags = Flags.SetBit(8); }
-        if (/*ValueUsdAmount != 0 &&*/ ValueUsdAmount.HasValue) { Flags = Flags.SetBit(8); }
-        if (ThemePeer != null) { Flags = Flags.SetBit(10); }
-        if (PeerColor != null) { Flags = Flags.SetBit(11); }
-        if (HostId != null) { Flags = Flags.SetBit(12); }
-        if (/*OfferMinStars != 0 && */OfferMinStars.HasValue) { Flags = Flags.SetBit(13); }
-        if (/*CraftChancePermille != 0 && */CraftChancePermille.HasValue) { Flags = Flags.SetBit(16); }
+        var flags = 0;
+        if (RequirePremium) { flags = flags.SetBit(6); }
+        if (ResaleTonOnly) { flags = flags.SetBit(7); }
+        if (ThemeAvailable) { flags = flags.SetBit(9); }
+        if (Burned) { flags = flags.SetBit(14); }
+        if (Crafted) { flags = flags.SetBit(15); }
+        if (OnchainSale) { flags = flags.SetBit(17); }
+        if (FixedSale) { flags = flags.SetBit(19); }
+        if (MySale) { flags = flags.SetBit(21); }
+        if (/*OfferMinAmount != 0 &&*/ OfferMinAmount.HasValue) { flags = flags.SetBit(18); }
+        if (/*FeeBps != 0 && */FeeBps.HasValue) { flags = flags.SetBit(20); }
+        if (OwnerId != null) { flags = flags.SetBit(0); }
+        if (OwnerName != null) { flags = flags.SetBit(1); }
+        if (OwnerAddress != null) { flags = flags.SetBit(2); }
+        if (GiftAddress != null) { flags = flags.SetBit(3); }
+        if (ResellAmount?.Count > 0) { flags = flags.SetBit(4); }
+        if (ReleasedBy != null) { flags = flags.SetBit(5); }
+        if (/*ValueAmount != 0 &&*/ ValueAmount.HasValue) { flags = flags.SetBit(8); }
+        if (ValueCurrency != null) { flags = flags.SetBit(8); }
+        if (/*ValueUsdAmount != 0 &&*/ ValueUsdAmount.HasValue) { flags = flags.SetBit(8); }
+        if (ThemePeer != null) { flags = flags.SetBit(10); }
+        if (PeerColor != null) { flags = flags.SetBit(11); }
+        if (HostId != null) { flags = flags.SetBit(12); }
+        if (/*OfferMinStars != 0 && */OfferMinStars.HasValue) { flags = flags.SetBit(13); }
+        if (/*CraftChancePermille != 0 && */CraftChancePermille.HasValue) { flags = flags.SetBit(16); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
+        if (flags.IsBitSet(18)) { writer.Write(OfferMinAmount.Value); }
+        if (flags.IsBitSet(20)) { writer.Write(FeeBps.Value); }
         writer.Write(Id);
         writer.Write(GiftId);
         writer.Write(Title);
         writer.Write(Slug);
         writer.Write(Num);
-        if (Flags.IsBitSet(0)) { writer.Write(OwnerId); }
-        if (Flags.IsBitSet(1)) { writer.Write(OwnerName); }
-        if (Flags.IsBitSet(2)) { writer.Write(OwnerAddress); }
+        if (flags.IsBitSet(0)) { writer.Write(OwnerId); }
+        if (flags.IsBitSet(1)) { writer.Write(OwnerName); }
+        if (flags.IsBitSet(2)) { writer.Write(OwnerAddress); }
         writer.Write(Attributes);
         writer.Write(AvailabilityIssued);
         writer.Write(AvailabilityTotal);
-        if (Flags.IsBitSet(3)) { writer.Write(GiftAddress); }
-        if (Flags.IsBitSet(4)) { writer.Write(ResellAmount); }
-        if (Flags.IsBitSet(5)) { writer.Write(ReleasedBy); }
-        if (Flags.IsBitSet(8)) { writer.Write(ValueAmount ?? 0L); }
-        if (Flags.IsBitSet(8)) { writer.Write(ValueCurrency); }
-        if (Flags.IsBitSet(8)) { writer.Write(ValueUsdAmount ?? 0L); }
-        if (Flags.IsBitSet(10)) { writer.Write(ThemePeer); }
-        if (Flags.IsBitSet(11)) { writer.Write(PeerColor); }
-        if (Flags.IsBitSet(12)) { writer.Write(HostId); }
-        if (Flags.IsBitSet(13)) { writer.Write(OfferMinStars.Value); }
-        if (Flags.IsBitSet(16)) { writer.Write(CraftChancePermille.Value); }
+        if (flags.IsBitSet(3)) { writer.Write(GiftAddress); }
+        if (flags.IsBitSet(4)) { writer.Write(ResellAmount); }
+        if (flags.IsBitSet(5)) { writer.Write(ReleasedBy); }
+        if (flags.IsBitSet(8)) { writer.Write(ValueAmount.Value); }
+        if (flags.IsBitSet(8)) { writer.Write(ValueCurrency); }
+        if (flags.IsBitSet(8)) { writer.Write(ValueUsdAmount.Value); }
+        if (flags.IsBitSet(10)) { writer.Write(ThemePeer); }
+        if (flags.IsBitSet(11)) { writer.Write(PeerColor); }
+        if (flags.IsBitSet(12)) { writer.Write(HostId); }
+        if (flags.IsBitSet(13)) { writer.Write(OfferMinStars.Value); }
+        if (flags.IsBitSet(16)) { writer.Write(CraftChancePermille.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -217,6 +236,11 @@ public sealed partial class TStarGiftUnique : ILayeredStarGiftUnique
         if (Flags.IsBitSet(9)) { ThemeAvailable = true; }
         if (Flags.IsBitSet(14)) { Burned = true; }
         if (Flags.IsBitSet(15)) { Crafted = true; }
+        if (Flags.IsBitSet(17)) { OnchainSale = true; }
+        if (Flags.IsBitSet(19)) { FixedSale = true; }
+        if (Flags.IsBitSet(21)) { MySale = true; }
+        if (Flags.IsBitSet(18)) { OfferMinAmount = buffer.ReadInt64(); }
+        if (Flags.IsBitSet(20)) { FeeBps = buffer.ReadInt32(); }
         Id = buffer.ReadInt64();
         GiftId = buffer.ReadInt64();
         Title = buffer.ReadString();

@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Contains an offer to purchase a <a href="https://corefork.telegram.org/api/gifts#collectible-gift-purchase-offers">collectible gift »</a>, see <a href="https://corefork.telegram.org/api/gifts#collectible-gift-purchase-offers">here »</a> for the full flow.
 /// <para>See <a href="https://corefork.telegram.org/constructor/messageActionStarGiftPurchaseOffer" /></para>
 /// </summary>
 [TlObject(0x774278d4)]
@@ -15,43 +16,45 @@ public sealed partial class TMessageActionStarGiftPurchaseOffer : IMessageAction
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, the gift owner accepted this offer.
     /// </summary>
     public bool Accepted { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, the gift owner declined this offer.
     /// </summary>
     public bool Declined { get; set; }
 
     /// <summary>
-    ///  
+    /// The collectible gift the offer is about.
     /// See <a href="https://corefork.telegram.org/type/StarGift" />
     /// </summary>
     public MyTelegram.Schema.IStarGift Gift { get; set; }
 
     /// <summary>
-    ///  
+    /// Offered price.
     /// See <a href="https://corefork.telegram.org/type/StarsAmount" />
     /// </summary>
     public MyTelegram.Schema.IStarsAmount Price { get; set; }
 
     /// <summary>
-    ///  
+    /// Offer expiration date (UNIX timestamp): if the owner doesn't act before this date, the offer will expire and the buyer will be refunded automatically.
     /// </summary>
     public int ExpiresAt { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Accepted) { Flags = Flags.SetBit(0); }
-        if (Declined) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Accepted) { flags = flags.SetBit(0); }
+        if (Declined) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Gift);
         writer.Write(Price);
         writer.Write(ExpiresAt);

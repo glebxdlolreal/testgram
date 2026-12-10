@@ -67,7 +67,7 @@ internal sealed class FinishPasskeyLoginHandler(
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.None));
 
         var photos = await photoAppService.GetPhotosAsync(userReadModel);
-        var user = userConverterService.ToUser(input, userReadModel, photos, layer: input.Layer);
+        var user = userConverterService.ToUser(input, userReadModel, photos);
         user.Self = true;
         return layeredService.GetConverter(input.Layer).CreateAuthorization(user);
     }

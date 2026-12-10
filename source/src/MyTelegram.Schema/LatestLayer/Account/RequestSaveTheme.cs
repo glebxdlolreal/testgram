@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Save a theme
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 THEME_INVALID Invalid theme provided. </c></para>
+/// <para><c>400 THEME_INVALID Invalid theme provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.saveTheme" /></para>
 /// </summary>
 /// <remarks>
@@ -29,13 +29,9 @@ public sealed partial class RequestSaveTheme : IRequest<IBool>
     /// </summary>
     public bool Unsave { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Theme);
         writer.Write(Unsave);

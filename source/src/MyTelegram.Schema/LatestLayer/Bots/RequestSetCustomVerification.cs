@@ -8,16 +8,16 @@ namespace MyTelegram.Schema.Bots;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 BOT_INVALID This is not a valid bot.</c></para>
 /// <para><c>403 BOT_VERIFIER_FORBIDDEN This bot cannot assign <a href="https://corefork.telegram.org/api/bots/verification">verification icons</a>.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.setCustomVerification" /></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-[TlObject(0x8b89dfbd)]
+[TlObject(0xf4946757)]
 public sealed partial class RequestSetCustomVerification : IRequest<IBool>
 {
-    public uint ConstructorId => 0x8b89dfbd;
+    public uint ConstructorId => 0xf4946757;
 
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -43,24 +43,27 @@ public sealed partial class RequestSetCustomVerification : IRequest<IBool>
 
     /// <summary>
     /// Custom description for the verification, the UTF-8 length limit for this field is contained in <a href="https://corefork.telegram.org/api/config#bot-verification-description-length-limit">bot_verification_description_length_limit »</a>. <br/>If not set, <code>Was verified by organization "organization_name"</code> will be used as description.
+    /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
-    public string? CustomDescription { get; set; }
+    public MyTelegram.Schema.ITextWithEntities? CustomDescription { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Enabled) { Flags = Flags.SetBit(1); }
-        if (Bot != null) { Flags = Flags.SetBit(0); }
-        if (CustomDescription != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Enabled) { flags = flags.SetBit(1); }
+        if (Bot != null) { flags = flags.SetBit(0); }
+        if (CustomDescription != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Bot); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Bot); }
         writer.Write(Peer);
-        if (Flags.IsBitSet(2)) { writer.Write(CustomDescription); }
+        if (flags.IsBitSet(2)) { writer.Write(CustomDescription); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -69,6 +72,6 @@ public sealed partial class RequestSetCustomVerification : IRequest<IBool>
         if (Flags.IsBitSet(1)) { Enabled = true; }
         if (Flags.IsBitSet(0)) { Bot = buffer.Read<MyTelegram.Schema.IInputUser>(); }
         Peer = buffer.Read<MyTelegram.Schema.IInputPeer>();
-        if (Flags.IsBitSet(2)) { CustomDescription = buffer.ReadString(); }
+        if (Flags.IsBitSet(2)) { CustomDescription = buffer.Read<MyTelegram.Schema.ITextWithEntities>(); }
     }
 }

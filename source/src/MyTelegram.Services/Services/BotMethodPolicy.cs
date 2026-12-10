@@ -53,7 +53,6 @@ public static class BotMethodPolicy
             or MyTelegram.Schema.Channels.RequestGetLeftChannels
             or MyTelegram.Schema.Contacts.RequestGetSaved
             or MyTelegram.Schema.Contacts.RequestSearch
-            or MyTelegram.Schema.Contacts.LayerN.RequestSearch
             or MyTelegram.Schema.Contacts.RequestDeleteContacts
             or MyTelegram.Schema.Contacts.RequestDeleteByPhones
             or MyTelegram.Schema.Contacts.RequestResetSaved

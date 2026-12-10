@@ -4,25 +4,25 @@ public class ChatInviteExportedConverterService(ILayeredService<IChatInviteExpor
     IChatInviteLinkHelper chatInviteLinkHelper,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options) : IChatInviteExportedConverterService, ITransientDependency
 {
-    public ILayeredExportedChatInvite ToExportedChatInvite(IChatInviteReadModel readModel, int layer)
+    public TChatInviteExported ToExportedChatInvite(IChatInviteReadModel readModel)
     {
-        var exportedChatInvite = chatInviteExportedLayeredService.GetConverter(layer).ToExportedChatInvite(readModel);
+        var exportedChatInvite = chatInviteExportedLayeredService.GetConverter(Layers.LayerLatest).ToExportedChatInvite(readModel);
         exportedChatInvite.Link = chatInviteLinkHelper.GetFullLink(options.CurrentValue.JoinChatDomain, readModel.Link);
 
         return exportedChatInvite;
     }
 
-    public ILayeredExportedChatInvite ToExportedChatInvite(ChatInviteCreatedEvent source, int layer)
+    public TChatInviteExported ToExportedChatInvite(ChatInviteCreatedEvent source)
     {
-        var exportedChatInvite = chatInviteExportedLayeredService.GetConverter(layer).ToExportedChatInvite(source);
+        var exportedChatInvite = chatInviteExportedLayeredService.GetConverter(Layers.LayerLatest).ToExportedChatInvite(source);
         exportedChatInvite.Link = chatInviteLinkHelper.GetFullLink(options.CurrentValue.JoinChatDomain, source.Hash);
 
         return exportedChatInvite;
     }
 
-    public ILayeredExportedChatInvite ToExportedChatInvite(ChatInviteEditedEvent source, string link, int layer)
+    public TChatInviteExported ToExportedChatInvite(ChatInviteEditedEvent source, string link)
     {
-        var exportedChatInvite = chatInviteExportedLayeredService.GetConverter(layer).ToExportedChatInvite(source);
+        var exportedChatInvite = chatInviteExportedLayeredService.GetConverter(Layers.LayerLatest).ToExportedChatInvite(source);
         exportedChatInvite.Link = chatInviteLinkHelper.GetFullLink(options.CurrentValue.JoinChatDomain, link);
 
         return exportedChatInvite;

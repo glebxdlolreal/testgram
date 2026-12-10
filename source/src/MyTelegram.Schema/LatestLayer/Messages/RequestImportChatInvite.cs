@@ -19,29 +19,25 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 STARS_PAYMENT_REQUIRED To import this chat invite link, you must first <a href="https://corefork.telegram.org/api/subscriptions#channel-subscriptions">pay for the associated Telegram Star subscription »</a>.</c></para>
 /// <para><c>400 USERS_TOO_MUCH The maximum number of users has been exceeded (to create a chat, for example).</c></para>
 /// <para><c>400 USER_ALREADY_PARTICIPANT The user is already in the group.</c></para>
-/// <para><c>400 USER_CHANNELS_TOO_MUCH One of the users you tried to add is already in too many channels/supergroups. </c></para>
+/// <para><c>400 USER_CHANNELS_TOO_MUCH One of the users you tried to add is already in too many channels/supergroups.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.importChatInvite" /></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-[TlObject(0x6c50051c)]
-public sealed partial class RequestImportChatInvite : IRequest<MyTelegram.Schema.IUpdates>
+[TlObject(0xde91436e)]
+public sealed partial class RequestImportChatInvite : IRequest<MyTelegram.Schema.Messages.IChatInviteJoinResult>
 {
-    public uint ConstructorId => 0x6c50051c;
+    public uint ConstructorId => 0xde91436e;
 
     /// <summary>
     /// <code>hash</code> from a <a href="https://corefork.telegram.org/api/links#chat-invite-links">chat invite deep link</a>
     /// </summary>
     public string Hash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Hash);
     }

@@ -114,9 +114,8 @@ public class ContentProtectionTests : MyTelegramTestBase
                 It.IsAny<long>(),
                 It.IsAny<MessageItem>(),
                 It.IsAny<List<long>?>(),
-                It.IsAny<bool>(),
-                It.IsAny<int>()))
-            .Returns((long _, MessageItem item, List<long>? _, bool _, int _) => new TMessage
+                It.IsAny<bool>()))
+            .Returns((long _, MessageItem item, List<long>? _, bool _) => new TMessage
             {
                 Id = item.MessageId,
                 Message = item.Message,
@@ -147,8 +146,7 @@ public class ContentProtectionTests : MyTelegramTestBase
             Pts: 5);
 
         var outboxUpdates = sut.ToUpdates(
-            new SendOutboxMessageCompletedSagaEvent(A<RequestInfo>() with { UserId = UserA }, [baseItem], null, false, false, []),
-            layer: 222);
+            new SendOutboxMessageCompletedSagaEvent(A<RequestInfo>() with { UserId = UserA }, [baseItem], null, false, false, []));
 
         var fullOutbox = outboxUpdates.ShouldBeOfType<TUpdates>();
         fullOutbox.Updates.OfType<TUpdateNewMessage>().ShouldHaveSingleItem()
@@ -163,8 +161,7 @@ public class ContentProtectionTests : MyTelegramTestBase
 
         var regularItem = baseItem with { NoForwards = false };
         var shortOutbox = sut.ToUpdates(
-            new SendOutboxMessageCompletedSagaEvent(A<RequestInfo>() with { UserId = UserA }, [regularItem], null, false, false, []),
-            layer: 222);
+            new SendOutboxMessageCompletedSagaEvent(A<RequestInfo>() with { UserId = UserA }, [regularItem], null, false, false, []));
         shortOutbox.ShouldBeOfType<TUpdateShortSentMessage>();
     }
 

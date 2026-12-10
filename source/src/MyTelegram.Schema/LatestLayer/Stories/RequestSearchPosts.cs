@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Stories;
 /// Globally search for <a href="https://corefork.telegram.org/api/stories">stories</a> using a hashtag or a <a href="https://corefork.telegram.org/api/stories#location-tags">location media area</a>, see <a href="https://corefork.telegram.org/api/stories#searching-stories">here »</a> for more info on the full flow.Either <code>hashtag</code> <strong>or</strong> <code>area</code> <strong>must</strong> be set when invoking the method.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 HASHTAG_INVALID The specified hashtag is invalid. </c></para>
+/// <para><c>400 HASHTAG_INVALID The specified hashtag is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.searchPosts" /></para>
 /// </summary>
 /// <remarks>
@@ -49,21 +49,23 @@ public sealed partial class RequestSearchPosts : IRequest<MyTelegram.Schema.Stor
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Hashtag != null) { Flags = Flags.SetBit(0); }
-        if (Area != null) { Flags = Flags.SetBit(1); }
-        if (Peer != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Hashtag != null) { flags = flags.SetBit(0); }
+        if (Area != null) { flags = flags.SetBit(1); }
+        if (Peer != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Hashtag); }
-        if (Flags.IsBitSet(1)) { writer.Write(Area); }
-        if (Flags.IsBitSet(2)) { writer.Write(Peer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Hashtag); }
+        if (flags.IsBitSet(1)) { writer.Write(Area); }
+        if (flags.IsBitSet(2)) { writer.Write(Peer); }
         writer.Write(Offset);
         writer.Write(Limit);
     }

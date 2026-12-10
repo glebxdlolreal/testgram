@@ -151,7 +151,7 @@ internal sealed class AcceptContactHandler(
         // Target is already in caller's contacts: keep their contact name intact and return updated peerSettings.
         var built = await peerSettingsService.BuildAsync(input, peer, input.Layer);
         var targetTlUser = await userConverterService.GetUserAsync(
-            input, peer.PeerId, skipSetContactProperties: false, skipPrivacy: false, layer: input.Layer);
+            input, peer.PeerId, skipSetContactProperties: false, skipPrivacy: false);
 
         var users = new List<IUser> { targetTlUser };
         foreach (var extra in built.Users)

@@ -6,10 +6,10 @@ namespace MyTelegram.Schema.Messages;
 /// A set of sponsored messages associated to a channel
 /// <para>See <a href="https://corefork.telegram.org/constructor/messages.sponsoredMessages" /></para>
 /// </summary>
-[TlObject(0xffda656d)]
+[TlObject(0x9aa4ce9f)]
 public sealed partial class TSponsoredMessages : ISponsoredMessages
 {
-    public uint ConstructorId => 0xffda656d;
+    public uint ConstructorId => 0x9aa4ce9f;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -30,6 +30,8 @@ public sealed partial class TSponsoredMessages : ISponsoredMessages
     /// </summary>
     public int? BetweenDelay { get; set; }
 
+    public int? FirstAfterPosts { get; set; }
+
     /// <summary>
     /// Sponsored messages
     /// See <a href="https://corefork.telegram.org/type/SponsoredMessage" />
@@ -48,21 +50,25 @@ public sealed partial class TSponsoredMessages : ISponsoredMessages
     /// </summary>
     public TVector<MyTelegram.Schema.IUser> Users { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*PostsBetween != 0 && */PostsBetween.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*StartDelay != 0 && */StartDelay.HasValue) { Flags = Flags.SetBit(1); }
-        if (/*BetweenDelay != 0 && */BetweenDelay.HasValue) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (/*PostsBetween != 0 && */PostsBetween.HasValue) { flags = flags.SetBit(0); }
+        if (/*StartDelay != 0 && */StartDelay.HasValue) { flags = flags.SetBit(1); }
+        if (/*BetweenDelay != 0 && */BetweenDelay.HasValue) { flags = flags.SetBit(2); }
+        if (/*FirstAfterPosts != 0 && */FirstAfterPosts.HasValue) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(PostsBetween.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(StartDelay.Value); }
-        if (Flags.IsBitSet(2)) { writer.Write(BetweenDelay.Value); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(PostsBetween.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(StartDelay.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(BetweenDelay.Value); }
+        if (flags.IsBitSet(3)) { writer.Write(FirstAfterPosts.Value); }
         writer.Write(Messages);
         writer.Write(Chats);
         writer.Write(Users);
@@ -74,6 +80,7 @@ public sealed partial class TSponsoredMessages : ISponsoredMessages
         if (Flags.IsBitSet(0)) { PostsBetween = buffer.ReadInt32(); }
         if (Flags.IsBitSet(1)) { StartDelay = buffer.ReadInt32(); }
         if (Flags.IsBitSet(2)) { BetweenDelay = buffer.ReadInt32(); }
+        if (Flags.IsBitSet(3)) { FirstAfterPosts = buffer.ReadInt32(); }
         Messages = buffer.Read<TVector<MyTelegram.Schema.ISponsoredMessage>>();
         Chats = buffer.Read<TVector<MyTelegram.Schema.IChat>>();
         Users = buffer.Read<TVector<MyTelegram.Schema.IUser>>();

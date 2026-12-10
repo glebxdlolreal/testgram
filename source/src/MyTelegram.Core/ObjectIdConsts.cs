@@ -24,6 +24,8 @@ public partial class ObjectIdConsts
     //0x63c66506
     public const uint MessagesGetMessagesId = 0x63c66506;
 
+    public const uint InvokeAfterMsgId = 0xcb9f372d;
+
     // CommandServerHandlers count=195
     public static readonly FrozenDictionary<uint, string> CommandServerHandlers = new Dictionary<uint, string>
     {
@@ -85,7 +87,7 @@ public partial class ObjectIdConsts
       { 0xf4dfa185, "EditForumTopicHandler"},
       { 0xa5273abf, "EditGroupCallParticipantHandler"},
       { 0x58e63f6d, "EditLocationHandler"},
-      { 0x51e842e1, "EditMessageHandler"},
+      { 0xb106e66c, "EditMessageHandler"},
       { 0x6847d0ab, "EditPeerFoldersHandler"},
       { 0xf12e57c9, "EditPhotoHandler"},
       { 0x5c003cef, "EditQuickReplyShortcutHandler"},
@@ -101,14 +103,14 @@ public partial class ObjectIdConsts
       { 0xe085f4ea, "HideAllChatJoinRequestsHandler"},
       { 0x7fe7e815, "HideChatJoinRequestHandler"},
       { 0x4facb138, "HidePeerSettingsBarHandler"},
-      { 0x6c50051c, "ImportChatInviteHandler"},
+      { 0xde91436e, "ImportChatInviteHandler"},
       { 0x2c800be5, "ImportContactsHandler"},
       { 0xb2028afb, "IncrementStoryViewsHandler"},
       { 0xc727bb3b, "InstallThemeHandler"},
       { 0x7ae43737, "InstallThemeHandler"},
       { 0xfeed5769, "InstallWallPaperHandler"},
       { 0xc9e33d54, "InviteToChannelHandler"},
-      { 0x24b524c5, "JoinChannelHandler"},
+      { 0x416cb50c, "JoinChannelHandler"},
       { 0xa6b1e39a, "JoinChatlistInviteHandler"},
       { 0x8fb53057, "JoinGroupCallHandler"},
       { 0xcbea6bc4, "JoinGroupCallPresentationHandler"},
@@ -142,7 +144,7 @@ public partial class ObjectIdConsts
       { 0xbb3b9804, "ResetWallPapersHandler"},
       { 0x2d01b9ef, "ResetWebAuthorizationHandler"},
       { 0x682d2594, "ResetWebAuthorizationsHandler"},
-      { 0x54ae308e, "SaveDraftHandler"},
+      { 0xad0fa15c, "SaveDraftHandler"},
       { 0xf257106c, "SaveThemeHandler"},
       { 0x6c5a5b37, "SaveWallPaperHandler"},
       { 0x82574ae5, "SendChangePhoneCodeHandler"},
@@ -152,7 +154,7 @@ public partial class ObjectIdConsts
       { 0x44fa7a15, "SendEncryptedHandler"},
       { 0x32d439a4, "SendEncryptedServiceHandler"},
       { 0x0330e77f, "SendMediaHandler"},
-      { 0x545cd15a, "SendMessageHandler"},
+      { 0xfef48f62, "SendMessageHandler"},
       { 0x1bf89d74, "SendMultiMediaHandler"},
       { 0x58bbcb50, "SendPaidReactionHandler"},
       { 0x2d03522fu, "SendPaymentFormHandler"},
@@ -185,8 +187,8 @@ public partial class ObjectIdConsts
       { 0x80eee427, "SignUpHandler"},
       { 0xfd2dda49, "ToggleDialogFilterTagsHandler"},
       { 0xa731e257, "ToggleDialogPinHandler"},
-      { 0x3ff75734, "ToggleForumHandler"},
-      { 0x4c2985b6, "ToggleJoinRequestHandler"},
+      { 0xa2952b54, "ToggleForumHandler"},
+      { 0x0ecc2618, "ToggleJoinRequestHandler"},
       { 0xe4cb9580, "ToggleJoinToSendHandler"},
       { 0xb11eafa2, "ToggleNoForwardsHandler"},
       { 0xb2081a35, "ToggleNoForwardsHandler"},
@@ -266,7 +268,7 @@ public partial class ObjectIdConsts
       { 0xc0cf7646, "SendInlineBotResultHandler"},
       { 0x6c5cf2a7, "SendBotRequestedPeerHandler"},
       { 0x69f59d69, "ToggleBotInAttachMenuHandler"},
-      { 0x67a3f0de, "AcceptUrlAuthHandler"},
+      { 0x18dd4e92, "AcceptUrlAuthHandler"},
       { 0x35436bbc, "DeclineUrlAuthHandler"},
       { 0x31a2a35e, "RequestWebViewButtonHandler"},
       { 0xe5b17f2b, "CreateBotHandler"},
@@ -280,7 +282,7 @@ public partial class ObjectIdConsts
       { 0x175df251, "UpdatePinnedForumTopicHandler"},
       { 0x2950a18f, "ReorderPinnedForumTopicsHandler"},
       { 0x0e7841f0, "ReorderPinnedForumTopicsHandler"},
-      { 0x83557dba, "EditInlineBotMessageHandler"},
+      { 0xa423bb51, "EditInlineBotMessageHandler"},
       { 0xa1405817, "SendScreenshotNotificationHandler"},
       { 0xfc78af9b, "ReportHandler"},
       { 0xddbcd819, "ReportMusicListenHandler"},
@@ -341,6 +343,10 @@ public partial class ObjectIdConsts
       { 0xa57a7dad, "ImportAuthorizationHandler"},
       { 0x2db873a9, "ImportWebTokenAuthorizationHandler"},
       { 0x95ac5ce4, "ImportLoginTokenHandler"},
+      // Layer 237 new/updated command handlers
+      { 0xdaecc589, "ComposeMessageWithAIHandler"},
+      { 0xf4946757, "SetCustomVerificationHandler"},
+      { 0xc8ca817b, "GetStarGiftWithdrawalUrlHandler"},
       { 0xcb9deff6, "ReportMissingCodeHandler"},
     }.ToFrozenDictionary();
 }

@@ -97,10 +97,10 @@ internal sealed class GetFullChannelHandler(
             }
 
             await channelBoostLevelCache.EnsureFreshAsync();
-            var chatFull = chatConverterService.ToChannelFull(input, channelReadModel, photoReadModel, channelFullReadModel!, channelMemberReadModel, peerNotifySettings, chatInviteReadModel, input.Layer);
+            var chatFull = chatConverterService.ToChannelFull(input, channelReadModel, photoReadModel, channelFullReadModel!, channelMemberReadModel, peerNotifySettings, chatInviteReadModel);
             await SetActiveGroupCallAsync(input, channelId, chatFull);
             var fullChat = chatFull.FullChat;
-            if (fullChat is ILayeredChannelFull layeredChannelFull)
+            if (fullChat is TChannelFull layeredChannelFull)
             {
                 // ChannelReadModel.Pts only advances on SetChannelPtsEvent (new posts), whereas
                 // edits, deletes, pins, reply updates, and fact-checks advance PtsReadModel via UpdatePtsCommand.
@@ -158,10 +158,10 @@ internal sealed class GetFullChannelHandler(
                 {
                     var linkedChannelPhotoReadModel = await photoAppService.GetAsync(linkedChannelReadModel.PhotoId);
                     var linkedChannelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(linkedChannelReadModel.ChannelId, input.UserId));
-                    linkedChannel = chatConverterService.ToChannel(input, linkedChannelReadModel, linkedChannelPhotoReadModel, linkedChannelMemberReadModel, linkedChannelMemberReadModel == null || linkedChannelMemberReadModel.Left, input.Layer);
+                    linkedChannel = chatConverterService.ToChannel(input, linkedChannelReadModel, linkedChannelPhotoReadModel, linkedChannelMemberReadModel, linkedChannelMemberReadModel == null || linkedChannelMemberReadModel.Left);
                 //r.Chats.Add(linkedChannel);
                 }
-                else if (fullChat is ILayeredChannelFull full)
+                else if (fullChat is TChannelFull full)
                 {
                     full.LinkedChatId = null;
                 }
@@ -180,7 +180,7 @@ internal sealed class GetFullChannelHandler(
                 {
                     var monoforumPhotoReadModel = await photoAppService.GetAsync(monoforumReadModel.PhotoId);
                     var monoforumMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(monoforumReadModel.ChannelId, input.UserId));
-                    var monoforumChat = chatConverterService.ToChannel(input, monoforumReadModel, monoforumPhotoReadModel, monoforumMemberReadModel, monoforumMemberReadModel == null || monoforumMemberReadModel.Left, input.Layer);
+                    var monoforumChat = chatConverterService.ToChannel(input, monoforumReadModel, monoforumPhotoReadModel, monoforumMemberReadModel, monoforumMemberReadModel == null || monoforumMemberReadModel.Left);
                     chatFull.Chats.Add(monoforumChat);
                 }
             }
@@ -208,7 +208,7 @@ internal sealed class GetFullChannelHandler(
     /// Attaches the channel's active <a href="https://corefork.telegram.org/api/stories">stories</a> and
     /// flags whether it has any pinned on the profile, so the channel profile can render its story section.
     /// </summary>
-    private async Task SetStoriesAsync(IRequestInput input, long channelId, ILayeredChannelFull channelFull)
+    private async Task SetStoriesAsync(IRequestInput input, long channelId, TChannelFull channelFull)
     {
         if (channelFull is not TChannelFull tFull)
         {
@@ -273,7 +273,7 @@ internal sealed class GetFullChannelHandler(
         return readDoc != null && readDoc.Contains("maxReadId") ? readDoc["maxReadId"].AsInt32 : 0;
     }
 
-    private async Task SetStarGiftsInfoAsync(long channelId, ILayeredChannelFull channelFull)    {
+    private async Task SetStarGiftsInfoAsync(long channelId, TChannelFull channelFull)    {
         if (channelFull is TChannelFull tFull) tFull.StargiftsAvailable = true;
         var col = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
         var count = (int)await col.CountDocumentsAsync(
@@ -289,7 +289,7 @@ internal sealed class GetFullChannelHandler(
     /// every member sees the same one.
     /// See https://corefork.telegram.org/api/wallpapers
     /// </summary>
-    private async Task SetWallPaperAsync(long channelId, ILayeredChannelFull channelFull)
+    private async Task SetWallPaperAsync(long channelId, TChannelFull channelFull)
     {
         if (channelFull is not TChannelFull tChannelFull)
         {
@@ -305,7 +305,7 @@ internal sealed class GetFullChannelHandler(
         }
     }
 
-    private async Task SetChatThemeAsync(long channelId, ILayeredChannelFull channelFull)
+    private async Task SetChatThemeAsync(long channelId, TChannelFull channelFull)
     {
         if (channelFull is not TChannelFull tChannelFull)
         {
@@ -319,7 +319,7 @@ internal sealed class GetFullChannelHandler(
         }
     }
 
-    private async Task SetRecentRequestersAsync(IRequestInput input, ILayeredChannelFull layeredChannelFull, MyTelegram.Schema.Messages.IChatFull chatFull)
+    private async Task SetRecentRequestersAsync(IRequestInput input, TChannelFull layeredChannelFull, MyTelegram.Schema.Messages.IChatFull chatFull)
     {
         var channelId = layeredChannelFull.Id;
         if (await channelAdminRightsChecker.HasChatAdminRightAsync(channelId, input.UserId, p => p.InviteUsers))
@@ -330,7 +330,7 @@ internal sealed class GetFullChannelHandler(
                 layeredChannelFull.RequestsPending = pendingRequestsCount;
                 var recentRequesters = await queryProcessor.ProcessAsync(new GetRecentRequestUserIdListQuery(channelId, 5));
                 layeredChannelFull.RecentRequesters = [..recentRequesters];
-                var users = await userConverterService.GetUserListAsync(input, [..recentRequesters], false, false, input.Layer);
+                var users = await userConverterService.GetUserListAsync(input, [..recentRequesters], false, false);
                 chatFull.Users = [..users];
             }
         }
@@ -341,7 +341,7 @@ internal sealed class GetFullChannelHandler(
     /// badge: the full description on <c>channelFull</c>, the bare icon on the <c>channel</c> that
     /// travels with it.
     /// </summary>
-    private async Task SetBotVerificationAsync(long channelId, ILayeredChannelFull channelFull, MyTelegram.Schema.Messages.IChatFull chatFull)
+    private async Task SetBotVerificationAsync(long channelId, TChannelFull channelFull, MyTelegram.Schema.Messages.IChatFull chatFull)
     {
         var doc = await botVerificationStore.GetForChannelAsync(channelId);
         if (doc == null || doc.Icon == 0)
@@ -349,7 +349,7 @@ internal sealed class GetFullChannelHandler(
             return;
         }
 
-        var bv = new TBotVerification { BotId = doc.BotId, Icon = doc.Icon, Description = doc.Description };
+        var bv = doc.ToBotVerification();
         if (channelFull is TChannelFull tFull) tFull.BotVerification = bv;
 
         var ch = chatFull.Chats?.OfType<TChannel>().FirstOrDefault(c => c.Id == channelId);
@@ -362,7 +362,7 @@ internal sealed class GetFullChannelHandler(
     private async Task SetBoostsInfoAsync(
         IRequestInput input,
         IChannelReadModel channelReadModel,
-        ILayeredChannelFull channelFull,
+        TChannelFull channelFull,
         MyTelegram.Schema.Messages.IChatFull chatFull)
     {
         if (channelFull is not TChannelFull tFull)
@@ -499,7 +499,7 @@ internal sealed class GetFullChannelHandler(
         }
     }
 
-    private async Task SetPinnedMsgIdAsync(long channelId, ILayeredChannelFull channelFull)
+    private async Task SetPinnedMsgIdAsync(long channelId, TChannelFull channelFull)
     {
         var pinnedMsgId = await pinnedMessageResolver.GetChannelPinnedMsgIdAsync(channelId);
         if (pinnedMsgId.HasValue && channelFull is TChannelFull tChannelFull)

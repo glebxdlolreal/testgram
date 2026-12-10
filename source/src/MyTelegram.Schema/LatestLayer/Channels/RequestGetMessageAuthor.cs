@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Channels;
 /// Can only be invoked by non-bot admins of a <a href="https://corefork.telegram.org/api/monoforum">monoforum »</a>, obtains the original sender of a message sent by other monoforum admins to the monoforum, on behalf of the channel associated to the monoforum.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 CHANNEL_INVALID The provided channel is invalid. </c></para>
+/// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.getMessageAuthor" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestGetMessageAuthor : IRequest<MyTelegram.Schema
     /// </summary>
     public int Id { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Channel);
         writer.Write(Id);

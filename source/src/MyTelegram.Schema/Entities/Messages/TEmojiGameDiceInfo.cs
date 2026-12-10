@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
+/// Dice game information.
 /// <para>See <a href="https://corefork.telegram.org/constructor/messages.emojiGameDiceInfo" /></para>
 /// </summary>
 [TlObject(0x44e56023)]
@@ -15,45 +16,47 @@ public sealed partial class TEmojiGameDiceInfo : IEmojiGameInfo
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Game hash.
     /// </summary>
     public string GameHash { get; set; }
 
     /// <summary>
-    ///  
+    /// Previous stake.
     /// </summary>
     public long PrevStake { get; set; }
 
     /// <summary>
-    ///  
+    /// Current streak.
     /// </summary>
     public int CurrentStreak { get; set; }
 
     /// <summary>
-    ///  
+    /// Parameters.
     /// </summary>
     public TVector<int> Params { get; set; }
 
     /// <summary>
-    ///  
+    /// Plays left.
     /// </summary>
     public int? PlaysLeft { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*PlaysLeft != 0 && */PlaysLeft.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*PlaysLeft != 0 && */PlaysLeft.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(GameHash);
         writer.Write(PrevStake);
         writer.Write(CurrentStreak);
         writer.Write(Params);
-        if (Flags.IsBitSet(0)) { writer.Write(PlaysLeft.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(PlaysLeft.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -838,7 +838,7 @@ public class StatsService(
             return new TVector<IUser>();
         }
 
-        var userList = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer);
+        var userList = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false);
         return new TVector<IUser>(userList.Cast<IUser>());
     }
 
@@ -965,7 +965,7 @@ public class StatsService(
             if (readModel != null)
             {
                 readModels.Add(readModel);
-                var message = messageConverterService.ToMessage(input.UserId, readModel, layer: input.Layer);
+                var message = messageConverterService.ToMessage(input.UserId, readModel);
                 forwards.Add(new TPublicForwardMessage { Message = message });
                 extraChannelIds.Add(item.ForwardingPeerId);
                 continue;
@@ -1008,11 +1008,11 @@ public class StatsService(
 
         var chats = channelIdSet.Count == 0
             ? new List<IChat>()
-            : await chatConverterService.GetChannelListAsync(input, channelIdSet.ToList(), layer: input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, channelIdSet.ToList());
 
         var users = userIdSet.Count == 0
-            ? new List<ILayeredUser>()
-            : await userConverterService.GetUserListAsync(input, userIdSet.ToList(), layer: input.Layer);
+            ? new List<TUser>()
+            : await userConverterService.GetUserListAsync(input, userIdSet.ToList());
 
         return new TPublicForwards
         {

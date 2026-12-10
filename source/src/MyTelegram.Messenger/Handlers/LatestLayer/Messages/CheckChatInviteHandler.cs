@@ -26,7 +26,7 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
     {
         var doc = await botVerificationStore.GetForChannelAsync(channelId);
         if (doc == null) return null;
-        return new TBotVerification { BotId = doc.BotId, Icon = doc.Icon, Description = doc.Description };
+        return doc.ToBotVerification();
     }
 
     /// <summary>
@@ -41,7 +41,7 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
             return new TVector<IUser>();
         }
 
-        var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
 
         return [.. users];
     }
@@ -92,7 +92,7 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
         {
             if (channelMemberReadModel != null)
             {
-                var channel = chatConverterService.ToChannel(input, channelReadModel, chatPhoto, channelMemberReadModel, null, input.Layer);
+                var channel = chatConverterService.ToChannel(input, channelReadModel, chatPhoto, channelMemberReadModel, null);
                 return new TChatInviteAlready
                 {
                     Chat = channel
@@ -114,7 +114,7 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
 
             return new TChatInvitePeek
             {
-                Chat = chatConverterService.ToChannel(input, channelReadModel, chatPhoto, null, null, input.Layer),
+                Chat = chatConverterService.ToChannel(input, channelReadModel, chatPhoto, null, null),
                 Expires = peek.Expires
             };
         }

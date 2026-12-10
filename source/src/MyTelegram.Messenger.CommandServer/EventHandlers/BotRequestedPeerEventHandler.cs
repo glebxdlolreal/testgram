@@ -83,7 +83,7 @@ public class BotRequestedPeerEventHandler(
     private async Task<TVector<IRequestedPeer>> BuildRequestedPeersAsync(BotRequestedPeerEvent eventData)
     {
         var result = new TVector<IRequestedPeer>();
-        var photoConverter = photoLayeredService.GetConverter(eventData.Layer);
+        var photoConverter = photoLayeredService.GetConverter(Layers.LayerLatest);
 
         var userIds = eventData.Peers.Where(p => p.PeerType is PeerType.User or PeerType.Self)
             .Select(p => p.PeerId).Distinct().ToList();

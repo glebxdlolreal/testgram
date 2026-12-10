@@ -114,9 +114,9 @@ public class GetChatsHandlerTests
         var chatConverterService = new Mock<IChatConverterService>(MockBehavior.Loose);
         chatConverterService
             .Setup(p => p.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>()))
             .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids,
-                    IReadOnlyCollection<IChannelMemberReadModel>? _, int _) =>
+                    IReadOnlyCollection<IChannelMemberReadModel>? _) =>
                 ids.Select(id => (IChat)new TChannel { Id = id, Title = "channel" }).ToList());
 
         var queryProcessor = new Mock<IQueryProcessor>(MockBehavior.Loose);

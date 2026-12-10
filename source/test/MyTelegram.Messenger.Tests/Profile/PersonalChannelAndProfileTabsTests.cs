@@ -11,7 +11,7 @@ using MyTelegram.Domain.Aggregates.User;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Converters.ConverterServices.Messages;
 using MyTelegram.Messenger.Handlers.LatestLayer.Account;
-using MyTelegram.Messenger.Handlers.LatestLayer.LayerN.Messages;
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Profile;
@@ -19,7 +19,7 @@ using MyTelegram.ReadModel.Impl;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Account;
-using MyTelegram.Schema.Messages.LayerN;
+using MyTelegram.Schema.Messages;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Tests.Profile;

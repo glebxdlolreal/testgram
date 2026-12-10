@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHATLINK_SLUG_EMPTY The specified slug is empty.</c></para>
-/// <para><c>403 PREMIUM_ACCOUNT_REQUIRED A premium account is required to execute this action. </c></para>
+/// <para><c>403 PREMIUM_ACCOUNT_REQUIRED A premium account is required to execute this action.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.editBusinessChatLink" /></para>
 /// </summary>
 /// <remarks>
@@ -29,13 +29,9 @@ public sealed partial class RequestEditBusinessChatLink : IRequest<MyTelegram.Sc
     /// </summary>
     public MyTelegram.Schema.IInputBusinessChatLink Link { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Slug);
         writer.Write(Link);

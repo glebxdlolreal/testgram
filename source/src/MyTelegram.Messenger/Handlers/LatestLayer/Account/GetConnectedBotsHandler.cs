@@ -23,7 +23,7 @@ internal sealed class GetConnectedBotsHandler(
             return new TConnectedBots { ConnectedBots = [], Users = [] };
         }
 
-        var bot = await userConverterService.GetUserAsync(input, connection.BotId, layer: input.Layer);
+        var bot = await userConverterService.GetUserAsync(input, connection.BotId);
         var r = connection.Recipients;
         return new TConnectedBots
         {

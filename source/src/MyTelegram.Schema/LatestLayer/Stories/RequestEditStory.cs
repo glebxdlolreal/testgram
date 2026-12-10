@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Stories;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 STORY_NOT_MODIFIED The new story information you passed is equal to the previous story information, thus it wasn't modified. </c></para>
+/// <para><c>400 STORY_NOT_MODIFIED The new story information you passed is equal to the previous story information, thus it wasn't modified.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.editStory" /></para>
 /// </summary>
 /// <remarks>
@@ -64,33 +64,36 @@ public sealed partial class RequestEditStory : IRequest<MyTelegram.Schema.IUpdat
     public TVector<MyTelegram.Schema.IInputPrivacyRule>? PrivacyRules { get; set; }
 
     /// <summary>
+    /// If set, the new audio track to play as background music for the story.
     /// See <a href="https://corefork.telegram.org/type/InputDocument" />
     /// </summary>
     public MyTelegram.Schema.IInputDocument? Music { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Media != null) { Flags = Flags.SetBit(0); }
-        if (MediaAreas?.Count > 0) { Flags = Flags.SetBit(3); }
-        if (Caption != null) { Flags = Flags.SetBit(1); }
-        if (Entities?.Count > 0) { Flags = Flags.SetBit(1); }
-        if (PrivacyRules?.Count > 0) { Flags = Flags.SetBit(2); }
-        if (Music != null) { Flags = Flags.SetBit(4); }
+        var flags = 0;
+        if (Media != null) { flags = flags.SetBit(0); }
+        if (MediaAreas?.Count > 0) { flags = flags.SetBit(3); }
+        if (Caption != null) { flags = flags.SetBit(1); }
+        if (Entities?.Count > 0) { flags = flags.SetBit(1); }
+        if (PrivacyRules?.Count > 0) { flags = flags.SetBit(2); }
+        if (Music != null) { flags = flags.SetBit(4); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Id);
-        if (Flags.IsBitSet(0)) { writer.Write(Media); }
-        if (Flags.IsBitSet(3)) { writer.Write(MediaAreas); }
-        if (Flags.IsBitSet(1)) { writer.Write(Caption); }
-        if (Flags.IsBitSet(1)) { writer.Write(Entities); }
-        if (Flags.IsBitSet(2)) { writer.Write(PrivacyRules); }
-        if (Flags.IsBitSet(4)) { writer.Write(Music); }
+        if (flags.IsBitSet(0)) { writer.Write(Media); }
+        if (flags.IsBitSet(3)) { writer.Write(MediaAreas); }
+        if (flags.IsBitSet(1)) { writer.Write(Caption); }
+        if (flags.IsBitSet(1)) { writer.Write(Entities); }
+        if (flags.IsBitSet(2)) { writer.Write(PrivacyRules); }
+        if (flags.IsBitSet(4)) { writer.Write(Music); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

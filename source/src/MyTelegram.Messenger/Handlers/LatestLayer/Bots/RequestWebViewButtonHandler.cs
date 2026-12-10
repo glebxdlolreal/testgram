@@ -52,18 +52,22 @@ internal sealed class RequestWebViewButtonHandler(
         };
     }
 
-    internal static TInputKeyboardButtonRequestPeer ValidateAndNormalizeButton(IKeyboardButton? button)
+    internal static TKeyboardButton ValidateAndNormalizeButton(IKeyboardButton? button)
     {
-        TInputKeyboardButtonRequestPeer? normalized = button switch
+        if (button is not TKeyboardButton kb)
         {
-            TInputKeyboardButtonRequestPeer inputBtn => inputBtn,
-            TKeyboardButtonRequestPeer kbBtn => new TInputKeyboardButtonRequestPeer
+            RpcErrors.RpcErrors400.ButtonInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        TInputButtonTypeRequestPeer? normalized = kb.Type switch
+        {
+            TInputButtonTypeRequestPeer inputType => inputType,
+            TButtonTypeRequestPeer reqType => new TInputButtonTypeRequestPeer
             {
-                Text = kbBtn.Text,
-                ButtonId = kbBtn.ButtonId,
-                PeerType = kbBtn.PeerType,
-                MaxQuantity = kbBtn.MaxQuantity,
-                Style = kbBtn.Style
+                ButtonId = reqType.ButtonId,
+                PeerType = reqType.PeerType,
+                MaxQuantity = reqType.MaxQuantity
             },
             _ => null
         };
@@ -94,6 +98,11 @@ internal sealed class RequestWebViewButtonHandler(
             RpcErrors.RpcErrors400.ButtonInvalid.ThrowRpcError();
         }
 
-        return normalized;
+        return new TKeyboardButton
+        {
+            Text = kb.Text,
+            Style = kb.Style,
+            Type = normalized
+        };
     }
 }

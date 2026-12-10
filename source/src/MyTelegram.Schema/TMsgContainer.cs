@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 [TlObject(0x73f1f8dc)]
-public class TMsgContainer : IRequest<IObject>
+public sealed partial class TMsgContainer : IRequest<IObject>
 {
     public uint ConstructorId => 0x73f1f8dc;
     public TContainerMessage[] Messages { get; set; }
@@ -23,6 +23,10 @@ public class TMsgContainer : IRequest<IObject>
     /// </summary>
     private const int MinEntrySize = 20;
 
+    public void ComputeFlag()
+    {
+    }
+
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
     {
         var length = buffer.ReadInt32();
@@ -35,6 +39,7 @@ public class TMsgContainer : IRequest<IObject>
                 $"Invalid msg_container length: {length}, remaining buffer: {buffer.Length}.");
         }
 
+        Messages = [];
         if (length > 0)
         {
             Messages = new TContainerMessage[length];

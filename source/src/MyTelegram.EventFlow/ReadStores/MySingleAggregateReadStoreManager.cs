@@ -38,7 +38,11 @@ public class MySingleAggregateReadStoreManager<TAggregate, TIdentity, TReadModel
         {
             var expectedVersion = domainEvents.Min(d => d.AggregateSequenceNumber) - 1;
             var envelopeVersion = readModelEnvelope.Version.Value;
-            if (expectedVersion > envelopeVersion)
+            // For ISkipAggregateEvents aggregates (backed by NullEventPersistence), the in-memory
+            // aggregate sequence resets to 1 after process restart and diverges across CommandServer
+            // and QueryServer. Apply whenever expectedVersion != envelopeVersion (both > and <) and
+            // advance Version monotonically so updates are never silently discarded as stale.
+            if (expectedVersion != envelopeVersion)
             {
                 var readModel = readModelEnvelope.ReadModel
                                 ?? await ReadModelFactory
@@ -51,7 +55,7 @@ public class MySingleAggregateReadStoreManager<TAggregate, TIdentity, TReadModel
 
                 var readModelVersion = Math.Max(
                     domainEvents.Max(e => e.AggregateSequenceNumber),
-                    envelopeVersion);
+                    envelopeVersion + 1);
 
                 return readModelEnvelope.AsModifedResult(readModel, readModelVersion);
             }

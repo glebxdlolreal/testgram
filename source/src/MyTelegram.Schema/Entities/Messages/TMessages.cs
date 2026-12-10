@@ -17,7 +17,7 @@ public sealed partial class TMessages : IMessages
     public TVector<MyTelegram.Schema.IMessage> Messages { get; set; }
 
     /// <summary>
-    ///  
+    /// <a href="https://corefork.telegram.org/api/forum#forum-topics">Forum topics</a> the returned messages belong to.
     /// See <a href="https://corefork.telegram.org/type/ForumTopic" />
     /// </summary>
     public TVector<MyTelegram.Schema.IForumTopic> Topics { get; set; }
@@ -34,13 +34,9 @@ public sealed partial class TMessages : IMessages
     /// </summary>
     public TVector<MyTelegram.Schema.IUser> Users { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Messages);
         writer.Write(Topics);

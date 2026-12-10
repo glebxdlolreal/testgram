@@ -129,10 +129,10 @@ public class GetUsersHandlerTests
         var userConverterService = new Mock<IUserConverterService>(MockBehavior.Loose);
         userConverterService
             .Setup(p => p.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, bool _, bool _, int _) =>
+                It.IsAny<bool>(), It.IsAny<bool>()))
+            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, bool _, bool _) =>
                 resolvesUsers
-                    ? ids.Select(id => (ILayeredUser)new TUser { Id = id, FirstName = "user" }).ToList()
+                    ? ids.Select(id => new TUser { Id = id, FirstName = "user" }).ToList()
                     : []);
 
         var accessHashHelper = new Mock<IAccessHashHelper2>(MockBehavior.Loose);

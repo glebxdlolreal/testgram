@@ -101,7 +101,6 @@ public class Property24_OnlineDeviceSuppressedTests
             OnlySendToThisAuthKeyId: null,
             Pts: 0,
             Qts: null,
-            GlobalSeqNo: 0,
             PushData: pushData,
             ExcludeUserIds: null);
 

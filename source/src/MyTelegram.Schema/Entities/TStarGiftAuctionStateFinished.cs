@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Represents a finished <a href="https://corefork.telegram.org/api/auctions">auction »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftAuctionStateFinished" /></para>
 /// </summary>
 [TlObject(0x972dabbf)]
@@ -15,53 +16,55 @@ public sealed partial class TStarGiftAuctionStateFinished : IStarGiftAuctionStat
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// UNIX timestamp indicating when the auction started.
     /// </summary>
     public int StartDate { get; set; }
 
     /// <summary>
-    ///  
+    /// UNIX timestamp indicating when the auction ended.
     /// </summary>
     public int EndDate { get; set; }
 
     /// <summary>
-    ///  
+    /// Average price of distributed gifts.
     /// </summary>
     public long AveragePrice { get; set; }
 
     /// <summary>
-    ///  
+    /// Number of gifts from the auction currently being resold on Telegram: if set, when the corresponding element is clicked in graphical clients, <a href="https://corefork.telegram.org/method/payments.getResaleStarGifts">payments.getResaleStarGifts</a> should be invoked with the ID of the gift associated to this auction, see <a href="https://corefork.telegram.org/api/auctions">here »</a> for more info.
     /// </summary>
     public int? ListedCount { get; set; }
 
     /// <summary>
-    ///  
+    /// Number of gifts from the auction currently being resold on <a href="https://fragment.com">Fragment</a>.
     /// </summary>
     public int? FragmentListedCount { get; set; }
 
     /// <summary>
-    ///  
+    /// Only set if <code>fragment_listed_count</code> is set. If set, when the corresponding element is clicked in graphical clients, this URL should be opened.
     /// </summary>
     public string? FragmentListedUrl { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*ListedCount != 0 && */ListedCount.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*FragmentListedCount != 0 && */FragmentListedCount.HasValue) { Flags = Flags.SetBit(1); }
-        if (FragmentListedUrl != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (/*ListedCount != 0 && */ListedCount.HasValue) { flags = flags.SetBit(0); }
+        if (/*FragmentListedCount != 0 && */FragmentListedCount.HasValue) { flags = flags.SetBit(1); }
+        if (FragmentListedUrl != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(StartDate);
         writer.Write(EndDate);
         writer.Write(AveragePrice);
-        if (Flags.IsBitSet(0) && ListedCount.HasValue) { writer.Write(ListedCount.Value); }
-        if (Flags.IsBitSet(1) && FragmentListedCount.HasValue) { writer.Write(FragmentListedCount.Value); }
-        if (Flags.IsBitSet(1) && FragmentListedUrl != null) { writer.Write(FragmentListedUrl); }
+        if (flags.IsBitSet(0)) { writer.Write(ListedCount.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(FragmentListedCount.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(FragmentListedUrl); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -108,7 +108,7 @@ internal sealed class GetMessagesReactionsHandler(
         }
 
         var users = allUserIds.Count > 0
-            ? await userConverterService.GetUserListAsync(input, allUserIds.Distinct().ToList(), false, false, input.Layer)
+            ? await userConverterService.GetUserListAsync(input, allUserIds.Distinct().ToList(), false, false)
             : [];
 
         return new TUpdates

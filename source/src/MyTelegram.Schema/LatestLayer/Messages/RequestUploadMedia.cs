@@ -24,7 +24,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 PHOTO_SAVE_FILE_INVALID Internal issues, try again later.</c></para>
 /// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels.</c></para>
 /// <para><c>400 VOICE_MESSAGES_FORBIDDEN This user's privacy settings forbid you from sending voice messages.</c></para>
-/// <para><c>400 WEBPAGE_CURL_FAILED Failure while fetching the webpage with cURL. </c></para>
+/// <para><c>400 WEBPAGE_CURL_FAILED Failure while fetching the webpage with cURL.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.uploadMedia" /></para>
 /// </summary>
 /// <remarks>
@@ -57,17 +57,19 @@ public sealed partial class RequestUploadMedia : IRequest<MyTelegram.Schema.IMes
     /// </summary>
     public MyTelegram.Schema.IInputMedia Media { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (BusinessConnectionId != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (BusinessConnectionId != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(BusinessConnectionId); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(BusinessConnectionId); }
         writer.Write(Peer);
         writer.Write(Media);
     }

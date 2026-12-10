@@ -23,4 +23,9 @@ public sealed partial class TMessageActionPaidMessage : IMessageAction
     {
         Stars = buffer.ReadInt64();
     }
+
+    public int GetLength()
+    {
+        return 4 + 8;
+    }
 }

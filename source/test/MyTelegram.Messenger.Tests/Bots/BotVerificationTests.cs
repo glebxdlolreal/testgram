@@ -266,7 +266,9 @@ public class BotVerificationTests
             Bot = new TInputUser { UserId = botId, AccessHash = 4242 },
             Peer = peer,
             Enabled = enabled,
-            CustomDescription = customDescription
+            CustomDescription = customDescription == null
+                ? null
+                : new TTextWithEntities { Text = customDescription, Entities = [] }
         };
     }
 

@@ -59,7 +59,7 @@ internal sealed class ToggleJoinToSendHandler(
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
         await channelUpdateNotifier.NotifyChannelChangedAsync(input, channelId);
 
-        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, null, input.Layer);
+        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, null);
         if (channel is TChannel tChannel)
         {
             tChannel.JoinToSend = obj.Enabled;

@@ -19,21 +19,21 @@ public sealed class AllLayersMatrixTranscodingTests
             var clientSchema = Registry.GetSchema(layer);
             var reqBytes = BuildClientInvokeGetConfig(clientSchema, layer);
 
-            // 1. Client Layer L -> Canonical Layer 224
-            var inbound = Transcoder.TranscodeRequestToCanonical(reqBytes, currentClientLayer: 224);
+            // 1. Client Layer L -> Canonical Layer 237
+            var inbound = Transcoder.TranscodeRequestToCanonical(reqBytes, currentClientLayer: 237);
             inbound.Success.ShouldBeTrue($"Inbound failed for layer {layer}");
             inbound.SyntheticErrorCode.ShouldBeNull($"Unexpected error for layer {layer}: {inbound.SyntheticErrorMessage}");
             inbound.DetectedClientLayer.ShouldBe(layer);
             inbound.ClientMethodName.ShouldBe("help.getConfig");
             inbound.CanonicalBytes.ShouldNotBeNull();
 
-            // Verify canonical bytes parse cleanly under Layer 224
+            // Verify canonical bytes parse cleanly under Layer 237
             var canonReader = new TlBinaryReader(inbound.CanonicalBytes);
             var canonObj = canonReader.ReadBoxedObject(Registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
             if (clientSchema.TryGetFunction("initConnection", out _))
             {
                 canonObj.Definition.Name.ShouldBe("invokeWithLayer");
-                ((TlInt)canonObj.Fields["layer"]).Value.ShouldBe(224);
+                ((TlInt)canonObj.Fields["layer"]).Value.ShouldBe(237);
             }
             else
             {
@@ -43,7 +43,7 @@ public sealed class AllLayersMatrixTranscodingTests
 
             canonReader.Remaining.ShouldBe(0, $"Trailing canonical bytes for layer {layer}");
 
-            // 2. Canonical Config (Layer 224) -> Client Layer L
+            // 2. Canonical Config (Layer 237) -> Client Layer L
             var clientRespBytes = Transcoder.TranscodeRpcResultToClient(
                 canonicalConfigBytes,
                 layer,
@@ -91,7 +91,7 @@ public sealed class AllLayersMatrixTranscodingTests
             var msgObj = msgsVec.Items[0].ShouldBeOfType<TlObject>();
             ((TlString)msgObj.Fields["message"]).Value.ShouldBe("Hello cross-layer!");
 
-            // 2. Push Updates (with updateNewMessage + L224-only updateStarsBalance)
+            // 2. Push Updates (with updateNewMessage + modern-only updateStarsBalance)
             var clientPushBytes = Transcoder.TranscodePushToClient(canonicalPushBytes, layer);
             var pushReader = new TlBinaryReader(clientPushBytes);
             var clientPush = pushReader.ReadBoxedObject(clientSchema).ShouldBeOfType<TlObject>();
@@ -201,7 +201,7 @@ public sealed class AllLayersMatrixTranscodingTests
             if (!schema.TryGetFunction(legacyName, out var legDef))
             {
                 // Layer 4 has no dedicated invokeWithLayer4 in schema; use generic invokeWithLayer
-                var genericInv = Registry.GetSchema(224).FunctionsByName["invokeWithLayer"];
+                var genericInv = Registry.GetSchema(237).FunctionsByName["invokeWithLayer"];
                 outer = new TlObject(genericInv, new Dictionary<string, TlValue>
                 {
                     ["layer"] = new TlInt(layer),

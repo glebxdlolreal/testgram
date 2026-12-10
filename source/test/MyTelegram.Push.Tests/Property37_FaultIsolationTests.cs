@@ -121,7 +121,6 @@ public class Property37_FaultIsolationTests
             OnlySendToThisAuthKeyId: null,
             Pts: 0,
             Qts: null,
-            GlobalSeqNo: 0,
             PushData: pushData,
             ExcludeUserIds: null);
 

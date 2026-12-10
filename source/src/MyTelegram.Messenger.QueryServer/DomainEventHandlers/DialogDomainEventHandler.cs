@@ -224,8 +224,7 @@ public class DialogDomainEventHandler(
                 await peerSettingsStateStore.MarkUnarchivedAsync(aggregateEvent.RequestInfo.UserId, fp.Peer, now);
                 await peerSettingsService.PushUpdateAsync(
                     aggregateEvent.RequestInfo.UserId,
-                    fp.Peer,
-                    layer: aggregateEvent.RequestInfo.Layer);
+                    fp.Peer);
             }
         }
     }

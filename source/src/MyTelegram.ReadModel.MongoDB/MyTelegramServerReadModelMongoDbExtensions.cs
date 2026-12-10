@@ -44,6 +44,11 @@ public static class MyTelegramServerReadModelMongoDbExtensions
 
         var asm = baseType.Assembly;
 
+        // Register a legacy-compatible BSON serializer for IReplyMarkup so persisted Layer <= 234
+        // ReplyMarkup2 documents (TKeyboardButtonCallback/Url/Buy/RequestPeer/UrlAuth, TKeyboardButtonRow
+        // inside TReplyInlineMarkup, TKeyboardButton without Type) upgrade transparently to Layer 237.
+        try { BsonSerializer.RegisterSerializer(typeof(IReplyMarkup), new LegacyReplyMarkupBsonSerializer()); } catch (Exception) { }
+
         // Register a serialization provider so MongoDB can resolve discriminators
         // when deserializing interface-typed fields (e.g. IMessageAction, IMessageEntity)
         BsonSerializer.RegisterSerializationProvider(new IObjectInterfaceSerializationProvider(baseType));

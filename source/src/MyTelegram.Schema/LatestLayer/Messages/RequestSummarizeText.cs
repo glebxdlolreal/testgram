@@ -3,9 +3,12 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
+/// Summarize the contents of a message with AI, see <a href="https://corefork.telegram.org/api/ai#summarize-messages">here »</a> for more info.Clients should use <a href="https://corefork.telegram.org/constructor/message">message</a>.<code>summary_from_language</code> as a hint for showing a summarization button; its absence does not forbid invoking this method.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 INPUT_TEXT_TOO_LONG The specified text is too long.</c></para>
+/// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.summarizeText" /></para>
 /// </summary>
 /// <remarks>
@@ -22,38 +25,43 @@ public sealed partial class RequestSummarizeText : IRequest<MyTelegram.Schema.IT
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// The peer where the message is located.
     /// See <a href="https://corefork.telegram.org/type/InputPeer" />
     /// </summary>
     public MyTelegram.Schema.IInputPeer Peer { get; set; }
 
     /// <summary>
-    ///  
+    /// Message ID.
     /// </summary>
     public int Id { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, generates the summary in the specified target language (two-letter ISO 639-1 language code) instead of the message's language.
     /// </summary>
     public string? ToLang { get; set; }
 
+    /// <summary>
+    /// If set, rephrases the summary using the specified <a href="https://corefork.telegram.org/api/ai#ai-compose-tones">AI composer tone »</a> (pass the tone identifier)
+    /// </summary>
     public string? Tone { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (ToLang != null) { Flags = Flags.SetBit(0); }
-        if (Tone != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (ToLang != null) { flags = flags.SetBit(0); }
+        if (Tone != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Id);
-        if (Flags.IsBitSet(0)) { writer.Write(ToLang); }
-        if (Flags.IsBitSet(2)) { writer.Write(Tone); }
+        if (flags.IsBitSet(0)) { writer.Write(ToLang); }
+        if (flags.IsBitSet(2)) { writer.Write(Tone); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

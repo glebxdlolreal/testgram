@@ -541,7 +541,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         importUserConverter.Setup(x => x.ToUser(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IUserReadModel>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(),
-                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns(new TUser { Id = 2060020L });
 
         // Wrong target DC (ThisDcId = 1, exported for DC 2) -> AUTH_BYTES_INVALID
@@ -916,7 +916,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         UserId: userId,
         AuthKeyId: authKeyId,
         PermAuthKeyId: 200L,
-        Layer: 224,
+        Layer: 237,
         Date: 1700000000L,
         DeviceType: default,
         ClientIp: "127.0.0.1",

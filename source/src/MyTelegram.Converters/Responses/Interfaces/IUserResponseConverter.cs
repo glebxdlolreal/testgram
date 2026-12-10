@@ -3,7 +3,7 @@
 public interface IUserResponseConverter
     : IResponseConverter<
         TUser,
-        ILayeredUser
+        TUser
     >
 {
 }

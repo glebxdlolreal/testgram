@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Message entities, representing styled text in a message
+/// Message entities, representing styled text in a messageAPI schema:
 /// <para>See <a href="https://corefork.telegram.org/type/MessageEntity" /></para>
 /// </summary>
 /// <remarks>
@@ -29,10 +29,11 @@ namespace MyTelegram.Schema;
 /// <see cref="TMessageEntitySpoiler"/> See <a href="https://corefork.telegram.org/constructor/messageEntitySpoiler" /><br/>
 /// <see cref="TMessageEntityCustomEmoji"/> See <a href="https://corefork.telegram.org/constructor/messageEntityCustomEmoji" /><br/>
 /// <see cref="TMessageEntityBlockquote"/> See <a href="https://corefork.telegram.org/constructor/messageEntityBlockquote" /><br/>
-/// <see cref="TMessageEntityFormattedDate"/> See <a href="" /><br/>
-/// <see cref="TMessageEntityDiffInsert"/> See <a href="" /><br/>
-/// <see cref="TMessageEntityDiffReplace"/> See <a href="" /><br/>
-/// <see cref="TMessageEntityDiffDelete"/> See <a href="" /><br/>
+/// <see cref="TMessageEntityFormattedDate"/> See <a href="https://corefork.telegram.org/constructor/messageEntityFormattedDate" /><br/>
+/// <see cref="TMessageEntityDiffInsert"/> See <a href="https://corefork.telegram.org/constructor/messageEntityDiffInsert" /><br/>
+/// <see cref="TMessageEntityDiffReplace"/> See <a href="https://corefork.telegram.org/constructor/messageEntityDiffReplace" /><br/>
+/// <see cref="TMessageEntityDiffDelete"/> See <a href="https://corefork.telegram.org/constructor/messageEntityDiffDelete" /><br/>
+/// <see cref="TMessageEntityTonAddress"/> See <a href="https://corefork.telegram.org/constructor/messageEntityTonAddress" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TMessageEntityUnknown), nameof(TMessageEntityUnknown))]
 [JsonDerivedType(typeof(TMessageEntityMention), nameof(TMessageEntityMention))]
@@ -59,7 +60,8 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TMessageEntityDiffInsert), nameof(TMessageEntityDiffInsert))]
 [JsonDerivedType(typeof(TMessageEntityDiffReplace), nameof(TMessageEntityDiffReplace))]
 [JsonDerivedType(typeof(TMessageEntityDiffDelete), nameof(TMessageEntityDiffDelete))]
-public interface IMessageEntity : IObject
+[JsonDerivedType(typeof(TMessageEntityTonAddress), nameof(TMessageEntityTonAddress))]
+public partial interface IMessageEntity : IObject
 {
     /// <summary>
     /// Offset of message entity within message (in <a href="https://corefork.telegram.org/api/entities#entity-length">UTF-16 code units</a>)

@@ -48,8 +48,7 @@ internal sealed class GetChatsToSendHandler(
         var chats = await chatConverterService.GetChannelListAsync(
             input,
             allowedChannelIds,
-            channelMemberReadModels,
-            input.Layer);
+            channelMemberReadModels);
 
         return new TChats { Chats = new TVector<IChat>(chats) };
     }

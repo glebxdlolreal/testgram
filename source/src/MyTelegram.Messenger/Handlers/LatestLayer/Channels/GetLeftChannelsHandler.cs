@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Takeout;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
@@ -16,7 +17,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 internal sealed class GetLeftChannelsHandler(
     IQueryProcessor queryProcessor,
     IChannelAppService channelAppService,
-    IChatConverterService chatConverterService)
+    IChatConverterService chatConverterService,
+    ITakeoutSessionResolver? takeoutSessionResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestGetLeftChannels, MyTelegram.Schema.Messages.IChats>
 {
     private const int PageSize = 100;
@@ -26,7 +28,8 @@ internal sealed class GetLeftChannelsHandler(
         IRequestInput input,
         MyTelegram.Schema.Channels.RequestGetLeftChannels obj)
     {
-        var takeout = TakeoutContext.CurrentSession;
+        var takeout = TakeoutContext.CurrentSession ??
+                      (takeoutSessionResolver != null ? await takeoutSessionResolver.ResolveAsync(input) : null);
         if (takeout == null || (!takeout.MessageMegagroups && !takeout.MessageChannels))
         {
             RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
@@ -59,7 +62,7 @@ internal sealed class GetLeftChannelsHandler(
         }
 
         var pageIds = filteredIds.Skip(offset).Take(PageSize).ToList();
-        var channels = await chatConverterService.GetChannelListAsync(input, pageIds, layer: input.Layer);
+        var channels = await chatConverterService.GetChannelListAsync(input, pageIds);
         var orderedById = channels.GroupBy(c => c.Id).ToDictionary(g => g.Key, g => g.First());
         var orderedPage = new List<IChat>(pageIds.Count);
         foreach (var id in pageIds)

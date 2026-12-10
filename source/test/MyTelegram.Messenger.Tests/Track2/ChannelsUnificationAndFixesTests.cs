@@ -38,7 +38,7 @@ public sealed class ChannelsUnificationAndFixesTests
         mock.SetupGet(x => x.UserId).Returns(userId);
         mock.SetupGet(x => x.AuthKeyId).Returns(100L);
         mock.SetupGet(x => x.PermAuthKeyId).Returns(100L);
-        mock.SetupGet(x => x.Layer).Returns(224);
+        mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.ReqMsgId).Returns(555L);
         return mock.Object;
     }
@@ -182,7 +182,7 @@ public sealed class ChannelsUnificationAndFixesTests
         var notifier = new Mock<IChannelUpdateNotifier>(MockBehavior.Loose);
         var adminChecker = new Mock<IChannelAdminRightsChecker>(MockBehavior.Loose);
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<int>()))
+        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = ChannelIdValue, Title = "G" });
 
         var viewHandler = new ToggleViewForumAsMessagesHandler(resolver.Object, channelApp.Object, commandBus.Object, sender.Object);

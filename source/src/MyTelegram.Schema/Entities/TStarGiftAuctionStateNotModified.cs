@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Returned only by auction methods (never by updates) if the passed <code>version</code> is equal to the remote <a href="https://corefork.telegram.org/api/auctions">auction »</a>.<code>version</code>, meaning auction information hasn't changed over the locally cached version.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftAuctionStateNotModified" /></para>
 /// </summary>
 [TlObject(0xfe333952)]
 public sealed partial class TStarGiftAuctionStateNotModified : IStarGiftAuctionState
 {
     public uint ConstructorId => 0xfe333952;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

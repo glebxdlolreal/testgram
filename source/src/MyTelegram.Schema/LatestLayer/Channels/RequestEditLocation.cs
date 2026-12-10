@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information.</c></para>
 /// <para><c>400 MEGAGROUP_GEO_REQUIRED This method can only be invoked on a geogroup.</c></para>
-/// <para><c>400 MEGAGROUP_REQUIRED You can only use this method on a supergroup. </c></para>
+/// <para><c>400 MEGAGROUP_REQUIRED You can only use this method on a supergroup.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.editLocation" /></para>
 /// </summary>
 /// <remarks>
@@ -38,13 +38,9 @@ public sealed partial class RequestEditLocation : IRequest<IBool>
     /// </summary>
     public string Address { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Channel);
         writer.Write(GeoPoint);

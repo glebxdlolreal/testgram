@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Upload;
 /// Get SHA256 hashes for verifying downloaded files
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 LOCATION_INVALID The provided location is invalid. </c></para>
+/// <para><c>400 LOCATION_INVALID The provided location is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/upload.getFileHashes" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestGetFileHashes : IRequest<TVector<MyTelegram.S
     /// </summary>
     public long Offset { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Location);
         writer.Write(Offset);

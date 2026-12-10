@@ -19,7 +19,7 @@ namespace MyTelegram.Schema.Upload;
 /// <para><c>400 LOCATION_INVALID The provided location is invalid.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para><c>400 OFFSET_INVALID The provided offset is invalid.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/upload.getFile" /></para>
 /// </summary>
 /// <remarks>
@@ -61,17 +61,19 @@ public sealed partial class RequestGetFile : IRequest<MyTelegram.Schema.Upload.I
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Precise) { Flags = Flags.SetBit(0); }
-        if (CdnSupported) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Precise) { flags = flags.SetBit(0); }
+        if (CdnSupported) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Location);
         writer.Write(Offset);
         writer.Write(Limit);

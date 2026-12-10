@@ -210,7 +210,8 @@ public static class BotInvoiceHelper
 
         // A bot may have placed the Pay button itself; the rule is that it comes first, not that
         // there are two of them.
-        var existingBuyRow = existingRows.FindIndex(row => row.Buttons?.Any(b => b is TKeyboardButtonBuy) == true);
+        var existingBuyRow = existingRows.FindIndex(row =>
+            row.Buttons?.Any(b => b is TKeyboardInlineButton { Type: TInlineButtonTypeBuy }) == true);
         if (existingBuyRow >= 0)
         {
             var buyRow = existingRows[existingBuyRow];
@@ -219,13 +220,17 @@ public static class BotInvoiceHelper
         }
         else
         {
-            existingRows.Insert(0, new TKeyboardButtonRow
+            existingRows.Insert(0, new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonBuy { Text = "Pay" })
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
+                {
+                    Text = "Pay",
+                    Type = new TInlineButtonTypeBuy()
+                })
             });
         }
 
-        return new TReplyInlineMarkup { Rows = new TVector<IKeyboardButtonRow>(existingRows) };
+        return new TReplyInlineMarkup { Rows = new TVector<IKeyboardInlineButtonRow>(existingRows) };
     }
 
     public static async Task SaveAsync(IMongoDatabase db, BotInvoiceDocument document)

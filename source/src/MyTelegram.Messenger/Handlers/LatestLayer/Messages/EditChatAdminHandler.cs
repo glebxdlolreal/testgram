@@ -57,7 +57,7 @@ internal sealed class EditChatAdminHandler(
             RpcErrors.RpcErrors400.UserNotParticipant.ThrowRpcError();
         }
 
-        var isAdmin = obj.IsAdmin is TBoolTrue;
+        var isAdmin = obj.IsAdmin;
 
         // A basic group admin holds every right except the ones that only exist for supergroups and
         // channels: they cannot promote further admins and cannot post anonymously.

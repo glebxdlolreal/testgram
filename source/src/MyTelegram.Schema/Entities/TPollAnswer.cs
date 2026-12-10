@@ -10,6 +10,9 @@ namespace MyTelegram.Schema;
 public sealed partial class TPollAnswer : IPollAnswer
 {
     public uint ConstructorId => 0x4b7d786a;
+    /// <summary>
+    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
+    /// </summary>
     public int Flags { get; set; }
 
     /// <summary>
@@ -24,34 +27,41 @@ public sealed partial class TPollAnswer : IPollAnswer
     public string Option { get; set; }
 
     /// <summary>
+    /// Optional media attachment displayed alongside the answer
     /// See <a href="https://corefork.telegram.org/type/MessageMedia" />
     /// </summary>
     public MyTelegram.Schema.IMessageMedia? Media { get; set; }
 
     /// <summary>
+    /// The peer who added this answer; only set for answers dynamically added to an open-answer poll, see <a href="https://corefork.telegram.org/api/poll#open-answer-polls">polls »</a>
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer? AddedBy { get; set; }
 
+    /// <summary>
+    /// When this answer was added; only set for answers dynamically added to an open-answer poll
+    /// </summary>
     public int? Date { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Media != null) { Flags = Flags.SetBit(0); }
-        if (AddedBy != null) { Flags = Flags.SetBit(1); }
-        if (/*Date != 0 && */Date.HasValue) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Media != null) { flags = flags.SetBit(0); }
+        if (AddedBy != null) { flags = flags.SetBit(1); }
+        if (/*Date != 0 && */Date.HasValue) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Text);
         writer.Write(Option);
-        if (Flags.IsBitSet(0)) { writer.Write(Media); }
-        if (Flags.IsBitSet(1)) { writer.Write(AddedBy); }
-        if (Flags.IsBitSet(1)) { writer.Write(Date.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(Media); }
+        if (flags.IsBitSet(1)) { writer.Write(AddedBy); }
+        if (flags.IsBitSet(1)) { writer.Write(Date.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

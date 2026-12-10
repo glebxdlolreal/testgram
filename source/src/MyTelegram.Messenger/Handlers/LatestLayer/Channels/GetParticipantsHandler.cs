@@ -145,8 +145,8 @@ internal sealed class GetParticipantsHandler(
             }
         }
 
-        var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-        return chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft, input.Layer);
+        return chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft);
     }
 }

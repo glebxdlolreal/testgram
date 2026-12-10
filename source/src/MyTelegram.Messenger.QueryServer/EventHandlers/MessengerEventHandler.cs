@@ -105,7 +105,10 @@ public class MessengerEventHandler(
                 eventData.DeviceType,
                 eventData.ClientIp,
                 eventData.SessionId,
-                eventData.AccessHashKeyId));
+                eventData.AccessHashKeyId,
+                eventData.InvokeAfterMsgId,
+                eventData.DcId,
+                eventData.TakeoutId));
             return;
         }
 
@@ -123,7 +126,8 @@ public class MessengerEventHandler(
         processor.Enqueue(
             new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
                 eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
-                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId),
+                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
+                eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId),
             eventData.AuthKeyId);
     }
 
@@ -171,7 +175,8 @@ public class MessengerEventHandler(
         processor.Enqueue(
             new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
                 eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
-                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId),
+                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
+                eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId),
             eventData.AuthKeyId);
         return true;
     }
@@ -245,7 +250,10 @@ public class MessengerEventHandler(
             eventData.DeviceType,
             eventData.ClientIp,
             eventData.SessionId,
-            eventData.AccessHashKeyId));
+            eventData.AccessHashKeyId,
+            eventData.InvokeAfterMsgId,
+            eventData.DcId,
+            eventData.TakeoutId));
         return true;
     }
 
@@ -254,7 +262,8 @@ public class MessengerEventHandler(
         return queryDataProcessor.ProcessAsync(
             new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
                 eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
-                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId));
+                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
+                eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId));
     }
 
     private bool IsGroupCallStreamGetFile(DataReceivedEvent eventData)

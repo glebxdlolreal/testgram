@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Auth;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 PHONE_CODE_EXPIRED The phone code you provided has expired.</c></para>
-/// <para><c>406 PHONE_NUMBER_INVALID The phone number is invalid. </c></para>
+/// <para><c>406 PHONE_NUMBER_INVALID The phone number is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/auth.cancelCode" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestCancelCode : IRequest<IBool>
     /// </summary>
     public string PhoneCodeHash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(PhoneNumber);
         writer.Write(PhoneCodeHash);

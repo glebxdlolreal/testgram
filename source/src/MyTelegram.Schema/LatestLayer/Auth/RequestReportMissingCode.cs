@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Auth;
 /// Official apps only, reports that the SMS authentication code wasn't delivered.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PHONE_NUMBER_INVALID The phone number is invalid. </c></para>
+/// <para><c>400 PHONE_NUMBER_INVALID The phone number is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/auth.reportMissingCode" /></para>
 /// </summary>
 /// <remarks>
@@ -32,13 +32,9 @@ public sealed partial class RequestReportMissingCode : IRequest<IBool>
     /// </summary>
     public string Mnc { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(PhoneNumber);
         writer.Write(PhoneCodeHash);

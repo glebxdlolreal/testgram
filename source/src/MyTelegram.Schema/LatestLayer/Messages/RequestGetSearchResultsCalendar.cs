@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 FILTER_NOT_SUPPORTED The specified filter cannot be used in this context.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getSearchResultsCalendar" /></para>
 /// </summary>
 /// <remarks>
@@ -52,18 +52,20 @@ public sealed partial class RequestGetSearchResultsCalendar : IRequest<MyTelegra
     /// </summary>
     public int OffsetDate { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (SavedPeerId != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (SavedPeerId != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(2)) { writer.Write(SavedPeerId); }
+        if (flags.IsBitSet(2)) { writer.Write(SavedPeerId); }
         writer.Write(Filter);
         writer.Write(OffsetId);
         writer.Write(OffsetDate);

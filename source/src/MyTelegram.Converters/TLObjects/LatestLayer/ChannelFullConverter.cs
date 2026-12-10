@@ -5,7 +5,7 @@ internal sealed class ChannelFullConverter(IObjectMapper objectMapper) : IChanne
 
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredChannelFull ToChannelFull(IChannelFullReadModel channelFullReadModel)
+    public TChannelFull ToChannelFull(IChannelFullReadModel channelFullReadModel)
     {
         return objectMapper.Map<IChannelFullReadModel, TChannelFull>(channelFullReadModel);
     }

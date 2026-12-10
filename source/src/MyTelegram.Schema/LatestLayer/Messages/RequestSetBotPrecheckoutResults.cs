@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 ERROR_TEXT_EMPTY The provided error message is empty.</c></para>
-/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot. </c></para>
+/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.setBotPrecheckoutResults" /></para>
 /// </summary>
 /// <remarks>
@@ -40,19 +40,21 @@ public sealed partial class RequestSetBotPrecheckoutResults : IRequest<IBool>
     /// </summary>
     public string? Error { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Success) { Flags = Flags.SetBit(1); }
-        if (Error != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Success) { flags = flags.SetBit(1); }
+        if (Error != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(QueryId);
-        if (Flags.IsBitSet(0)) { writer.Write(Error); }
+        if (flags.IsBitSet(0)) { writer.Write(Error); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -4,12 +4,12 @@ internal sealed class DraftMessageConverter(IObjectMapper objectMapper) : IDraft
 {
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredDraftMessage ToDraftMessage(IDraftReadModel draftReadModel)
+    public TDraftMessage ToDraftMessage(IDraftReadModel draftReadModel)
     {
         return objectMapper.Map<IDraftReadModel, TDraftMessage>(draftReadModel);
     }
 
-    public ILayeredDraftMessage ToDraftMessage(Draft draft)
+    public TDraftMessage ToDraftMessage(Draft draft)
     {
         return objectMapper.Map<Draft, TDraftMessage>(draft);
 

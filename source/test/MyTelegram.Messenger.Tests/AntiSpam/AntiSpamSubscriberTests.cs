@@ -57,11 +57,11 @@ public class AntiSpamSubscriberTests
 
             var converter = new Mock<IMessageConverterService>();
             converter.Setup(c => c.ToMessage(It.IsAny<long>(), It.IsAny<MessageItem>(), It.IsAny<List<long>?>(),
-                    It.IsAny<bool>(), It.IsAny<int>()))
-                .Returns((long _, MessageItem m, List<long>? _, bool _, int _) => Message(m.MessageId, m.Message, m.Date));
+                    It.IsAny<bool>()))
+                .Returns((long _, MessageItem m, List<long>? _, bool _) => Message(m.MessageId, m.Message, m.Date));
             converter.Setup(c => c.ToMessage(It.IsAny<long>(), It.IsAny<IMessageReadModel>(), It.IsAny<IPollReadModel?>(),
-                    It.IsAny<List<string>?>(), It.IsAny<List<IUserReactionReadModel>?>(), It.IsAny<int>()))
-                .Returns((long _, IMessageReadModel m, IPollReadModel? _, List<string>? _, List<IUserReactionReadModel>? _, int _) =>
+                    It.IsAny<List<string>?>(), It.IsAny<List<IUserReactionReadModel>?>()))
+                .Returns((long _, IMessageReadModel m, IPollReadModel? _, List<string>? _, List<IUserReactionReadModel>? _) =>
                     Message(m.MessageId, m.Message, m.Date));
 
             var aggregates = new Mock<IAggregateStore>();

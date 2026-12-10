@@ -1067,13 +1067,13 @@ public class SuggestedPostTests
         var chatConverter = new Mock<IChatConverterService>();
         chatConverter.Setup(x => x.ToChannel(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IChannelReadModel>(),
-                It.IsAny<IPhotoReadModel?>(), It.IsAny<IChannelMemberReadModel?>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .Returns<IRequestWithAccessHashKeyId, IChannelReadModel, IPhotoReadModel?, IChannelMemberReadModel?, bool, int>(
-                (_, ch, _, _, _, _) => new TChannel { Id = ch.ChannelId, Title = ch.Title });
+                It.IsAny<IPhotoReadModel?>(), It.IsAny<IChannelMemberReadModel?>(), It.IsAny<bool>()))
+            .Returns<IRequestWithAccessHashKeyId, IChannelReadModel, IPhotoReadModel?, IChannelMemberReadModel?, bool>(
+                (_, ch, _, _, _) => new TChannel { Id = ch.ChannelId, Title = ch.Title });
 
         var messageConverter = new Mock<IMessageConverterService>();
-        messageConverter.Setup(x => x.ToMessage(It.IsAny<long>(), It.IsAny<MessageItem>(), It.IsAny<List<long>?>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .Returns<long, MessageItem, List<long>?, bool, int>((_, it, _, _, _) =>
+        messageConverter.Setup(x => x.ToMessage(It.IsAny<long>(), It.IsAny<MessageItem>(), It.IsAny<List<long>?>(), It.IsAny<bool>()))
+            .Returns<long, MessageItem, List<long>?, bool>((_, it, _, _) =>
                 new TMessage { Id = it.MessageId, PeerId = new TPeerChannel { ChannelId = it.ToPeer.PeerId }, SuggestedPost = it.SuggestedPost });
 
         var handler = new SuggestedPostDomainEventHandler(

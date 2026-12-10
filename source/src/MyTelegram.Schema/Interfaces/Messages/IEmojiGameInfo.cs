@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
+/// Dice game information.
 /// <para>See <a href="https://corefork.telegram.org/type/messages.EmojiGameInfo" /></para>
 /// </summary>
 /// <remarks>
@@ -12,6 +13,6 @@ namespace MyTelegram.Schema.Messages;
 /// </remarks>
 [JsonDerivedType(typeof(TEmojiGameUnavailable), nameof(TEmojiGameUnavailable))]
 [JsonDerivedType(typeof(TEmojiGameDiceInfo), nameof(TEmojiGameDiceInfo))]
-public interface IEmojiGameInfo : IObject
+public partial interface IEmojiGameInfo : IObject
 {
 }

@@ -781,7 +781,7 @@ public class FactCheckTests
             });
 
         // Batch ToMessageList
-        var batch = converter.ToMessageList(NormalUserId, [channelPost, forwardedPost], null, null, null, 222);
+        var batch = converter.ToMessageList(NormalUserId, [channelPost, forwardedPost], null, null, null);
         batch.Count.ShouldBe(2);
         foreach (var m in batch.Cast<TMessage>())
         {
@@ -793,7 +793,7 @@ public class FactCheckTests
         }
 
         // Single ToMessage(IMessageReadModel) (previously dropped Factcheck!)
-        var single = converter.ToMessage(NormalUserId, channelPost, layer: 222).ShouldBeOfType<TMessage>();
+        var single = converter.ToMessage(NormalUserId, channelPost).ShouldBeOfType<TMessage>();
         single.Factcheck.ShouldBeOfType<TFactCheck>().Hash.ShouldBe(expectedHash);
         single.Factcheck!.NeedCheck.ShouldBeTrue();
 
@@ -809,14 +809,14 @@ public class FactCheckTests
             RandomId: 1L,
             IsOut: false,
             Post: true);
-        var editedMsg = converter.ToMessage(NormalUserId, editedItem, layer: 222).ShouldBeOfType<TMessage>();
+        var editedMsg = converter.ToMessage(NormalUserId, editedItem).ShouldBeOfType<TMessage>();
         editedMsg.Factcheck.ShouldBeOfType<TFactCheck>().Hash.ShouldBe(expectedHash);
         editedMsg.Factcheck!.NeedCheck.ShouldBeTrue();
 
         // Bots receive Factcheck == null
-        var botMsg = converter.ToMessage(BotId, channelPost, layer: 222).ShouldBeOfType<TMessage>();
+        var botMsg = converter.ToMessage(BotId, channelPost).ShouldBeOfType<TMessage>();
         botMsg.Factcheck.ShouldBeNull();
-        var botEdited = converter.ToMessage(BotId, editedItem, layer: 222).ShouldBeOfType<TMessage>();
+        var botEdited = converter.ToMessage(BotId, editedItem).ShouldBeOfType<TMessage>();
         botEdited.Factcheck.ShouldBeNull();
     }
 
@@ -879,17 +879,17 @@ public class FactCheckTests
         var userConverter = new Mock<IUserConverterService>();
         userConverter.Setup(x => x.ToUserList(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IUserReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IContactReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns([]);
         var chatConverter = new Mock<IChatConverterService>();
         chatConverter.Setup(x => x.ToChannelList(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IChannelReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<long>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<long>?>()))
             .Returns([]);
         var messageConverter = new Mock<IMessageConverterService>();
         messageConverter.Setup(x => x.ToMessageList(It.IsAny<long>(), It.IsAny<IReadOnlyCollection<IMessageReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPollReadModel>?>(), It.IsAny<IReadOnlyCollection<IPollAnswerVoterReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IUserReactionReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IUserReactionReadModel>?>()))
             .Returns([new TMessage { Id = 1, PeerId = new TPeerChannel { ChannelId = BroadcastChannelId }, Message = "x", Date = 1 }]);
 
         var svc = new GetHistoryConverterService(
@@ -914,7 +914,7 @@ public class FactCheckTests
             [], [], [], [], [msg], [], [], [], null, null, [],
             hasMoreData: false, isSearchGlobal: false, pts: 10, selfUserId: NormalUserId, limit: 20, offsetInfo: null);
 
-        var res = svc.ToMessages(Input(NormalUserId), output, layer: 222).ShouldBeOfType<TChannelMessages>();
+        var res = svc.ToMessages(Input(NormalUserId), output).ShouldBeOfType<TChannelMessages>();
         res.Pts.ShouldBe(10);
     }
 
@@ -924,17 +924,17 @@ public class FactCheckTests
         var userConverter = new Mock<IUserConverterService>();
         userConverter.Setup(x => x.ToUserList(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IUserReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IContactReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns([]);
         var chatConverter = new Mock<IChatConverterService>();
         chatConverter.Setup(x => x.ToChannelList(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IChannelReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<long>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<long>?>()))
             .Returns([]);
         var msgConverter = new Mock<IMessageConverterService>();
         msgConverter.Setup(x => x.ToMessageList(It.IsAny<long>(), It.IsAny<IReadOnlyCollection<IMessageReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPollReadModel>?>(), It.IsAny<IReadOnlyCollection<IPollAnswerVoterReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IUserReactionReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IUserReactionReadModel>?>()))
             .Returns([]);
 
         var notifyConverter = new Mock<IPeerNotifySettingsConverter>();
@@ -976,7 +976,7 @@ public class FactCheckTests
             ChannelPtsByChannelId = new Dictionary<long, int> { [BroadcastChannelId] = 10 }
         };
 
-        var result = svc.ToDialogs(Input(NormalUserId), output, layer: 222).ShouldBeOfType<TDialogs>();
+        var result = svc.ToDialogs(Input(NormalUserId), output).ShouldBeOfType<TDialogs>();
         result.Dialogs.Single().ShouldBeOfType<TDialog>().Pts.ShouldBe(10);
     }
 

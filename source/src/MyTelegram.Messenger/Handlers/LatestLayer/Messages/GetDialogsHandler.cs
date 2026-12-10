@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Takeout;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
@@ -26,7 +27,8 @@ internal sealed class GetDialogsHandler(
     IDialogAppService dialogAppService,
     IPeerHelper peerHelper,
     IArchiveFolderService archiveFolderService,
-    IDialogConverterService dialogConverterService)
+    IDialogConverterService dialogConverterService,
+    ITakeoutSessionResolver? takeoutSessionResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetDialogs, MyTelegram.Schema.Messages.IDialogs>
 {
     private const int MaxDialogsLimit = 100;
@@ -41,7 +43,8 @@ internal sealed class GetDialogsHandler(
             pinned = false;
         }
 
-        var takeout = TakeoutContext.CurrentSession;
+        var takeout = TakeoutContext.CurrentSession ??
+                      (takeoutSessionResolver != null ? await takeoutSessionResolver.ResolveAsync(input) : null);
         var range = MessageRangeContext.CurrentRange;
         var limit = obj.Limit is <= 0 or > MaxDialogsLimit ? MaxDialogsLimit : obj.Limit;
 
@@ -63,7 +66,7 @@ internal sealed class GetDialogsHandler(
             AllowMegagroups = takeout?.MessageMegagroups ?? false,
             AllowChannels = takeout?.MessageChannels ?? false
         });
-        var dialogs = dialogConverterService.ToDialogs(input, getDialogOutput, input.Layer);
+        var dialogs = dialogConverterService.ToDialogs(input, getDialogOutput);
 
         var isFirstPage = obj.OffsetDate == 0 &&
                           obj.OffsetId == 0 &&

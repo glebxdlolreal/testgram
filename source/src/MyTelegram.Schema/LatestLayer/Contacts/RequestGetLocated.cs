@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Contacts;
 /// <para><c>406 BUSINESS_ADDRESS_ACTIVE The user is currently advertising a <a href="https://corefork.telegram.org/api/business#location">Business Location</a>, the location may only be changed (or removed) using <a href="https://corefork.telegram.org/method/account.updateBusinessLocation">account.updateBusinessLocation »</a>.  .</c></para>
 /// <para><c>400 GEO_POINT_INVALID Invalid geoposition provided.</c></para>
 /// <para><c>406 USERPIC_PRIVACY_REQUIRED You need to disable privacy settings for your profile picture in order to make your geolocation public.</c></para>
-/// <para><c>406 USERPIC_UPLOAD_REQUIRED You must have a profile picture to publish your geolocation. </c></para>
+/// <para><c>406 USERPIC_UPLOAD_REQUIRED You must have a profile picture to publish your geolocation.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.getLocated" /></para>
 /// </summary>
 /// <remarks>
@@ -41,19 +41,21 @@ public sealed partial class RequestGetLocated : IRequest<MyTelegram.Schema.IUpda
     /// </summary>
     public int? SelfExpires { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Background) { Flags = Flags.SetBit(1); }
-        if (/*SelfExpires != 0 && */SelfExpires.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Background) { flags = flags.SetBit(1); }
+        if (/*SelfExpires != 0 && */SelfExpires.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(GeoPoint);
-        if (Flags.IsBitSet(0)) { writer.Write(SelfExpires.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(SelfExpires.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

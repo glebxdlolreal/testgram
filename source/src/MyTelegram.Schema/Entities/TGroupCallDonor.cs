@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Describes a live story donor in the <a href="https://corefork.telegram.org/api/group-calls#paid-live-story-donations">donation leaderboard »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/groupCallDonor" /></para>
 /// </summary>
 [TlObject(0xee430c85)]
@@ -15,39 +16,41 @@ public sealed partial class TGroupCallDonor : IGroupCallDonor
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether this donor is included in the top-donor leaderboard
     /// </summary>
     public bool Top { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether this entry describes the current user's donations
     /// </summary>
     public bool My { get; set; }
 
     /// <summary>
-    ///  
+    /// Donor displayed in the leaderboard
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer? PeerId { get; set; }
 
     /// <summary>
-    ///  
+    /// Total Stars donated by this donor
     /// </summary>
     public long Stars { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Top) { Flags = Flags.SetBit(0); }
-        if (My) { Flags = Flags.SetBit(1); }
-        if (PeerId != null) { Flags = Flags.SetBit(3); }
+        var flags = 0;
+        if (Top) { flags = flags.SetBit(0); }
+        if (My) { flags = flags.SetBit(1); }
+        if (PeerId != null) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(3)) { writer.Write(PeerId); }
+        writer.Write(flags);
+        if (flags.IsBitSet(3)) { writer.Write(PeerId); }
         writer.Write(Stars);
     }
 

@@ -88,10 +88,10 @@ internal sealed class GetSavedStarGiftsHandler(
 
         if (owner.IsChannel) builder.ChannelIds.Add(owner.ChannelId);
         var users = builder.UserIds.Count > 0
-            ? await userConverterService.GetUserListAsync(input, builder.UserIds.ToList(), layer: input.Layer)
+            ? await userConverterService.GetUserListAsync(input, builder.UserIds.ToList())
             : [];
         var chats = builder.ChannelIds.Count > 0
-            ? await chatConverterService.GetChannelListAsync(input, builder.ChannelIds.ToList(), layer: input.Layer)
+            ? await chatConverterService.GetChannelListAsync(input, builder.ChannelIds.ToList())
             : [];
 
         bool? notifications = null;

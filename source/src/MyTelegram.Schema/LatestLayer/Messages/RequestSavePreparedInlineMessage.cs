@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 RESULT_ID_INVALID One of the specified result IDs is invalid.</c></para>
 /// <para><c>400 SEND_MESSAGE_GAME_INVALID An inputBotInlineMessageGame can only be contained in an inputBotInlineResultGame, not in an inputBotInlineResult/inputBotInlineResultPhoto/etc.</c></para>
 /// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
-/// <para><c>400 USER_ID_INVALID The provided user ID is invalid. </c></para>
+/// <para><c>400 USER_ID_INVALID The provided user ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.savePreparedInlineMessage" /></para>
 /// </summary>
 /// <remarks>
@@ -43,19 +43,21 @@ public sealed partial class RequestSavePreparedInlineMessage : IRequest<MyTelegr
     /// </summary>
     public TVector<MyTelegram.Schema.IInlineQueryPeerType>? PeerTypes { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (PeerTypes?.Count > 0) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (PeerTypes?.Count > 0) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Result);
         writer.Write(UserId);
-        if (Flags.IsBitSet(0)) { writer.Write(PeerTypes); }
+        if (flags.IsBitSet(0)) { writer.Write(PeerTypes); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

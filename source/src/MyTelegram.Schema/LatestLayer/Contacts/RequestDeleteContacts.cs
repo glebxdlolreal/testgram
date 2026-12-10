@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Contacts;
 /// Deletes several contacts from the list.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 MSG_ID_INVALID Invalid message ID provided. </c></para>
+/// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.deleteContacts" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestDeleteContacts : IRequest<MyTelegram.Schema.I
     /// </summary>
     public TVector<MyTelegram.Schema.IInputUser> Id { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
     }

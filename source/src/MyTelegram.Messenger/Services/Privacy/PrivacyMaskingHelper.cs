@@ -53,8 +53,11 @@ public static class PrivacyMaskingHelper
     }
 
     /// <inheritdoc cref="MaskStatusTimestamp"/>
-    public static void HideStatusTimestamp(ILayeredUser user, bool byMe = false)
+    public static void HideStatusTimestamp(IUser user, bool byMe = false)
     {
-        user.Status = MaskStatusTimestamp(user.Status, byMe);
+        if (user is TUser tUser)
+        {
+            tUser.Status = MaskStatusTimestamp(tUser.Status, byMe);
+        }
     }
 }

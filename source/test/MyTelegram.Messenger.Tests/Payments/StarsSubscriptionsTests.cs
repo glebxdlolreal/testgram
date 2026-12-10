@@ -361,13 +361,13 @@ public class StarsSubscriptionsTests
     {
         var chats = new Mock<IChatConverterService>(MockBehavior.Loose);
         chats.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync([new TChannel { Id = ChannelId, Title = "Paid channel" }]);
         var users = new Mock<IUserConverterService>(MockBehavior.Loose);
         users.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, bool _, bool _, int _) =>
-                ids.Select(id => (ILayeredUser)new TUser { Id = id, Bot = true }).ToList());
+                It.IsAny<bool>(), It.IsAny<bool>()))
+            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, bool _, bool _) =>
+                ids.Select(id => new TUser { Id = id, Bot = true }).ToList());
         return new GetStarsSubscriptionsHandler(db, Service(db), Queries(member).Object, chats.Object, users.Object);
     }
 
@@ -669,10 +669,10 @@ public class StarsSubscriptionsTests
         await StarsBalanceHelper.AddTransactionAsync(mongo.Database, UserId, -3);
         var users = new Mock<IUserConverterService>(MockBehavior.Loose);
         users.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-            It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>())).ReturnsAsync([]);
+            It.IsAny<bool>(), It.IsAny<bool>())).ReturnsAsync([]);
         var chats = new Mock<IChatConverterService>(MockBehavior.Loose);
         chats.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-            It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>())).ReturnsAsync([]);
+            It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>())).ReturnsAsync([]);
         var handler = new GetStarsTransactionsHandler(mongo.Database, new PeerHelper(), Queries().Object, users.Object, chats.Object,
             Service(mongo.Database));
 
@@ -807,7 +807,7 @@ public class StarsSubscriptionsTests
         queries.Setup(q => q.ProcessAsync(It.IsAny<GetChatInviteByLinkQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(invite.Object);
         var chats = new Mock<IChatConverterService>();
-        chats.Setup(c => c.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), ChannelId, false, false, It.IsAny<int>(), It.IsAny<bool>()))
+        chats.Setup(c => c.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), ChannelId, false, false, It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = ChannelId, Title = "Paid channel" });
         var bus = new Mock<ICommandBus>();
         var handler = new SendStarsFormHandler(db, Mock.Of<IMessageAppService>(), new PeerHelper(), Mock.Of<IServiceProvider>(),

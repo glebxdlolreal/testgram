@@ -121,12 +121,12 @@ internal sealed class GetStoryViewsListHandler(
 
         var allUsers = allUserIds.Count == 0
             ? []
-            : await userConverterService.GetUserListAsync(input, allUserIds.ToList(), false, false, input.Layer);
+            : await userConverterService.GetUserListAsync(input, allUserIds.ToList(), false, false);
         var usersById = allUsers.ToDictionary(u => u.Id);
 
         var allChats = allChannelIds.Count == 0 || chatConverterService == null
             ? []
-            : await chatConverterService.GetChannelListAsync(input, allChannelIds.ToList(), layer: input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, allChannelIds.ToList());
         var chatsById = allChats.OfType<TChannel>().ToDictionary(c => c.Id, c => (IChat)c);
 
         // Build unified list of view items (user views, public forwards, public reposts).
@@ -289,7 +289,7 @@ internal sealed class GetStoryViewsListHandler(
                         break;
                     }
 
-                    var message = messageConverterService.ToMessage(input.UserId, fwdMsg, layer: input.Layer);
+                    var message = messageConverterService.ToMessage(input.UserId, fwdMsg);
                     storyViews.Add(new TStoryViewPublicForward
                     {
                         Message = message
@@ -436,7 +436,7 @@ internal sealed class GetStoryViewsListHandler(
         return items.OrderByDescending(i => i.Date);
     }
 
-    private static bool MatchesUserQuery(ILayeredUser user, string query)
+    private static bool MatchesUserQuery(IUser user, string query)
     {
         if (user is not TUser tUser)
         {
@@ -449,7 +449,7 @@ internal sealed class GetStoryViewsListHandler(
     private static bool MatchesPeerQuery(
         long peerId,
         int peerType,
-        Dictionary<long, ILayeredUser> usersById,
+        Dictionary<long, TUser> usersById,
         Dictionary<long, IChat> chatsById,
         string query)
     {

@@ -19,7 +19,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>403 CHAT_WRITE_FORBIDDEN You can't write in this chat.</c></para>
 /// <para><c>400 EFFECT_ID_INVALID The specified effect ID is invalid.</c></para>
 /// <para><c>400 ENTITY_BOUNDS_INVALID A specified <a href="https://corefork.telegram.org/api/entities#entity-length">entity offset or length</a> is invalid, see <a href="https://corefork.telegram.org/api/entities#entity-length">here »</a> for info on how to properly compute the entity offset/length.</c></para>
-/// <para><c>400 FILE_REFERENCE_%d_EMPTY  </c></para>
+/// <para><c>400 FILE_REFERENCE_%d_EMPTY The file reference of the media file at offset %d in the multi_media array is invalid.</c></para>
 /// <para><c>400 FILE_REFERENCE_%d_EXPIRED The file reference of the media file at index %d in the passed media array expired, it <a href="https://corefork.telegram.org/api/file-references">must be refreshed as specified in the documentation</a>. .</c></para>
 /// <para><c>400 FILE_REFERENCE_%d_INVALID The <a href="https://corefork.telegram.org/api/file-references">file reference</a> of the media file at index %d in the passed media array is invalid.</c></para>
 /// <para><c>400 MEDIA_CAPTION_TOO_LONG The caption is too long.</c></para>
@@ -28,6 +28,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para><c>400 MULTI_MEDIA_TOO_LONG Too many media files for album.</c></para>
 /// <para><c>406 PEER_ID_INVALID The provided peer id is invalid.</c></para>
+/// <para><c>403 PRIVACY_PREMIUM_REQUIRED You need a <a href="https://corefork.telegram.org/api/premium">Telegram Premium subscription</a> to send a message to this user.</c></para>
 /// <para><c>400 QUICK_REPLIES_BOT_NOT_ALLOWED <a href="https://corefork.telegram.org/api/business#quick-reply-shortcuts">Quick replies</a> cannot be used by bots.</c></para>
 /// <para><c>400 QUICK_REPLIES_TOO_MUCH A maximum of <a href="https://corefork.telegram.org/api/config#quick-replies-limit">appConfig.<code>quick_replies_limit</code></a> shortcuts may be created, the limit was reached.</c></para>
 /// <para><c>500 RANDOM_ID_DUPLICATE You provided a random ID that was already used.</c></para>
@@ -40,7 +41,8 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>420 SLOWMODE_WAIT_%d Slowmode is enabled in this chat: wait %d seconds before sending another message to this chat.</c></para>
 /// <para><c>400 TOPIC_CLOSED This topic was closed, you can't send messages to it anymore.</c></para>
 /// <para><c>400 TOPIC_DELETED The specified topic was deleted.</c></para>
-/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels. </c></para>
+/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels.</c></para>
+/// <para><c>400 USER_IS_BLOCKED You were blocked by this user.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.sendMultiMedia" /></para>
 /// </summary>
 /// <remarks>
@@ -72,7 +74,7 @@ public sealed partial class RequestSendMultiMedia : IRequest<MyTelegram.Schema.I
     public bool ClearDraft { get; set; }
 
     /// <summary>
-    /// Only for bots, disallows forwarding and saving of the messages, even if the destination chat doesn't have <a href="https://telegram.org/blog/protected-content-delete-by-date-and-more">content protection</a> enabled
+    /// Only for bots, disallows forwarding and saving of the messages, even if the destination chat doesn't have <a href="https://telegram.org/blog/content-protection-delete-by-date-and-more">content protection</a> enabled
     /// </summary>
     public bool Noforwards { get; set; }
 
@@ -136,36 +138,38 @@ public sealed partial class RequestSendMultiMedia : IRequest<MyTelegram.Schema.I
     /// </summary>
     public long? AllowPaidStars { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Silent) { Flags = Flags.SetBit(5); }
-        if (Background) { Flags = Flags.SetBit(6); }
-        if (ClearDraft) { Flags = Flags.SetBit(7); }
-        if (Noforwards) { Flags = Flags.SetBit(14); }
-        if (UpdateStickersetsOrder) { Flags = Flags.SetBit(15); }
-        if (InvertMedia) { Flags = Flags.SetBit(16); }
-        if (AllowPaidFloodskip) { Flags = Flags.SetBit(19); }
-        if (ReplyTo != null) { Flags = Flags.SetBit(0); }
-        if (/*ScheduleDate != 0 && */ScheduleDate.HasValue) { Flags = Flags.SetBit(10); }
-        if (SendAs != null) { Flags = Flags.SetBit(13); }
-        if (QuickReplyShortcut != null) { Flags = Flags.SetBit(17); }
-        if (/*Effect != 0 &&*/ Effect.HasValue) { Flags = Flags.SetBit(18); }
-        if (/*AllowPaidStars != 0 &&*/ AllowPaidStars.HasValue) { Flags = Flags.SetBit(21); }
+        var flags = 0;
+        if (Silent) { flags = flags.SetBit(5); }
+        if (Background) { flags = flags.SetBit(6); }
+        if (ClearDraft) { flags = flags.SetBit(7); }
+        if (Noforwards) { flags = flags.SetBit(14); }
+        if (UpdateStickersetsOrder) { flags = flags.SetBit(15); }
+        if (InvertMedia) { flags = flags.SetBit(16); }
+        if (AllowPaidFloodskip) { flags = flags.SetBit(19); }
+        if (ReplyTo != null) { flags = flags.SetBit(0); }
+        if (/*ScheduleDate != 0 && */ScheduleDate.HasValue) { flags = flags.SetBit(10); }
+        if (SendAs != null) { flags = flags.SetBit(13); }
+        if (QuickReplyShortcut != null) { flags = flags.SetBit(17); }
+        if (/*Effect != 0 &&*/ Effect.HasValue) { flags = flags.SetBit(18); }
+        if (/*AllowPaidStars != 0 &&*/ AllowPaidStars.HasValue) { flags = flags.SetBit(21); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(ReplyTo); }
+        if (flags.IsBitSet(0)) { writer.Write(ReplyTo); }
         writer.Write(MultiMedia);
-        if (Flags.IsBitSet(10)) { writer.Write(ScheduleDate.Value); }
-        if (Flags.IsBitSet(13)) { writer.Write(SendAs); }
-        if (Flags.IsBitSet(17)) { writer.Write(QuickReplyShortcut); }
-        if (Flags.IsBitSet(18)) { writer.Write(Effect.Value); }
-        if (Flags.IsBitSet(21)) { writer.Write(AllowPaidStars.Value); }
+        if (flags.IsBitSet(10)) { writer.Write(ScheduleDate.Value); }
+        if (flags.IsBitSet(13)) { writer.Write(SendAs); }
+        if (flags.IsBitSet(17)) { writer.Write(QuickReplyShortcut); }
+        if (flags.IsBitSet(18)) { writer.Write(Effect.Value); }
+        if (flags.IsBitSet(21)) { writer.Write(AllowPaidStars.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

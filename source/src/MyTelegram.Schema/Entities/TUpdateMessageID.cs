@@ -16,17 +16,13 @@ public sealed partial class TUpdateMessageID : IUpdate
     public int Id { get; set; }
 
     /// <summary>
-    /// Previously transferred client <strong>random_id</strong> identifier
+    /// Previously transferred client <strong>random_id</strong> identifier. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
         writer.Write(RandomId);

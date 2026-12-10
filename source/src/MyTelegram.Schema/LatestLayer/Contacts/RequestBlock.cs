@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Contacts;
 /// <para><c>400 CONTACT_ID_INVALID The provided contact ID is invalid.</c></para>
 /// <para><c>400 INPUT_USER_DEACTIVATED The specified user was deleted.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.block" /></para>
 /// </summary>
 /// <remarks>
@@ -37,16 +37,18 @@ public sealed partial class RequestBlock : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputPeer Id { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (MyStoriesFrom) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (MyStoriesFrom) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
     }
 

@@ -165,10 +165,9 @@ public class ReferencedChatsUsersInclusionPropertyTests
                 It.IsAny<IMessageReadModel>(),
                 It.IsAny<IPollReadModel?>(),
                 It.IsAny<List<string>?>(),
-                It.IsAny<List<IUserReactionReadModel>?>(),
-                It.IsAny<int>()))
+                It.IsAny<List<IUserReactionReadModel>?>()))
             .Returns((long _, IMessageReadModel readModel, IPollReadModel? __, List<string>? ___,
-                List<IUserReactionReadModel>? ____, int _____) =>
+                List<IUserReactionReadModel>? ____) =>
             {
                 var (forwardingPeerId, msgId) = forwardByReadModel[readModel];
                 return new TMessage
@@ -213,10 +212,9 @@ public class ReferencedChatsUsersInclusionPropertyTests
             .Setup(x => x.GetChannelListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids,
-                IReadOnlyCollection<IChannelMemberReadModel>? __, int ___) =>
+                IReadOnlyCollection<IChannelMemberReadModel>? __) =>
                 ids.Select(id => (IChat)new TChannel { Id = id }).ToList());
 
         // User converter: echoes back one user entity per requested id.
@@ -226,10 +224,9 @@ public class ReferencedChatsUsersInclusionPropertyTests
                 It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.IsAny<List<long>>(),
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
-                It.IsAny<int>()))
-            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, bool __, bool ___, int ____) =>
-                ids.Select(id => (ILayeredUser)new TUser { Id = id }).ToList());
+                It.IsAny<bool>()))
+            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, bool __, bool ___) =>
+                ids.Select(id => new TUser { Id = id }).ToList());
 
         // The remaining collaborators are not exercised by the message public-forwards path.
         var metricsStore = new Mock<IMetricsStore>(MockBehavior.Loose).Object;
@@ -322,5 +319,8 @@ public class ReferencedChatsUsersInclusionPropertyTests
         public string ClientIp => string.Empty;
         public long SessionId => 0;
         public long AccessHashKeyId { get; set; }
+        public long InvokeAfterMsgId { get; set; }
+        public int DcId => 0;
+        public long TakeoutId { get; set; }
     }
 }

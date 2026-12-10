@@ -96,7 +96,7 @@ internal sealed class GetSearchResultsCalendarHandler(
             PhoneCallMissedOnly = MessageFilterHelper.IsPhoneCallMissedOnlyFilter(obj.Filter),
             SavedPeerId = savedPeer
         });
-        var converted = getHistoryConverterService.ToMessages(input, searchOutput, input.Layer);
+        var converted = getHistoryConverterService.ToMessages(input, searchOutput);
         var (messages, chats, users) = GetSavedDialogsHandler.ExtractMessages(converted);
 
         return new TSearchResultsCalendar

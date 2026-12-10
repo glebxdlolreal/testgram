@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
-/// <para><c>400 PARENT_PEER_INVALID The specified <code>parent_peer</code> is invalid. </c></para>
+/// <para><c>400 PARENT_PEER_INVALID The specified <code>parent_peer</code> is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.readSavedHistory" /></para>
 /// </summary>
 /// <remarks>
@@ -31,17 +31,13 @@ public sealed partial class RequestReadSavedHistory : IRequest<IBool>
     public MyTelegram.Schema.IInputPeer Peer { get; set; }
 
     /// <summary>
-    /// If a positive value is passed, only messages with identifiers less or equal than the given one will be read.
+    /// If a positive value is passed, only messages with identifiers less than or equal to the given one will be read.
     /// </summary>
     public int MaxId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ParentPeer);
         writer.Write(Peer);

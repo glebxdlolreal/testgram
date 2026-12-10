@@ -90,9 +90,8 @@ public class CallLifecyclePropertyTests
                 It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.IsAny<List<long>>(),
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
-                It.IsAny<int>()))
-            .ReturnsAsync(new List<ILayeredUser>());
+                It.IsAny<bool>()))
+            .ReturnsAsync(new List<TUser>());
 
         // Privacy allows the call (callback never invoked) and P2P is allowed; the callee has not blocked
         // the caller. None of this affects the state machine, but the handlers depend on these services.

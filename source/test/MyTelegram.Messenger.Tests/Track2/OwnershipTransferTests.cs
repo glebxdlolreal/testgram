@@ -42,7 +42,7 @@ public sealed class OwnershipTransferTests
         mock.SetupGet(x => x.UserId).Returns(userId);
         mock.SetupGet(x => x.AuthKeyId).Returns(100L);
         mock.SetupGet(x => x.PermAuthKeyId).Returns(100L);
-        mock.SetupGet(x => x.Layer).Returns(224);
+        mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.ReqMsgId).Returns(12345L);
         return mock.Object;
     }
@@ -142,14 +142,14 @@ public sealed class OwnershipTransferTests
         var sender = new Mock<IObjectMessageSender>(MockBehavior.Loose);
 
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<int>()))
+        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChannelIdValue, It.IsAny<bool>(), It.IsAny<bool?>(), It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = ChannelIdValue, Title = "Test Group" });
 
         var userConverter = new Mock<IUserConverterService>(MockBehavior.Loose);
-        userConverter.Setup(x => x.GetUserAsync(It.IsAny<IRequestInput>(), It.IsAny<long>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .ReturnsAsync((IRequestInput _, long uid, bool _, bool _, int _) => new TUser { Id = uid, FirstName = $"User{uid}" });
-        userConverter.Setup(x => x.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .ReturnsAsync((IRequestInput _, List<long> ids, bool _, bool _, int _) => ids.Select(id => (ILayeredUser)new TUser { Id = id, FirstName = $"User{id}" }).ToList());
+        userConverter.Setup(x => x.GetUserAsync(It.IsAny<IRequestInput>(), It.IsAny<long>(), It.IsAny<bool>(), It.IsAny<bool>()))
+            .ReturnsAsync((IRequestInput _, long uid, bool _, bool _) => new TUser { Id = uid, FirstName = $"User{uid}" });
+        userConverter.Setup(x => x.GetUserListAsync(It.IsAny<IRequestInput>(), It.IsAny<List<long>>(), It.IsAny<bool>(), It.IsAny<bool>()))
+            .ReturnsAsync((IRequestInput _, List<long> ids, bool _, bool _) => ids.Select(id => new TUser { Id = id, FirstName = $"User{id}" }).ToList());
 
         var service = new ChatOwnershipTransferService(
             channelApp.Object,
@@ -262,7 +262,7 @@ public sealed class OwnershipTransferTests
     }
 
     [Fact]
-    public async Task GetFutureCreatorAfterLeave_AndAll4Handlers_DelegateCleanly()
+    public async Task GetFutureCreatorAfterLeave_AndCanonicalMessagesHandlers_DelegateCleanly()
     {
         var (service, _, _, _, _, _, queryProcessor, _) = CreateService(targetMember: MakeMember().Object);
         queryProcessor.Setup(x => x.ProcessAsync(It.IsAny<GetFutureCreatorAfterLeaveQuery>(), It.IsAny<CancellationToken>()))
@@ -283,24 +283,6 @@ public sealed class OwnershipTransferTests
             .ReturnsAsync(new TUser { Id = TargetId });
         mockTransfer.Setup(x => x.ResolvePeerToChannelIdAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputPeer>()))
             .ReturnsAsync(ChannelIdValue);
-
-        var resolver = new Mock<IChannelInputResolver>();
-        resolver.Setup(x => x.ResolveChannelIdAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputChannel>()))
-            .ReturnsAsync(ChannelIdValue);
-
-        var chEdit = new EditCreatorHandler(resolver.Object, mockTransfer.Object);
-        Unwrap<TUpdates>(await chEdit.HandleAsync(MakeInput(), new RequestEditCreator
-        {
-            Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 },
-            UserId = new TInputUser { UserId = TargetId, AccessHash = 1 },
-            Password = ValidPassword()
-        }));
-
-        var chFuture = new GetFutureCreatorAfterLeaveHandler(resolver.Object, mockTransfer.Object);
-        Unwrap<TUser>(await chFuture.HandleAsync(MakeInput(), new RequestGetFutureCreatorAfterLeave
-        {
-            Channel = new TInputChannel { ChannelId = ChannelIdValue, AccessHash = 1 }
-        })).Id.ShouldBe(TargetId);
 
         var msgEdit = new EditChatCreatorHandler(mockTransfer.Object);
         Unwrap<TUpdates>(await msgEdit.HandleAsync(MakeInput(), new RequestEditChatCreator

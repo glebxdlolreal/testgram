@@ -38,13 +38,13 @@ internal sealed class GetQuickReplyMessagesHandler(
             }
         }
 
-        var users = await userConverterService.GetUserListAsync(input, [userId], layer: input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, [userId]);
         var ordered = messages.OrderByDescending(p => p.MessageId).ToList();
 
         return new TMessages
         {
             Messages = new TVector<IMessage>(messageConverterService.ToMessageList(userId, ordered, null, null,
-                null, input.Layer)),
+                null)),
             Chats = [],
             Users = new TVector<IUser>(users),
             Topics = []

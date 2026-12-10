@@ -47,7 +47,7 @@ internal sealed class GetMessageAuthorHandler(
         if (senderUserId == 0)
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
 
-        var user = await userConverterService.GetUserAsync(input, senderUserId, false, false, input.Layer);
+        var user = await userConverterService.GetUserAsync(input, senderUserId, false, false);
         return user;
     }
 }

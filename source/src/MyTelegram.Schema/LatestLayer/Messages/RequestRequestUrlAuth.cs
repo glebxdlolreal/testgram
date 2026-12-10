@@ -4,6 +4,11 @@ namespace MyTelegram.Schema.Messages;
 
 /// <summary>
 /// Get more info about a Seamless Telegram Login authorization request, for more info <a href="https://corefork.telegram.org/api/url-authorization">click here »</a>
+/// <para><c>Possible errors</c></para>
+/// <para><c>Code Type Description</c></para>
+/// <para><c>500 OAUTH_REQUEST_INVALID The specified OAuth request is invalid.</c></para>
+/// <para><c>400 URL_EXPIRED The specified OAuth request has expired.</c></para>
+/// <para><c>400 URL_INVALID Invalid URL provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.requestUrlAuth" /></para>
 /// </summary>
 /// <remarks>
@@ -41,29 +46,31 @@ public sealed partial class RequestRequestUrlAuth : IRequest<MyTelegram.Schema.I
     public string? Url { get; set; }
 
     /// <summary>
-    ///  
+    /// For <a href="https://corefork.telegram.org/api/url-authorization#oauth-authorization-for-mini-apps">OAuth authorization from mini apps »</a>: the origin of the webview that originated the OAuth request, in the format <code>scheme://host</code> (or <code>scheme://host:port</code> for non-default ports)
     /// </summary>
     public string? InAppOrigin { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Peer != null) { Flags = Flags.SetBit(1); }
-        if (/*MsgId != 0 && */MsgId.HasValue) { Flags = Flags.SetBit(1); }
-        if (/*ButtonId != 0 && */ButtonId.HasValue) { Flags = Flags.SetBit(1); }
-        if (Url != null) { Flags = Flags.SetBit(2); }
-        if (InAppOrigin != null) { Flags = Flags.SetBit(3); }
+        var flags = 0;
+        if (Peer != null) { flags = flags.SetBit(1); }
+        if (/*MsgId != 0 && */MsgId.HasValue) { flags = flags.SetBit(1); }
+        if (/*ButtonId != 0 && */ButtonId.HasValue) { flags = flags.SetBit(1); }
+        if (Url != null) { flags = flags.SetBit(2); }
+        if (InAppOrigin != null) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(Peer); }
-        if (Flags.IsBitSet(1)) { writer.Write(MsgId.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(ButtonId.Value); }
-        if (Flags.IsBitSet(2)) { writer.Write(Url); }
-        if (Flags.IsBitSet(3)) { writer.Write(InAppOrigin); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(Peer); }
+        if (flags.IsBitSet(1)) { writer.Write(MsgId.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(ButtonId.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(Url); }
+        if (flags.IsBitSet(3)) { writer.Write(InAppOrigin); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

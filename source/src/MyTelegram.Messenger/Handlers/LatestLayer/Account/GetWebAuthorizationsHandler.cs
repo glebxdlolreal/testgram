@@ -40,7 +40,7 @@ internal sealed class GetWebAuthorizationsHandler(
         {
             var botModels = await userAppService.GetListAsync(botIds);
             var photos = await photoAppService.GetPhotosAsync(botModels);
-            var tlUsers = await userConverterService.ToUserListAsync(input, botModels, photos, layer: input.Layer);
+            var tlUsers = await userConverterService.ToUserListAsync(input, botModels, photos);
             foreach (var u in tlUsers) users.Add(u);
         }
 

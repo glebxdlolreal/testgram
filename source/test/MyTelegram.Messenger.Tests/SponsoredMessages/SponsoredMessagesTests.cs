@@ -209,11 +209,11 @@ public class SponsoredMessagesTests
         layeredPhoto.Setup(l => l.GetConverter(It.IsAny<int>())).Returns(photoConverter.Object);
 
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConverter.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), null, It.IsAny<int>()))
+        chatConverter.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), null))
             .ReturnsAsync([new TChannel { Id = BroadcastId, Title = "Promo Channel", Photo = new TChatPhotoEmpty() }]);
 
         var userConverter = new Mock<IUserConverterService>(MockBehavior.Loose);
-        userConverter.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), true, false, It.IsAny<int>()))
+        userConverter.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), true, false))
             .ReturnsAsync([new TUser { Id = OtherUserId, FirstName = "Mentioned" }]);
 
         var sponsored = new Mock<ISponsoredMessagesService>(MockBehavior.Loose);
@@ -471,7 +471,7 @@ public class SponsoredMessagesTests
             ]);
 
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConverter.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), null, It.IsAny<int>()))
+        chatConverter.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), null))
             .ReturnsAsync([new TChannel { Id = BroadcastId, Title = "Crypto News", Photo = new TChatPhotoEmpty() }]);
 
         var handler = new GetSponsoredPeersHandler(
@@ -755,10 +755,10 @@ public class SponsoredMessagesTests
         var chApp = new Mock<IChannelAppService>(MockBehavior.Loose);
         chApp.Setup(c => c.GetAsync((long?)BroadcastId)).ReturnsAsync(deletedChannel);
         var chatConv = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConv.Setup(c => c.ToChannel(It.IsAny<IRequestWithAccessHashKeyId>(), deletedChannel, null, null, null, It.IsAny<int>()))
+        chatConv.Setup(c => c.ToChannel(It.IsAny<IRequestWithAccessHashKeyId>(), deletedChannel, null, null, null))
             .Returns(forbidden);
         chatConv.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync([]);
 
         var ptsHelper = new Mock<IPtsHelper>(MockBehavior.Loose);

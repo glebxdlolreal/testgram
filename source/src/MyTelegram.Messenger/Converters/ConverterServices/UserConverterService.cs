@@ -34,8 +34,8 @@ public class UserConverterService(
     private readonly IMongoCollection<StoryDocument> _storyCollection =
         mongoDatabase.GetCollection<StoryDocument>("stories");
 
-    public async Task<ILayeredUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId, bool skipSetContactProperties = true,
-        bool skipCheckPrivacy = false, int layer = 0)
+    public async Task<TUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId, bool skipSetContactProperties = true,
+        bool skipCheckPrivacy = false)
     {
         var userReadModel = await userAppService.GetAsync(userId);
         if (userReadModel == null)
@@ -71,7 +71,7 @@ public class UserConverterService(
             ? await blockCacheAppService.GetBlockedByUserIdsAsync(request.UserId, [userId]) ?? []
             : [];
         var user = ToUserCore(request, userReadModel, photoReadModels, myContactReadModel, targetUserContactReadModel,
-            privacyReadModels, layer, closeFriendIds, storiesHiddenUserIds, blockedByOwnerIds);
+            privacyReadModels, closeFriendIds, storiesHiddenUserIds, blockedByOwnerIds);
 
         if (!skipCheckPrivacy && request.UserId > 0 && request.UserId != userId && !userReadModel.Bot &&
             userReadModel.IsDeleted != true &&
@@ -86,9 +86,9 @@ public class UserConverterService(
         return user;
     }
 
-    public async Task<List<ILayeredUser>> GetUserListAsync(IRequestWithAccessHashKeyId request, List<long> userIds,
+    public async Task<List<TUser>> GetUserListAsync(IRequestWithAccessHashKeyId request, List<long> userIds,
         bool skipSetContactProperties = true,
-        bool skipCheckPrivacy = false, int layer = 0)
+        bool skipCheckPrivacy = false)
     {
         var userReadModels = await userAppService.GetListAsync(userIds);
         IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null;
@@ -105,7 +105,7 @@ public class UserConverterService(
             privacyReadModels = await privacyAppService.GetPrivacyListAsync(userIds);
         }
 
-        var users = await ToUserListAsync(request, userReadModels, photoReadModels, contactReadModels, privacyReadModels, layer);
+        var users = await ToUserListAsync(request, userReadModels, photoReadModels, contactReadModels, privacyReadModels);
         if (!skipCheckPrivacy && request.UserId > 0)
         {
             await ApplyStatusReciprocityAsync(request.UserId, users, contactReadModels);
@@ -114,13 +114,13 @@ public class UserConverterService(
         return users;
     }
 
-    public async Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<ILayeredUser> users,
+    public async Task ApplyStatusReciprocityAsync(long selfUserId, IReadOnlyCollection<TUser> users,
         IReadOnlyCollection<IContactReadModel>? contactReadModels)
     {
         var candidates = users
             .Where(u => u.Id != selfUserId &&
-                        u is not TUser { Bot: true } &&
-                        u is not TUser { Deleted: true } &&
+                        !u.Bot &&
+                        !u.Deleted &&
                         u.Status is TUserStatusOnline or TUserStatusOffline)
             .ToList();
         if (candidates.Count == 0)
@@ -168,14 +168,14 @@ public class UserConverterService(
         IUserReadModel userReadModel,
         IReadOnlyCollection<IPhotoReadModel>? photoReadModels,
         IReadOnlyCollection<IContactReadModel>? contactReadModels,
-        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels, int layer = 0)
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels)
     {
         var userId = userReadModel.UserId;
         var isOfficialUserId = userId == MyTelegramConsts.NotificationServiceUserId;
         var phoneCallAvailable = !isOfficialUserId &&
                                  !userReadModel.Bot &&
                                  userId != request.UserId;
-        var userFull = userFullLayeredService.GetConverter(layer).ToUserFull(userReadModel);
+        var userFull = userFullLayeredService.GetConverter(Layers.LayerLatest).ToUserFull(userReadModel);
         userFull.CanPinMessage = !isOfficialUserId;
 
         if (userReadModel.IsDeleted == true)
@@ -196,7 +196,7 @@ public class UserConverterService(
         {
             if (photos.TryGetValue(userReadModel.ProfilePhotoId.Value, out var profilePhotoReadModel))
             {
-                userFull.ProfilePhoto = photoLayeredService.GetConverter(layer).ToPhoto(profilePhotoReadModel);
+                userFull.ProfilePhoto = photoLayeredService.GetConverter(Layers.LayerLatest).ToPhoto(profilePhotoReadModel);
             }
         }
 
@@ -204,7 +204,7 @@ public class UserConverterService(
         {
             if (photos.TryGetValue(userReadModel.FallbackPhotoId.Value, out var fallbackPhotoReadModel))
             {
-                userFull.FallbackPhoto = photoLayeredService.GetConverter(layer).ToPhoto(fallbackPhotoReadModel);
+                userFull.FallbackPhoto = photoLayeredService.GetConverter(Layers.LayerLatest).ToPhoto(fallbackPhotoReadModel);
             }
         }
 
@@ -238,7 +238,7 @@ public class UserConverterService(
             {
                 if (photos.TryGetValue(myContactReadModel.PhotoId.Value, out var photoReadModel))
                 {
-                    userFull.PersonalPhoto = photoLayeredService.GetConverter(layer).ToPhoto(photoReadModel);
+                    userFull.PersonalPhoto = photoLayeredService.GetConverter(Layers.LayerLatest).ToPhoto(photoReadModel);
                 }
             }
         }
@@ -267,7 +267,7 @@ public class UserConverterService(
             .Any();
     }
 
-    public async Task<IUserFull> GetUserFullAsync(IRequestWithAccessHashKeyId request, long userId, int layer = 0)
+    public async Task<IUserFull> GetUserFullAsync(IRequestWithAccessHashKeyId request, long userId)
     {
         var userReadModel = await userAppService.GetAsync(userId);
         var privacyReadModels = await privacyAppService.GetPrivacyListAsync(userId);
@@ -282,11 +282,11 @@ public class UserConverterService(
         }
         var photoReadModels = await photoAppService.GetPhotosAsync(userReadModel, myContactReadModel);
 
-        return ToUserFull(request, userReadModel, photoReadModels, contactReadModels, privacyReadModels, layer);
+        return ToUserFull(request, userReadModel, photoReadModels, contactReadModels, privacyReadModels);
     }
 
-    public ILayeredUser ToUser(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
-        IContactReadModel? contactReadModel = null, IContactReadModel? targetUserContactReadModel = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
+    public TUser ToUser(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
+        IContactReadModel? contactReadModel = null, IContactReadModel? targetUserContactReadModel = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null)
     {
         var photos = photoReadModels?.ToDictionary(k => k.PhotoId);
         var blockedByOwnerIds = request.UserId > 0 && request.UserId != userReadModel.UserId
@@ -294,11 +294,11 @@ public class UserConverterService(
             : [];
 
         return ToUserCore(request, userReadModel, photos, contactReadModel, targetUserContactReadModel,
-            privacyReadModels, layer, blockedByOwnerIds: blockedByOwnerIds);
+            privacyReadModels, blockedByOwnerIds: blockedByOwnerIds);
     }
 
-    public async Task<List<ILayeredUser>> ToUserListAsync(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
-        IReadOnlyCollection<IContactReadModel>? contactReadModels = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
+    public async Task<List<TUser>> ToUserListAsync(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
+        IReadOnlyCollection<IContactReadModel>? contactReadModels = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null)
     {
         var userIds = userReadModels.Select(u => u.UserId).ToList();
         var otherUserIds = userIds.Where(id => id > 0 && id != request.UserId).Distinct().ToList();
@@ -313,7 +313,7 @@ public class UserConverterService(
         var (closeFriendIds, storiesHiddenUserIds) = await LoadViewerUserFlagsAsync(request.UserId);
         await botVerificationCache.EnsureFreshAsync();
 
-        var users = new List<ILayeredUser>();
+        var users = new List<TUser>();
 
         var photos = photoReadModels?
             .DistinctBy(p => p.PhotoId)
@@ -337,15 +337,15 @@ public class UserConverterService(
             targetUserContacts.TryGetValue(userReadModel.UserId, out var targetUserContactReadModel);
             groupedPrivacyReadModels.TryGetValue(userReadModel.UserId, out var currentUserPrivacyReadModels);
             var user = ToUserCore(request, userReadModel, photos, myContactReadModel,
-                targetUserContactReadModel, currentUserPrivacyReadModels, layer, closeFriendIds, storiesHiddenUserIds,
+                targetUserContactReadModel, currentUserPrivacyReadModels, closeFriendIds, storiesHiddenUserIds,
                 blockedByOwnerIds);
 
-            if (user is TUser { Deleted: false } tUser)
+            if (!user.Deleted)
             {
                 if (!storiesBlockedByOwnerIds.Contains(userReadModel.UserId) &&
                     storyMaxIdsWithLive.TryGetValue(userReadModel.UserId, out var storyInfo))
                 {
-                    tUser.StoriesMaxId = new TRecentStory
+                    user.StoriesMaxId = new TRecentStory
                     {
                         MaxId = storyInfo.maxId,
                         Live = storyInfo.hasLive
@@ -353,7 +353,7 @@ public class UserConverterService(
                 }
                 else
                 {
-                    tUser.StoriesUnavailable = true;
+                    user.StoriesUnavailable = true;
                 }
             }
 
@@ -363,10 +363,10 @@ public class UserConverterService(
         return users;
     }
 
-    public List<ILayeredUser> ToUserList(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
-        IReadOnlyCollection<IContactReadModel>? contactReadModels = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0)
+    public List<TUser> ToUserList(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
+        IReadOnlyCollection<IContactReadModel>? contactReadModels = null, IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null)
     {
-        var users = new List<ILayeredUser>();
+        var users = new List<TUser>();
         var otherUserIds = userReadModels
             .Select(u => u.UserId)
             .Where(id => id > 0 && id != request.UserId)
@@ -398,7 +398,7 @@ public class UserConverterService(
             targetUserContacts.TryGetValue(userReadModel.UserId, out var targetUserContactReadModel);
             groupedPrivacyReadModels.TryGetValue(userReadModel.UserId, out var currentUserPrivacyReadModels);
             var user = ToUserCore(request, userReadModel, photos, myContactReadModel,
-                targetUserContactReadModel, currentUserPrivacyReadModels, layer, blockedByOwnerIds: blockedByOwnerIds);
+                targetUserContactReadModel, currentUserPrivacyReadModels, blockedByOwnerIds: blockedByOwnerIds);
             users.Add(user);
         }
 
@@ -494,16 +494,16 @@ public class UserConverterService(
         return (closeFriendIds, storiesHiddenUserIds);
     }
 
-    private ILayeredUser ToUserCore(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel,
+    private TUser ToUserCore(IRequestWithAccessHashKeyId request, IUserReadModel userReadModel,
         Dictionary<long, IPhotoReadModel>? photoReadModels = null,
         IContactReadModel? myContactReadModel = null,
         IContactReadModel? targetUserContactReadModel = null,
-        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null, int layer = 0,
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels = null,
         HashSet<long>? closeFriendIds = null,
         HashSet<long>? storiesHiddenUserIds = null,
         HashSet<long>? blockedByOwnerIds = null)
     {
-        var user = userLayeredService.GetConverter(layer).ToUser(userReadModel);
+        var user = userLayeredService.GetConverter(Layers.LayerLatest).ToUser(userReadModel);
         user.AccessHash = 0;
         if (request.AccessHashKeyId != 0)
         {
@@ -519,17 +519,14 @@ public class UserConverterService(
             }
         }
 
-        if (user is TUser tUserWithVerification)
-        {
-            ApplyBotVerificationIcon(tUserWithVerification);
-        }
+        ApplyBotVerificationIcon(user);
 
         // Set BotBusiness flag from MongoDB if user is a bot
-        if (userReadModel.Bot && user is TUser tUser)
+        if (userReadModel.Bot)
         {
             var userCollection = mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel");
             var botUserDoc = userCollection.Find(Builders<BsonDocument>.Filter.Eq("UserId", userReadModel.UserId)).FirstOrDefault();
-            tUser.BotBusiness = userReadModel.BotBusiness;
+            user.BotBusiness = userReadModel.BotBusiness;
 
             // Set BotCanEdit flag if current user owns this bot
             if (botUserDoc != null && botUserDoc.Contains("CreatorUserId") && !botUserDoc["CreatorUserId"].IsBsonNull)
@@ -537,18 +534,18 @@ public class UserConverterService(
                 var creatorUserId = botUserDoc["CreatorUserId"].ToInt64();
                 if (creatorUserId == request.UserId)
                 {
-                    tUser.BotCanEdit = true;
+                    user.BotCanEdit = true;
                 }
             }
 
-            if (!tUser.BotCanEdit && request.UserId > 0 && IsBotOwner(userReadModel.UserId, request.UserId))
+            if (!user.BotCanEdit && request.UserId > 0 && IsBotOwner(userReadModel.UserId, request.UserId))
             {
-                tUser.BotCanEdit = true;
+                user.BotCanEdit = true;
             }
 
             if (botUserDoc != null && botUserDoc.TryGetValue("BotCanManageBots", out var canManageBots) && canManageBots.IsBoolean)
             {
-                tUser.BotCanManageBots = canManageBots.AsBoolean;
+                user.BotCanManageBots = canManageBots.AsBoolean;
             }
         }
 
@@ -564,9 +561,9 @@ public class UserConverterService(
 
         // Disabled Fragment collectibles are visible to their owner only (the bot's owner, for a bot).
         // See https://corefork.telegram.org/api/fragment
-        if (!user.Self && user is TUser { BotCanEdit: not true } visibleUser)
+        if (!user.Self && !user.BotCanEdit)
         {
-            (visibleUser.Username, visibleUser.Usernames) = UsernameVectorBuilder.Build(userReadModel.Usernames,
+            (user.Username, user.Usernames) = UsernameVectorBuilder.Build(userReadModel.Usernames,
                 userReadModel.UserName, includeDisabled: false);
         }
 
@@ -579,14 +576,13 @@ public class UserConverterService(
                 new EmojiStatus(
                     emojiStatusDocumentId,
                     userReadModel.EmojiStatusValidUntil,
-                    userReadModel.EmojiStatusCollectibleId),
-                layer);
+                    userReadModel.EmojiStatusCollectibleId));
         }
         var contactType = contactHelper.GetContactType(myContactReadModel, targetUserContactReadModel);
         var photos = photoReadModels ?? [];
-        SetUserProfilePhoto(userReadModel, user, photos, layer);
+        SetUserProfilePhoto(userReadModel, user, photos);
         SetMutualContact(user, contactType);
-        ApplyPrivacyToUser(request.UserId, userReadModel, user, photos, contactType, privacyReadModels, layer);
+        ApplyPrivacyToUser(request.UserId, userReadModel, user, photos, contactType, privacyReadModels);
         // Peers in the target's main blocklist cannot see the target's status or profile/fallback photo.
         // Personal contact photo (set by the viewer themselves) still overrides below.
         // See https://corefork.telegram.org/api/block
@@ -596,17 +592,17 @@ public class UserConverterService(
             user.Photo = null;
         }
         // Personal contact photo overrides any target profile/fallback photo (and sets contact name).
-        SetContactPersonalProfilePhoto(user, photos, myContactReadModel, layer);
+        SetContactPersonalProfilePhoto(user, photos, myContactReadModel);
 
-        if (!user.Self && user is TUser tUserFlags)
+        if (!user.Self)
         {
             // TDLib invariant: close_friend may only be set when user.contact is true.
-            tUserFlags.CloseFriend = myContactReadModel != null &&
-                                     closeFriendIds != null &&
-                                     closeFriendIds.Contains(userReadModel.UserId);
+            user.CloseFriend = myContactReadModel != null &&
+                               closeFriendIds != null &&
+                               closeFriendIds.Contains(userReadModel.UserId);
             if (storiesHiddenUserIds != null && storiesHiddenUserIds.Contains(userReadModel.UserId))
             {
-                tUserFlags.StoriesHidden = true;
+                user.StoriesHidden = true;
             }
         }
 
@@ -619,7 +615,7 @@ public class UserConverterService(
     /// Bots are deleted through BotFather without an aggregate, so their read model may still hold a
     /// name; it must not leak here either. See https://corefork.telegram.org/constructor/user
     /// </summary>
-    internal static ILayeredUser ToDeletedUser(ILayeredUser user)
+    internal static TUser ToDeletedUser(TUser user)
     {
         user.Deleted = true;
         user.Self = false;
@@ -635,27 +631,24 @@ public class UserConverterService(
         user.BotChatHistory = false;
         user.BotNochats = false;
         user.BotInlinePlaceholder = null;
-        if (user is TUser tUser)
-        {
-            tUser.Bot = false;
-            tUser.Username = null;
-            tUser.BotCanEdit = false;
-            tUser.BotBusiness = false;
-            tUser.BotHasMainApp = false;
-            tUser.BotActiveUsers = null;
-            tUser.BotVerificationIcon = null;
-            tUser.Verified = false;
-            tUser.Premium = false;
-            tUser.Support = false;
-            tUser.Fake = false;
-            tUser.Scam = false;
-            tUser.MutualContact = false;
-            tUser.ContactRequirePremium = false;
-            tUser.SendPaidMessagesStars = null;
-            tUser.Color = null;
-            tUser.ProfileColor = null;
-            tUser.StoriesMaxId = null;
-        }
+        user.Bot = false;
+        user.Username = null;
+        user.BotCanEdit = false;
+        user.BotBusiness = false;
+        user.BotHasMainApp = false;
+        user.BotActiveUsers = null;
+        user.BotVerificationIcon = null;
+        user.Verified = false;
+        user.Premium = false;
+        user.Support = false;
+        user.Fake = false;
+        user.Scam = false;
+        user.MutualContact = false;
+        user.ContactRequirePremium = false;
+        user.SendPaidMessagesStars = null;
+        user.Color = null;
+        user.ProfileColor = null;
+        user.StoriesMaxId = null;
 
         return user;
     }
@@ -744,9 +737,9 @@ public class UserConverterService(
     }
 
 
-    private void ApplyPrivacyToUser(long selfUserId, IUserReadModel userReadModel, ILayeredUser user,
+    private void ApplyPrivacyToUser(long selfUserId, IUserReadModel userReadModel, TUser user,
         Dictionary<long, IPhotoReadModel> photos, ContactType contactType,
-        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels, int layer)
+        IReadOnlyCollection<IPrivacyReadModel>? privacyReadModels)
     {
         if (selfUserId == userReadModel.UserId)
         {
@@ -768,7 +761,7 @@ public class UserConverterService(
                     break;
                 case PrivacyType.ProfilePhoto:
                     privacyHelper.ApplyPrivacy(privacy,
-                        _ => user.Photo = photoLayeredService.GetConverter(layer)
+                        _ => user.Photo = photoLayeredService.GetConverter(Layers.LayerLatest)
                             .ToProfilePhoto(fallbackPhotoReadModel), selfUserId,
                         contactType);
                     break;
@@ -790,17 +783,13 @@ public class UserConverterService(
     }
 
 
-    private static void SetMutualContact(ILayeredUser user, ContactType contactType)
+    private static void SetMutualContact(TUser user, ContactType contactType)
     {
-        if (user is TUser tUser)
-        {
-            tUser.MutualContact = contactType == ContactType.Mutual;
-        }
+        user.MutualContact = contactType == ContactType.Mutual;
     }
 
-    private void SetContactPersonalProfilePhoto(ILayeredUser user, Dictionary<long, IPhotoReadModel> photos,
-        IContactReadModel? contactReadModel,
-        int layer)
+    private void SetContactPersonalProfilePhoto(TUser user, Dictionary<long, IPhotoReadModel> photos,
+        IContactReadModel? contactReadModel)
     {
         if (contactReadModel != null)
         {
@@ -812,7 +801,7 @@ public class UserConverterService(
             {
                 if (photos.TryGetValue(contactReadModel.PhotoId.Value, out var photoReadModel))
                 {
-                    user.Photo = photoLayeredService.GetConverter(layer).ToProfilePhoto(photoReadModel);
+                    user.Photo = photoLayeredService.GetConverter(Layers.LayerLatest).ToProfilePhoto(photoReadModel);
                     if (user.Photo is TUserProfilePhoto profilePhoto)
                     {
                         profilePhoto.Personal = true;
@@ -823,13 +812,13 @@ public class UserConverterService(
     }
 
     private void SetUserProfilePhoto(IUserReadModel userReadModel,
-        ILayeredUser user, Dictionary<long, IPhotoReadModel> photoReadModels, int layer)
+        TUser user, Dictionary<long, IPhotoReadModel> photoReadModels)
     {
         if (userReadModel.ProfilePhotoId != null)
         {
             if (photoReadModels.TryGetValue(userReadModel.ProfilePhotoId.Value, out var photoReadModel))
             {
-                user.Photo = photoLayeredService.GetConverter(layer).ToProfilePhoto(photoReadModel);
+                user.Photo = photoLayeredService.GetConverter(Layers.LayerLatest).ToProfilePhoto(photoReadModel);
             }
         }
     }

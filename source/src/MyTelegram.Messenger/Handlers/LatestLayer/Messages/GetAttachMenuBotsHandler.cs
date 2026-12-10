@@ -43,7 +43,7 @@ internal sealed class GetAttachMenuBotsHandler(
                 }
 
                 bots.Add(attachMenuBotStore.ToAttachMenuBot(botId, botReadModel.UserName ?? string.Empty, entry));
-                users.Add(userConverterService.ToUser(input, botReadModel, layer: input.Layer));
+                users.Add(userConverterService.ToUser(input, botReadModel));
             }
         }
 

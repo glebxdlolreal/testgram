@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema.Account;
 
 /// <summary>
+/// Initialize passkey registration for the current account, see <a href="https://corefork.telegram.org/api/passkeys#creating-a-passkey">here »</a> for more info on the full flow.
 /// <para>See <a href="https://corefork.telegram.org/method/account.initPasskeyRegistration" /></para>
 /// </summary>
 /// <remarks>
@@ -13,13 +14,9 @@ public sealed partial class RequestInitPasskeyRegistration : IRequest<MyTelegram
 {
     public uint ConstructorId => 0x429547e8;
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

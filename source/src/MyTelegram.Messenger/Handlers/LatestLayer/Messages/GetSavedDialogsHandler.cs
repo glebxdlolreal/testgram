@@ -64,7 +64,7 @@ internal sealed class GetSavedDialogsHandler(
             }
 
             history.MessageList = page;
-            var converted = getHistoryConverterService.ToMessages(input, history, input.Layer);
+            var converted = getHistoryConverterService.ToMessages(input, history);
             var (messageList, chatList, userList) = ExtractMessages(converted);
             var stateMap = await MonoForumTopicStateHelper.GetStatesAsync(
                 mongoDatabase,
@@ -230,7 +230,7 @@ internal sealed class GetSavedDialogsHandler(
             extraChannelIds,
             hasMoreData: false);
 
-        var converted = getHistoryConverterService.ToMessages(input, output, input.Layer);
+        var converted = getHistoryConverterService.ToMessages(input, output);
         var (messageList, chatList, userList) = ExtractMessages(converted);
 
         if (asSlice)

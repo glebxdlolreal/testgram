@@ -42,7 +42,7 @@ public sealed class AiTextServiceTests
         mock.SetupGet(x => x.AuthKeyId).Returns(2001);
         mock.SetupGet(x => x.PermAuthKeyId).Returns(2001);
         mock.SetupGet(x => x.AccessHashKeyId).Returns(2001);
-        mock.SetupGet(x => x.Layer).Returns(224);
+        mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.RequestId).Returns(Guid.NewGuid());
         return mock.Object;
     }
@@ -368,7 +368,7 @@ public sealed class AiTextServiceTests
             Proofread = true,
             Emojify = false,
             TranslateToLang = "en",
-            ChangeTone = "casual"
+            Tone = new TInputAiComposeToneDefault { Tone = "casual" }
         }));
         result.ShouldBeSameAs(expected);
     }

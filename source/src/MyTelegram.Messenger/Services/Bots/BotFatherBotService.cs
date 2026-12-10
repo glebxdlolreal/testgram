@@ -1138,7 +1138,7 @@ public partial class BotFatherBotService(
             .Select(InlineRow)
             .ToList();
 
-        var navigation = new List<TKeyboardButtonCallback>();
+        var navigation = new List<TKeyboardInlineButton>();
         if (offset > 0)
         {
             navigation.Add(Btn("«", $"bots_page:{offset - BotsPerPage}"));
@@ -1222,7 +1222,7 @@ public partial class BotFatherBotService(
             .ToArray());
     }
 
-    private static TReplyInlineMarkup BackToSettings(string username, params TKeyboardButtonCallback[] actions) =>
+    private static TReplyInlineMarkup BackToSettings(string username, params TKeyboardInlineButton[] actions) =>
         InlineRows(actions.Select(p => InlineRow(p))
             .Append(InlineRow(Btn("« Back to Settings", $"bot_settings:{username}")))
             .ToArray());
@@ -1820,21 +1820,29 @@ public partial class BotFatherBotService(
 
     // --- Markup builders ---
 
-    private static TReplyInlineMarkup InlineRows(params TKeyboardButtonRow[] rows)
-        => new() { Rows = new TVector<IKeyboardButtonRow>(rows.Cast<IKeyboardButtonRow>().ToList()) };
+    private static TReplyInlineMarkup InlineRows(params TKeyboardInlineButtonRow[] rows)
+        => new() { Rows = new TVector<IKeyboardInlineButtonRow>(rows.Cast<IKeyboardInlineButtonRow>().ToList()) };
 
-    private static TKeyboardButtonRow InlineRow(params TKeyboardButtonCallback[] btns)
-        => new() { Buttons = new TVector<IKeyboardButton>(btns.Cast<IKeyboardButton>().ToList()) };
+    private static TKeyboardInlineButtonRow InlineRow(params TKeyboardInlineButton[] btns)
+        => new() { Buttons = new TVector<IKeyboardInlineButton>(btns.Cast<IKeyboardInlineButton>().ToList()) };
 
-    private static TKeyboardButtonCallback Btn(string text, string data)
-        => new() { Text = text, Data = data };
+    private static TKeyboardInlineButton Btn(string text, string data)
+        => new()
+        {
+            Text = text,
+            Type = new TInlineButtonTypeCallback { Data = Encoding.UTF8.GetBytes(data) }
+        };
 
     /// <summary>A resized, reusable reply keyboard, like the bot pickers of real BotFather.</summary>
     private static TReplyKeyboardMarkup ReplyKeyboard(string[][] rows) => new()
     {
         Rows = new TVector<IKeyboardButtonRow>(rows.Select(r => (IKeyboardButtonRow)new TKeyboardButtonRow
         {
-            Buttons = new TVector<IKeyboardButton>(r.Select(t => (IKeyboardButton)new TKeyboardButton { Text = t }).ToList())
+            Buttons = new TVector<IKeyboardButton>(r.Select(t => (IKeyboardButton)new TKeyboardButton
+            {
+                Text = t,
+                Type = new TButtonTypeDefault()
+            }).ToList())
         }).ToList()),
         Resize = true
     };

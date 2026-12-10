@@ -228,6 +228,9 @@ public class OrderedAccessChecksPropertyTests
         public long SessionId => 0;
         public long AccessHashKeyId { get; set; }
         public int Layer { get; set; }
+        public long InvokeAfterMsgId { get; set; }
+        public int DcId => 0;
+        public long TakeoutId { get; set; }
     }
 
     /// <summary>

@@ -76,34 +76,6 @@ public class WebSocketMiddleware(
         }
     }
 
-    private void EnqueueGatewayQuickAckIfNeeded(ClientData clientData, EncryptedMessage encryptedMessage)
-    {
-        if (encryptedMessage.MsgKey.Length < 4 || clientData.WebSocket == null || !_isWebSocketConnected)
-        {
-            return;
-        }
-
-        if (!clientData.TransportState.QuickAck.OnRequested())
-        {
-            // Too many unanswered requests: process the payload but do not acknowledge it.
-            encryptedMessage.QuickAckRequested = false;
-            logger.TooManyPendingQuickAcks(clientData.ConnectionId);
-            return;
-        }
-
-        var token = BinaryPrimitives.ReadUInt32LittleEndian(encryptedMessage.MsgKey.Span) | MtpQuickAckTracker.TokenFlag;
-        if (clientData.TransportState.QuickAck.TryAccept(token) != QuickAckAcceptResult.Accepted)
-        {
-            return;
-        }
-
-        if (!clientData.TryEnqueueOutbound(new OutboundMessageItem(token), out var isOverflow) && isOverflow)
-        {
-            logger.OutgoingQueueFull(clientData.ConnectionId);
-            clientData.Abort();
-        }
-    }
-
     private Task ProcessDataAsync(IMtpMessage mtpMessage,
         ClientData clientData,
         CancellationToken cancellationToken)
@@ -116,9 +88,12 @@ public class WebSocketMiddleware(
                 throw new MtpTransportException("Too many distinct auth key IDs on a single connection.");
             }
 
-            if (encryptedMessage.QuickAckRequested)
+            if (encryptedMessage.QuickAckRequested &&
+                !clientData.TransportState.QuickAck.OnRequested())
             {
-                EnqueueGatewayQuickAckIfNeeded(clientData, encryptedMessage);
+                // Too many unanswered requests: process the payload but do not acknowledge it.
+                encryptedMessage.QuickAckRequested = false;
+                logger.TooManyPendingQuickAcks(clientData.ConnectionId);
             }
         }
 

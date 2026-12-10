@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Hide sent bot keyboard
+/// Hide sent reply keyboard
 /// <para>See <a href="https://corefork.telegram.org/constructor/replyKeyboardHide" /></para>
 /// </summary>
 [TlObject(0xa03e5b85)]
@@ -20,16 +20,18 @@ public sealed partial class TReplyKeyboardHide : IReplyMarkup
     /// </summary>
     public bool Selective { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Selective) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Selective) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

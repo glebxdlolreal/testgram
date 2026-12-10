@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Stories;
 /// Get stories in a <a href="https://corefork.telegram.org/api/stories#story-albums">story album »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.getAlbumStories" /></para>
 /// </summary>
 /// <remarks>
@@ -38,13 +38,9 @@ public sealed partial class RequestGetAlbumStories : IRequest<MyTelegram.Schema.
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(AlbumId);

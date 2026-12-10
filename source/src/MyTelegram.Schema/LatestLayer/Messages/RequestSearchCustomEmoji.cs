@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Look for <a href="https://corefork.telegram.org/api/custom-emoji">custom emojis</a> associated to a UTF8 emoji
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 EMOTICON_EMPTY The emoji is empty. </c></para>
+/// <para><c>400 EMOTICON_EMPTY The emoji is empty.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.searchCustomEmoji" /></para>
 /// </summary>
 /// <remarks>
@@ -27,13 +27,9 @@ public sealed partial class RequestSearchCustomEmoji : IRequest<MyTelegram.Schem
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Emoticon);
         writer.Write(Hash);

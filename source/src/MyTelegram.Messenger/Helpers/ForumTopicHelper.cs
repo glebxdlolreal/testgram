@@ -148,7 +148,7 @@ internal static class ForumTopicHelper
                 continue;
             }
 
-            result[draft.Draft.TopMsgId.Value] = draftConverterService.ToDraftMessage(draft, layer);
+            result[draft.Draft.TopMsgId.Value] = draftConverterService.ToDraftMessage(draft);
         }
 
         return result;

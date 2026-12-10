@@ -19,9 +19,9 @@ public static class MyTelegramMessengerCommandServerExtensions
         services.AddSubscription<AuthKeyUnRegisteredIntegrationEvent, MessengerEventHandler>();
         services.AddSubscription<UserIsOnlineEvent, MessengerEventHandler>();
 
-        services.AddSubscription<NewPtsMessageHasSentEvent, PtsEventHandler>();
-        services.AddSubscription<RpcMessageHasSentEvent, PtsEventHandler>();
-        services.AddSubscription<AcksDataReceivedEvent, PtsEventHandler>();
+        // session-server >= 1.49.237.1209 no longer publishes NewPtsMessageHasSentEvent,
+        // RpcMessageHasSentEvent, or AcksDataReceivedEvent; GlobalSeqNo advancement is handled
+        // directly on getDifference/getChannelDifference.
         services.AddSubscription<MyTelegram.Messenger.Services.Premium.PremiumBotCallbackRequestedEvent, PremiumBotEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Premium.PremiumBotPaymentSettledEvent, PremiumBotEventHandler>();
         services.AddSubscription<MyTelegram.Messenger.Services.Premium.PremiumWelcomeRequestedEvent, PremiumBotEventHandler>();

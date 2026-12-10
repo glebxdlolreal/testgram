@@ -92,7 +92,7 @@ internal sealed class UpdateConnectedBotHandler(
 
     private async Task<IUpdates> ResultAsync(IRequestInput input, long botId)
     {
-        var bot = await userConverterService.GetUserAsync(input, botId, layer: input.Layer);
+        var bot = await userConverterService.GetUserAsync(input, botId);
         return new TUpdates
         {
             Updates = [],

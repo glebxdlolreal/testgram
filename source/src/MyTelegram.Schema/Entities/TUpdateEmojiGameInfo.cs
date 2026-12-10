@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Dice game update.
 /// <para>See <a href="https://corefork.telegram.org/constructor/updateEmojiGameInfo" /></para>
 /// </summary>
 [TlObject(0xfb9c547a)]
@@ -10,18 +11,14 @@ public sealed partial class TUpdateEmojiGameInfo : IUpdate
 {
     public uint ConstructorId => 0xfb9c547a;
     /// <summary>
-    ///  
+    /// Dice game information.
     /// See <a href="https://corefork.telegram.org/type/messages.EmojiGameInfo" />
     /// </summary>
     public MyTelegram.Schema.Messages.IEmojiGameInfo Info { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Info);
     }

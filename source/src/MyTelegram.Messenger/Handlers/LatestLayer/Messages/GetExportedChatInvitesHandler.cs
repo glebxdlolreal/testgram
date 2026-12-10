@@ -54,7 +54,7 @@ internal sealed class GetExportedChatInvitesHandler(IPeerHelper peerHelper, IQue
         var count = await queryProcessor.ProcessAsync(new GetChatInvitesCountQuery(obj.Revoked, peer.PeerId, admin.PeerId));
 
         var userIds = invites.Select(p => p.AdminId).Distinct().ToList();
-        var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
 
         var tInvites = new List<MyTelegram.Schema.IExportedChatInvite>();
         foreach (var invite in invites)

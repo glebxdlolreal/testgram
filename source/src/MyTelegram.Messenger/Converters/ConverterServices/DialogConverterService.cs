@@ -10,7 +10,7 @@ public class DialogConverterService(
     ILayeredService<IPeerNotifySettingsConverter> peerNotifySettingsLayeredService,
     ILayeredService<IDialogConverter> dialogLayeredService) : IDialogConverterService, ITransientDependency
 {
-    public IDialogs ToDialogs(IRequestWithAccessHashKeyId request, GetDialogOutput output, int layer = 0)
+    public IDialogs ToDialogs(IRequestWithAccessHashKeyId request, GetDialogOutput output)
     {
         var dialogs = new List<IDialog>();
         var channels = output.ChannelList.ToDictionary(k => k.ChannelId);
@@ -25,7 +25,7 @@ public class DialogConverterService(
                 }
             }
 
-            var dialog = ToDialog(dialogReadModel, channelReadModel, layer);
+            var dialog = ToDialog(dialogReadModel, channelReadModel);
             if (dialog is TDialog tDialog &&
                 dialogReadModel.ToPeerType == PeerType.Channel &&
                 output.ChannelPtsByChannelId != null &&
@@ -39,12 +39,11 @@ public class DialogConverterService(
         }
 
         var users = userConverterService.ToUserList(request, output.UserList, output.PhotoList, output.ContactList,
-            output.PrivacyList, layer);
+            output.PrivacyList);
         var channelList = chatConverterService.ToChannelList(request,
             output.ChannelList,
             output.PhotoList,
-            output.ChannelMemberList,
-            layer: layer
+            output.ChannelMemberList
         );
         var allMessages = output.MessageList.ToList();
         foreach (var channel in channelList)
@@ -56,7 +55,7 @@ public class DialogConverterService(
         }
 
         var messages = messageConverterService
-            .ToMessageList(output.SelfUserId, allMessages, output.PollList, output.ChosenPollOptions, output.UserReactionList, layer);
+            .ToMessageList(output.SelfUserId, allMessages, output.PollList, output.ChosenPollOptions, output.UserReactionList);
 
         var totalCount = Math.Max(output.TotalCount ?? dialogs.Count, dialogs.Count);
         var isSlice = dialogs.Count > 0 &&
@@ -82,9 +81,9 @@ public class DialogConverterService(
         };
     }
 
-    public IPeerDialogs ToPeerDialogs(IRequestWithAccessHashKeyId request, GetDialogOutput output, int layer = 0)
+    public IPeerDialogs ToPeerDialogs(IRequestWithAccessHashKeyId request, GetDialogOutput output)
     {
-        var dialogs = ToDialogs(request, output, layer);
+        var dialogs = ToDialogs(request, output);
         var pts = output.PtsReadModel?.Pts ?? 0;
         if (output.CachedPts > pts)
         {
@@ -125,19 +124,18 @@ public class DialogConverterService(
     }
 
     private IDialog ToDialog(IDialogReadModel dialogReadModel,
-        IChannelReadModel? channelReadModel,
-        int layer)
+        IChannelReadModel? channelReadModel)
     {
-        var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(layer)
+        var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(Layers.LayerLatest)
             .ToPeerNotifySettings(dialogReadModel.NotifySettings ?? PeerNotifySettings.DefaultSettings);
-        var dialog = dialogLayeredService.GetConverter(layer).ToDialog(dialogReadModel, channelReadModel, peerNotifySettings);
+        var dialog = dialogLayeredService.GetConverter(Layers.LayerLatest).ToDialog(dialogReadModel, channelReadModel, peerNotifySettings);
 
         if (dialogReadModel.Draft != null)
         {
-            if (dialog is ILayeredDialog layeredDialog)
+            if (dialog is TDialog tDialog)
             {
-                var draftMessage = draftMessageLayeredService.GetConverter(layer).ToDraftMessage(dialogReadModel.Draft);
-                layeredDialog.Draft = draftMessage;
+                var draftMessage = draftMessageLayeredService.GetConverter(Layers.LayerLatest).ToDraftMessage(dialogReadModel.Draft);
+                tDialog.Draft = draftMessage;
             }
         }
 

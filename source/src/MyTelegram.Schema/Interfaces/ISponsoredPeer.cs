@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TSponsoredPeer"/> See <a href="https://corefork.telegram.org/constructor/sponsoredPeer" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TSponsoredPeer), nameof(TSponsoredPeer))]
-public interface ISponsoredPeer : IObject
+public partial interface ISponsoredPeer : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -19,7 +19,7 @@ public interface ISponsoredPeer : IObject
     int Flags { get; set; }
 
     /// <summary>
-    /// ID of the sponsored peer, to be passed to <a href="https://corefork.telegram.org/method/messages.viewSponsoredMessage">messages.viewSponsoredMessage</a>, <a href="https://corefork.telegram.org/method/messages.clickSponsoredMessage">messages.clickSponsoredMessage</a> or <a href="https://corefork.telegram.org/method/messages.reportSponsoredMessage">messages.reportSponsoredMessage</a> (the same methods used for <a href="https://corefork.telegram.org/api/sponsored-messages">sponsored messages &amp;raquo</a>).
+    /// ID of the sponsored peer, to be passed to <a href="https://corefork.telegram.org/method/messages.viewSponsoredMessage">messages.viewSponsoredMessage</a>, <a href="https://corefork.telegram.org/method/messages.clickSponsoredMessage">messages.clickSponsoredMessage</a> or <a href="https://corefork.telegram.org/method/messages.reportSponsoredMessage">messages.reportSponsoredMessage</a> (the same methods used for <a href="https://corefork.telegram.org/api/sponsored-messages">sponsored messages &amp;raquo</a>). See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     ReadOnlyMemory<byte> RandomId { get; set; }
 

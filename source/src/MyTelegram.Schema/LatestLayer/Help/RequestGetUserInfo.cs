@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Help;
 /// Can only be used by TSF members to obtain internal information.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>403 USER_INVALID Invalid user provided. </c></para>
+/// <para><c>403 USER_INVALID Invalid user provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/help.getUserInfo" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestGetUserInfo : IRequest<MyTelegram.Schema.Help
     /// </summary>
     public MyTelegram.Schema.IInputUser UserId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(UserId);
     }

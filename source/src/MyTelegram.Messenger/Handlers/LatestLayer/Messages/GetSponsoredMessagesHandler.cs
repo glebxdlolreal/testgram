@@ -298,10 +298,10 @@ internal sealed class GetSponsoredMessagesHandler(
         }
 
         var chats = mentionedChannelIds.Count > 0
-            ? (await chatConverterService.GetChannelListAsync(input, [.. mentionedChannelIds], layer: input.Layer)) ?? []
+            ? (await chatConverterService.GetChannelListAsync(input, [.. mentionedChannelIds])) ?? []
             : [];
         var users = mentionedUserIds.Count > 0
-            ? (await userConverterService.GetUserListAsync(input, [.. mentionedUserIds], layer: input.Layer)) ?? []
+            ? (await userConverterService.GetUserListAsync(input, [.. mentionedUserIds])) ?? []
             : [];
 
         return new TSponsoredMessages

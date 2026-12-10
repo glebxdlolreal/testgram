@@ -39,7 +39,7 @@ public sealed class InMemoryAuthKeyStore : IAuthKeyStore
     }
 }
 
-public sealed class InMemorySessionLayerStore(int canonicalLayer = 224) : ISessionLayerStore
+public sealed class InMemorySessionLayerStore(int canonicalLayer = 237) : ISessionLayerStore
 {
     private readonly ConcurrentDictionary<(long AuthKeyId, long SessionId), int> _sessionLayers = new();
     private readonly ConcurrentDictionary<long, int> _authKeyLayers = new();

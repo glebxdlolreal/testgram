@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Indicates that a <a href="https://corefork.telegram.org/api/gifts#crafting-collectible-gifts">crafting »</a> attempt did not produce a new collectible gift.
 /// <para>See <a href="https://corefork.telegram.org/constructor/updateStarGiftCraftFail" /></para>
 /// </summary>
 [TlObject(0xac072444)]
 public sealed partial class TUpdateStarGiftCraftFail : IUpdate
 {
     public uint ConstructorId => 0xac072444;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

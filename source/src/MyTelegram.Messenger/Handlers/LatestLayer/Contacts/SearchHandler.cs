@@ -35,8 +35,13 @@ internal sealed class SearchHandler(
         }
 
         var limit = obj.Limit <= 0 ? 20 : Math.Min(obj.Limit, MaxSearchLimit);
-        var searchResult = await contactAppService.SearchAsync(input.UserId, q, limit);
-        return await searchConverterService.ToFoundAsync(input, searchResult, input.Layer);
+        var searchResult = await contactAppService.SearchAsync(
+            input.UserId,
+            q,
+            limit,
+            onlyBroadcasts: obj.Broadcasts,
+            onlyBots: obj.Bots);
+        return await searchConverterService.ToFoundAsync(input, searchResult);
     }
 
     internal static string NormalizeQuery(string? query)

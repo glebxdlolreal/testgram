@@ -16,7 +16,7 @@ public sealed partial class TUsername : IUsername
     public int Flags { get; set; }
 
     /// <summary>
-    /// Whether the username is editable, meaning it wasn't bought on <a href="https://fragment.com/">fragment</a>.
+    /// Whether the username is editable, meaning it wasn't bought on <a href="https://fragment.com">fragment</a>.
     /// </summary>
     public bool Editable { get; set; }
 
@@ -25,22 +25,30 @@ public sealed partial class TUsername : IUsername
     /// </summary>
     public bool Active { get; set; }
 
+    public bool Deletable { get; set; }
+
+    public bool Expired { get; set; }
+
     /// <summary>
     /// The username.
     /// </summary>
     public string Username { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Editable) { Flags = Flags.SetBit(0); }
-        if (Active) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Editable) { flags = flags.SetBit(0); }
+        if (Active) { flags = flags.SetBit(1); }
+        if (Deletable) { flags = flags.SetBit(2); }
+        if (Expired) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Username);
     }
 
@@ -49,6 +57,8 @@ public sealed partial class TUsername : IUsername
         Flags = buffer.ReadInt32();
         if (Flags.IsBitSet(0)) { Editable = true; }
         if (Flags.IsBitSet(1)) { Active = true; }
+        if (Flags.IsBitSet(2)) { Deletable = true; }
+        if (Flags.IsBitSet(3)) { Expired = true; }
         Username = buffer.ReadString();
     }
 }

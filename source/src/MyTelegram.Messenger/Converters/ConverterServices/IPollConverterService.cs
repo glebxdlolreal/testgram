@@ -2,11 +2,10 @@ namespace MyTelegram.Messenger.Converters.ConverterServices;
 
 public interface IPollConverterService
 {
-    IPoll ToPoll(IPollReadModel pollReadModel, int layer = 0, long selfUserId = 0);
+    IPoll ToPoll(IPollReadModel pollReadModel, long selfUserId = 0);
 
     IPollResults ToPollResults(IPollReadModel pollReadModel,
         IList<string> chosenOptions,
-        int layer = 0,
         IReadOnlyCollection<long>? recentVoterPeerIds = null,
         long selfUserId = 0);
 
@@ -24,7 +23,6 @@ public interface IPollConverterService
     /// </param>
     IUpdates ToPollUpdates(IPollReadModel pollReadModel,
         IList<string> chosenOptions,
-        int layer = 0,
         bool min = true,
         Peer? peer = null,
         int? msgId = null,

@@ -65,7 +65,7 @@ public partial class MessageDomainEventHandler(
 
         var requestInfo = domainEvent.AggregateEvent.RequestInfo;
         var editedItem = domainEvent.AggregateEvent.NewMessageItem;
-        var updates = editMessageConverterService.ToEditMessageUpdates(requestInfo.UserId, domainEvent.AggregateEvent, requestInfo.Layer);
+        var updates = editMessageConverterService.ToEditMessageUpdates(requestInfo.UserId, domainEvent.AggregateEvent);
 
         var businessResult = await businessBotNotifier.BuildSentResultAsync(requestInfo,
             [editedItem]);
@@ -119,7 +119,7 @@ public partial class MessageDomainEventHandler(
 
                 foreach (var privilegedUserId in privilegedUsers)
                 {
-                    var revealedUpdates = editMessageConverterService.ToEditMessageUpdates(privilegedUserId, domainEvent.AggregateEvent, 0);
+                    var revealedUpdates = editMessageConverterService.ToEditMessageUpdates(privilegedUserId, domainEvent.AggregateEvent);
                     var excludeAuthKey = privilegedUserId == requestInfo.UserId
                         ? requestInfo.PermAuthKeyId
                         : (long?)null;
@@ -131,7 +131,7 @@ public partial class MessageDomainEventHandler(
                         updatesType: UpdatesType.Updates);
                 }
 
-                var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+                var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent);
                 await PushMessageToPeerAsync(
                     editedItem.ToPeer,
                     channelEditUpdates,
@@ -152,7 +152,7 @@ public partial class MessageDomainEventHandler(
                     foreach (var recipientUserId in audience)
                     {
                         var recipientEditUpdates = editMessageConverterService.ToEditMessageUpdates(
-                            recipientUserId, domainEvent.AggregateEvent, 0);
+                            recipientUserId, domainEvent.AggregateEvent);
                         var excludeAuthKey = recipientUserId == requestInfo.UserId
                             ? requestInfo.PermAuthKeyId
                             : (long?)null;
@@ -167,7 +167,7 @@ public partial class MessageDomainEventHandler(
                 }
                 else
                 {
-                    var selfOtherDeviceUpdates = editMessageConverterService.ToEditMessageUpdates(requestInfo.UserId, domainEvent.AggregateEvent, 0);
+                    var selfOtherDeviceUpdates = editMessageConverterService.ToEditMessageUpdates(requestInfo.UserId, domainEvent.AggregateEvent);
                     await PushUpdatesToPeerAsync(
                         requestInfo.UserId.ToUserPeer(),
                         selfOtherDeviceUpdates,
@@ -175,7 +175,7 @@ public partial class MessageDomainEventHandler(
                         pts: editedItem.Pts,
                         updatesType: UpdatesType.Updates);
 
-                    var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent, 0);
+                    var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent);
                     await PushUpdatesToPeerAsync(
                         editedItem.ToPeer,
                         channelEditUpdates,
@@ -187,7 +187,7 @@ public partial class MessageDomainEventHandler(
         else
         {
             var ownerUserId = editedItem.OwnerPeer.PeerId;
-            var selfOtherDeviceUpdates = editMessageConverterService.ToEditMessageUpdates(ownerUserId, domainEvent.AggregateEvent, 0);
+            var selfOtherDeviceUpdates = editMessageConverterService.ToEditMessageUpdates(ownerUserId, domainEvent.AggregateEvent);
             await PushUpdatesToPeerAsync(
                 editedItem.OwnerPeer,
                 selfOtherDeviceUpdates,
@@ -244,7 +244,7 @@ public partial class MessageDomainEventHandler(
         }
     }
 
-    private Task<ILayeredUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId/*, long selfUserId*/)
+    private Task<TUser> GetUserAsync(IRequestWithAccessHashKeyId request, long userId/*, long selfUserId*/)
     {
         return userConverterService.GetUserAsync(request, userId);
     }
@@ -258,8 +258,8 @@ public partial class MessageDomainEventHandler(
             var channelId = eventData.ChannelId;
             //var updates = updatesLayeredService.GetConverter(aggregateEvent.RequestInfo.Layer)
             //    .ToCreateChannelUpdates(eventData, aggregateEvent);
-            var updates = await updatesConverterService.ToCreateChannelUpdatesAsync(eventData, aggregateEvent, true, aggregateEvent.RequestInfo.Layer);
-            var updatesForSelfOtherDevices = await updatesConverterService.ToCreateChannelUpdatesAsync(eventData, aggregateEvent, true, 0);
+            var updates = await updatesConverterService.ToCreateChannelUpdatesAsync(eventData, aggregateEvent, true);
+            var updatesForSelfOtherDevices = await updatesConverterService.ToCreateChannelUpdatesAsync(eventData, aggregateEvent, true);
             IObject rpcData = updates;
 
             if (item.MessageSubType == MessageSubType.AutoCreateChannelFromChat)
@@ -305,7 +305,7 @@ public partial class MessageDomainEventHandler(
         var selfUserId = requestInfo.UserId;
         var date = DateTime.UtcNow.ToTimestamp();
 
-        TUpdates Build(bool withMessageIds, int layer)
+        TUpdates Build(bool withMessageIds)
         {
             var updates = new List<IUpdate>();
             if (withMessageIds)
@@ -334,7 +334,7 @@ public partial class MessageDomainEventHandler(
 
             updates.AddRange(items.Select(p => (IUpdate)new TUpdateQuickReplyMessage
             {
-                Message = messageConverterService.ToMessage(selfUserId, p, layer: layer)
+                Message = messageConverterService.ToMessage(selfUserId, p)
             }));
 
             return new TUpdates
@@ -349,19 +349,19 @@ public partial class MessageDomainEventHandler(
 
         if (requestInfo.ReqMsgId != 0)
         {
-            await SendRpcMessageToClientAsync(requestInfo, Build(true, requestInfo.Layer));
+            await SendRpcMessageToClientAsync(requestInfo, Build(true));
         }
 
         // Other sessions only reload what changed; tdlib re-fetches shortcuts on start anyway, so these
         // are not stored for getDifference.
-        await PushUpdatesToPeerAsync(selfUserId.ToUserPeer(), Build(false, 0), requestInfo.PermAuthKeyId,
+        await PushUpdatesToPeerAsync(selfUserId.ToUserPeer(), Build(false), requestInfo.PermAuthKeyId,
             skipSaveUpdates: true);
     }
 
     private async Task HandleEditQuickReplyMessageAsync(OutboxMessageEditCompletedSagaEvent aggregateEvent)
     {
-        var updates = editMessageConverterService.ToEditQuickReplyMessageUpdates(aggregateEvent, aggregateEvent.RequestInfo.Layer);
-        var updatesForSelfOtherDevices = editMessageConverterService.ToEditQuickReplyMessageUpdates(aggregateEvent, 0);
+        var updates = editMessageConverterService.ToEditQuickReplyMessageUpdates(aggregateEvent);
+        var updatesForSelfOtherDevices = editMessageConverterService.ToEditQuickReplyMessageUpdates(aggregateEvent);
         await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, updates);
         await PushUpdatesToPeerAsync(aggregateEvent.RequestInfo.UserId.ToUserPeer(), updatesForSelfOtherDevices,
             aggregateEvent.RequestInfo.PermAuthKeyId);
@@ -423,17 +423,17 @@ public partial class MessageDomainEventHandler(
             tInvitedUsers.MissingInvitees = [.. missingInviteeUserIds.Select(userId => new TMissingInvitee { UserId = userId })];
         }
 
-        await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, invitedUsers.Updates, item.ToPeer.PeerId, invitedUserIds, layer: aggregateEvent.RequestInfo.Layer);
+        await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, invitedUsers.Updates, item.ToPeer.PeerId, invitedUserIds);
         await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
             invitedUsers,
             item.SenderPeer.PeerId);
-        var updatesForSelfOtherDevices = inviteToChannelConverterService.ToInviteToChannelUpdates(aggregateEvent, 0);
-        await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, updatesForSelfOtherDevices, item.ToPeer.PeerId, invitedUserIds, layer: aggregateEvent.RequestInfo.Layer);
+        var updatesForSelfOtherDevices = inviteToChannelConverterService.ToInviteToChannelUpdates(aggregateEvent);
+        await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, updatesForSelfOtherDevices, item.ToPeer.PeerId, invitedUserIds);
 
         await PushUpdatesToPeerAsync(item.SenderPeer, updatesForSelfOtherDevices, excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId, skipSaveUpdates: true);
 
 
-        var updatesForChannelMember = inviteToChannelConverterService.ToInviteToChannelUpdates(aggregateEvent, 0);
+        var updatesForChannelMember = inviteToChannelConverterService.ToInviteToChannelUpdates(aggregateEvent);
         await UpdateChannelAndUserAsync(RequestInfo.Empty with { UserId = -1 }, updatesForChannelMember, item.ToPeer.PeerId, invitedUserIds);
 
         foreach (var userId in invitedUserIds)
@@ -513,7 +513,7 @@ public partial class MessageDomainEventHandler(
         if (updates is TUpdates tUpdates)
         {
             await EnsureSenderUserAsync(aggregateEvent, tUpdates);
-            await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, tUpdates, layer: 0);
+            await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, tUpdates);
             return tUpdates;
         }
 
@@ -553,8 +553,8 @@ public partial class MessageDomainEventHandler(
         }
 
         await EnsureSenderUserAsync(aggregateEvent, fullUpdates);
-        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates, layer: 0);
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates, layer: 0);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty, fullUpdates);
         return fullUpdates;
     }
 
@@ -624,17 +624,11 @@ public partial class MessageDomainEventHandler(
 
         await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
 
-        var layer = aggregateEvent.RequestInfo.Layer;
-        if (aggregateEvent.RequestInfo.ReqMsgId == 0 || item.MessageSubType == MessageSubType.PhoneCall)
-        {
-            layer = 0;
-        }
+        var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent);
+        var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent);
 
-        var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent, layer);
-        var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent, 0);
-
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates);
 
         var updatesType = UpdatesType.Updates;
         if (item.MessageSubType == MessageSubType.Normal ||
@@ -731,8 +725,7 @@ public partial class MessageDomainEventHandler(
     private void SetChannelInfo(IRequestWithAccessHashKeyId request,
         IUpdates updates,
         IChannelReadModel? channelReadModel,
-        IPhotoReadModel? photoReadModel,
-        int layer)
+        IPhotoReadModel? photoReadModel)
     {
         if (channelReadModel == null)
         {
@@ -744,7 +737,7 @@ public partial class MessageDomainEventHandler(
             if (tUpdates.Chats.All(p => p.Id != channelReadModel.ChannelId))
             {
                 var channel =
-                    chatConverterService.ToChannel(request, channelReadModel, photoReadModel, null, false, layer);
+                    chatConverterService.ToChannel(request, channelReadModel, photoReadModel, null, false);
                 tUpdates.Chats.Add(channel);
             }
         }
@@ -758,10 +751,10 @@ public partial class MessageDomainEventHandler(
         {
             await AnchorGiveawayAsync(item);
         }
-        var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent, aggregateEvent.RequestInfo.Layer);
-        var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent, 0);
-        //var channelUpdates = updatesConverterService.ToChannelMessageUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent, aggregateEvent.RequestInfo.Layer);
-        var channelMemberUpdates = updatesConverterService.ToChannelMessageUpdates(-1, aggregateEvent, 0);
+        var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent);
+        var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent);
+        //var channelUpdates = updatesConverterService.ToChannelMessageUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent);
+        var channelMemberUpdates = updatesConverterService.ToChannelMessageUpdates(-1, aggregateEvent);
         var channelReadModel = await channelAppService.GetAsync(item.ToPeer.PeerId);
         IChannelReadModel? sendAsReadModel = null;
         IChannelReadModel? forwardFromChannelReadModel = null;
@@ -782,10 +775,9 @@ public partial class MessageDomainEventHandler(
         }
 
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-        var layer = aggregateEvent.RequestInfo.Layer;
         IChannelReadModel? linkedBroadcastChannel = null;
         IPhotoReadModel? linkedBroadcastPhoto = null;
-        ILayeredUser? monoforumTopicUser = null;
+        TUser? monoforumTopicUser = null;
         var monoforumTopicUserId = channelReadModel.IsMonoforum && item.SavedPeerId?.PeerType == PeerType.User
             ? item.SavedPeerId.PeerId
             : (long?)null;
@@ -799,31 +791,31 @@ public partial class MessageDomainEventHandler(
             if (monoforumTopicUserId.HasValue)
             {
                 monoforumTopicUser = await userConverterService.GetUserAsync(
-                    RequestInfo.Empty, monoforumTopicUserId.Value, false, false, 0);
+                    RequestInfo.Empty, monoforumTopicUserId.Value, false, false);
             }
         }
 
-        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, channelReadModel, photoReadModel, layer);
-        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, sendAsReadModel, sendAsPhotoReadModel, layer);
-        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, layer);
-        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, layer);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, channelReadModel, photoReadModel);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, sendAsReadModel, sendAsPhotoReadModel);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, linkedBroadcastChannel, linkedBroadcastPhoto);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
 
-        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, channelReadModel, photoReadModel, 0);
-        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
-        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
-        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, channelReadModel, photoReadModel);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, sendAsReadModel, sendAsPhotoReadModel);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, linkedBroadcastChannel, linkedBroadcastPhoto);
+        SetChannelInfo(aggregateEvent.RequestInfo, selfOtherDeviceUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
 
-        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, channelReadModel, photoReadModel, 0);
-        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
-        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
-        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, channelReadModel, photoReadModel);
+        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, sendAsReadModel, sendAsPhotoReadModel);
+        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, linkedBroadcastChannel, linkedBroadcastPhoto);
+        SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
 
-        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
-        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
-        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, 0);
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates, layer);
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates, 0);
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, 0);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates);
+        await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates);
+        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates);
 
         if (monoforumTopicUser != null)
         {
@@ -843,12 +835,11 @@ public partial class MessageDomainEventHandler(
             }
         }
 
-        ILayeredUser? user = null;
+        TUser? user = null;
         if (item.FwdHeader?.FromId?.PeerType == PeerType.User)
         {
             var userId = item.FwdHeader.FromId.PeerId;
-            user = await userConverterService.GetUserAsync(aggregateEvent.RequestInfo, userId, false, false,
-                aggregateEvent.RequestInfo.Layer);
+            user = await userConverterService.GetUserAsync(aggregateEvent.RequestInfo, userId, false, false);
 
             if (selfUpdates is TUpdates tUpdates)
             {
@@ -917,10 +908,10 @@ public partial class MessageDomainEventHandler(
 
             foreach (var mentionedUserId in aggregateEvent.MentionedUserIds)
             {
-                var mentionedUpdates = updatesConverterService.ToChannelMessageUpdates(mentionedUserId, aggregateEvent, 0, true);
-                SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, channelReadModel, photoReadModel, 0);
-                SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
-                SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+                var mentionedUpdates = updatesConverterService.ToChannelMessageUpdates(mentionedUserId, aggregateEvent, true);
+                SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, channelReadModel, photoReadModel);
+                SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, sendAsReadModel, sendAsPhotoReadModel);
+                SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
 
                 if (user != null)
                 {
@@ -951,12 +942,12 @@ public partial class MessageDomainEventHandler(
                     continue;
                 }
 
-                var recipientUpdates = updatesConverterService.ToChannelMessageUpdates(recipientUserId, aggregateEvent, 0);
+                var recipientUpdates = updatesConverterService.ToChannelMessageUpdates(recipientUserId, aggregateEvent);
                 var reqForRecipient = RequestInfo.Empty with { UserId = recipientUserId };
-                SetChannelInfo(reqForRecipient, recipientUpdates, channelReadModel, photoReadModel, 0);
-                SetChannelInfo(reqForRecipient, recipientUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
-                SetChannelInfo(reqForRecipient, recipientUpdates, linkedBroadcastChannel, linkedBroadcastPhoto, 0);
-                SetChannelInfo(reqForRecipient, recipientUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+                SetChannelInfo(reqForRecipient, recipientUpdates, channelReadModel, photoReadModel);
+                SetChannelInfo(reqForRecipient, recipientUpdates, sendAsReadModel, sendAsPhotoReadModel);
+                SetChannelInfo(reqForRecipient, recipientUpdates, linkedBroadcastChannel, linkedBroadcastPhoto);
+                SetChannelInfo(reqForRecipient, recipientUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
                 if (recipientUpdates is TUpdates recipientTUpdates)
                 {
                     if (user != null && recipientTUpdates.Users.All(u => u.Id != user.Id))
@@ -1009,10 +1000,10 @@ public partial class MessageDomainEventHandler(
                 continue;
             }
 
-            var adminUpdates = updatesConverterService.ToChannelMessageUpdates(adminUserId, aggregateEvent, 0);
-            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, channelReadModel, photoReadModel, 0);
-            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, sendAsReadModel, sendAsPhotoReadModel, 0);
-            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel, 0);
+            var adminUpdates = updatesConverterService.ToChannelMessageUpdates(adminUserId, aggregateEvent);
+            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, channelReadModel, photoReadModel);
+            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, sendAsReadModel, sendAsPhotoReadModel);
+            SetChannelInfo(RequestInfo.Empty with { UserId = adminUserId }, adminUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
             if (user != null && adminUpdates is TUpdates adminTUpdates)
             {
                 adminTUpdates.Users.Add(user);
@@ -1081,7 +1072,7 @@ public partial class MessageDomainEventHandler(
     private async Task HandleUpdatePinnedMessageAsync(SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         var item = aggregateEvent.MessageItem;
-        var updates = updatesConverterService.ToUpdatePinnedMessageUpdates(aggregateEvent, 0);
+        var updates = updatesConverterService.ToUpdatePinnedMessageUpdates(aggregateEvent);
 
         await PushUpdatesToPeerAsync(item.SenderPeer,
             updates,
@@ -1089,7 +1080,7 @@ public partial class MessageDomainEventHandler(
 
         if (item.ToPeer.PeerType == PeerType.Channel)
         {
-            var channelUpdates = updatesConverterService.ToUpdatePinnedMessageServiceUpdates(0, aggregateEvent, 0);
+            var channelUpdates = updatesConverterService.ToUpdatePinnedMessageServiceUpdates(0, aggregateEvent);
             if (channelUpdates is TUpdates tUpdates)
             {
                 var user = await GetUserAsync(aggregateEvent.RequestInfo, aggregateEvent.RequestInfo.UserId);
@@ -1118,19 +1109,19 @@ public partial class MessageDomainEventHandler(
         return HandleSendOutboxMessageCompletedAsync(domainEvent.AggregateEvent);
     }
 
-    private async Task UpdateChannelAndUserAsync(RequestInfo requestInfo, IUpdates updates, long channelId, List<long>? userIds, int layer = 0)
+    private async Task UpdateChannelAndUserAsync(RequestInfo requestInfo, IUpdates updates, long channelId, List<long>? userIds)
     {
         if (updates is TUpdates tUpdates)
         {
             if (tUpdates.Chats.Count == 0)
             {
-                var channel = await chatConverterService.GetChannelAsync(requestInfo, channelId, false, false, layer);
+                var channel = await chatConverterService.GetChannelAsync(requestInfo, channelId, false, false);
                 tUpdates.Chats = [channel];
             }
 
             if (userIds?.Count > 0)
             {
-                var users = await userConverterService.GetUserListAsync(requestInfo, userIds, layer: layer);
+                var users = await userConverterService.GetUserListAsync(requestInfo, userIds);
                 foreach (var layeredUser in users)
                 {
                     tUpdates.Users.Add(layeredUser);
@@ -1282,8 +1273,7 @@ public partial class MessageDomainEventHandler(
     private async Task EnrichGiveawayPeersAsync(
         IReadOnlyList<MessageItem> items,
         IRequestWithAccessHashKeyId request,
-        IUpdates updates,
-        int layer)
+        IUpdates updates)
     {
         if (updates is not TUpdates tUpdates || items.Count == 0)
         {
@@ -1340,7 +1330,7 @@ public partial class MessageDomainEventHandler(
                 foreach (var ch in channels)
                 {
                     photoMap.TryGetValue(ch.PhotoId ?? 0, out var photo);
-                    SetChannelInfo(request, tUpdates, ch, photo, layer);
+                    SetChannelInfo(request, tUpdates, ch, photo);
                 }
             }
         }
@@ -1351,7 +1341,7 @@ public partial class MessageDomainEventHandler(
             var missingUserIds = extraUserIds.Where(id => id > 0 && !existingUserIds.Contains(id)).ToList();
             if (missingUserIds.Count > 0)
             {
-                var users = await userConverterService.GetUserListAsync(request, missingUserIds, layer: layer);
+                var users = await userConverterService.GetUserListAsync(request, missingUserIds);
                 if (users != null)
                 {
                     foreach (var u in users)
@@ -1369,8 +1359,7 @@ public partial class MessageDomainEventHandler(
     private async Task EnrichSavedAndForwardedPeersAsync(
         IReadOnlyCollection<MessageItem> items,
         IRequestWithAccessHashKeyId request,
-        IUpdates updates,
-        int layer)
+        IUpdates updates)
     {
         if (updates is not TUpdates tUpdates || items.Count == 0)
         {
@@ -1482,7 +1471,7 @@ public partial class MessageDomainEventHandler(
                 foreach (var ch in channels)
                 {
                     photoMap.TryGetValue(ch.PhotoId ?? 0, out var photo);
-                    SetChannelInfo(request, tUpdates, ch, photo, layer);
+                    SetChannelInfo(request, tUpdates, ch, photo);
                 }
             }
         }
@@ -1493,7 +1482,7 @@ public partial class MessageDomainEventHandler(
             var missingUserIds = extraUserIds.Where(id => id > 0 && !existingUserIds.Contains(id)).ToList();
             if (missingUserIds.Count > 0)
             {
-                var users = await userConverterService.GetUserListAsync(request, missingUserIds, layer: layer);
+                var users = await userConverterService.GetUserListAsync(request, missingUserIds);
                 if (users != null)
                 {
                     foreach (var u in users)

@@ -13,7 +13,7 @@ namespace MyTelegram.Schema.Auth;
 /// <para><c>400 PHONE_CODE_INVALID The provided phone code is invalid.</c></para>
 /// <para><c>400 PHONE_NUMBER_FLOOD You asked for the code too many times.</c></para>
 /// <para><c>406 PHONE_NUMBER_INVALID The phone number is invalid.</c></para>
-/// <para><c>400 PHONE_NUMBER_OCCUPIED The phone number is already in use. </c></para>
+/// <para><c>400 PHONE_NUMBER_OCCUPIED The phone number is already in use.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/auth.signUp" /></para>
 /// </summary>
 /// <remarks>
@@ -54,16 +54,18 @@ public sealed partial class RequestSignUp : IRequest<MyTelegram.Schema.Auth.IAut
     /// </summary>
     public string LastName { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (NoJoinedNotifications) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (NoJoinedNotifications) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(PhoneNumber);
         writer.Write(PhoneCodeHash);
         writer.Write(FirstName);

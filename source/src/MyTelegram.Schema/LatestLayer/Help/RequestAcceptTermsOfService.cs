@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Help;
 /// Accept the new terms of service
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 DATA_JSON_INVALID The provided JSON data is invalid. </c></para>
+/// <para><c>400 DATA_JSON_INVALID The provided JSON data is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/help.acceptTermsOfService" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestAcceptTermsOfService : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IDataJSON Id { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
     }

@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TBotVerifierSettings"/> See <a href="https://corefork.telegram.org/constructor/botVerifierSettings" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TBotVerifierSettings), nameof(TBotVerifierSettings))]
-public interface IBotVerifierSettings : IObject
+public partial interface IBotVerifierSettings : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -32,9 +32,4 @@ public interface IBotVerifierSettings : IObject
     /// The name of the organization that provides the verification
     /// </summary>
     string Company { get; set; }
-
-    /// <summary>
-    /// An optional default description for the verification
-    /// </summary>
-    string? CustomDescription { get; set; }
 }

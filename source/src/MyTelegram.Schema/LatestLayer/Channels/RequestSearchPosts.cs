@@ -7,7 +7,8 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>420 FROZEN_METHOD_INVALID The current account is <a href="https://corefork.telegram.org/api/auth#frozen-accounts">frozen</a>, and thus cannot execute the specified action.</c></para>
-/// <para><c>403 PREMIUM_ACCOUNT_REQUIRED A premium account is required to execute this action. </c></para>
+/// <para><c>400 OFFSET_PEER_ID_INVALID The provided offset peer is invalid.</c></para>
+/// <para><c>403 PREMIUM_ACCOUNT_REQUIRED A premium account is required to execute this action.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.searchPosts" /></para>
 /// </summary>
 /// <remarks>
@@ -59,25 +60,27 @@ public sealed partial class RequestSearchPosts : IRequest<MyTelegram.Schema.Mess
     /// </summary>
     public long? AllowPaidStars { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Hashtag != null) { Flags = Flags.SetBit(0); }
-        if (Query != null) { Flags = Flags.SetBit(1); }
-        if (/*AllowPaidStars != 0 &&*/ AllowPaidStars.HasValue) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Hashtag != null) { flags = flags.SetBit(0); }
+        if (Query != null) { flags = flags.SetBit(1); }
+        if (/*AllowPaidStars != 0 &&*/ AllowPaidStars.HasValue) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Hashtag); }
-        if (Flags.IsBitSet(1)) { writer.Write(Query); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Hashtag); }
+        if (flags.IsBitSet(1)) { writer.Write(Query); }
         writer.Write(OffsetRate);
         writer.Write(OffsetPeer);
         writer.Write(OffsetId);
         writer.Write(Limit);
-        if (Flags.IsBitSet(2)) { writer.Write(AllowPaidStars.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(AllowPaidStars.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

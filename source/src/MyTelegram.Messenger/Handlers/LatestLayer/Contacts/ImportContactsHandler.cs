@@ -194,8 +194,7 @@ internal sealed class ImportContactsHandler(
                 input,
                 distinctImportedUserIds,
                 skipSetContactProperties: false,
-                skipCheckPrivacy: false,
-                layer: input.Layer);
+                skipCheckPrivacy: false);
 
         if (distinctImportedUserIds.Count > 0)
         {

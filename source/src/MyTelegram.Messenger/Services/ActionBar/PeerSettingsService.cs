@@ -393,7 +393,7 @@ public sealed class PeerSettingsService(
                 var reqCtx = new SimpleRequestContext(ownerUserId, accessHashKeyId, layer);
                 try
                 {
-                    var botUser = await userConverterService.GetUserAsync(reqCtx, botId, layer: layer);
+                    var botUser = await userConverterService.GetUserAsync(reqCtx, botId);
                     users.Add(botUser);
                 }
                 catch

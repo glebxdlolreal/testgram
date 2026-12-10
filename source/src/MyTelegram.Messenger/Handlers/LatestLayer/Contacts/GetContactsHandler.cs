@@ -67,8 +67,7 @@ internal sealed class GetContactsHandler(
             input,
             validUserIds,
             skipSetContactProperties: false,
-            skipCheckPrivacy: false,
-            layer: input.Layer);
+            skipCheckPrivacy: false);
 
         var usersById = userList.ToDictionary(u => u.Id);
         var orderedContacts = new TVector<IContact>();

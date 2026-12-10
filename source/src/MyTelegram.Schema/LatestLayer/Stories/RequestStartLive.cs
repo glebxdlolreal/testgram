@@ -3,9 +3,13 @@
 namespace MyTelegram.Schema.Stories;
 
 /// <summary>
+/// Start a live story, optionally using RTMP livestream mode, see <a href="https://corefork.telegram.org/api/group-calls#live-stories">here »</a> for the full flow.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 CHANNEL_MONOFORUM_UNSUPPORTED <a href="https://corefork.telegram.org/api/channel#monoforums">Monoforums</a> do not support this feature.</c></para>
+/// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
+/// <para><c>400 STORY_LIVE_ALREADY_%d This peer already has an active live story, and its ID is equal to %d.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.startLive" /></para>
 /// </summary>
 /// <remarks>
@@ -22,28 +26,28 @@ public sealed partial class RequestStartLive : IRequest<MyTelegram.Schema.IUpdat
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether to pin the live story on the peer's profile
     /// </summary>
     public bool Pinned { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether viewers must be prevented from forwarding or saving the live story
     /// </summary>
     public bool Noforwards { get; set; }
 
     /// <summary>
-    ///  
+    /// Create the live story in <a href="https://corefork.telegram.org/api/group-calls#stream-mode">RTMP livestream mode »</a>, where one external streamer publishes all audio and video
     /// </summary>
     public bool RtmpStream { get; set; }
 
     /// <summary>
-    ///  
+    /// User, supergroup or channel that will own the live story; basic groups cannot post live stories
     /// See <a href="https://corefork.telegram.org/type/InputPeer" />
     /// </summary>
     public MyTelegram.Schema.IInputPeer Peer { get; set; }
 
     /// <summary>
-    ///  
+    /// Live story caption
     /// </summary>
     public string? Caption { get; set; }
 
@@ -54,50 +58,52 @@ public sealed partial class RequestStartLive : IRequest<MyTelegram.Schema.IUpdat
     public TVector<MyTelegram.Schema.IMessageEntity>? Entities { get; set; }
 
     /// <summary>
-    ///  
+    /// Privacy rules defining who can view the live story
     /// See <a href="https://corefork.telegram.org/type/InputPrivacyRule" />
     /// </summary>
     public TVector<MyTelegram.Schema.IInputPrivacyRule> PrivacyRules { get; set; }
 
     /// <summary>
-    ///  
+    /// Client-generated random ID used to prevent duplicate live stories. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether the <a href="https://corefork.telegram.org/api/group-calls#in-call-messages">in-call message overlay »</a> should be enabled
     /// See <a href="https://corefork.telegram.org/type/Bool" />
     /// </summary>
     public bool? MessagesEnabled { get; set; }
 
     /// <summary>
-    ///  
+    /// Minimum Telegram Stars donation required from users other than the live story owner for each comment; the owner may always comment without donating, and <code>0</code> allows free comments for everyone
     /// </summary>
     public long? SendPaidMessagesStars { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Pinned) { Flags = Flags.SetBit(2); }
-        if (Noforwards) { Flags = Flags.SetBit(4); }
-        if (RtmpStream) { Flags = Flags.SetBit(5); }
-        if (Caption != null) { Flags = Flags.SetBit(0); }
-        if (Entities?.Count > 0) { Flags = Flags.SetBit(1); }
-        if (MessagesEnabled != null) { Flags = Flags.SetBit(6); }
-        if (/*SendPaidMessagesStars != 0 &&*/ SendPaidMessagesStars.HasValue) { Flags = Flags.SetBit(7); }
+        var flags = 0;
+        if (Pinned) { flags = flags.SetBit(2); }
+        if (Noforwards) { flags = flags.SetBit(4); }
+        if (RtmpStream) { flags = flags.SetBit(5); }
+        if (Caption != null) { flags = flags.SetBit(0); }
+        if (Entities?.Count > 0) { flags = flags.SetBit(1); }
+        if (MessagesEnabled != null) { flags = flags.SetBit(6); }
+        if (/*SendPaidMessagesStars != 0 &&*/ SendPaidMessagesStars.HasValue) { flags = flags.SetBit(7); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(Caption); }
-        if (Flags.IsBitSet(1)) { writer.Write(Entities); }
+        if (flags.IsBitSet(0)) { writer.Write(Caption); }
+        if (flags.IsBitSet(1)) { writer.Write(Entities); }
         writer.Write(PrivacyRules);
         writer.Write(RandomId);
-        if (Flags.IsBitSet(6)) { writer.Write(MessagesEnabled.Value); }
-        if (Flags.IsBitSet(7)) { writer.Write(SendPaidMessagesStars.Value); }
+        if (flags.IsBitSet(6)) { writer.Write(MessagesEnabled.Value); }
+        if (flags.IsBitSet(7)) { writer.Write(SendPaidMessagesStars.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

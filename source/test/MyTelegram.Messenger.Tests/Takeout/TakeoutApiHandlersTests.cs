@@ -347,9 +347,8 @@ public class TakeoutApiHandlersTests
         chatConverter.Setup(c => c.GetChannelListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<int>()))
-            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, IReadOnlyCollection<IChannelMemberReadModel>? _, int _) =>
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
+            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, IReadOnlyCollection<IChannelMemberReadModel>? _) =>
                 ids.Select(id => (IChat)new TChannel { Id = id, Title = $"Ch {id}", Photo = new TChatPhotoEmpty() }).ToList());
 
         var handler = new GetLeftChannelsHandler(qp.Object, channelApp.Object, chatConverter.Object);
@@ -612,7 +611,7 @@ public class TakeoutApiHandlersTests
         channelApp.Setup(c => c.SendRpcErrorIfNoReadAccessAsync(It.IsAny<IRequestInput>(), chModel.Object)).ReturnsAsync(false);
 
         var converter = new Mock<IGetHistoryConverterService>();
-        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>(), It.IsAny<int>()))
+        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
             .Returns(new TMessages { Chats = [], Messages = [], Users = [], Topics = [] });
 
         var handler = new GetHistoryHandler(
@@ -662,7 +661,7 @@ public class TakeoutApiHandlersTests
             .ReturnsAsync(new GetMessageOutput());
 
         var converter = new Mock<IGetHistoryConverterService>();
-        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>(), It.IsAny<int>()))
+        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
             .Returns(new TMessages { Chats = [], Messages = [], Users = [], Topics = [] });
 
         var handler = new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetMessagesHandler(msgService.Object, converter.Object);
@@ -713,7 +712,7 @@ public class TakeoutApiHandlersTests
             .ReturnsAsync(leftMember.Object);
 
         var converter = new Mock<IGetHistoryConverterService>();
-        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>(), It.IsAny<int>()))
+        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
             .Returns(new TMessages { Chats = [], Messages = [], Users = [], Topics = [] });
 
         var tokenizer = new Mock<ITokenizer>();
@@ -817,7 +816,7 @@ public class TakeoutApiHandlersTests
         msgService.Setup(m => m.GetMessagesAsync(It.IsAny<GetMessagesInput>())).ReturnsAsync(new GetMessageOutput());
 
         var converter = new Mock<IGetHistoryConverterService>();
-        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>(), It.IsAny<int>()))
+        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
             .Returns(new TChannelMessages { Chats = [], Messages = [], Users = [], Topics = [] });
 
         var handler = new MyTelegram.Messenger.Handlers.LatestLayer.Channels.GetMessagesHandler(
@@ -858,7 +857,7 @@ public class TakeoutApiHandlersTests
             .ReturnsAsync(new TDialogFolder { Folder = new TFolder { Id = 1, Title = "Archive" }, Peer = new TPeerUser { UserId = UserBId } });
 
         var converter = new Mock<IDialogConverterService>();
-        converter.Setup(c => c.ToDialogs(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetDialogOutput>(), It.IsAny<int>()))
+        converter.Setup(c => c.ToDialogs(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetDialogOutput>()))
             .Returns(new TDialogsSlice { Count = 5, Chats = [], Dialogs = [], Messages = [], Users = [] });
 
         var handler = new GetDialogsHandler(dialogApp.Object, peerHelper.Object, archive.Object, converter.Object);

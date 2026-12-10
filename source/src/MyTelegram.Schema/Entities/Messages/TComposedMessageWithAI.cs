@@ -3,36 +3,44 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
-/// <para>See <a href="" /></para>
+/// Represents a message modified by AI.
+/// <para>See <a href="https://corefork.telegram.org/constructor/messages.composedMessageWithAI" /></para>
 /// </summary>
 [TlObject(0x90d7adfa)]
 public sealed partial class TComposedMessageWithAI : IComposedMessageWithAI
 {
     public uint ConstructorId => 0x90d7adfa;
+    /// <summary>
+    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
+    /// </summary>
     public int Flags { get; set; }
 
     /// <summary>
+    /// The modified message.
     /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
     public MyTelegram.Schema.ITextWithEntities ResultText { get; set; }
 
     /// <summary>
+    /// If <strong>only</strong> the proofreading mode (<a href="https://corefork.telegram.org/method/messages.composeMessageWithAI">messages.composeMessageWithAI</a>.<code>proofread</code>) is enabled, this field will be populated with a "pre-rendered" diff between the old and the new message text using <strong>only</strong> <a href="https://corefork.telegram.org/api/entities#diff-entities">diff entities »</a>.
     /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
     public MyTelegram.Schema.ITextWithEntities? DiffText { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (DiffText != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (DiffText != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ResultText);
-        if (Flags.IsBitSet(0)) { writer.Write(DiffText); }
+        if (flags.IsBitSet(0)) { writer.Write(DiffText); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

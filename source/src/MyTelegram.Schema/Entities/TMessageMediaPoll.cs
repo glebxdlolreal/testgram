@@ -10,6 +10,9 @@ namespace MyTelegram.Schema;
 public sealed partial class TMessageMediaPoll : IMessageMedia
 {
     public uint ConstructorId => 0x773f4e66;
+    /// <summary>
+    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
+    /// </summary>
     public int Flags { get; set; }
 
     /// <summary>
@@ -25,23 +28,26 @@ public sealed partial class TMessageMediaPoll : IMessageMedia
     public MyTelegram.Schema.IPollResults Results { get; set; }
 
     /// <summary>
+    /// Optional media attachment displayed alongside the poll
     /// See <a href="https://corefork.telegram.org/type/MessageMedia" />
     /// </summary>
     public MyTelegram.Schema.IMessageMedia? AttachedMedia { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (AttachedMedia != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (AttachedMedia != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Poll);
         writer.Write(Results);
-        if (Flags.IsBitSet(0)) { writer.Write(AttachedMedia); }
+        if (flags.IsBitSet(0)) { writer.Write(AttachedMedia); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

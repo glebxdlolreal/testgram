@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 SUBSCRIPTION_ID_INVALID The specified subscription_id is invalid. </c></para>
+/// <para><c>400 SUBSCRIPTION_ID_INVALID The specified subscription_id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getStarsTransactions" /></para>
 /// </summary>
 /// <remarks>
@@ -40,7 +40,7 @@ public sealed partial class RequestGetStarsTransactions : IRequest<MyTelegram.Sc
     public bool Ascending { get; set; }
 
     /// <summary>
-    /// If set, returns the channel/ad revenue transactions in nanotons, instead.
+    /// If set, returns the channel/ad revenue transactions in nanograms, instead.
     /// </summary>
     public bool Ton { get; set; }
 
@@ -65,21 +65,23 @@ public sealed partial class RequestGetStarsTransactions : IRequest<MyTelegram.Sc
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Inbound) { Flags = Flags.SetBit(0); }
-        if (Outbound) { Flags = Flags.SetBit(1); }
-        if (Ascending) { Flags = Flags.SetBit(2); }
-        if (Ton) { Flags = Flags.SetBit(4); }
-        if (SubscriptionId != null) { Flags = Flags.SetBit(3); }
+        var flags = 0;
+        if (Inbound) { flags = flags.SetBit(0); }
+        if (Outbound) { flags = flags.SetBit(1); }
+        if (Ascending) { flags = flags.SetBit(2); }
+        if (Ton) { flags = flags.SetBit(4); }
+        if (SubscriptionId != null) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(3)) { writer.Write(SubscriptionId); }
+        writer.Write(flags);
+        if (flags.IsBitSet(3)) { writer.Write(SubscriptionId); }
         writer.Write(Peer);
         writer.Write(Offset);
         writer.Write(Limit);

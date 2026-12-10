@@ -154,7 +154,7 @@ internal sealed class ConfirmCallHandler(
             conferenceSupported,
             p2pAllowed);
 
-        var users = await userConverterService.GetUserListAsync(input, new List<long> { session.CallerId, session.CalleeId }, false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, new List<long> { session.CallerId, session.CalleeId }, false, false);
         var usersVector = new TVector<MyTelegram.Schema.IUser>(users);
 
         var updatePhoneCall = new MyTelegram.Schema.TUpdatePhoneCall { PhoneCall = phoneCallForCallee };

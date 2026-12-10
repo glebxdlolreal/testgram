@@ -167,7 +167,7 @@ public class ProfilePhotoAndGreetingStickersTests
         layeredPhoto.Setup(l => l.GetConverter(It.IsAny<int>())).Returns(photoConverter.Object);
 
         var userConverter = new Mock<IUserConverterService>();
-        userConverter.Setup(u => u.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), SelfId, It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
+        userConverter.Setup(u => u.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), SelfId, It.IsAny<bool>(), It.IsAny<bool>()))
             .ReturnsAsync(new TUser { Id = SelfId });
 
         var handler = new GetUserPhotosHandler(

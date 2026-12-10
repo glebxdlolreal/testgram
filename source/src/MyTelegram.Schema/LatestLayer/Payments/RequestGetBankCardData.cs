@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Payments;
 /// Get info about a credit card
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 BANK_CARD_NUMBER_INVALID The specified card number is invalid. </c></para>
+/// <para><c>400 BANK_CARD_NUMBER_INVALID The specified card number is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getBankCardData" /></para>
 /// </summary>
 /// <remarks>
@@ -22,13 +22,9 @@ public sealed partial class RequestGetBankCardData : IRequest<MyTelegram.Schema.
     /// </summary>
     public string Number { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Number);
     }

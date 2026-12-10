@@ -20,7 +20,10 @@ public record DataReceivedEvent(
     DeviceType DeviceType,
     string ClientIp,
     long SessionId,
-    long AccessHashKeyId) : IMayHaveMemoryOwner
+    long AccessHashKeyId,
+    long InvokeAfterMsgId = 0,
+    int DcId = 0,
+    long TakeoutId = 0) : IMayHaveMemoryOwner
 {
     public string ConnectionId { get; set; } = ConnectionId;
     public Guid RequestId { get; set; } = RequestId;
@@ -37,6 +40,13 @@ public record DataReceivedEvent(
     public string ClientIp { get; set; } = ClientIp;
     public long SessionId { get; set; } = SessionId;
     public long AccessHashKeyId { get; set; } = AccessHashKeyId;
+    public long InvokeAfterMsgId { get; set; } = InvokeAfterMsgId;
+    public int DcId { get; set; } = DcId;
+
+    /// <summary>
+    /// Takeout session id when the request was wrapped in invokeWithTakeout, 0 otherwise
+    /// </summary>
+    public long TakeoutId { get; set; } = TakeoutId;
 
     [JsonIgnore] public IMemoryOwner<byte>? MemoryOwner { get; set; }
 }

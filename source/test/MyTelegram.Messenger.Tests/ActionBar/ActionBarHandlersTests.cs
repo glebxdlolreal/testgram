@@ -230,7 +230,7 @@ public class ActionBarHandlersTests
         peerSettingsService.Setup(s => s.BuildAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<Peer>(), 222))
             .ReturnsAsync(new PeerSettingsResult(new TPeerSettings(), [], []));
         var userConverter = new Mock<IUserConverterService>(MockBehavior.Loose);
-        userConverter.Setup(u => u.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), PeerId, false, false, 222))
+        userConverter.Setup(u => u.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), PeerId, false, false))
             .ReturnsAsync(new TUser { Id = PeerId, FirstName = "Custom Name" });
         var sender = new Mock<IObjectMessageSender>(MockBehavior.Loose);
         var cmdBus = new Mock<ICommandBus>(MockBehavior.Loose);

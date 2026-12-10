@@ -53,6 +53,19 @@ public class DefaultDataProcessor<TData>(
                 RpcErrors.RpcErrors400.BotMethodInvalid.ThrowRpcError();
             }
 
+            if (req.InvokeAfterMsgId != 0 &&
+                handlerHelper.TryGetHandler(ObjectIdConsts.InvokeAfterMsgId, out var invokeAfterHandler))
+            {
+                var invokeAfterMsg = new RequestInvokeAfterMsg
+                {
+                    MsgId = req.InvokeAfterMsgId,
+                    Query = data
+                };
+                data = invokeAfterMsg;
+                req.ObjectId = ObjectIdConsts.InvokeAfterMsgId;
+                handler = invokeAfterHandler;
+            }
+
             bool needToCheckRequest = handler is IDistinctObjectHandler ||
                                       ObjectIdConsts.CommandServerHandlers.ContainsKey(req.ObjectId);
 
@@ -176,7 +189,10 @@ public class DefaultDataProcessor<TData>(
             obj.DeviceType,
             obj.ClientIp,
             obj.SessionId,
-            obj.AccessHashKeyId
+            obj.AccessHashKeyId,
+            obj.InvokeAfterMsgId,
+            obj.DcId,
+            obj.TakeoutId
         );
 
         return req;

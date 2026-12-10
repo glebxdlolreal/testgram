@@ -3,13 +3,13 @@
 namespace MyTelegram.Schema.Payments;
 
 /// <summary>
-/// Fetch the full list of <a href="https://corefork.telegram.org/api/gifts">gifts</a> owned by a peer.Note that unlike what the name suggests, the method can be used to fetch both "saved" and "unsaved" gifts (aka gifts both pinned and not pinned) to the profile, depending on the passed flags.
+/// Fetch the full list of <a href="https://corefork.telegram.org/api/gifts#list-all-received-gifts">gifts »</a> owned, received or <a href="https://corefork.telegram.org/api/gifts#hosted-collectible-gifts">hosted »</a> by a peer.Note that unlike what the name suggests, the method can be used to fetch both "saved" and "unsaved" gifts (aka gifts both pinned and not pinned) to the profile, depending on the passed flags.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.</c></para>
-/// <para><c>400 COLLECTION_ID_INVALID  </c></para>
+/// <para><c>400 COLLECTION_ID_INVALID The specified collection ID is invalid.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getSavedStarGifts" /></para>
 /// </summary>
 /// <remarks>
@@ -61,17 +61,17 @@ public sealed partial class RequestGetSavedStarGifts : IRequest<MyTelegram.Schem
     public bool ExcludeUnupgradable { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, only returns <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gifts</a> whose palette can be used as a <a href="https://corefork.telegram.org/api/colors#collectible-message-palettes">collectible message palette »</a>.
     /// </summary>
     public bool PeerColorAvailable { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, excludes <a href="https://corefork.telegram.org/api/gifts#hosted-collectible-gifts">hosted collectible gifts »</a>, returning only gifts owned or received by <code>peer</code>.
     /// </summary>
     public bool ExcludeHosted { get; set; }
 
     /// <summary>
-    /// Fetch only gifts owned by the specified peer, such as: a user, with peer=<a href="https://corefork.telegram.org/constructor/inputPeerUser">inputPeerUser</a>; a channel, with peer=<a href="https://corefork.telegram.org/constructor/inputPeerChannel">inputPeerChannel</a>; a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">connected business user</a> (when executing the method as a bot, over the business connection), with peer=<a href="https://corefork.telegram.org/constructor/inputPeerUser">inputPeerUser</a>.
+    /// Fetch only gifts owned, received or <a href="https://corefork.telegram.org/api/gifts#hosted-collectible-gifts">hosted »</a> by the specified peer, such as: a user, with peer=<a href="https://corefork.telegram.org/constructor/inputPeerUser">inputPeerUser</a>; a channel, with peer=<a href="https://corefork.telegram.org/constructor/inputPeerChannel">inputPeerChannel</a>; a <a href="https://corefork.telegram.org/api/bots/connected-business-bots">connected business user »</a> (when executing the method as a bot, over the business connection), with peer=<a href="https://corefork.telegram.org/constructor/inputPeerUser">inputPeerUser</a>.
     /// See <a href="https://corefork.telegram.org/type/InputPeer" />
     /// </summary>
     public MyTelegram.Schema.IInputPeer Peer { get; set; }
@@ -91,27 +91,29 @@ public sealed partial class RequestGetSavedStarGifts : IRequest<MyTelegram.Schem
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (ExcludeUnsaved) { Flags = Flags.SetBit(0); }
-        if (ExcludeSaved) { Flags = Flags.SetBit(1); }
-        if (ExcludeUnlimited) { Flags = Flags.SetBit(2); }
-        if (ExcludeUnique) { Flags = Flags.SetBit(4); }
-        if (SortByValue) { Flags = Flags.SetBit(5); }
-        if (ExcludeUpgradable) { Flags = Flags.SetBit(7); }
-        if (ExcludeUnupgradable) { Flags = Flags.SetBit(8); }
-        if (PeerColorAvailable) { Flags = Flags.SetBit(9); }
-        if (ExcludeHosted) { Flags = Flags.SetBit(10); }
-        if (/*CollectionId != 0 && */CollectionId.HasValue) { Flags = Flags.SetBit(6); }
+        var flags = 0;
+        if (ExcludeUnsaved) { flags = flags.SetBit(0); }
+        if (ExcludeSaved) { flags = flags.SetBit(1); }
+        if (ExcludeUnlimited) { flags = flags.SetBit(2); }
+        if (ExcludeUnique) { flags = flags.SetBit(4); }
+        if (SortByValue) { flags = flags.SetBit(5); }
+        if (ExcludeUpgradable) { flags = flags.SetBit(7); }
+        if (ExcludeUnupgradable) { flags = flags.SetBit(8); }
+        if (PeerColorAvailable) { flags = flags.SetBit(9); }
+        if (ExcludeHosted) { flags = flags.SetBit(10); }
+        if (/*CollectionId != 0 && */CollectionId.HasValue) { flags = flags.SetBit(6); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(6)) { writer.Write(CollectionId.Value); }
+        if (flags.IsBitSet(6)) { writer.Write(CollectionId.Value); }
         writer.Write(Offset);
         writer.Write(Limit);
     }

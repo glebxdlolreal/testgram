@@ -105,7 +105,7 @@ internal sealed class GetLocatedHandler(
                 }
 
                 memberDict.TryGetValue(ch.ChannelId, out var member);
-                chats.Add(chatConverterService.ToChannel(input, ch, photo, member, member == null || member.Left, input.Layer));
+                chats.Add(chatConverterService.ToChannel(input, ch, photo, member, member == null || member.Left));
 
                 locatedPeers.Add(new TPeerLocated
                 {
@@ -117,7 +117,7 @@ internal sealed class GetLocatedHandler(
         }
 
         var tlUsers = userIds.Count > 0
-            ? await userConverterService.GetUserListAsync(input, userIds, skipSetContactProperties: false, skipCheckPrivacy: false, layer: input.Layer)
+            ? await userConverterService.GetUserListAsync(input, userIds, skipSetContactProperties: false, skipCheckPrivacy: false)
             : [];
 
         return new TUpdates

@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 BUSINESS_WORK_HOURS_EMPTY No work hours were specified.</c></para>
 /// <para><c>400 BUSINESS_WORK_HOURS_PERIOD_INVALID The specified work hours are invalid, see <a href="https://corefork.telegram.org/api/business#opening-hours">here »</a> for the exact requirements.</c></para>
-/// <para><c>400 TIMEZONE_INVALID The specified timezone does not exist. </c></para>
+/// <para><c>400 TIMEZONE_INVALID The specified timezone does not exist.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.updateBusinessWorkHours" /></para>
 /// </summary>
 /// <remarks>
@@ -31,17 +31,19 @@ public sealed partial class RequestUpdateBusinessWorkHours : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IBusinessWorkHours? BusinessWorkHours { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (BusinessWorkHours != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (BusinessWorkHours != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(BusinessWorkHours); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(BusinessWorkHours); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

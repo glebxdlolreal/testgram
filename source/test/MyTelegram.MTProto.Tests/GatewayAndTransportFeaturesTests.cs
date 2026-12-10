@@ -8,7 +8,9 @@ using Microsoft.Extensions.Options;
 using MyTelegram.Abstractions;
 using MyTelegram.Core;
 using MyTelegram.GatewayServer.Configurations;
+using MyTelegram.GatewayServer.EventHandlers;
 using MyTelegram.GatewayServer.Middlewares;
+using MyTelegram.GatewayServer.Serializers;
 using MyTelegram.GatewayServer.Services;
 
 namespace MyTelegram.MTProto.Tests;
@@ -246,6 +248,80 @@ public class GatewayAndTransportFeaturesTests
         BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(8, 4)).ShouldBe(token);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MtpMessageParser_IntermediateFrame_PropagatesQuickAckRequestedToEncryptedMessage(bool requestQuickAck)
+    {
+        var payload = new byte[40];
+        BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(0, 8), 0x0102030405060708L);
+        RandomNumberGenerator.Fill(payload.AsSpan(8));
+
+        var rawLen = (uint)payload.Length | (requestQuickAck ? MtpQuickAckTracker.TokenFlag : 0u);
+        var frame = new byte[4 + payload.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(0, 4), rawLen);
+        payload.CopyTo(frame.AsSpan(4));
+
+        var clientData = new ClientData
+        {
+            ConnectionId = "qa-inter",
+            MtProtoType = ProtocolType.Intermediate,
+            IsFirstPacketParsed = true
+        };
+        var seq = new ReadOnlySequence<byte>(frame);
+        var parser = CreateMessageParser();
+
+        parser.TryParse(ref seq, clientData, out var msg).ShouldBeTrue();
+        var enc = msg.ShouldBeOfType<EncryptedMessage>();
+        enc.AuthKeyId.ShouldBe(0x0102030405060708L);
+        enc.QuickAckRequested.ShouldBe(requestQuickAck);
+        seq.IsEmpty.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task GatewaySerializers_AndQuickAckEventHandler_PreserveQuickAckFieldsAndDispatch()
+    {
+        // 1. Gateway EncryptedMessage serializer round-trips QuickAckRequested
+        var encSerializer = new EncryptedMessageEventDataSerializer();
+        var msgKey = RandomNumberGenerator.GetBytes(16);
+        var encPayload = RandomNumberGenerator.GetBytes(32);
+        var reqId = Guid.NewGuid();
+        var originalEnc = new EncryptedMessage(
+            AuthKeyId: 123456L,
+            MsgKey: msgKey,
+            EncryptedData: encPayload,
+            ConnectionId: "gw-qa-1",
+            ConnectionType: ConnectionType.Generic,
+            DcId: 2,
+            ClientIp: "127.0.0.1",
+            RequestId: reqId,
+            Date: 1765000000L,
+            QuickAckRequested: true);
+
+        var encWriter = new ArrayBufferWriter<byte>();
+        encSerializer.Serialize(encWriter, originalEnc);
+        var restoredEnc = encSerializer.Deserialize(encWriter.WrittenMemory);
+        using var _ = restoredEnc.MemoryOwner;
+        restoredEnc.QuickAckRequested.ShouldBeTrue();
+        restoredEnc.AuthKeyId.ShouldBe(123456L);
+        restoredEnc.MsgKey.ToArray().ShouldBe(msgKey);
+        restoredEnc.EncryptedData.ToArray().ShouldBe(encPayload);
+
+        // 2. Gateway QuickAckEvent serializer round-trips QuickAckEvent
+        var qaSerializer = new QuickAckEventEventDataSerializer();
+        var qaEvent = new QuickAckEvent(AuthKeyId: 123456L, ConnectionId: "gw-qa-1", QuickAckToken: 0x80123456u);
+        var qaWriter = new ArrayBufferWriter<byte>();
+        qaSerializer.Serialize(qaWriter, qaEvent);
+        qaSerializer.Deserialize(qaWriter.WrittenMemory).ShouldBe(qaEvent);
+
+        // 3. QuickAckEventHandler forwards QuickAckEvent to IClientDataSender
+        var captured = new List<QuickAckEvent>();
+        var sender = new CapturingClientDataSender(captured);
+        var handler = new QuickAckEventHandler(sender);
+        await handler.HandleEventAsync(qaEvent);
+        captured.ShouldHaveSingleItem().ShouldBe(qaEvent);
+    }
+
     // --- 4. MtProtoHttpMiddleware (POST /api, /apiw1, /api_test + http_wait) --------------------
 
     [Theory]
@@ -346,5 +422,21 @@ public class GatewayAndTransportFeaturesTests
     private sealed class DelegateDispatcher(Func<IMtpMessage, Task> onDispatch) : IMtpMessageDispatcher
     {
         public Task DispatchAsync(IMtpMessage message) => onDispatch(message);
+    }
+
+    private sealed class CapturingClientDataSender(List<QuickAckEvent> capturedQuickAcks) : IClientDataSender
+    {
+        public Task SendAsync(ReadOnlyMemory<byte> data, MyTelegram.GatewayServer.Services.ClientData clientData) => Task.CompletedTask;
+        public Task SendAsync(UnencryptedMessageResponse data) => Task.CompletedTask;
+        public Task SendAsync(EncryptedMessageResponse data) => Task.CompletedTask;
+        public Task SendAsync(QuickAckEvent data)
+        {
+            capturedQuickAcks.Add(data);
+            return Task.CompletedTask;
+        }
+        public int EncodeData(EncryptedMessageResponse data, MyTelegram.GatewayServer.Services.ClientData d, Memory<byte> encodedBytes) => 0;
+        public int EncodeData(UnencryptedMessageResponse data, MyTelegram.GatewayServer.Services.ClientData d, Memory<byte> encodedBytes) => 0;
+        public int EncodeQuickAck(MyTelegram.GatewayServer.Services.ClientData d, uint quickAckToken, Span<byte> encodedBytes) => 0;
+        public int GetEncodedDataMaxLength(int messageDataLength) => messageDataLength;
     }
 }

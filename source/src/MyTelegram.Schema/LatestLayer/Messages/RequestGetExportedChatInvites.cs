@@ -12,7 +12,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 CHAT_ID_INVALID The provided chat id is invalid.</c></para>
 /// <para><c>403 CHAT_WRITE_FORBIDDEN You can't write in this chat.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getExportedChatInvites" /></para>
 /// </summary>
 /// <remarks>
@@ -60,22 +60,24 @@ public sealed partial class RequestGetExportedChatInvites : IRequest<MyTelegram.
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Revoked) { Flags = Flags.SetBit(3); }
-        if (/*OffsetDate != 0 && */OffsetDate.HasValue) { Flags = Flags.SetBit(2); }
-        if (OffsetLink != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Revoked) { flags = flags.SetBit(3); }
+        if (/*OffsetDate != 0 && */OffsetDate.HasValue) { flags = flags.SetBit(2); }
+        if (OffsetLink != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(AdminId);
-        if (Flags.IsBitSet(2)) { writer.Write(OffsetDate.Value); }
-        if (Flags.IsBitSet(2)) { writer.Write(OffsetLink); }
+        if (flags.IsBitSet(2)) { writer.Write(OffsetDate.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(OffsetLink); }
         writer.Write(Limit);
     }
 

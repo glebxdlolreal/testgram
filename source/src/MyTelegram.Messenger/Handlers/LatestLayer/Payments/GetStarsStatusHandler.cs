@@ -113,7 +113,7 @@ internal sealed class GetStarsStatusHandler(
         var missingChannelIds = channelIds.Where(id => !existingChatIds.Contains(id)).ToList();
         if (missingChannelIds.Count > 0)
         {
-            var subChats = await chatConverterService.GetChannelListAsync(input, missingChannelIds, memberships, input.Layer);
+            var subChats = await chatConverterService.GetChannelListAsync(input, missingChannelIds, memberships);
             foreach (var chat in subChats)
             {
                 status.Chats.Add(chat);
@@ -124,7 +124,7 @@ internal sealed class GetStarsStatusHandler(
         var missingBotIds = botIds.Where(id => !existingUserIds.Contains(id)).ToList();
         if (missingBotIds.Count > 0)
         {
-            var subUsers = await userConverterService.GetUserListAsync(input, missingBotIds, layer: input.Layer);
+            var subUsers = await userConverterService.GetUserListAsync(input, missingBotIds);
             foreach (var user in subUsers)
             {
                 status.Users.Add(user);

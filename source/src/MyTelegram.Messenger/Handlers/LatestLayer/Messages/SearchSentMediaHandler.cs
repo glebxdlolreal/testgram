@@ -49,7 +49,7 @@ internal sealed class SearchSentMediaHandler(
             Tokens = tokens
         });
 
-        var converted = getHistoryConverterService.ToMessages(input, getMessageOutput, input.Layer);
+        var converted = getHistoryConverterService.ToMessages(input, getMessageOutput);
         var (messages, chats, users) = GetSavedDialogsHandler.ExtractMessages(converted);
 
         // No pagination support: answering with a messagesSlice would make clients page through a

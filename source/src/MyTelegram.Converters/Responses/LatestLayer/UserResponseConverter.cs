@@ -4,7 +4,7 @@ internal sealed class UserResponseConverter : IUserResponseConverter, ITransient
 {
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredUser ToLayeredData(TUser obj)
+    public TUser ToLayeredData(TUser obj)
     {
         return obj;
     }

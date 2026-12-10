@@ -73,15 +73,22 @@ public static class BufferWriterExtensions
 
     public static void WriteVector<T>(this IBufferWriter<byte> writer, TVector<T> value)
     {
-        new VectorSerializer<T>().Serialize(value, writer);
+        SerializerFactory.CreateVectorSerializer<T>().Serialize(value, writer);
     }
 
     public static void Write(this IBufferWriter<byte> writer, BitArray value)
     {
-        var bytes = new byte[4];
-        value.CopyTo(bytes, 0);
+        int flags = 0;
+        var bitCount = Math.Min(value.Length, 32);
+        for (var i = 0; i < bitCount; i++)
+        {
+            if (value[i])
+            {
+                flags |= 1 << i;
+            }
+        }
 
-        writer.WriteRawBytes(bytes);
+        writer.Write(flags);
     }
 
     public static void Write(this IBufferWriter<byte> writer,
@@ -184,6 +191,23 @@ public static class BufferWriterExtensions
         const int size = sizeof(long);
         var span = writer.GetSpan(size);
         BinaryPrimitives.WriteInt64LittleEndian(span, value);
+        writer.Advance(size);
+    }
+
+    public static void Write(
+        this IBufferWriter<byte> writer,
+        decimal value)
+    {
+        const int size = 16;
+
+        var span = writer.GetSpan(size);
+        var bits = decimal.GetBits(value);
+
+        BinaryPrimitives.WriteInt32LittleEndian(span, bits[0]);
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(4), bits[1]);
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(8), bits[2]);
+        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(12), bits[3]);
+
         writer.Advance(size);
     }
 

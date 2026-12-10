@@ -73,7 +73,7 @@ internal sealed class ExportLoginTokenHandler(
             await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userId, PasswordState.None));
 
             var photos = await photoAppService.GetPhotosAsync(userReadModel);
-            ILayeredUser? user = userReadModel == null ? null : userConverterService.ToUser(input, userReadModel, photos, layer: input.Layer);
+            TUser? user = userReadModel == null ? null : userConverterService.ToUser(input, userReadModel, photos);
             if (user != null)
             {
                 user.Self = true;

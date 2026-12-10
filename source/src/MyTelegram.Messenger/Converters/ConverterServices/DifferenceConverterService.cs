@@ -17,8 +17,7 @@ public class DifferenceConverterService(
         GetMessageOutput output, bool isChannelMember, IList<IUpdate> updatesList,
         int updatesMaxPts = 0,
         bool resetLeftToFalse = false,
-        int timeoutSeconds = 30,
-        int layer = 0)
+        int timeoutSeconds = 30)
     {
         var timeout = timeoutSeconds;
         if (output.MessageList.Count == 0 && updatesList.Count == 0)
@@ -33,21 +32,21 @@ public class DifferenceConverterService(
             maxPts = Math.Max(updatesMaxPts, boxMaxPts);
         }
 
-        var messageList = messageConverterService.ToMessageList(output.SelfUserId, output.MessageList, output.PollList, output.ChosenPollOptions, output.UserReactionList, layer);
+        var messageList = messageConverterService.ToMessageList(output.SelfUserId, output.MessageList, output.PollList, output.ChosenPollOptions, output.UserReactionList);
 
         // Filter out null messages and TMessageService with null Action
         messageList = messageList.Where(m => m != null && !(m is TMessageService ms && ms.Action == null)).ToList();
 
         var channelList = chatConverterService.ToChannelList(request, output.ChannelList, output.PhotoList,
-            output.ChannelMemberList, output.JoinedChannelIdList, layer);
+            output.ChannelMemberList, output.JoinedChannelIdList);
         var userList = userConverterService.ToUserList(request, output.UserList, output.PhotoList,
-            output.ContactList, output.PrivacyList, layer);
+            output.ContactList, output.PrivacyList);
 
         // Senders and forwarded-from channels the caller has no relationship with go out as min, to be
         // addressed through an input*FromMessage citation. See https://corefork.telegram.org/api/min
         minConstructorReducer.Reduce(request, output.MessageList, userList, channelList);
 
-        var layeredUpdates = updatesList.Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, layer));
+        var layeredUpdates = updatesList.Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, Layers.LayerLatest));
 
         return new TChannelDifference
         {
@@ -64,19 +63,19 @@ public class DifferenceConverterService(
     public IDifference ToDifference(
         IRequestWithAccessHashKeyId request,
         GetMessageOutput output, IPtsReadModel? pts, int cachedPts, int limit, IList<IUpdate> updateList,
-        IList<IChat> chatListFromUpdates, IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels, int secretChatQts = 0, bool encryptedMessagesTruncated = false, bool updatesTruncated = false, int layer = 0)
+        IList<IChat> chatListFromUpdates, IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels, int secretChatQts = 0, bool encryptedMessagesTruncated = false, bool updatesTruncated = false)
     {
         var messageList = messageConverterService.ToMessageList(output.SelfUserId, output.MessageList, output.PollList,
-            output.ChosenPollOptions, output.UserReactionList, layer);
+            output.ChosenPollOptions, output.UserReactionList);
 
-        var newEncryptedMessageList = ToEncryptedMessageList(encryptedMessageReadModels, layer);
+        var newEncryptedMessageList = ToEncryptedMessageList(encryptedMessageReadModels);
 
         // Filter out null messages and TMessageService with null Action
         messageList = messageList.Where(m => m != null && !(m is TMessageService ms && ms.Action == null)).ToList();
         var userList = userConverterService.ToUserList(request, output.UserList, output.PhotoList,
-            output.ContactList, output.PrivacyList, layer);
+            output.ContactList, output.PrivacyList);
         var channelList = chatConverterService.ToChannelList(request, output.ChannelList, output.PhotoList,
-            output.ChannelMemberList, output.JoinedChannelIdList, layer);
+            output.ChannelMemberList, output.JoinedChannelIdList);
 
         // As in ToChannelDifference: a peer the caller only sees through somebody else's message is
         // reduced to min. See https://corefork.telegram.org/api/min
@@ -89,7 +88,7 @@ public class DifferenceConverterService(
             unreadCount = 0;
         }
 
-        var layeredUpdates = updateList.Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, layer));
+        var layeredUpdates = updateList.Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, Layers.LayerLatest));
 
         // Filter out updates with null messages or TMessageService with null Action
         layeredUpdates = layeredUpdates.Where(u => u != null && !IsInvalidUpdate(u));
@@ -176,15 +175,14 @@ public class DifferenceConverterService(
     }
 
     private IReadOnlyList<IEncryptedMessage> ToEncryptedMessageList(
-        IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels,
-        int layer)
+        IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels)
     {
         if (encryptedMessageReadModels == null || encryptedMessageReadModels.Count == 0)
         {
             return [];
         }
 
-        var messageConverter = encryptedMessageLayeredService.GetConverter(layer);
+        var messageConverter = encryptedMessageLayeredService.GetConverter(Layers.LayerLatest);
 
         return encryptedMessageReadModels.Select(m =>
         {

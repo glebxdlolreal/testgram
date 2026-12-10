@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Rarity of a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a> attribute, either as an exact permille value or as one of the named rarity tiers (uncommon, rare, epic, legendary).
 /// <para>See <a href="https://corefork.telegram.org/type/StarGiftAttributeRarity" /></para>
 /// </summary>
 /// <remarks>
@@ -18,6 +19,6 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TStarGiftAttributeRarityRare), nameof(TStarGiftAttributeRarityRare))]
 [JsonDerivedType(typeof(TStarGiftAttributeRarityEpic), nameof(TStarGiftAttributeRarityEpic))]
 [JsonDerivedType(typeof(TStarGiftAttributeRarityLegendary), nameof(TStarGiftAttributeRarityLegendary))]
-public interface IStarGiftAttributeRarity : IObject
+public partial interface IStarGiftAttributeRarity : IObject
 {
 }

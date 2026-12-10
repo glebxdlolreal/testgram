@@ -162,9 +162,8 @@ public class AccessHashAuthorizationPropertyTests
                 It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.IsAny<List<long>>(),
                 It.IsAny<bool>(),
-                It.IsAny<bool>(),
-                It.IsAny<int>()))
-            .ReturnsAsync(new List<ILayeredUser>());
+                It.IsAny<bool>()))
+            .ReturnsAsync(new List<TUser>());
         return mock.Object;
     }
 

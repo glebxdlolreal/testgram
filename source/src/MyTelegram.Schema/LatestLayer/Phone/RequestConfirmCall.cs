@@ -3,11 +3,11 @@
 namespace MyTelegram.Schema.Phone;
 
 /// <summary>
-/// <a href="https://corefork.telegram.org/api/end-to-end/voice-calls">Complete phone call E2E encryption key exchange »</a>
+/// <a href="https://corefork.telegram.org/api/end-to-end/voice-calls">Complete phone call E2E encryption key exchange »</a>, see <a href="https://corefork.telegram.org/api/calls#one-to-one-calls">here »</a> for more info on the full flow.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CALL_ALREADY_DECLINED The call was already declined.</c></para>
-/// <para><c>400 CALL_PEER_INVALID The provided call peer object is invalid. </c></para>
+/// <para><c>400 CALL_PEER_INVALID The provided call peer object is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/phone.confirmCall" /></para>
 /// </summary>
 /// <remarks>
@@ -40,13 +40,9 @@ public sealed partial class RequestConfirmCall : IRequest<MyTelegram.Schema.Phon
     /// </summary>
     public MyTelegram.Schema.IPhoneCallProtocol Protocol { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(GA);

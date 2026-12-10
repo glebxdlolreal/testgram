@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Represents a <a href="https://corefork.telegram.org/api/colors">color palette »</a> associated to a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a>, see <a href="https://corefork.telegram.org/api/colors#collectible-gift-palettes">here »</a> for more info.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputPeerColorCollectible" /></para>
 /// </summary>
 [TlObject(0xb8ea86a9)]
@@ -10,17 +11,13 @@ public sealed partial class TInputPeerColorCollectible : IPeerColor
 {
     public uint ConstructorId => 0xb8ea86a9;
     /// <summary>
-    ///  
+    /// ID of the <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gift »</a>.
     /// </summary>
     public long CollectibleId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(CollectibleId);
     }

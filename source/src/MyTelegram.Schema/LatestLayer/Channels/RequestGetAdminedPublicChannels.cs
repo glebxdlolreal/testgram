@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHANNELS_ADMIN_LOCATED_TOO_MUCH The user has reached the limit of public geogroups.</c></para>
-/// <para><c>400 CHANNELS_ADMIN_PUBLIC_TOO_MUCH You're admin of too many public channels, make some channels private to change the username of this channel. </c></para>
+/// <para><c>400 CHANNELS_ADMIN_PUBLIC_TOO_MUCH You're admin of too many public channels, make some channels private to change the username of this channel.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.getAdminedPublicChannels" /></para>
 /// </summary>
 /// <remarks>
@@ -29,7 +29,7 @@ public sealed partial class RequestGetAdminedPublicChannels : IRequest<MyTelegra
     public bool ByLocation { get; set; }
 
     /// <summary>
-    /// If set and the user has reached the limit of owned public <a href="https://corefork.telegram.org/api/channel">channels/supergroups/geogroups</a>, instead of returning the channel list one of the specified <a href="https://corefork.telegram.org/#possible-errors">errors</a> will be returned.<br/>Useful to check if a new public channel can indeed be created, even before asking the user to enter a channel username to use in <a href="https://corefork.telegram.org/method/channels.checkUsername">channels.checkUsername</a>/<a href="https://corefork.telegram.org/method/channels.updateUsername">channels.updateUsername</a>.
+    /// If set and the user has reached the limit of owned public <a href="https://corefork.telegram.org/api/channel">channels/supergroups/geogroups</a>, instead of returning the channel list one of the specified <a href="#possible-errors">errors</a> will be returned.<br/>Useful to check if a new public channel can indeed be created, even before asking the user to enter a channel username to use in <a href="https://corefork.telegram.org/method/channels.checkUsername">channels.checkUsername</a>/<a href="https://corefork.telegram.org/method/channels.updateUsername">channels.updateUsername</a>.
     /// </summary>
     public bool CheckLimit { get; set; }
 
@@ -38,18 +38,23 @@ public sealed partial class RequestGetAdminedPublicChannels : IRequest<MyTelegra
     /// </summary>
     public bool ForPersonal { get; set; }
 
-    public void ComputeFlag()
+    public bool ForCommunityPeer { get; set; }
+
+    public int CalculateFlags()
     {
-        if (ByLocation) { Flags = Flags.SetBit(0); }
-        if (CheckLimit) { Flags = Flags.SetBit(1); }
-        if (ForPersonal) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (ByLocation) { flags = flags.SetBit(0); }
+        if (CheckLimit) { flags = flags.SetBit(1); }
+        if (ForPersonal) { flags = flags.SetBit(2); }
+        if (ForCommunityPeer) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -58,5 +63,6 @@ public sealed partial class RequestGetAdminedPublicChannels : IRequest<MyTelegra
         if (Flags.IsBitSet(0)) { ByLocation = true; }
         if (Flags.IsBitSet(1)) { CheckLimit = true; }
         if (Flags.IsBitSet(2)) { ForPersonal = true; }
+        if (Flags.IsBitSet(3)) { ForCommunityPeer = true; }
     }
 }

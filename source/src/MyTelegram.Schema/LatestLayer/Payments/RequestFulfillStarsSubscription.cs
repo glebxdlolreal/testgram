@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Payments;
 /// Re-join a private channel associated to an active <a href="https://corefork.telegram.org/api/invites#paid-invite-links">Telegram Star subscription »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.fulfillStarsSubscription" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestFulfillStarsSubscription : IRequest<IBool>
     /// </summary>
     public string SubscriptionId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(SubscriptionId);

@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 MESSAGE_ID_INVALID The provided message id is invalid.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para><c>400 SCORE_INVALID The specified game score is invalid.</c></para>
-/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot. </c></para>
+/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.setGameScore" /></para>
 /// </summary>
 /// <remarks>
@@ -58,17 +58,19 @@ public sealed partial class RequestSetGameScore : IRequest<MyTelegram.Schema.IUp
     /// </summary>
     public int Score { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (EditMessage) { Flags = Flags.SetBit(0); }
-        if (Force) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (EditMessage) { flags = flags.SetBit(0); }
+        if (Force) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Id);
         writer.Write(UserId);

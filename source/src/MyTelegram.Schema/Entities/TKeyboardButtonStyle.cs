@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// This constructor allows setting a custom background color and custom emoji label for a button, see <a href="https://corefork.telegram.org/api/bots/buttons#button-styles">here »</a> for more info.
 /// <para>See <a href="https://corefork.telegram.org/constructor/keyboardButtonStyle" /></para>
 /// </summary>
 [TlObject(0x4fdd3430)]
@@ -15,39 +16,41 @@ public sealed partial class TKeyboardButtonStyle : IKeyboardButtonStyle
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// A dark blue color, recommended for main actions.
     /// </summary>
     public bool BgPrimary { get; set; }
 
     /// <summary>
-    ///  
+    /// A red color, recommended for destructive actions.
     /// </summary>
     public bool BgDanger { get; set; }
 
     /// <summary>
-    ///  
+    /// A green color, recommended for positive actions.
     /// </summary>
     public bool BgSuccess { get; set; }
 
     /// <summary>
-    ///  
+    /// The ID of a <a href="https://corefork.telegram.org/api/custom-emoji">custom emoji</a> to be displayed before the button's label.
     /// </summary>
     public long? Icon { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (BgPrimary) { Flags = Flags.SetBit(0); }
-        if (BgDanger) { Flags = Flags.SetBit(1); }
-        if (BgSuccess) { Flags = Flags.SetBit(2); }
-        if (/*Icon != 0 &&*/ Icon.HasValue) { Flags = Flags.SetBit(3); }
+        var flags = 0;
+        if (BgPrimary) { flags = flags.SetBit(0); }
+        if (BgDanger) { flags = flags.SetBit(1); }
+        if (BgSuccess) { flags = flags.SetBit(2); }
+        if (/*Icon != 0 &&*/ Icon.HasValue) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(3)) { writer.Write(Icon.Value); }
+        writer.Write(flags);
+        if (flags.IsBitSet(3)) { writer.Write(Icon.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -27,8 +27,7 @@ public class MessageConverterService(
         IMessageReadModel readModel,
         IPollReadModel? pollReadModel = null,
         List<string>? chosenOptions = null,
-        List<IUserReactionReadModel>? userReactionReadModels = null,
-        int layer = 0
+        List<IUserReactionReadModel>? userReactionReadModels = null
     )
     {
         IMessageMedia? media = null;
@@ -36,14 +35,14 @@ public class MessageConverterService(
         {
             media = new TMessageMediaPoll
             {
-                Poll = pollLayeredService.GetConverter(layer).ToPoll(pollReadModel),
+                Poll = pollLayeredService.GetConverter(Layers.LayerLatest).ToPoll(pollReadModel),
                 Results = pollLayeredService
-                    .GetConverter(layer)
+                    .GetConverter(Layers.LayerLatest)
                     .ToPollResults(pollReadModel, chosenOptions),
             };
         }
 
-        return ToMessage(selfUserId, readModel, media, userReactionReadModels, layer);
+        return ToMessage(selfUserId, readModel, media, userReactionReadModels);
     }
 
     private IMessage ToMessage(
@@ -51,7 +50,6 @@ public class MessageConverterService(
         IMessageReadModel readModel,
         IMessageMedia? pollMedia = null,
         IReadOnlyCollection<IUserReactionReadModel>? userReactionReadModels = null,
-        int layer = 0,
         IReadOnlyDictionary<string, IFactCheck>? factChecks = null,
         IReadOnlyDictionary<string, int>? threadReadMaxIds = null,
         IReadOnlyDictionary<string, string>? fromRanks = null,
@@ -69,7 +67,7 @@ public class MessageConverterService(
         {
             case SendMessageType.MessageService:
                 {
-                    var m = messageServiceLayeredService.GetConverter(layer).ToMessage(readModel);
+                    var m = messageServiceLayeredService.GetConverter(Layers.LayerLatest).ToMessage(readModel);
                     if (m.Action is TMessageActionNoForwardsRequest { Expired: false } req &&
                         DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= readModel.Date + MyTelegramConsts.NoForwardsRequestExpirePeriod)
                     {
@@ -111,7 +109,7 @@ public class MessageConverterService(
 
             default:
                 {
-                    var m = messageLayeredService.GetConverter(layer).ToMessage(readModel);
+                    var m = messageLayeredService.GetConverter(Layers.LayerLatest).ToMessage(readModel);
                     var media = readModel.Media2 ?? readModel.Media.ToTObject<IMessageMedia>();
 
                     // Fix null Stickerset in already deserialized documents
@@ -141,13 +139,13 @@ public class MessageConverterService(
                     media = RevealPaidMediaIfPurchased(media, selfUserId, readModel, paidMediaDocs, adminChannelIds);
                     media = AdjustStoryMediaForViewer(media, selfUserId);
 
-                    m.Media = messageMediaResponseService.ToLayeredData(media, layer);
+                    m.Media = messageMediaResponseService.ToLayeredData(media, Layers.LayerLatest);
                     m.Out = ComputeChannelMessageOut(selfUserId, readModel.ToPeerType, readModel.SenderPeerId, readModel.SavedPeerId, readModel.SendAs);
                     m.FromId = fromId;
                     if (readModel.FwdHeader != null)
                     {
                         m.FwdFrom = messageFwdHeaderLayeredService
-                            .GetConverter(layer)
+                            .GetConverter(Layers.LayerLatest)
                             .ToMessageFwdHeader(readModel.FwdHeader);
                     }
 
@@ -273,8 +271,7 @@ public class MessageConverterService(
         IReadOnlyCollection<IMessageReadModel> messageReadModels,
         IReadOnlyCollection<IPollReadModel>? pollReadModels,
         IReadOnlyCollection<IPollAnswerVoterReadModel>? pollAnswerVoterReadModels,
-        IReadOnlyCollection<IUserReactionReadModel>? userReactionReadModels,
-        int layer = 0
+        IReadOnlyCollection<IUserReactionReadModel>? userReactionReadModels
     )
     {
         var messages = new List<IMessage>();
@@ -284,7 +281,7 @@ public class MessageConverterService(
                 ?.GroupBy(p => p.PollId)
                 .ToDictionary(k => k.Key, v => v.Select(x => x.Option).ToList()) ?? [];
 
-        var pollConverter = pollLayeredService.GetConverter(layer);
+        var pollConverter = pollLayeredService.GetConverter(Layers.LayerLatest);
         var factChecks = LoadFactChecks(selfUserId, messageReadModels);
         var threadReadMaxIds = LoadThreadReadMaxIds(selfUserId, messageReadModels);
         var fromRanks = LoadFromRanks(ToFromRankKeys(messageReadModels));
@@ -313,7 +310,7 @@ public class MessageConverterService(
                 }
             }
 
-            messages.Add(ToMessage(selfUserId, readModel, media, null, layer, factChecks, threadReadMaxIds,
+            messages.Add(ToMessage(selfUserId, readModel, media, null, factChecks, threadReadMaxIds,
                 fromRanks, mentionReadStates, paidMediaDocs, adminChannelIds));
         }
 
@@ -347,8 +344,7 @@ public class MessageConverterService(
         long selfUserId,
         MessageItem item,
         List<long>? userReactionIds = null,
-        bool mentioned = false,
-        int layer = 0
+        bool mentioned = false
     )
     {
         var isOut = item.IsOut;
@@ -375,7 +371,7 @@ public class MessageConverterService(
                         }
                     }
 
-                    var m = messageServiceLayeredService.GetConverter(layer).ToMessage(item);
+                    var m = messageServiceLayeredService.GetConverter(Layers.LayerLatest).ToMessage(item);
 
                     m.Out = isOut;
                     m.Mentioned = mentioned;
@@ -394,8 +390,8 @@ public class MessageConverterService(
                     // Enrich documents in media with Attributes2 from database
                     var enrichedMedia = EnrichMediaDocuments(item.Media);
                     enrichedMedia = RevealPaidMediaForItem(enrichedMedia, selfUserId, item);
-                    var media = messageMediaResponseService.ToLayeredData(enrichedMedia, layer);
-                    var m = messageLayeredService.GetConverter(layer).ToMessage(item);
+                    var media = messageMediaResponseService.ToLayeredData(enrichedMedia, Layers.LayerLatest);
+                    var m = messageLayeredService.GetConverter(Layers.LayerLatest).ToMessage(item);
 
                     m.Media = media;
                     m.Out = isOut;
@@ -406,7 +402,7 @@ public class MessageConverterService(
                     if (item.FwdHeader != null)
                     {
                         m.FwdFrom = messageFwdHeaderLayeredService
-                            .GetConverter(layer)
+                            .GetConverter(Layers.LayerLatest)
                             .ToMessageFwdHeader(item.FwdHeader);
                     }
 

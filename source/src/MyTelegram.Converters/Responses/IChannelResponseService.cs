@@ -2,5 +2,5 @@
 
 public interface IChannelResponseService
 {
-    ILayeredChannel ToLayeredData(TChannel latestLayerData, int layer);
+    TChannel ToLayeredData(TChannel latestLayerData, int layer);
 }

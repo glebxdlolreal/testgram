@@ -843,10 +843,10 @@ public class RevenueApiTests
         using var mongo = EmbeddedMongoServer.Start();
         var users = new Mock<IUserConverterService>(MockBehavior.Loose);
         users.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-            It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>())).ReturnsAsync([]);
+            It.IsAny<bool>(), It.IsAny<bool>())).ReturnsAsync([]);
         var chats = new Mock<IChatConverterService>(MockBehavior.Loose);
         chats.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-            It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>())).ReturnsAsync([]);
+            It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>())).ReturnsAsync([]);
 
         var txHandler = new GetStarsTransactionsHandler(
             mongo.Database, new PeerHelper(), Queries().Object, users.Object, chats.Object,

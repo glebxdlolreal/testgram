@@ -96,8 +96,7 @@ internal sealed class GetUsersHandler(
             return result;
         }
 
-        var users = (await userConverterService.GetUserListAsync(input, userIds.Distinct().ToList(), false, false,
-            input.Layer)).ToDictionary(k => k.Id);
+        var users = (await userConverterService.GetUserListAsync(input, userIds.Distinct().ToList(), false, false)).ToDictionary(k => k.Id);
 
         for (var i = 0; i < result.Count; i++)
         {

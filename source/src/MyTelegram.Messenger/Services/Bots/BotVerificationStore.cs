@@ -23,8 +23,23 @@ public class BotVerifierSettingsDocument
     /// <summary>Default description, used when the bot does not send one of its own.</summary>
     public string? CustomDescription { get; set; }
 
+    /// <summary>
+    /// Serialized <see cref="TVector{T}"/> of <see cref="IMessageEntity"/> for <see cref="CustomDescription"/>.
+    /// Null for legacy MongoDB documents written before Layer 237.
+    /// </summary>
+    public byte[]? CustomDescriptionEntitiesBytes { get; set; }
+
     /// <summary>Whether the bot may pick a different description per verified peer.</summary>
     public bool CanModifyCustomDescription { get; set; }
+
+    public ITextWithEntities? ToCustomDescriptionTextWithEntities() =>
+        string.IsNullOrEmpty(CustomDescription)
+            ? null
+            : new TTextWithEntities
+            {
+                Text = CustomDescription,
+                Entities = BotVerificationDocument.ReadEntities(CustomDescriptionEntitiesBytes)
+            };
 }
 
 /// <summary>

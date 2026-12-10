@@ -31,7 +31,7 @@ public class Track3BotsTests
         input.SetupGet(x => x.PermAuthKeyId).Returns(permAuthKeyId);
         input.SetupGet(x => x.AccessHashKeyId).Returns(permAuthKeyId);
         input.SetupGet(x => x.ReqMsgId).Returns(1001);
-        input.SetupGet(x => x.Layer).Returns(224);
+        input.SetupGet(x => x.Layer).Returns(237);
         return input.Object;
     }
 

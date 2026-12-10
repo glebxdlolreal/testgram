@@ -4,7 +4,6 @@ public interface ISendVoteConverterService
 {
     IUpdates ToSelfUpdates(IPollReadModel pollReadModel,
         List<string> chosenOptions,
-        int layer,
         long selfUserId = 0,
         Peer? peer = null,
         int? msgId = null,

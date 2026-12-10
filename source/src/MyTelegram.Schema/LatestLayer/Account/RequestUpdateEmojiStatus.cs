@@ -7,7 +7,8 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 COLLECTIBLE_INVALID The specified collectible is invalid.</c></para>
-/// <para><c>400 DOCUMENT_INVALID The specified document is invalid. </c></para>
+/// <para><c>400 DOCUMENT_INVALID The specified document is invalid.</c></para>
+/// <para><c>403 PREMIUM_ACCOUNT_REQUIRED A premium account is required to execute this action.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.updateEmojiStatus" /></para>
 /// </summary>
 /// <remarks>
@@ -24,13 +25,9 @@ public sealed partial class RequestUpdateEmojiStatus : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IEmojiStatus EmojiStatus { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(EmojiStatus);
     }

@@ -31,13 +31,13 @@ internal sealed class GetAllDraftsHandler(
             .Select(p => p.PeerId).Distinct().ToList();
         var channelIds = peers.Where(p => p.PeerType == PeerType.Channel).Select(p => p.PeerId).Distinct().ToList();
 
-        List<ILayeredUser> users = userIds.Count > 0
-            ? await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer)
+        List<TUser> users = userIds.Count > 0
+            ? await userConverterService.GetUserListAsync(input, userIds)
             : [];
         List<IChat> chats = channelIds.Count > 0
-            ? await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer)
+            ? await chatConverterService.GetChannelListAsync(input, channelIds)
             : [];
 
-        return updatesConverterService.ToDraftsUpdates(draftReadModels, input.Layer, users, chats);
+        return updatesConverterService.ToDraftsUpdates(draftReadModels, users, chats);
     }
 }

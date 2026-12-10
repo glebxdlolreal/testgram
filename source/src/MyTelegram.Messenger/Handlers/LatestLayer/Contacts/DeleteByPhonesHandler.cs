@@ -101,8 +101,7 @@ internal sealed class DeleteByPhonesHandler(
             input,
             deletedContactUserIds,
             skipSetContactProperties: false,
-            skipCheckPrivacy: false,
-            layer: input.Layer);
+            skipCheckPrivacy: false);
 
         var users = new List<IUser>(updatedUsers);
         var addedUserIds = updatedUsers.Select(u => u.Id).ToHashSet();

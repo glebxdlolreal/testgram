@@ -980,10 +980,10 @@ internal static class GroupCallStateHelper
         var channelIdList = channelIds.Where(id => id > 0).Distinct().ToList();
         var users = userIdList.Count == 0
             ? null
-            : await userConverterService.GetUserListAsync(input, userIdList, false, false, input.Layer);
+            : await userConverterService.GetUserListAsync(input, userIdList, false, false);
         var chats = channelIdList.Count == 0
             ? null
-            : await chatConverterService.GetChannelListAsync(input, channelIdList, layer: input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, channelIdList);
 
         return (new TVector<IUser>(users ?? []), new TVector<IChat>(chats ?? []));
     }

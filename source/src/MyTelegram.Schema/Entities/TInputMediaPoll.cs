@@ -22,51 +22,55 @@ public sealed partial class TInputMediaPoll : IInputMedia
     public MyTelegram.Schema.IPoll Poll { get; set; }
 
     /// <summary>
-    /// Correct answer IDs (for quiz polls)
+    /// 0-based indices of the correct answers in the <code>answers</code> vector (for quiz polls)
     /// </summary>
     public TVector<int>? CorrectAnswers { get; set; }
 
     /// <summary>
+    /// Optional media attachment to display alongside the poll
     /// See <a href="https://corefork.telegram.org/type/InputMedia" />
     /// </summary>
     public MyTelegram.Schema.IInputMedia? AttachedMedia { get; set; }
 
     /// <summary>
-    /// Explanation of quiz solution
+    /// Text that is shown when a user chooses an incorrect answer or taps on the lamp icon in a quiz-style poll, 0-200 characters with at most 2 line feeds.
     /// </summary>
     public string? Solution { get; set; }
 
     /// <summary>
-    /// <a href="https://corefork.telegram.org/api/entities">Message entities for styled text</a>
+    /// <a href="https://corefork.telegram.org/api/entities">Styled text message entities</a> for the <code>solution</code> explanation.
     /// See <a href="https://corefork.telegram.org/type/MessageEntity" />
     /// </summary>
     public TVector<MyTelegram.Schema.IMessageEntity>? SolutionEntities { get; set; }
 
     /// <summary>
+    /// Optional media attachment shown alongside the quiz solution explanation
     /// See <a href="https://corefork.telegram.org/type/InputMedia" />
     /// </summary>
     public MyTelegram.Schema.IInputMedia? SolutionMedia { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (CorrectAnswers?.Count > 0) { Flags = Flags.SetBit(0); }
-        if (AttachedMedia != null) { Flags = Flags.SetBit(3); }
-        if (Solution != null) { Flags = Flags.SetBit(1); }
-        if (SolutionEntities?.Count > 0) { Flags = Flags.SetBit(1); }
-        if (SolutionMedia != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (CorrectAnswers?.Count > 0) { flags = flags.SetBit(0); }
+        if (AttachedMedia != null) { flags = flags.SetBit(3); }
+        if (Solution != null) { flags = flags.SetBit(1); }
+        if (SolutionEntities?.Count > 0) { flags = flags.SetBit(1); }
+        if (SolutionMedia != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Poll);
-        if (Flags.IsBitSet(0)) { writer.Write(CorrectAnswers); }
-        if (Flags.IsBitSet(3)) { writer.Write(AttachedMedia); }
-        if (Flags.IsBitSet(1)) { writer.Write(Solution); }
-        if (Flags.IsBitSet(1)) { writer.Write(SolutionEntities); }
-        if (Flags.IsBitSet(2)) { writer.Write(SolutionMedia); }
+        if (flags.IsBitSet(0)) { writer.Write(CorrectAnswers); }
+        if (flags.IsBitSet(3)) { writer.Write(AttachedMedia); }
+        if (flags.IsBitSet(1)) { writer.Write(Solution); }
+        if (flags.IsBitSet(1)) { writer.Write(SolutionEntities); }
+        if (flags.IsBitSet(2)) { writer.Write(SolutionMedia); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

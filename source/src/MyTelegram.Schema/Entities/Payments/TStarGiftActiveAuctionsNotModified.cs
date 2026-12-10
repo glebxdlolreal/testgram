@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema.Payments;
 
 /// <summary>
+/// The list of currently active <a href="https://corefork.telegram.org/api/auctions">gift auctions</a> <strong>where the user has placed a bid</strong> hasn't changed.
 /// <para>See <a href="https://corefork.telegram.org/constructor/payments.starGiftActiveAuctionsNotModified" /></para>
 /// </summary>
 [TlObject(0xdb33dad0)]
 public sealed partial class TStarGiftActiveAuctionsNotModified : IStarGiftActiveAuctions
 {
     public uint ConstructorId => 0xdb33dad0;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

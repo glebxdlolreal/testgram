@@ -11,7 +11,7 @@ public sealed partial class TPhotoCachedSize : IPhotoSize
 {
     public uint ConstructorId => 0x21e1ad6;
     /// <summary>
-    /// Thumbnail type
+    /// <a href="https://corefork.telegram.org/api/files#photosizetype-values">PhotoSize.type value »</a>
     /// </summary>
     public string Type { get; set; }
 
@@ -30,13 +30,9 @@ public sealed partial class TPhotoCachedSize : IPhotoSize
     /// </summary>
     public ReadOnlyMemory<byte> Bytes { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Type);
         writer.Write(W);

@@ -4,10 +4,10 @@ public class DraftConverterService(ILayeredService<IDraftMessageConverter> draft
     IMessageMediaResponseService messageMediaResponseService
 ) : ITransientDependency, IDraftConverterService
 {
-    public IDraftMessage ToDraftMessage(IDraftReadModel draftReadModel,int layer)
+    public IDraftMessage ToDraftMessage(IDraftReadModel draftReadModel)
     {
-        var draftMessage= draftMessageLayeredService.GetConverter(layer).ToDraftMessage(draftReadModel);
-        draftMessage.Media = messageMediaResponseService.ToLayeredData(draftReadModel.Draft.Media2, layer);
+        var draftMessage = draftMessageLayeredService.GetConverter(Layers.LayerLatest).ToDraftMessage(draftReadModel);
+        draftMessage.Media = messageMediaResponseService.ToLayeredData(draftReadModel.Draft.Media2, Layers.LayerLatest);
 
         return draftMessage;
     }

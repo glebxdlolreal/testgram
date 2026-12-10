@@ -133,7 +133,7 @@ public class ContactsApiHandlersTests
             .ReturnsAsync([MockUser(UserBId, "Bob"), MockUser(UserCId, "Carol")]);
 
         var converter = new Mock<IUserConverterService>();
-        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false, 222))
+        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false))
             .ReturnsAsync([
                 new TUser { Id = UserBId, FirstName = "Bob", Contact = true, MutualContact = true },
                 new TUser { Id = UserCId, FirstName = "Carol", Contact = true }
@@ -232,7 +232,7 @@ public class ContactsApiHandlersTests
             .Returns(Task.CompletedTask);
 
         var converter = new Mock<IUserConverterService>();
-        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false, 222))
+        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false))
             .ReturnsAsync([new TUser { Id = UserBId, FirstName = "My Bob", Contact = true, MutualContact = true }]);
 
         var peerSettings = new Mock<IPeerSettingsService>();
@@ -282,7 +282,7 @@ public class ContactsApiHandlersTests
 
         var privacy = new Mock<IPrivacyAppService>();
         var converter = new Mock<IUserConverterService>();
-        converter.Setup(c => c.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), UserBId, false, false, 222))
+        converter.Setup(c => c.GetUserAsync(It.IsAny<IRequestWithAccessHashKeyId>(), UserBId, false, false))
             .ReturnsAsync(new TUser { Id = UserBId, FirstName = "Bob", Contact = true, MutualContact = true });
 
         var handler = new ResolvePhoneHandler(qp.Object, privacy.Object, converter.Object);
@@ -411,7 +411,7 @@ public class ContactsApiHandlersTests
             .ReturnsAsync([MockContact(SelfId, UserBId, "Bob", ""), MockContact(SelfId, UserCId, "Carol", "")]);
 
         var converter = new Mock<IUserConverterService>();
-        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false, 222))
+        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false))
             .ReturnsAsync([new TUser { Id = UserBId, FirstName = "Bob" }, new TUser { Id = UserCId, FirstName = "Carol" }]);
 
         var peerSettings = new Mock<IPeerSettingsService>();
@@ -475,7 +475,7 @@ public class ContactsApiHandlersTests
             .ReturnsAsync([MockUser(UserBId, "Bob", phone: "79990000002")]);
 
         var converter = new Mock<IUserConverterService>();
-        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false, 222))
+        converter.Setup(c => c.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false))
             .ReturnsAsync([new TUser { Id = UserBId, FirstName = "Bob" }]);
 
         var peerSettings = new Mock<IPeerSettingsService>();
@@ -564,7 +564,7 @@ public class ContactsApiHandlersTests
         var userConverter = new Mock<IUserConverterService>();
         userConverter.Setup(u => u.ToUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IUserReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IContactReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), 222))
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .ReturnsAsync([
                 new TUser { Id = UserBId, FirstName = "MyContact", Contact = true },
                 new TUser { Id = UserCId, FirstName = "GlobalStranger" }
@@ -574,12 +574,12 @@ public class ContactsApiHandlersTests
         chatConverter.Setup(c => c.ToChannelList(It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.Is<IReadOnlyCollection<IChannelReadModel>>(l => l.Any(x => x.ChannelId == 100)),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>(),
-                It.IsAny<IReadOnlyCollection<long>?>(), 222))
+                It.IsAny<IReadOnlyCollection<long>?>()))
             .Returns([new TChannel { Id = 100, Title = "Joined" }]);
         chatConverter.Setup(c => c.ToChannelList(It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.Is<IReadOnlyCollection<IChannelReadModel>>(l => l.Any(x => x.ChannelId == 200)),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>(),
-                It.IsAny<IReadOnlyCollection<long>?>(), 222))
+                It.IsAny<IReadOnlyCollection<long>?>()))
             .Returns([new TChannel { Id = 200, Title = "Public" }]);
 
         var chJoined = new Mock<IChannelReadModel>();
@@ -602,7 +602,7 @@ public class ContactsApiHandlersTests
         var svc = new SearchConverterService(userConverter.Object, chatConverter.Object);
         var req = new Mock<IRequestWithAccessHashKeyId>();
         req.SetupGet(r => r.UserId).Returns(SelfId);
-        var found = (await svc.ToFoundAsync(req.Object, output, 222)).ShouldBeOfType<TFound>();
+        var found = (await svc.ToFoundAsync(req.Object, output)).ShouldBeOfType<TFound>();
 
         found.MyResults.Count.ShouldBe(2);
         found.MyResults.Any(p => p is TPeerUser { UserId: UserBId }).ShouldBeTrue();
@@ -656,7 +656,7 @@ public class ContactsApiHandlersTests
             new RequestGetContactIDs { Hash = 0 },
             new RequestGetSaved(),
             new RequestSearch { Q = "abc", Limit = 10 },
-            new MyTelegram.Schema.Contacts.LayerN.RequestSearch { Q = "abc", Limit = 10, Broadcasts = true },
+            new RequestSearch { Q = "abc", Limit = 10, Broadcasts = true },
             new MyTelegram.Schema.Contacts.LayerN.RequestAddContact { Id = new TInputUserEmpty(), FirstName = "A", LastName = "", Phone = "" },
             new RequestDeleteContacts { Id = [] },
             new RequestDeleteByPhones { Phones = [] },
@@ -705,7 +705,7 @@ public class ContactsApiHandlersTests
         parsed1.Note.ShouldBeNull();
 
         // contacts.search#05f58d0f
-        var searchReq = new MyTelegram.Schema.Contacts.LayerN.RequestSearch
+        var searchReq = new MyTelegram.Schema.Contacts.RequestSearch
         {
             Broadcasts = true,
             Bots = false,
@@ -717,7 +717,7 @@ public class ContactsApiHandlersTests
         ReadOnlyMemory<byte> b2 = w2.WrittenMemory;
         System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b2.Span).ShouldBe(0x05f58d0fu);
         b2 = b2[4..];
-        var parsed2 = new MyTelegram.Schema.Contacts.LayerN.RequestSearch();
+        var parsed2 = new MyTelegram.Schema.Contacts.RequestSearch();
         parsed2.Deserialize(ref b2);
         parsed2.Broadcasts.ShouldBeTrue();
         parsed2.Bots.ShouldBeFalse();

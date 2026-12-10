@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Bots;
 /// <para><c>400 BOT_INVALID This is not a valid bot.</c></para>
 /// <para><c>400 STARREF_AWAITING_END The previous referral program was terminated less than 24 hours ago: further changes can be made after the date specified in userFull.starref_program.end_date.</c></para>
 /// <para><c>400 STARREF_PERMILLE_INVALID The specified commission_permille is invalid: the minimum and maximum values for this parameter are contained in the <a href="https://corefork.telegram.org/api/config#starref-min-commission-permille">starref_min_commission_permille</a> and <a href="https://corefork.telegram.org/api/config#starref-max-commission-permille">starref_max_commission_permille</a> client configuration parameters.</c></para>
-/// <para><c>400 STARREF_PERMILLE_TOO_LOW The specified commission_permille is too low: the minimum and maximum values for this parameter are contained in the <a href="https://corefork.telegram.org/api/config#starref-min-commission-permille">starref_min_commission_permille</a> and <a href="https://corefork.telegram.org/api/config#starref-max-commission-permille">starref_max_commission_permille</a> client configuration parameters. </c></para>
+/// <para><c>400 STARREF_PERMILLE_TOO_LOW The specified commission_permille is too low: the minimum and maximum values for this parameter are contained in the <a href="https://corefork.telegram.org/api/config#starref-min-commission-permille">starref_min_commission_permille</a> and <a href="https://corefork.telegram.org/api/config#starref-max-commission-permille">starref_max_commission_permille</a> client configuration parameters.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.updateStarRefProgram" /></para>
 /// </summary>
 /// <remarks>
@@ -41,19 +41,21 @@ public sealed partial class RequestUpdateStarRefProgram : IRequest<MyTelegram.Sc
     /// </summary>
     public int? DurationMonths { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*DurationMonths != 0 && */DurationMonths.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*DurationMonths != 0 && */DurationMonths.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Bot);
         writer.Write(CommissionPermille);
-        if (Flags.IsBitSet(0)) { writer.Write(DurationMonths.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(DurationMonths.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

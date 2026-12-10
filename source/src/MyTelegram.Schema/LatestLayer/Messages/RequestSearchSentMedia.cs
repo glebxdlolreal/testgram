@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Messages;
 /// This method does not support pagination.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 FILTER_NOT_SUPPORTED The specified filter cannot be used in this context. </c></para>
+/// <para><c>400 FILTER_NOT_SUPPORTED The specified filter cannot be used in this context.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.searchSentMedia" /></para>
 /// </summary>
 /// <remarks>
@@ -34,13 +34,9 @@ public sealed partial class RequestSearchSentMedia : IRequest<MyTelegram.Schema.
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Q);
         writer.Write(Filter);

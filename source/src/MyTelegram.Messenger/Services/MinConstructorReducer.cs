@@ -39,7 +39,7 @@ public interface IMinConstructorReducer
     void Reduce(
         IRequestWithAccessHashKeyId request,
         IReadOnlyCollection<IMessageReadModel> messages,
-        IReadOnlyCollection<ILayeredUser> users,
+        IReadOnlyCollection<IUser> users,
         IReadOnlyCollection<IChat> chats);
 }
 
@@ -49,7 +49,7 @@ public sealed class MinConstructorReducer(IPeerHelper peerHelper)
     public void Reduce(
         IRequestWithAccessHashKeyId request,
         IReadOnlyCollection<IMessageReadModel> messages,
-        IReadOnlyCollection<ILayeredUser> users,
+        IReadOnlyCollection<IUser> users,
         IReadOnlyCollection<IChat> chats)
     {
         if (messages.Count == 0 || (users.Count == 0 && chats.Count == 0))

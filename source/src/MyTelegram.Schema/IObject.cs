@@ -6,4 +6,11 @@ public interface IObject
 
     void Serialize(IBufferWriter<byte> writer);
     void Deserialize(ref ReadOnlyMemory<byte> buffer);
+
+    int GetLength()
+    {
+        using var writer = new ArrayPoolBufferWriter<byte>();
+        Serialize(writer);
+        return writer.WrittenCount;
+    }
 }

@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// WebAuthn registration response used when registering a new passkey, see <a href="https://corefork.telegram.org/api/passkeys#creating-a-passkey">here »</a> for more info on the full flow.Generated from the <a href="https://developer.mozilla.org/en-US/docs/Web/API/AuthenticatorAttestationResponse">AuthenticatorAttestationResponse</a> object.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputPasskeyResponseRegister" /></para>
 /// </summary>
 [TlObject(0x3e63935c)]
@@ -10,23 +11,19 @@ public sealed partial class TInputPasskeyResponseRegister : IInputPasskeyRespons
 {
     public uint ConstructorId => 0x3e63935c;
     /// <summary>
-    ///  
+    /// Base64url-decoded <code>clientDataJSON</code> field of an <a href="https://developer.mozilla.org/en-US/docs/Web/API/AuthenticatorAttestationResponse">AuthenticatorAttestationResponse</a>, wrapped in <a href="https://corefork.telegram.org/constructor/dataJSON">dataJSON</a>
     /// See <a href="https://corefork.telegram.org/type/DataJSON" />
     /// </summary>
     public MyTelegram.Schema.IDataJSON ClientData { get; set; }
 
     /// <summary>
-    ///  
+    /// Base64url-decoded <code>attestationObject</code> field of an <a href="https://developer.mozilla.org/en-US/docs/Web/API/AuthenticatorAttestationResponse">AuthenticatorAttestationResponse</a>
     /// </summary>
     public ReadOnlyMemory<byte> AttestationData { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ClientData);
         writer.Write(AttestationData);

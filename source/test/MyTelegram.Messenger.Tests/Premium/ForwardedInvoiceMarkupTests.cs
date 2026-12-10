@@ -20,9 +20,9 @@ public class ForwardedInvoiceMarkupTests
         var markup = await Provider().GetForwardedReplyMarkupAsync(Item("1"));
 
         var button = markup.ShouldBeOfType<TReplyInlineMarkup>().Rows.ShouldHaveSingleItem().Buttons.ShouldHaveSingleItem()
-            .ShouldBeOfType<TKeyboardButtonUrl>();
+            .ShouldBeOfType<TKeyboardInlineButton>();
         button.Text.ShouldBe("Заплатить 299,00 RUB");
-        button.Url.ShouldBe("https://t.me/PremiumBot?start=1");
+        button.Type.ShouldBeOfType<TInlineButtonTypeUrl>().Url.ShouldBe("https://t.me/PremiumBot?start=1");
     }
 
     [Fact]
@@ -59,9 +59,13 @@ public class ForwardedInvoiceMarkupTests
         },
         ReplyMarkup: new TReplyInlineMarkup
         {
-            Rows = new TVector<IKeyboardButtonRow>(new TKeyboardButtonRow
+            Rows = new TVector<IKeyboardInlineButtonRow>(new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonBuy { Text = "Заплатить 299,00 RUB" })
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
+                {
+                    Text = "Заплатить 299,00 RUB",
+                    Type = new TInlineButtonTypeBuy()
+                })
             })
         });
 }

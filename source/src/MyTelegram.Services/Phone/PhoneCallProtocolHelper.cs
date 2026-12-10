@@ -35,7 +35,7 @@ public static class PhoneCallProtocolHelper
 
     public static IReadOnlyList<string> GetLibraryVersions(IPhoneCallProtocol? protocol)
     {
-        return NormalizeVersions(protocol?.LibraryVersions);
+        return NormalizeVersions((protocol as TPhoneCallProtocol)?.LibraryVersions);
     }
 
     /// <summary>
@@ -105,7 +105,7 @@ public static class PhoneCallProtocolHelper
     /// </summary>
     public static bool AdvertisesConferenceSupport(IPhoneCallProtocol? protocol)
     {
-        var versions = protocol?.LibraryVersions;
+        var versions = (protocol as TPhoneCallProtocol)?.LibraryVersions;
         return versions != null && versions.Any(version => !string.IsNullOrWhiteSpace(version));
     }
 

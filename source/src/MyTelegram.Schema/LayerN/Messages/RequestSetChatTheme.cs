@@ -39,4 +39,9 @@ public sealed class RequestSetChatTheme : IRequest<MyTelegram.Schema.IUpdates>
         Peer = buffer.Read<MyTelegram.Schema.IInputPeer>();
         Emoticon = buffer.ReadString();
     }
+
+    public int GetLength()
+    {
+        return 4 + Peer.GetLength() + Emoticon.GetTLLength();
+    }
 }

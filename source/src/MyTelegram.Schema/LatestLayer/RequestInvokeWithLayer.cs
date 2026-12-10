@@ -10,7 +10,8 @@ namespace MyTelegram.Schema;
 /// <para><c>400 CDN_METHOD_INVALID You can't call this method in a CDN DC.</c></para>
 /// <para><c>403 CHAT_WRITE_FORBIDDEN You can't write in this chat.</c></para>
 /// <para><c>400 CONNECTION_API_ID_INVALID The provided API id is invalid.</c></para>
-/// <para><c>406 INVITE_HASH_EXPIRED The invite link has expired. </c></para>
+/// <para><c>400 CONNECTION_LAYER_INVALID Layer invalid.</c></para>
+/// <para><c>406 INVITE_HASH_EXPIRED The invite link has expired.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/invokeWithLayer" /></para>
 /// </summary>
 /// <remarks>
@@ -31,13 +32,9 @@ public sealed partial class RequestInvokeWithLayer : IRequest<IObject>, IHasSubQ
     /// </summary>
     public IObject Query { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Layer);
         writer.Write(Query);

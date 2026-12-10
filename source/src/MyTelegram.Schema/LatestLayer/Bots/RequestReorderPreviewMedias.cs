@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Bots;
 /// Reorder a <a href="https://corefork.telegram.org/api/bots/webapps#main-mini-app-previews">main mini app previews, see here »</a> for more info.Only owners of bots with a configured Main Mini App can use this method, see <a href="https://corefork.telegram.org/api/bots/webapps#main-mini-app-previews">see here »</a> for more info on how to check if you can invoke this method.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 BOT_INVALID This is not a valid bot. </c></para>
+/// <para><c>400 BOT_INVALID This is not a valid bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.reorderPreviewMedias" /></para>
 /// </summary>
 /// <remarks>
@@ -34,13 +34,9 @@ public sealed partial class RequestReorderPreviewMedias : IRequest<IBool>
     /// </summary>
     public TVector<MyTelegram.Schema.IInputMedia> Order { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Bot);
         writer.Write(LangCode);

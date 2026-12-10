@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Represents a stickerset
+/// Represents a stickersetAPI schema:
 /// <para>See <a href="https://corefork.telegram.org/type/InputStickerSet" /></para>
 /// </summary>
 /// <remarks>
@@ -33,6 +33,6 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TInputStickerSetEmojiDefaultTopicIcons), nameof(TInputStickerSetEmojiDefaultTopicIcons))]
 [JsonDerivedType(typeof(TInputStickerSetEmojiChannelDefaultStatuses), nameof(TInputStickerSetEmojiChannelDefaultStatuses))]
 [JsonDerivedType(typeof(TInputStickerSetTonGifts), nameof(TInputStickerSetTonGifts))]
-public interface IInputStickerSet : IObject
+public partial interface IInputStickerSet : IObject
 {
 }

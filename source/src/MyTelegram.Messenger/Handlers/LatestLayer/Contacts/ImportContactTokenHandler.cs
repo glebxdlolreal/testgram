@@ -36,8 +36,7 @@ internal sealed class ImportContactTokenHandler(
             input,
             doc.GetValue("UserId", 0L).ToInt64(),
             skipSetContactProperties: false,
-            skipPrivacy: false,
-            input.Layer);
+            skipPrivacy: false);
     }
 
     private static bool IsValidToken(string token)

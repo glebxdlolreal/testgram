@@ -2,6 +2,6 @@
 
 public interface IUserConverter : ILayeredConverter
 {
-    ILayeredUser ToUser(IUserReadModel userReadModel);
-    List<ILayeredUser> ToUserList(IEnumerable<IUserReadModel> userReadModels);
+    TUser ToUser(IUserReadModel userReadModel);
+    List<TUser> ToUserList(IEnumerable<IUserReadModel> userReadModels);
 }

@@ -61,7 +61,7 @@ internal sealed class GetFullChatHandler(
                 new GetPeerNotifySettingsByIdQuery(PeerNotifySettingsId.Create(input.UserId, PeerType.Channel, obj.ChatId).Value),
                 CancellationToken.None);
             var photoReadModel = await photoAppService.GetAsync(channel.PhotoId);
-            var chatFull = chatConverterService.ToChannelFull(input, channel, photoReadModel, channelFull, channelMember, peerNotifySettings, null, input.Layer);
+            var chatFull = chatConverterService.ToChannelFull(input, channel, photoReadModel, channelFull, channelMember, peerNotifySettings, null);
 
             var activeCall = await GroupCallStateHelper.FindActivePeerCallAsync(
                 mongoDatabase,

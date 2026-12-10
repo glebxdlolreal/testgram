@@ -41,7 +41,7 @@ public class ChatConverterService(
         mongoDatabase.GetCollection<BsonDocument>("story_hidden_peers");
 
     public async Task<IChat> GetChannelAsync(IRequestWithAccessHashKeyId request, long channelId,
-        bool checkChannelMember, bool? channelMemberIsLeft, int layer = 0, bool throwIfNotFound = true)
+        bool checkChannelMember, bool? channelMemberIsLeft, bool throwIfNotFound = true)
     {
         var channelReadModel = throwIfNotFound
             ? await channelAppService.GetAsync(channelId)
@@ -67,14 +67,12 @@ public class ChatConverterService(
         await botVerificationCache.EnsureFreshAsync();
         await channelBoostLevelCache.EnsureFreshAsync();
 
-        return ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft,
-            layer);
+        return ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft);
     }
 
     public async Task<List<IChat>> GetChannelListAsync(IRequestWithAccessHashKeyId request,
         List<long> channelIds,
-        IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels = null,
-        int layer = 0)
+        IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels = null)
     {
         var channels = new List<IChat>();
         var channelReadModels = await channelAppService.GetListAsync(channelIds);
@@ -89,8 +87,7 @@ public class ChatConverterService(
             photos.TryGetValue(channelReadModel.PhotoId ?? 0, out var photoReadModel);
             channelMembers.TryGetValue(channelReadModel.ChannelId, out var channelMemberReadModel);
 
-            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, null,
-                layer);
+            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
 
             channels.Add(channel);
         }
@@ -100,8 +97,7 @@ public class ChatConverterService(
 
     public async Task<IChatFull> GetChannelFullAsync(IRequestWithAccessHashKeyId request, long channelId,
         IPeerNotifySettingsReadModel? peerNotifySettingsReadModel = null,
-        IChatInviteReadModel? chatInviteReadModel = null,
-        int layer = 0)
+        IChatInviteReadModel? chatInviteReadModel = null)
     {
         var channelReadModel = await channelAppService.GetAsync(channelId);
         var channelFullReadModel = await channelAppService.GetChannelFullAsync(channelId);
@@ -112,7 +108,7 @@ public class ChatConverterService(
 
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
         return ToChannelFull(request, channelReadModel, photoReadModel, channelFullReadModel,
-            peerNotifySettingsReadModel, chatInviteReadModel, layer);
+            peerNotifySettingsReadModel, chatInviteReadModel);
     }
 
     public Schema.Channels.IChannelParticipant ToChannelParticipant(
@@ -120,12 +116,11 @@ public class ChatConverterService(
         IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
         IChannelMemberReadModel channelMemberReadModel,
-        IUser user,
-        int layer = 0
+        IUser user
     )
     {
-        var participant = ToChannelParticipantCore(request, channelReadModel, channelMemberReadModel, layer);
-        var channel = ToChannel(request, channelReadModel, photoReadModel, channelMemberReadModel, null, layer);
+        var participant = ToChannelParticipantCore(request, channelReadModel, channelMemberReadModel);
+        var channel = ToChannel(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
         return new TChannelParticipant
         {
             Chats = new TVector<IChat>(channel),
@@ -135,16 +130,15 @@ public class ChatConverterService(
     }
 
     public IChat ToChannel(IRequestWithAccessHashKeyId request, IChannelReadModel channelReadModel, IPhotoReadModel? photoReadModel,
-        IChannelMemberReadModel? channelMemberReadModel, bool? channelMemberIsLeft, int layer)
+        IChannelMemberReadModel? channelMemberReadModel, bool? channelMemberIsLeft)
     {
-        return ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft,
-            layer);
+        return ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft);
     }
 
     public List<IChat> ToChannelList(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IChannelReadModel> channelReadModels,
         IReadOnlyCollection<IPhotoReadModel> photoReadModels,
         IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels,
-        IReadOnlyCollection<long>? joinedChannelIds = null, int layer = 0)
+        IReadOnlyCollection<long>? joinedChannelIds = null)
     {
         var channels = new List<IChat>();
         var channelMembers = channelMemberReadModels?.ToDictionary(k => k.ChannelId) ?? [];
@@ -155,9 +149,8 @@ public class ChatConverterService(
             photos.TryGetValue(channelReadModel.PhotoId ?? 0, out var photoReadModel);
             channelMembers.TryGetValue(channelReadModel.ChannelId, out var channelMemberReadModel);
 
-            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, null,
-                layer);
-            if (channel is ILayeredChannel chat)
+            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
+            if (channel is TChannel chat)
             {
                 if (shouldCheckJoinedChannelList)
                 {
@@ -176,7 +169,7 @@ public class ChatConverterService(
         //IReadOnlyCollection<IChatAdminReadModel>? chatAdminReadModels,
         int participantCount,
         IReadOnlyCollection<IChannelMemberReadModel> channelMemberReadModels, IEnumerable<IUser> users,
-        DeviceType deviceType, bool forceNotLeft, int layer)
+        DeviceType deviceType, bool forceNotLeft)
     {
         var channelMemberReadModel = channelMemberReadModels.FirstOrDefault(p => p.UserId == request.UserId);
         var channelMemberIsLeft = true;
@@ -197,7 +190,7 @@ public class ChatConverterService(
             channelReadModel,
             photoReadModel,
             channelMemberReadModel,
-            channelMemberIsLeft, layer);
+            channelMemberIsLeft);
 
         //if (channelReadModel.Broadcast)
         //{
@@ -208,8 +201,7 @@ public class ChatConverterService(
         //}
 
         var participants =
-            ToChannelParticipantsCore(request, channelReadModel, [], channelMemberReadModels,
-                layer);
+            ToChannelParticipantsCore(request, channelReadModel, [], channelMemberReadModels);
 
         return new TChannelParticipants
         {
@@ -227,14 +219,13 @@ public class ChatConverterService(
         IChannelFullReadModel channelFullReadModel,
         IChannelMemberReadModel? channelMemberReadModel,
         IPeerNotifySettingsReadModel peerNotifySettingsReadModel,
-        IChatInviteReadModel? chatInviteReadModel = null,
-        int layer = 0
+        IChatInviteReadModel? chatInviteReadModel = null
     )
     {
-        var channel = ToChannel(request, channelReadModel, photoReadModel, channelMemberReadModel, null, layer);
-        if (channel is ILayeredChannel layeredChannel)
+        var channel = ToChannel(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
+        if (channel is TChannel tChannel)
         {
-            layeredChannel.ParticipantsCount = null;
+            tChannel.ParticipantsCount = null;
         }
 
         var fullChat = ToChannelFull(
@@ -243,8 +234,7 @@ public class ChatConverterService(
             photoReadModel,
             channelFullReadModel,
             peerNotifySettingsReadModel,
-            chatInviteReadModel,
-            layer
+            chatInviteReadModel
         );
 
         var chatFull = new TChatFull
@@ -260,8 +250,7 @@ public class ChatConverterService(
     private IChat ToChannelCore(IRequestWithAccessHashKeyId request, IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
         IChannelMemberReadModel? channelMemberReadModel,
-        bool? channelMemberIsLeft,
-        int layer
+        bool? channelMemberIsLeft
     )
     {
         var accessHash = 0L;
@@ -297,32 +286,29 @@ public class ChatConverterService(
             };
         }
 
-        var channel = channelLayeredService.GetConverter(layer).ToChannel(channelReadModel);
+        var channel = channelLayeredService.GetConverter(Layers.LayerLatest).ToChannel(channelReadModel);
         channel.Creator = channelReadModel.CreatorId == request.UserId;
-        channel.Photo = photoLayeredService.GetConverter(layer).ToChatPhoto(photoReadModel);
-        channel.EmojiStatus = emojiStatusResolver.Resolve(channelReadModel.EmojiStatus, layer);
+        channel.Photo = photoLayeredService.GetConverter(Layers.LayerLatest).ToChatPhoto(photoReadModel);
+        channel.EmojiStatus = emojiStatusResolver.Resolve(channelReadModel.EmojiStatus);
         channel.Left = false;
         channel.AccessHash = accessHash;
 
-        if (channel is TChannel tChannel)
+        if (!channel.Creator)
         {
-            if (!channel.Creator)
-            {
-                // Disabled Fragment collectibles are visible to the owner only.
-                // See https://corefork.telegram.org/api/fragment
-                (tChannel.Username, tChannel.Usernames) = UsernameVectorBuilder.Build(channelReadModel.Usernames,
-                    channelReadModel.UserName, includeDisabled: false);
-            }
-
-            tChannel.Forum = channelReadModel.Forum;
-            tChannel.ForumTabs = channelReadModel.ForumTabs;
-            // subscription_until_date describes the *requesting user's* Star subscription, so it
-            // comes from their membership rather than from the channel itself.
-            tChannel.SubscriptionUntilDate = channelMemberReadModel?.SubscriptionUntilDate;
-            ApplyBoostLevel(tChannel, channelReadModel);
-            ApplyBotVerificationIcon(tChannel);
-            ApplyStoriesInfo(tChannel, request);
+            // Disabled Fragment collectibles are visible to the owner only.
+            // See https://corefork.telegram.org/api/fragment
+            (channel.Username, channel.Usernames) = UsernameVectorBuilder.Build(channelReadModel.Usernames,
+                channelReadModel.UserName, includeDisabled: false);
         }
+
+        channel.Forum = channelReadModel.Forum;
+        channel.ForumTabs = channelReadModel.ForumTabs;
+        // subscription_until_date describes the *requesting user's* Star subscription, so it
+        // comes from their membership rather than from the channel itself.
+        channel.SubscriptionUntilDate = channelMemberReadModel?.SubscriptionUntilDate;
+        ApplyBoostLevel(channel, channelReadModel);
+        ApplyBotVerificationIcon(channel);
+        ApplyStoriesInfo(channel, request);
 
         if (channelMemberIsLeft.HasValue)
         {
@@ -342,13 +328,13 @@ public class ChatConverterService(
             DateTime.UtcNow.ToTimestamp());
         if (effectiveBannedRights != null)
         {
-            channel.BannedRights = chatBannedRightsLayeredService.GetConverter(layer)
+            channel.BannedRights = chatBannedRightsLayeredService.GetConverter(Layers.LayerLatest)
                 .ToChatBannedRights(effectiveBannedRights);
         }
 
         if (channel.Creator)
         {
-            channel.AdminRights = chatAdminRightsLayeredService.GetConverter(layer)
+            channel.AdminRights = chatAdminRightsLayeredService.GetConverter(Layers.LayerLatest)
                 .ToChatAdminRights(ChatAdminRights.GetCreatorRights());
             channel.Left = false;
         }
@@ -358,7 +344,7 @@ public class ChatConverterService(
             {
                 var admin = channelReadModel.AdminList.FirstOrDefault(p => p.UserId == request.UserId);
                 channel.AdminRights = admin != null
-                    ? chatAdminRightsLayeredService.GetConverter(layer)
+                    ? chatAdminRightsLayeredService.GetConverter(Layers.LayerLatest)
                         .ToChatAdminRights(admin.AdminRights)
                     : null;
             }
@@ -453,8 +439,7 @@ public class ChatConverterService(
         IChannelFullReadModel channelFullReadModel,
         //IChannelMemberReadModel? channelMemberReadModel,
         IPeerNotifySettingsReadModel? peerNotifySettingsReadModel = null,
-        IChatInviteReadModel? chatInviteReadModel = null,
-        int layer = 0
+        IChatInviteReadModel? chatInviteReadModel = null
     )
     {
         if (channelReadModel == null || channelFullReadModel == null)
@@ -462,11 +447,11 @@ public class ChatConverterService(
             throw new RpcException(RpcErrors.RpcErrors400.ChannelInvalid);
         }
 
-        var channelFull = channelFullLayeredService.GetConverter(layer)
+        var channelFull = channelFullLayeredService.GetConverter(Layers.LayerLatest)
             .ToChannelFull(channelFullReadModel);
-        channelFull.ChatPhoto = photoLayeredService.GetConverter(layer)
+        channelFull.ChatPhoto = photoLayeredService.GetConverter(Layers.LayerLatest)
             .ToPhoto(photoReadModel);
-        channelFull.NotifySettings = peerNotifySettingsLayeredService.GetConverter(layer)
+        channelFull.NotifySettings = peerNotifySettingsLayeredService.GetConverter(Layers.LayerLatest)
             .ToPeerNotifySettings(peerNotifySettingsReadModel);
         channelFull.Pts = channelReadModel.Pts;
         channelFull.ParticipantsCount = channelReadModel.ParticipantsCount;
@@ -530,7 +515,7 @@ public class ChatConverterService(
 
         if (chatInviteReadModel != null && channelReadModel.AdminList.Any(p => p.UserId == request.UserId))
         {
-            channelFull.ExportedInvite = chatInviteExportedConverterService.ToExportedChatInvite(chatInviteReadModel, layer);
+            channelFull.ExportedInvite = chatInviteExportedConverterService.ToExportedChatInvite(chatInviteReadModel);
         }
 
         if (channelFull.Call != null)
@@ -569,8 +554,7 @@ public class ChatConverterService(
         IChannelReadModel channelReadModel,
         //IPhotoReadModel? photoReadModel,
         IReadOnlyCollection<IChatAdminReadModel>? chatAdminReadModels,
-        IReadOnlyCollection<IChannelMemberReadModel> channelMemberReadModels,
-        int layer
+        IReadOnlyCollection<IChannelMemberReadModel> channelMemberReadModels
     )
     {
         var participants = new List<IChannelParticipant>();
@@ -590,7 +574,7 @@ public class ChatConverterService(
                 continue;
             }
 
-            participants.Add(ToChannelParticipantCore(request, channelReadModel, channelMemberReadModel, layer));
+            participants.Add(ToChannelParticipantCore(request, channelReadModel, channelMemberReadModel));
         }
 
         return participants;
@@ -626,8 +610,7 @@ public class ChatConverterService(
         IRequestWithAccessHashKeyId request,
         IChannelReadModel channelReadModel,
         //IPhotoReadModel? photoReadModel,
-        IChannelMemberReadModel channelMemberReadModel,
-        int layer
+        IChannelMemberReadModel channelMemberReadModel
     )
     {
         // Once the until_date of the restriction has passed the member is a normal participant again.
@@ -690,6 +673,6 @@ public class ChatConverterService(
             };
         }
 
-        return channelParticipantLayeredService.GetConverter(layer).ToChatParticipant(channelMemberReadModel);
+        return channelParticipantLayeredService.GetConverter(Layers.LayerLatest).ToChatParticipant(channelMemberReadModel);
     }
 }

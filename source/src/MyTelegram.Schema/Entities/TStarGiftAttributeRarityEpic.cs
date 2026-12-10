@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Represents epic collectible gift attribute rarity.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftAttributeRarityEpic" /></para>
 /// </summary>
 [TlObject(0x78fbf3a8)]
 public sealed partial class TStarGiftAttributeRarityEpic : IStarGiftAttributeRarity
 {
     public uint ConstructorId => 0x78fbf3a8;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

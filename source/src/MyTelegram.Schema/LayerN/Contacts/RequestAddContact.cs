@@ -48,4 +48,9 @@ public sealed partial class RequestAddContact : IRequest<MyTelegram.Schema.IUpda
         LastName = buffer.ReadString();
         Phone = buffer.ReadString();
     }
+
+    public int GetLength()
+    {
+        return 4 + 4 + Id.GetLength() + FirstName.GetTLLength() + LastName.GetTLLength() + Phone.GetTLLength();
+    }
 }

@@ -141,7 +141,7 @@ internal sealed class GetMessagesHandler(
         }
 
         var combined = outputs.Count == 1 ? outputs[0] : MergeOutputs(input.UserId, outputs);
-        return getHistoryConverterService.ToMessages(input, combined, input.Layer);
+        return getHistoryConverterService.ToMessages(input, combined);
     }
 
     private async Task<int> ResolvePinnedMessageIdAsync(long userId, MessageRangeScope? range)

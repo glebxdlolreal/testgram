@@ -67,7 +67,7 @@ internal sealed class GetChatInviteImportersHandler(IQueryProcessor queryProcess
             : await GetJoinedImportersAsync(inputPeerChannel.ChannelId, inviteId, offsetDate, offsetUserId, searchUserIds, obj.SubscriptionExpired, limit);
 
         var userIds = importers.Select(p => p.UserId).Distinct().ToList();
-        var users = await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
         var aboutByUserId = await GetAboutByUserIdAsync(userIds);
 
         foreach (var importer in importers)

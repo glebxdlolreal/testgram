@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Stats;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para><c>403 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
-/// <para><c>400 MEGAGROUP_REQUIRED You can only use this method on a supergroup. </c></para>
+/// <para><c>400 MEGAGROUP_REQUIRED You can only use this method on a supergroup.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stats.getMegagroupStats" /></para>
 /// </summary>
 /// <remarks>
@@ -35,16 +35,18 @@ public sealed partial class RequestGetMegagroupStats : IRequest<MyTelegram.Schem
     /// </summary>
     public MyTelegram.Schema.IInputChannel Channel { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Dark) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Dark) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Channel);
     }
 

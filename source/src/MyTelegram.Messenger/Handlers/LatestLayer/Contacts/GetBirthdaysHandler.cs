@@ -78,8 +78,7 @@ internal sealed class GetBirthdaysHandler(
             input,
             visibleIds,
             skipSetContactProperties: false,
-            skipCheckPrivacy: false,
-            layer: input.Layer);
+            skipCheckPrivacy: false);
 
         var contactBirthdays = new TVector<IContactBirthday>(visible.Select(u => new TContactBirthday
         {

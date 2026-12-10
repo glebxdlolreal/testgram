@@ -112,14 +112,15 @@ public class StarsSubscriptionNotificationTests
         russian[0].Url.ShouldBe(english[0].Url);
     }
 
-    private static List<TKeyboardButtonUrl> ButtonsOf(IReplyMarkup markup)
+    private static List<(string Text, string Url)> ButtonsOf(IReplyMarkup markup)
     {
         var inline = markup.ShouldBeOfType<TReplyInlineMarkup>();
 
         return inline.Rows
-            .Cast<TKeyboardButtonRow>()
+            .Cast<TKeyboardInlineButtonRow>()
             .SelectMany(p => p.Buttons)
-            .Cast<TKeyboardButtonUrl>()
+            .Cast<TKeyboardInlineButton>()
+            .Select(p => (p.Text, p.Type.ShouldBeOfType<TInlineButtonTypeUrl>().Url))
             .ToList();
     }
 }

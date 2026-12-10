@@ -118,12 +118,12 @@ public static class PaidMediaHelper
             case TMessageMediaPhoto photo:
                 photo.Spoiler = false;
                 photo.TtlSeconds = null;
-                photo.ComputeFlag();
+                photo.Flags = photo.CalculateFlags();
                 break;
             case TMessageMediaDocument document:
                 document.Spoiler = false;
                 document.TtlSeconds = null;
-                document.ComputeFlag();
+                document.Flags = document.CalculateFlags();
                 break;
         }
 
@@ -282,7 +282,7 @@ public static class PaidMediaHelper
         preview.Thumb = strippedThumb is { Length: > 3 }
             ? new TPhotoStrippedSize { Type = "i", Bytes = strippedThumb }
             : GetPaidMediaPreviewThumb(thumbs);
-        preview.ComputeFlag();
+        preview.Flags = preview.CalculateFlags();
         return preview;
     }
 

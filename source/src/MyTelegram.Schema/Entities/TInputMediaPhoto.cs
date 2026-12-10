@@ -20,6 +20,9 @@ public sealed partial class TInputMediaPhoto : IInputMedia
     /// </summary>
     public bool Spoiler { get; set; }
 
+    /// <summary>
+    /// Whether this is a live photo, i.e. a still photo paired with the short <code>video</code> clip captured alongside it
+    /// </summary>
     public bool LivePhoto { get; set; }
 
     /// <summary>
@@ -29,31 +32,34 @@ public sealed partial class TInputMediaPhoto : IInputMedia
     public MyTelegram.Schema.IInputPhoto Id { get; set; }
 
     /// <summary>
-    /// Time to live in seconds of self-destructing photo
+    /// Time to live of self-destructing photo, can be <code>0</code> to disable self-destruction, <code>0x7FFFFFFF</code> to self-destruct the document immediately after it's played; otherwise self-destructs <code>ttl_seconds</code> after it's played.
     /// </summary>
     public int? TtlSeconds { get; set; }
 
     /// <summary>
+    /// The short video clip of the live photo
     /// See <a href="https://corefork.telegram.org/type/InputDocument" />
     /// </summary>
     public MyTelegram.Schema.IInputDocument? Video { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Spoiler) { Flags = Flags.SetBit(1); }
-        if (LivePhoto) { Flags = Flags.SetBit(2); }
-        if (/*TtlSeconds != 0 && */TtlSeconds.HasValue) { Flags = Flags.SetBit(0); }
-        if (Video != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Spoiler) { flags = flags.SetBit(1); }
+        if (LivePhoto) { flags = flags.SetBit(2); }
+        if (/*TtlSeconds != 0 && */TtlSeconds.HasValue) { flags = flags.SetBit(0); }
+        if (Video != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
-        if (Flags.IsBitSet(0)) { writer.Write(TtlSeconds.Value); }
-        if (Flags.IsBitSet(2)) { writer.Write(Video); }
+        if (flags.IsBitSet(0)) { writer.Write(TtlSeconds.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(Video); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

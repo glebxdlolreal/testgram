@@ -214,8 +214,7 @@ public sealed class BoostAnnouncementService(
         var userRequest = RequestInfo.Empty with { UserId = userId };
         var users = await userConverterService.GetUserListAsync(userRequest, [userId]);
         var chat = await chatConverterService.GetChannelAsync(
-            userRequest, channelId, checkChannelMember: true, channelMemberIsLeft: null,
-            layer: Layers.LayerLatest, throwIfNotFound: false);
+            userRequest, channelId, checkChannelMember: true, channelMemberIsLeft: null, throwIfNotFound: false);
 
         var updates = new TUpdates
         {

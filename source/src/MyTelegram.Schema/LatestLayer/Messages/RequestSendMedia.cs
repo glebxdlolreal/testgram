@@ -40,13 +40,14 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>403 CHAT_WRITE_FORBIDDEN You can't write in this chat.</c></para>
 /// <para><c>400 CURRENCY_TOTAL_AMOUNT_INVALID The total amount of all prices is invalid.</c></para>
 /// <para><c>400 DOCUMENT_INVALID The specified document is invalid.</c></para>
-/// <para><c>400 EFFECT_CHAT_INVALID  </c></para>
+/// <para><c>400 EFFECT_CHAT_INVALID Message <a href="https://corefork.telegram.org/api/effects">effects</a> can only be used in private 1-on-1 chats, but the caller tried to send a message with an effect to a group or channel.</c></para>
 /// <para><c>400 EFFECT_ID_INVALID The specified effect ID is invalid.</c></para>
 /// <para><c>400 EMOTICON_INVALID The specified emoji is invalid.</c></para>
 /// <para><c>400 ENTITY_BOUNDS_INVALID A specified <a href="https://corefork.telegram.org/api/entities#entity-length">entity offset or length</a> is invalid, see <a href="https://corefork.telegram.org/api/entities#entity-length">here »</a> for info on how to properly compute the entity offset/length.</c></para>
 /// <para><c>400 EXTENDED_MEDIA_AMOUNT_INVALID The specified <code>stars_amount</code> of the passed <a href="https://corefork.telegram.org/constructor/inputMediaPaidMedia">inputMediaPaidMedia</a> is invalid.</c></para>
-/// <para><c>400 EXTENDED_MEDIA_EMPTY  </c></para>
+/// <para><c>400 EXTENDED_MEDIA_EMPTY The specified extended media is empty.</c></para>
 /// <para><c>400 EXTENDED_MEDIA_INVALID The specified paid media is invalid.</c></para>
+/// <para><c>400 EXTENDED_MEDIA_PEER_INVALID Paid media is not allowed for the target peer.</c></para>
 /// <para><c>400 EXTERNAL_URL_INVALID External URL invalid.</c></para>
 /// <para><c>400 FILE_PARTS_INVALID The number of file parts is invalid.</c></para>
 /// <para><c>400 FILE_PART_LENGTH_INVALID The length of a file part is invalid.</c></para>
@@ -60,8 +61,10 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 MD5_CHECKSUM_INVALID The MD5 checksums do not match.</c></para>
 /// <para><c>400 MEDIA_CAPTION_TOO_LONG The caption is too long.</c></para>
 /// <para><c>400 MEDIA_EMPTY The provided media object is invalid.</c></para>
+/// <para><c>400 MEDIA_FILE_INVALID The specified media file is invalid.</c></para>
 /// <para><c>400 MEDIA_INVALID Media invalid.</c></para>
 /// <para><c>400 MESSAGE_EMPTY The provided message is empty.</c></para>
+/// <para><c>400 MESSAGE_TOO_LONG The provided message is too long.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para><c>400 PAYMENT_PROVIDER_INVALID The specified payment provider is invalid.</c></para>
 /// <para><c>406 PEER_ID_INVALID The provided peer id is invalid.</c></para>
@@ -100,11 +103,13 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 SUGGESTED_POST_PEER_INVALID You cannot send suggested posts to non-<a href="https://corefork.telegram.org/api/monoforum">monoforum</a> peers.</c></para>
 /// <para><c>400 TERMS_URL_INVALID The specified <a href="https://corefork.telegram.org/constructor/invoice">invoice</a>.<code>terms_url</code> is invalid.</c></para>
 /// <para><c>400 TODO_ITEMS_EMPTY A checklist was specified, but no <a href="https://corefork.telegram.org/api/todo">checklist items</a> were passed.</c></para>
+/// <para><c>400 TODO_ITEMS_TOO_MUCH You specified too many todo list items.</c></para>
 /// <para><c>400 TODO_ITEM_DUPLICATE Duplicate <a href="https://corefork.telegram.org/api/todo">checklist items</a> detected.</c></para>
 /// <para><c>406 TOPIC_CLOSED This topic was closed, you can't send messages to it anymore.</c></para>
 /// <para><c>406 TOPIC_DELETED The specified topic was deleted.</c></para>
 /// <para><c>400 TTL_MEDIA_INVALID Invalid media Time To Live was provided.</c></para>
 /// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels.</c></para>
+/// <para><c>400 USER_BOT_TO_BOT_DISABLED Bot-to-bot messaging is disabled because one of the two bots hasn't enabled the Bot to Bot setting in @BotFather.</c></para>
 /// <para><c>403 USER_IS_BLOCKED You were blocked by this user.</c></para>
 /// <para><c>400 USER_IS_BOT Bots can't send messages to other bots.</c></para>
 /// <para><c>400 VIDEO_CONTENT_TYPE_INVALID The video's content type is invalid.</c></para>
@@ -114,7 +119,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 WEBPAGE_MEDIA_EMPTY Webpage media empty.</c></para>
 /// <para><c>400 WEBPAGE_NOT_FOUND A preview for the specified webpage <code>url</code> could not be generated.</c></para>
 /// <para><c>400 WEBPAGE_URL_INVALID The specified webpage <code>url</code> is invalid.</c></para>
-/// <para><c>400 YOU_BLOCKED_USER You blocked this user. </c></para>
+/// <para><c>400 YOU_BLOCKED_USER You blocked this user.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.sendMedia" /></para>
 /// </summary>
 /// <remarks>
@@ -146,7 +151,7 @@ public sealed partial class RequestSendMedia : IRequest<MyTelegram.Schema.IUpdat
     public bool ClearDraft { get; set; }
 
     /// <summary>
-    /// Only for bots, disallows forwarding and saving of the messages, even if the destination chat doesn't have <a href="https://telegram.org/blog/protected-content-delete-by-date-and-more">content protection</a> enabled
+    /// Only for bots, disallows forwarding and saving of the messages, even if the destination chat doesn't have <a href="https://telegram.org/blog/content-protection-delete-by-date-and-more">content protection</a> enabled
     /// </summary>
     public bool Noforwards { get; set; }
 
@@ -189,7 +194,7 @@ public sealed partial class RequestSendMedia : IRequest<MyTelegram.Schema.IUpdat
     public string Message { get; set; }
 
     /// <summary>
-    /// Random ID to avoid resending the same message
+    /// Random ID to avoid resending the same message. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
@@ -211,7 +216,7 @@ public sealed partial class RequestSendMedia : IRequest<MyTelegram.Schema.IUpdat
     public int? ScheduleDate { get; set; }
 
     /// <summary>
-    ///  
+    /// Once sent, this message will be automatically re-scheduled to be re-sent again this many seconds in the future, see <a href="https://corefork.telegram.org/api/scheduled-messages#repeating-scheduled-messages">here »</a> for more info on repeating scheduled messages.
     /// </summary>
     public int? ScheduleRepeatPeriod { get; set; }
 
@@ -243,46 +248,48 @@ public sealed partial class RequestSendMedia : IRequest<MyTelegram.Schema.IUpdat
     /// </summary>
     public MyTelegram.Schema.ISuggestedPost? SuggestedPost { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Silent) { Flags = Flags.SetBit(5); }
-        if (Background) { Flags = Flags.SetBit(6); }
-        if (ClearDraft) { Flags = Flags.SetBit(7); }
-        if (Noforwards) { Flags = Flags.SetBit(14); }
-        if (UpdateStickersetsOrder) { Flags = Flags.SetBit(15); }
-        if (InvertMedia) { Flags = Flags.SetBit(16); }
-        if (AllowPaidFloodskip) { Flags = Flags.SetBit(19); }
-        if (ReplyTo != null) { Flags = Flags.SetBit(0); }
-        if (ReplyMarkup != null) { Flags = Flags.SetBit(2); }
-        if (Entities?.Count > 0) { Flags = Flags.SetBit(3); }
-        if (/*ScheduleDate != 0 && */ScheduleDate.HasValue) { Flags = Flags.SetBit(10); }
-        if (/*ScheduleRepeatPeriod != 0 && */ScheduleRepeatPeriod.HasValue) { Flags = Flags.SetBit(24); }
-        if (SendAs != null) { Flags = Flags.SetBit(13); }
-        if (QuickReplyShortcut != null) { Flags = Flags.SetBit(17); }
-        if (/*Effect != 0 &&*/ Effect.HasValue) { Flags = Flags.SetBit(18); }
-        if (/*AllowPaidStars != 0 &&*/ AllowPaidStars.HasValue) { Flags = Flags.SetBit(21); }
-        if (SuggestedPost != null) { Flags = Flags.SetBit(22); }
+        var flags = 0;
+        if (Silent) { flags = flags.SetBit(5); }
+        if (Background) { flags = flags.SetBit(6); }
+        if (ClearDraft) { flags = flags.SetBit(7); }
+        if (Noforwards) { flags = flags.SetBit(14); }
+        if (UpdateStickersetsOrder) { flags = flags.SetBit(15); }
+        if (InvertMedia) { flags = flags.SetBit(16); }
+        if (AllowPaidFloodskip) { flags = flags.SetBit(19); }
+        if (ReplyTo != null) { flags = flags.SetBit(0); }
+        if (ReplyMarkup != null) { flags = flags.SetBit(2); }
+        if (Entities?.Count > 0) { flags = flags.SetBit(3); }
+        if (/*ScheduleDate != 0 && */ScheduleDate.HasValue) { flags = flags.SetBit(10); }
+        if (/*ScheduleRepeatPeriod != 0 && */ScheduleRepeatPeriod.HasValue) { flags = flags.SetBit(24); }
+        if (SendAs != null) { flags = flags.SetBit(13); }
+        if (QuickReplyShortcut != null) { flags = flags.SetBit(17); }
+        if (/*Effect != 0 &&*/ Effect.HasValue) { flags = flags.SetBit(18); }
+        if (/*AllowPaidStars != 0 &&*/ AllowPaidStars.HasValue) { flags = flags.SetBit(21); }
+        if (SuggestedPost != null) { flags = flags.SetBit(22); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(ReplyTo); }
+        if (flags.IsBitSet(0)) { writer.Write(ReplyTo); }
         writer.Write(Media);
         writer.Write(Message);
         writer.Write(RandomId);
-        if (Flags.IsBitSet(2)) { writer.Write(ReplyMarkup); }
-        if (Flags.IsBitSet(3)) { writer.Write(Entities); }
-        if (Flags.IsBitSet(10)) { writer.Write(ScheduleDate.Value); }
-        if (Flags.IsBitSet(24)) { writer.Write(ScheduleRepeatPeriod.Value); }
-        if (Flags.IsBitSet(13)) { writer.Write(SendAs); }
-        if (Flags.IsBitSet(17)) { writer.Write(QuickReplyShortcut); }
-        if (Flags.IsBitSet(18)) { writer.Write(Effect.Value); }
-        if (Flags.IsBitSet(21)) { writer.Write(AllowPaidStars.Value); }
-        if (Flags.IsBitSet(22)) { writer.Write(SuggestedPost); }
+        if (flags.IsBitSet(2)) { writer.Write(ReplyMarkup); }
+        if (flags.IsBitSet(3)) { writer.Write(Entities); }
+        if (flags.IsBitSet(10)) { writer.Write(ScheduleDate.Value); }
+        if (flags.IsBitSet(24)) { writer.Write(ScheduleRepeatPeriod.Value); }
+        if (flags.IsBitSet(13)) { writer.Write(SendAs); }
+        if (flags.IsBitSet(17)) { writer.Write(QuickReplyShortcut); }
+        if (flags.IsBitSet(18)) { writer.Write(Effect.Value); }
+        if (flags.IsBitSet(21)) { writer.Write(AllowPaidStars.Value); }
+        if (flags.IsBitSet(22)) { writer.Write(SuggestedPost); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

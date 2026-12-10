@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Stories;
 /// <para><c>400 REACTION_INVALID The specified reaction is invalid.</c></para>
 /// <para><c>400 STORIES_NEVER_CREATED This peer hasn't ever posted any stories.</c></para>
 /// <para><c>400 STORY_ID_EMPTY You specified no story IDs.</c></para>
-/// <para><c>400 STORY_ID_INVALID The specified story ID is invalid. </c></para>
+/// <para><c>400 STORY_ID_INVALID The specified story ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.sendReaction" /></para>
 /// </summary>
 /// <remarks>
@@ -48,16 +48,18 @@ public sealed partial class RequestSendReaction : IRequest<MyTelegram.Schema.IUp
     /// </summary>
     public MyTelegram.Schema.IReaction Reaction { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (AddToRecent) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (AddToRecent) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(StoryId);
         writer.Write(Reaction);

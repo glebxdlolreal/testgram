@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 SAVED_ID_EMPTY The passed inputSavedStarGiftChat.saved_id is empty.</c></para>
-/// <para><c>400 STARGIFT_NOT_FOUND The specified gift was not found. </c></para>
+/// <para><c>400 STARGIFT_NOT_FOUND The specified gift was not found.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.updateStarGiftPrice" /></para>
 /// </summary>
 /// <remarks>
@@ -30,13 +30,9 @@ public sealed partial class RequestUpdateStarGiftPrice : IRequest<MyTelegram.Sch
     /// </summary>
     public MyTelegram.Schema.IStarsAmount ResellAmount { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Stargift);
         writer.Write(ResellAmount);

@@ -30,7 +30,7 @@ public class Track3StatsTests
     {
         var input = new Mock<IRequestInput>(MockBehavior.Loose);
         input.SetupGet(x => x.UserId).Returns(userId);
-        input.SetupGet(x => x.Layer).Returns(224);
+        input.SetupGet(x => x.Layer).Returns(237);
         return input.Object;
     }
 
@@ -265,7 +265,7 @@ public class Track3StatsTests
         var chatConverter = new Mock<IChatConverterService>();
         chatConverter.Setup(c => c.GetChannelListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync(new List<IChat>
             {
                 new TChannel { Id = RepostChannelId, Title = "Reposter", Photo = new TChatPhotoEmpty() }

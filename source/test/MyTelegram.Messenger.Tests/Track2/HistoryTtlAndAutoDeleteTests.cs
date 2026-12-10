@@ -40,7 +40,7 @@ public sealed class HistoryTtlAndAutoDeleteTests
         mock.SetupGet(x => x.UserId).Returns(userId);
         mock.SetupGet(x => x.AuthKeyId).Returns(300L);
         mock.SetupGet(x => x.PermAuthKeyId).Returns(300L);
-        mock.SetupGet(x => x.Layer).Returns(224);
+        mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.ReqMsgId).Returns(888L);
         return mock.Object;
     }

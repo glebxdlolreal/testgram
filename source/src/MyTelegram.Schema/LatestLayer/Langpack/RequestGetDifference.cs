@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Langpack;
 /// Get new strings in language pack
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 LANG_PACK_INVALID The provided language pack is invalid. </c></para>
+/// <para><c>400 LANG_PACK_INVALID The provided language pack is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/langpack.getDifference" /></para>
 /// </summary>
 /// <remarks>
@@ -32,13 +32,9 @@ public sealed partial class RequestGetDifference : IRequest<MyTelegram.Schema.IL
     /// </summary>
     public int FromVersion { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(LangPack);
         writer.Write(LangCode);

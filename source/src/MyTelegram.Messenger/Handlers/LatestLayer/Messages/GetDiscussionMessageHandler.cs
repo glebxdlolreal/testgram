@@ -72,11 +72,10 @@ internal sealed class GetDiscussionMessageHandler(IPeerHelper peerHelper, IQuery
             threadMessages,
             null,
             null,
-            null,
-            input.Layer);
+            null);
         var photoReadModels = await photoAppService.GetPhotosAsync(channelReadModels);
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
-        var chats = chatConverterService.ToChannelList(input, channelReadModels, photoReadModels, channelMemberReadModels, layer: input.Layer);
+        var chats = chatConverterService.ToChannelList(input, channelReadModels, photoReadModels, channelMemberReadModels);
 
         // messages.discussionMessage carries the users referenced by the returned messages; without
         // them the client cannot render the sender of the thread starter.
@@ -88,7 +87,7 @@ internal sealed class GetDiscussionMessageHandler(IPeerHelper peerHelper, IQuery
 
         var users = userIds.Count == 0
             ? []
-            : await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer);
+            : await userConverterService.GetUserListAsync(input, userIds);
 
         // The thread starter's sender is somebody the caller may have no relationship with — they are
         // reading a comment section without joining the group — so it goes out as min and gets

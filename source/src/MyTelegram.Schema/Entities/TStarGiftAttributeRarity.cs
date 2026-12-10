@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Exact rarity value for a collectible gift attribute.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftAttributeRarity" /></para>
 /// </summary>
 [TlObject(0x36437737)]
@@ -10,17 +11,13 @@ public sealed partial class TStarGiftAttributeRarity : IStarGiftAttributeRarity
 {
     public uint ConstructorId => 0x36437737;
     /// <summary>
-    ///  
+    /// Probability of this attribute, in permille
     /// </summary>
     public int Permille { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Permille);
     }

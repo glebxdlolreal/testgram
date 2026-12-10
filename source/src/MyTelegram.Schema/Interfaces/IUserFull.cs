@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TUserFull"/> See <a href="https://corefork.telegram.org/constructor/userFull" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TUserFull), nameof(TUserFull))]
-public interface IUserFull : IObject
+public partial interface IUserFull : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -109,16 +109,14 @@ public interface IUserFull : IObject
     bool DisplayGiftsButton { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, <a href="https://corefork.telegram.org/api/content-protection#for-users">content protection »</a> was enabled in this private chat by us.
     /// </summary>
     bool NoforwardsMyEnabled { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, <a href="https://corefork.telegram.org/api/content-protection#for-users">content protection »</a> was enabled in this private chat by this user.
     /// </summary>
     bool NoforwardsPeerEnabled { get; set; }
-
-    bool UnofficialSecurityRisk { get; set; }
 
     /// <summary>
     /// User ID
@@ -325,10 +323,8 @@ public interface IUserFull : IObject
     MyTelegram.Schema.IDocument? SavedMusic { get; set; }
 
     /// <summary>
-    ///  
+    /// A private note for this contact, only visible to us; see <a href="https://corefork.telegram.org/api/contacts#private-notes-for-contacts">here »</a> for more info on contact notes.
     /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
     MyTelegram.Schema.ITextWithEntities? Note { get; set; }
-
-    long? BotManagerId { get; set; }
 }

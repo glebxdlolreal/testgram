@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// A <a href="https://corefork.telegram.org/api/forum#forum-topics">forum topic »</a> was pinned or unpinned.
 /// <para>See <a href="https://corefork.telegram.org/constructor/updatePinnedForumTopic" /></para>
 /// </summary>
 [TlObject(0x683b2c52)]
@@ -15,31 +16,33 @@ public sealed partial class TUpdatePinnedForumTopic : IUpdate
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether the topic was pinned or unpinned
     /// </summary>
     public bool Pinned { get; set; }
 
     /// <summary>
-    ///  
+    /// The supergroup forum, private chat (for forum-enabled bots) or bot forum (for users) where the topic is located.
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer Peer { get; set; }
 
     /// <summary>
-    ///  
+    /// The topic ID
     /// </summary>
     public int TopicId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Pinned) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Pinned) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(TopicId);
     }

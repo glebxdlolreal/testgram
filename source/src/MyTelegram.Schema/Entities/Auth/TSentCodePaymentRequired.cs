@@ -3,15 +3,15 @@
 namespace MyTelegram.Schema.Auth;
 
 /// <summary>
-/// Official apps may receive this constructor, indicating that due to the high cost of SMS verification codes for the user's country/provider, the user must purchase a <a href="https://corefork.telegram.org/api/premium">Telegram Premium</a> subscription in order to proceed with the login/signup.
+/// Official apps may receive this constructor, indicating that due to the high cost of SMS verification codes for the user's country/provider, the user must purchase a <a href="https://corefork.telegram.org/api/premium">Telegram Premium</a> subscription in order to proceed with the login/signup, see <a href="https://corefork.telegram.org/api/auth#paid-auth">here »</a> for more info.
 /// <para>See <a href="https://corefork.telegram.org/constructor/auth.sentCodePaymentRequired" /></para>
 /// </summary>
-[TlObject(0xe0955a3c)]
+[TlObject(0xf8827ebf)]
 public sealed partial class TSentCodePaymentRequired : ISentCode
 {
-    public uint ConstructorId => 0xe0955a3c;
+    public uint ConstructorId => 0xf8827ebf;
     /// <summary>
-    /// Store identifier of the Telegram Premium subscription.
+    /// For official apps, tore identifier of the Telegram Premium subscription.
     /// </summary>
     public string StoreProduct { get; set; }
 
@@ -31,27 +31,29 @@ public sealed partial class TSentCodePaymentRequired : ISentCode
     public string SupportEmailSubject { get; set; }
 
     /// <summary>
-    ///  
+    /// Duration in days of the <a href="https://corefork.telegram.org/api/premium">Telegram Premium</a> subscription granted by this purchase.
+    /// </summary>
+    public int PremiumDays { get; set; }
+
+    /// <summary>
+    /// Three-letter ISO 4217 <a href="https://corefork.telegram.org/bots/payments#supported-currencies">currency</a> code.
     /// </summary>
     public string Currency { get; set; }
 
     /// <summary>
-    ///  
+    /// Total price in the smallest units of the currency (integer, not float/double). For example, for a price of <code>US$ 1.45</code> pass <code>amount = 145</code>. See the exp parameter in <a href="https://corefork.telegram.org/bots/payments/currencies.json">currencies.json</a>, it shows the number of digits past the decimal point for each currency (2 for the majority of currencies).
     /// </summary>
     public long Amount { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(StoreProduct);
         writer.Write(PhoneCodeHash);
         writer.Write(SupportEmailAddress);
         writer.Write(SupportEmailSubject);
+        writer.Write(PremiumDays);
         writer.Write(Currency);
         writer.Write(Amount);
     }
@@ -62,6 +64,7 @@ public sealed partial class TSentCodePaymentRequired : ISentCode
         PhoneCodeHash = buffer.ReadString();
         SupportEmailAddress = buffer.ReadString();
         SupportEmailSubject = buffer.ReadString();
+        PremiumDays = buffer.ReadInt32();
         Currency = buffer.ReadString();
         Amount = buffer.ReadInt64();
     }

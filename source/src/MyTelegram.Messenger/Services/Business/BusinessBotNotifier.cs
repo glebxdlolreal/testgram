@@ -157,7 +157,7 @@ public sealed class BusinessBotNotifier(
             updates.Add(new TUpdateBotNewBusinessMessage
             {
                 ConnectionId = connection.ConnectionId,
-                Message = messageConverterService.ToMessage(ownerUserId, item, layer: requestInfo.Layer),
+                Message = messageConverterService.ToMessage(ownerUserId, item),
                 ReplyToMessage = await GetReplyToMessageAsync(ownerUserId, item),
                 Qts = 0
             });

@@ -60,13 +60,13 @@ internal sealed class GetExportedInvitesHandler(
         var channelIds = peers.Where(p => p.PeerType == PeerType.Channel).Select(p => p.PeerId).Distinct().ToList();
         if (channelIds.Count > 0)
         {
-            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer));
+            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds));
         }
 
         var userIds = peers.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).Distinct().ToList();
         if (userIds.Count > 0)
         {
-            users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer));
+            users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false));
         }
 
         return new TExportedInvites

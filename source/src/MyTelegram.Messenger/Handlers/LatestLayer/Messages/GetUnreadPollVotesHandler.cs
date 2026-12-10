@@ -94,8 +94,7 @@ internal sealed class GetUnreadPollVotesHandler(
             unreadMessages,
             polls.Where(p => pollIdsWithUnreadVotes.Contains(p.PollId)).ToList(),
             chosenOptions,
-            null,
-            input.Layer);
+            null);
 
         return new TMessages
         {

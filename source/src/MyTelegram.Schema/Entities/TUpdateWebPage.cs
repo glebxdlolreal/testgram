@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// An <a href="https://instantview.telegram.org/">instant view</a> webpage preview was generated
+/// An <a href="https://instantview.telegram.org">instant view</a> webpage preview was generated
 /// <para>See <a href="https://corefork.telegram.org/constructor/updateWebPage" /></para>
 /// </summary>
 [TlObject(0x7f891213)]
@@ -26,13 +26,9 @@ public sealed partial class TUpdateWebPage : IUpdate
     /// </summary>
     public int PtsCount { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Webpage);
         writer.Write(Pts);

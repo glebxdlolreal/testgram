@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema.Account;
 
 /// <summary>
-/// Obtain a list of <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses »</a> for owned <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gifts</a>.
+/// Obtain a list of <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses »</a> for owned or <a href="https://corefork.telegram.org/api/gifts#hosted-collectible-gifts">hosted collectible gifts »</a>.
 /// <para>See <a href="https://corefork.telegram.org/method/account.getCollectibleEmojiStatuses" /></para>
 /// </summary>
 /// <remarks>
@@ -19,13 +19,9 @@ public sealed partial class RequestGetCollectibleEmojiStatuses : IRequest<MyTele
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Hash);
     }

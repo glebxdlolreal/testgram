@@ -12,7 +12,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 IMPORT_FORMAT_UNRECOGNIZED The specified chat export file was exported from an unsupported chat app.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para><c>406 PREVIOUS_CHAT_IMPORT_ACTIVE_WAIT_%dMIN Import for this chat is already in progress, wait %d minutes before starting a new one.</c></para>
-/// <para><c>400 USER_NOT_MUTUAL_CONTACT The provided user is not a mutual contact. </c></para>
+/// <para><c>400 USER_NOT_MUTUAL_CONTACT The provided user is not a mutual contact.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.initHistoryImport" /></para>
 /// </summary>
 /// <remarks>
@@ -40,13 +40,9 @@ public sealed partial class RequestInitHistoryImport : IRequest<MyTelegram.Schem
     /// </summary>
     public int MediaCount { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(File);

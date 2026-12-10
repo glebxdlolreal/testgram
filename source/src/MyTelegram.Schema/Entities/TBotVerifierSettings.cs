@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Info about the current <a href="https://corefork.telegram.org/api/bots/verification">verifier bot »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/botVerifierSettings" /></para>
 /// </summary>
-[TlObject(0xb0cd6617)]
+[TlObject(0xa12aefff)]
 public sealed partial class TBotVerifierSettings : IBotVerifierSettings
 {
-    public uint ConstructorId => 0xb0cd6617;
+    public uint ConstructorId => 0xa12aefff;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -32,23 +32,26 @@ public sealed partial class TBotVerifierSettings : IBotVerifierSettings
 
     /// <summary>
     /// An optional default description for the verification
+    /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
-    public string? CustomDescription { get; set; }
+    public MyTelegram.Schema.ITextWithEntities? CustomDescription { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (CanModifyCustomDescription) { Flags = Flags.SetBit(1); }
-        if (CustomDescription != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (CanModifyCustomDescription) { flags = flags.SetBit(1); }
+        if (CustomDescription != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Icon);
         writer.Write(Company);
-        if (Flags.IsBitSet(0)) { writer.Write(CustomDescription); }
+        if (flags.IsBitSet(0)) { writer.Write(CustomDescription); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -57,6 +60,6 @@ public sealed partial class TBotVerifierSettings : IBotVerifierSettings
         if (Flags.IsBitSet(1)) { CanModifyCustomDescription = true; }
         Icon = buffer.ReadInt64();
         Company = buffer.ReadString();
-        if (Flags.IsBitSet(0)) { CustomDescription = buffer.ReadString(); }
+        if (Flags.IsBitSet(0)) { CustomDescription = buffer.Read<MyTelegram.Schema.ITextWithEntities>(); }
     }
 }

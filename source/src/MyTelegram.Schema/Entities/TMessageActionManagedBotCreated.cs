@@ -3,21 +3,21 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// <para>See <a href="" /></para>
+/// Service message sent by a user to a manager bot when a new <a href="https://corefork.telegram.org/api/bots/managed-bots">managed bot »</a> is created through it, by invoking <a href="https://corefork.telegram.org/method/messages.sendBotRequestedPeer">messages.sendBotRequestedPeer</a> with a <a href="https://corefork.telegram.org/constructor/requestPeerTypeCreateBot">requestPeerTypeCreateBot</a>, see <a href="https://corefork.telegram.org/api/bots/buttons#requesting-a-managed-bot">here »</a> for more info.
+/// <para>See <a href="https://corefork.telegram.org/constructor/messageActionManagedBotCreated" /></para>
 /// </summary>
 [TlObject(0x16605e3e)]
 public sealed partial class TMessageActionManagedBotCreated : IMessageAction
 {
     public uint ConstructorId => 0x16605e3e;
+    /// <summary>
+    /// ID of the newly created managed bot
+    /// </summary>
     public long BotId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(BotId);
     }

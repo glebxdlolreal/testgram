@@ -3,34 +3,49 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// <para>See <a href="" /></para>
+/// Used in a <a href="https://corefork.telegram.org/constructor/keyboardButtonRequestPeer">keyboardButtonRequestPeer</a> by a <a href="https://corefork.telegram.org/api/bots/managed-bots">manager bot</a> to ask a user to create a new <a href="https://corefork.telegram.org/api/bots/managed-bots">managed bot »</a>, see <a href="https://corefork.telegram.org/api/bots/buttons#requesting-a-managed-bot">here »</a> for more info.
+/// <para>See <a href="https://corefork.telegram.org/constructor/requestPeerTypeCreateBot" /></para>
 /// </summary>
 [TlObject(0x3e81e078)]
 public sealed partial class TRequestPeerTypeCreateBot : IRequestPeerType
 {
     public uint ConstructorId => 0x3e81e078;
+    /// <summary>
+    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
+    /// </summary>
     public int Flags { get; set; }
 
+    /// <summary>
+    /// If set, requests to create a managed bot; must always be set.
+    /// </summary>
     public bool BotManaged { get; set; }
 
+    /// <summary>
+    /// If set, the name to pre-fill in the managed bot creation flow
+    /// </summary>
     public string? SuggestedName { get; set; }
 
+    /// <summary>
+    /// If set, the username to pre-fill in the managed bot creation flow
+    /// </summary>
     public string? SuggestedUsername { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (BotManaged) { Flags = Flags.SetBit(0); }
-        if (SuggestedName != null) { Flags = Flags.SetBit(1); }
-        if (SuggestedUsername != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (BotManaged) { flags = flags.SetBit(0); }
+        if (SuggestedName != null) { flags = flags.SetBit(1); }
+        if (SuggestedUsername != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(SuggestedName); }
-        if (Flags.IsBitSet(2)) { writer.Write(SuggestedUsername); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(SuggestedName); }
+        if (flags.IsBitSet(2)) { writer.Write(SuggestedUsername); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -231,7 +231,7 @@ internal sealed class SendCodeHandler(
                     return (null, true);
                 }
 
-                var user = userConverterService.ToUser(input, userReadModel, null, layer: input.Layer);
+                var user = userConverterService.ToUser(input, userReadModel, null);
                 await eventBus.PublishAsync(new UserSignInSuccessEvent(
                     input.ReqMsgId,
                     input.AuthKeyId,

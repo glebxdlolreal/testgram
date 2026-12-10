@@ -107,8 +107,7 @@ internal sealed class GetCollectibleInfoHandler(
         }
 
         // The converter applies the holder's phone number privacy rules for this caller.
-        var user = await userConverterService.GetUserAsync(input, holder.UserId, skipSetContactProperties: false,
-            layer: input.Layer);
+        var user = await userConverterService.GetUserAsync(input, holder.UserId, skipSetContactProperties: false);
 
         return user is TUser { Phone.Length: > 0 };
     }

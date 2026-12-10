@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>400 PASSWORD_HASH_INVALID The provided password hash is invalid.</c></para>
 /// <para><c>400 PASSWORD_MISSING You must <a href="https://corefork.telegram.org/api/srp">enable 2FA</a> before executing this operation.</c></para>
 /// <para><c>400 PASSWORD_TOO_FRESH_%d The password was modified less than 24 hours ago, try again in %d seconds.</c></para>
-/// <para><c>400 SESSION_TOO_FRESH_%d This session was created less than 24 hours ago, try again in %d seconds. </c></para>
+/// <para><c>400 SESSION_TOO_FRESH_%d This session was created less than 24 hours ago, try again in %d seconds.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getStarsRevenueWithdrawalUrl" /></para>
 /// </summary>
 /// <remarks>
@@ -37,7 +37,7 @@ public sealed partial class RequestGetStarsRevenueWithdrawalUrl : IRequest<MyTel
     public MyTelegram.Schema.IInputPeer Peer { get; set; }
 
     /// <summary>
-    /// The amount of stars or nanotons to withdraw.
+    /// The amount of stars or nanograms to withdraw.
     /// </summary>
     public long? Amount { get; set; }
 
@@ -47,19 +47,21 @@ public sealed partial class RequestGetStarsRevenueWithdrawalUrl : IRequest<MyTel
     /// </summary>
     public MyTelegram.Schema.IInputCheckPasswordSRP Password { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Ton) { Flags = Flags.SetBit(0); }
-        if (/*Amount != 0 &&*/ Amount.HasValue) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Ton) { flags = flags.SetBit(0); }
+        if (/*Amount != 0 &&*/ Amount.HasValue) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(1)) { writer.Write(Amount.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(Amount.Value); }
         writer.Write(Password);
     }
 

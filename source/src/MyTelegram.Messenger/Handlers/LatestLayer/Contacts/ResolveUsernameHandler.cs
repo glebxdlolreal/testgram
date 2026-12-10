@@ -55,7 +55,7 @@ internal sealed class ResolveUsernameHandler(
                         break;
                     }
 
-                    var user = await userConverterService.GetUserAsync(input, userNameReadModel.PeerId, false, false, input.Layer);
+                    var user = await userConverterService.GetUserAsync(input, userNameReadModel.PeerId, false, false);
                     return new TResolvedPeer
                     {
                         Chats = new TVector<IChat>(),
@@ -77,7 +77,7 @@ internal sealed class ResolveUsernameHandler(
                             var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
                             return new TResolvedPeer
                             {
-                                Chats = new TVector<IChat>(chatConverterService.ToChannel(input, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberReadModel?.Left ?? true, input.Layer)),
+                                Chats = new TVector<IChat>(chatConverterService.ToChannel(input, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberReadModel?.Left ?? true)),
                                 Peer = new TPeerChannel
                                 {
                                     ChannelId = userNameReadModel.PeerId

@@ -193,7 +193,7 @@ internal sealed class GetStoryReactionsListHandler(
 
                     storyReactions.Add(new TStoryReactionPublicForward
                     {
-                        Message = messageConverterService.ToMessage(input.UserId, fwdMsg, layer: input.Layer)
+                        Message = messageConverterService.ToMessage(input.UserId, fwdMsg)
                     });
                     break;
                 }
@@ -202,11 +202,11 @@ internal sealed class GetStoryReactionsListHandler(
 
         var userList = pageUserIds.Count == 0
             ? []
-            : await userConverterService.GetUserListAsync(input, pageUserIds.ToList(), false, false, input.Layer);
+            : await userConverterService.GetUserListAsync(input, pageUserIds.ToList(), false, false);
 
         var chatList = pageChannelIds.Count == 0 || chatConverterService == null
             ? []
-            : await chatConverterService.GetChannelListAsync(input, pageChannelIds.ToList(), layer: input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, pageChannelIds.ToList());
 
         var consumed = offset + page.Count;
 

@@ -69,7 +69,7 @@ internal sealed class GetUserPhotosHandler(
         }
 
         var user = await userConverterService.GetUserAsync(input, peer.PeerId, skipSetContactProperties: false,
-            skipPrivacy: false, layer: input.Layer);
+            skipPrivacy: false);
         var users = new TVector<IUser>(user);
 
         // Peers in the target's main blocklist cannot view any of the target's profile or fallback photos.

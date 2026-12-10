@@ -4,7 +4,7 @@ internal sealed class MessageResponseConverter : IMessageResponseConverter, ITra
 {
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredMessage ToLayeredData(TMessage obj)
+    public TMessage ToLayeredData(TMessage obj)
     {
         return obj;
     }

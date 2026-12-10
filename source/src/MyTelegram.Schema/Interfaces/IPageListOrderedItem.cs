@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Represents an <a href="https://instantview.telegram.org/">instant view ordered list</a>
+/// Represents an <a href="https://instantview.telegram.org">instant view ordered list</a>
 /// <para>See <a href="https://corefork.telegram.org/type/PageListOrderedItem" /></para>
 /// </summary>
 /// <remarks>
@@ -13,10 +13,6 @@ namespace MyTelegram.Schema;
 /// </remarks>
 [JsonDerivedType(typeof(TPageListOrderedItemText), nameof(TPageListOrderedItemText))]
 [JsonDerivedType(typeof(TPageListOrderedItemBlocks), nameof(TPageListOrderedItemBlocks))]
-public interface IPageListOrderedItem : IObject
+public partial interface IPageListOrderedItem : IObject
 {
-    /// <summary>
-    /// Number of element within ordered list
-    /// </summary>
-    string Num { get; set; }
 }

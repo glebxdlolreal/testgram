@@ -3,9 +3,10 @@
 namespace MyTelegram.Schema.Payments;
 
 /// <summary>
+/// Accept or decline a previously received <a href="https://corefork.telegram.org/api/gifts#collectible-gift-purchase-offers">collectible gift purchase offer »</a>, see <a href="https://corefork.telegram.org/api/gifts#collectible-gift-purchase-offers">here »</a> for the full flow.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 MESSAGE_ID_INVALID The provided message id is invalid. </c></para>
+/// <para><c>400 MESSAGE_ID_INVALID The provided message id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.resolveStarGiftOffer" /></para>
 /// </summary>
 /// <remarks>
@@ -22,25 +23,27 @@ public sealed partial class RequestResolveStarGiftOffer : IRequest<MyTelegram.Sc
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, declines the offer; otherwise, accepts it.
     /// </summary>
     public bool Decline { get; set; }
 
     /// <summary>
-    ///  
+    /// Identifier of the <a href="https://corefork.telegram.org/constructor/messageActionStarGiftPurchaseOffer">messageActionStarGiftPurchaseOffer</a> service message describing the offer to act upon.
     /// </summary>
     public int OfferMsgId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Decline) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Decline) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(OfferMsgId);
     }
 

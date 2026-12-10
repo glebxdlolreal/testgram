@@ -621,7 +621,7 @@ public sealed class PaidMediaService(
         try
         {
             var user = await queryProcessor.ProcessAsync(new GetUserByIdQuery(userId));
-            return user == null ? null : userConverterService.ToUser(input, user, layer: input.Layer);
+            return user == null ? null : userConverterService.ToUser(input, user);
         }
         catch
         {

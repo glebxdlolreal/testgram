@@ -16,7 +16,7 @@ public sealed partial class TVideoSize : IVideoSize
     public int Flags { get; set; }
 
     /// <summary>
-    /// <code>u</code> for animated profile pictures, and <code>v</code> for trimmed and downscaled video previews
+    /// <a href="https://corefork.telegram.org/api/files#videosizetype-values">videoSize.type value »</a>
     /// </summary>
     public string Type { get; set; }
 
@@ -40,21 +40,23 @@ public sealed partial class TVideoSize : IVideoSize
     /// </summary>
     public double? VideoStartTs { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (VideoStartTs>0) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (VideoStartTs>0) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Type);
         writer.Write(W);
         writer.Write(H);
         writer.Write(Size);
-        if (Flags.IsBitSet(0)) { writer.Write(VideoStartTs.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(VideoStartTs.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

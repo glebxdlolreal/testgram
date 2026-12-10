@@ -61,7 +61,7 @@ public sealed class ChannelUpdateNotifier(
             Date = date
         };
 
-        var channel = await chatConverterService.GetChannelAsync(request, channelId, false, false, layer,
+        var channel = await chatConverterService.GetChannelAsync(request, channelId, false, false,
             throwIfNotFound: false);
         if (channel != null)
         {

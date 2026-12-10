@@ -38,7 +38,7 @@ internal sealed class GetAuthorizationFormHandler(
             RequiredTypes = requiredTypes,
             Values = await passportValueStore.ToSecureValuesAsync(input.UserId, documents),
             Errors = await passportErrorStore.GetAsync(input.UserId, obj.BotId),
-            Users = new TVector<IUser>(userConverterService.ToUser(input, bot.ReadModel, layer: input.Layer)),
+            Users = new TVector<IUser>(userConverterService.ToUser(input, bot.ReadModel)),
             PrivacyPolicyUrl = bot.PrivacyPolicyUrl
         };
     }

@@ -72,10 +72,10 @@ internal sealed class GetStarsSubscriptionsHandler(
 
         var chats = channelIds.Count == 0
             ? []
-            : await chatConverterService.GetChannelListAsync(input, channelIds, memberships, input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, channelIds, memberships);
         var users = botIds.Count == 0
             ? []
-            : await userConverterService.GetUserListAsync(input, botIds, layer: input.Layer);
+            : await userConverterService.GetUserListAsync(input, botIds);
 
         return new TStarsStatus
         {

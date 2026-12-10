@@ -51,6 +51,7 @@ namespace MyTelegram.Services.NativeAot;
 [JsonSerializable(typeof(MyTelegram.Core.PushDataReceivedEvent))]
 [JsonSerializable(typeof(MyTelegram.Core.PushMessageToPeerEvent))]
 [JsonSerializable(typeof(MyTelegram.Core.PushNotificationCreatedEvent))]
+[JsonSerializable(typeof(MyTelegram.Core.QuickAckEvent))]
 [JsonSerializable(typeof(MyTelegram.Core.RpcMessageHasSentEvent))]
 [JsonSerializable(typeof(MyTelegram.Core.SessionPasswordStateChangedEvent))]
 [JsonSerializable(typeof(MyTelegram.Core.SessionRevokedEvent))]

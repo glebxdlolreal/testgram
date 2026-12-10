@@ -58,7 +58,7 @@ internal sealed class GetBotRecommendationsHandler(
             return new TUsers { Users = new TVector<IUser>() };
         }
 
-        var users = await userConverterService.GetUserListAsync(input, recommendation.Ids, layer: input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, recommendation.Ids);
 
         if (isPremium)
         {

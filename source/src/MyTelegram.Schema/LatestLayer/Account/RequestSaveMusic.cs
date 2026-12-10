@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Adds or removes a song from the current user's profile <a href="https://corefork.telegram.org/api/profile#music">see here »</a> for more info on the music tab of the profile page.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 DOCUMENT_INVALID The specified document is invalid. </c></para>
+/// <para><c>400 DOCUMENT_INVALID The specified document is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.saveMusic" /></para>
 /// </summary>
 /// <remarks>
@@ -39,19 +39,21 @@ public sealed partial class RequestSaveMusic : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputDocument? AfterId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Unsave) { Flags = Flags.SetBit(0); }
-        if (AfterId != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Unsave) { flags = flags.SetBit(0); }
+        if (AfterId != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
-        if (Flags.IsBitSet(1)) { writer.Write(AfterId); }
+        if (flags.IsBitSet(1)) { writer.Write(AfterId); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

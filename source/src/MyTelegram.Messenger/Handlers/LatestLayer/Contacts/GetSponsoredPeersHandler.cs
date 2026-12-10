@@ -61,10 +61,10 @@ internal sealed class GetSponsoredPeersHandler(
             .ToList();
 
         var resolvedChats = channelIds.Count > 0
-            ? (await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer)) ?? []
+            ? (await chatConverterService.GetChannelListAsync(input, channelIds)) ?? []
             : [];
         var resolvedUsers = userIds.Count > 0
-            ? (await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer)) ?? []
+            ? (await userConverterService.GetUserListAsync(input, userIds)) ?? []
             : [];
 
         // TDLib SponsoredMessageManager.cpp requires every sponsoredPeer.peer to be resolvable from chats/users.

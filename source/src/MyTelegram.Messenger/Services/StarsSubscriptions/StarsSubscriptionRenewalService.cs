@@ -309,14 +309,17 @@ public class StarsSubscriptionRenewalService(
     /// </summary>
     public static IReplyMarkup BuildTopupMarkup(string language, StarsSubscriptionDocument subscription)
     {
-        var rows = new TVector<IKeyboardButtonRow>
+        var rows = new TVector<IKeyboardInlineButtonRow>
         {
-            new TKeyboardButtonRow
+            new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonUrl
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
                 {
                     Text = ServerTexts.StarsTopupButton(language),
-                    Url = $"tg://stars_topup?balance={subscription.Amount}&purpose=subs"
+                    Type = new TInlineButtonTypeUrl
+                    {
+                        Url = $"tg://stars_topup?balance={subscription.Amount}&purpose=subs"
+                    }
                 })
             }
         };
@@ -325,13 +328,16 @@ public class StarsSubscriptionRenewalService(
         // period has no "12 months" price to offer.
         if (subscription.Period == ChatInviteSubscriptionPricing.MonthlyPeriod)
         {
-            rows.Add(new TKeyboardButtonRow
+            rows.Add(new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonUrl
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
                 {
                     Text = ServerTexts.StarsTopupYearButton(language),
-                    Url =
-                        $"tg://stars_topup?balance={subscription.Amount * AdvancePeriods}&purpose=subadvance12"
+                    Type = new TInlineButtonTypeUrl
+                    {
+                        Url =
+                            $"tg://stars_topup?balance={subscription.Amount * AdvancePeriods}&purpose=subadvance12"
+                    }
                 })
             });
         }

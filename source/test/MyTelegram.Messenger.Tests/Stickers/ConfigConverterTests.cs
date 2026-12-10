@@ -42,10 +42,10 @@ public class ConfigConverterTests
     {
         var config = (TConfig)BuildConfig();
 
-        config.ComputeFlag();
+        var flags = config.CalculateFlags();
 
         // Bit 4 of config.flags is preload_featured_stickers; a client only follows the crashing path when it
         // is set, so this is the assertion that actually protects the client.
-        config.Flags.IsBitSet(4).ShouldBeFalse();
+        flags.IsBitSet(4).ShouldBeFalse();
     }
 }

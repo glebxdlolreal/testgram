@@ -40,7 +40,7 @@ public sealed class LegacyBasicGroupsTests
         mock.SetupGet(x => x.UserId).Returns(userId);
         mock.SetupGet(x => x.AuthKeyId).Returns(400L);
         mock.SetupGet(x => x.PermAuthKeyId).Returns(400L);
-        mock.SetupGet(x => x.Layer).Returns(224);
+        mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.ReqMsgId).Returns(999L);
         return mock.Object;
     }
@@ -192,7 +192,7 @@ public sealed class LegacyBasicGroupsTests
         exPeer.RpcError.Message.ShouldBe("PEER_ID_INVALID");
 
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
-        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChatId, false, false, 224))
+        chatConverter.Setup(x => x.GetChannelAsync(It.IsAny<IRequestInput>(), ChatId, false, false, It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = ChatId, Title = "Legacy Group", Megagroup = true });
         var migrateHandler = new MigrateChatHandler(channelApp.Object, chatConverter.Object);
         var migrated = Unwrap<TUpdates>(await migrateHandler.HandleAsync(MakeInput(OwnerId), new RequestMigrateChat { ChatId = ChatId }));

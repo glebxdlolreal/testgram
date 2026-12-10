@@ -91,8 +91,8 @@ internal sealed class GetResaleStarGiftsHandler(
 
         var userIds = page.Where(d => d.OwnerUserId > 0).Select(d => d.OwnerUserId).Distinct().ToList();
         var channelIds = page.Where(d => d.OwnerChannelId > 0).Select(d => d.OwnerChannelId).Distinct().ToList();
-        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer) : [];
-        var chats = channelIds.Count > 0 ? await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer) : [];
+        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds) : [];
+        var chats = channelIds.Count > 0 ? await chatConverterService.GetChannelListAsync(input, channelIds) : [];
 
         return new TResaleStarGifts
         {

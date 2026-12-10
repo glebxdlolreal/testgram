@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Payments;
 /// Obtain a list of suggested <a href="https://corefork.telegram.org/api/bots/webapps">mini apps</a> with available <a href="https://corefork.telegram.org/api/bots/referrals">affiliate programs</a><code>order_by_revenue</code> and <code>order_by_date</code> are mutually exclusive: if neither is set, results are sorted by profitability.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>403 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>403 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getSuggestedStarRefBots" /></para>
 /// </summary>
 /// <remarks>
@@ -48,17 +48,19 @@ public sealed partial class RequestGetSuggestedStarRefBots : IRequest<MyTelegram
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (OrderByRevenue) { Flags = Flags.SetBit(0); }
-        if (OrderByDate) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (OrderByRevenue) { flags = flags.SetBit(0); }
+        if (OrderByDate) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Offset);
         writer.Write(Limit);

@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Details about the authorization request, for more info <a href="https://corefork.telegram.org/api/url-authorization">click here »</a>
 /// <para>See <a href="https://corefork.telegram.org/constructor/urlAuthResultRequest" /></para>
 /// </summary>
-[TlObject(0x3cd623ec)]
+[TlObject(0xbdca6167)]
 public sealed partial class TUrlAuthResultRequest : IUrlAuthResult
 {
-    public uint ConstructorId => 0x3cd623ec;
+    public uint ConstructorId => 0xbdca6167;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -21,16 +21,21 @@ public sealed partial class TUrlAuthResultRequest : IUrlAuthResult
     public bool RequestWriteAccess { get; set; }
 
     /// <summary>
-    ///  
+    /// The app/website is requesting the user's phone number; if the user consents, set <code>share_phone_number</code> when calling <a href="https://corefork.telegram.org/method/messages.acceptUrlAuth">messages.acceptUrlAuth</a>
     /// </summary>
     public bool RequestPhoneNumber { get; set; }
 
     /// <summary>
-    ///  
+    /// Can only be set if <code>match_codes</code> is also set; if set, clients must ask the user to select the matching code <em>before</em> showing the rest of the login confirmation UI, and must validate the selection with <a href="https://corefork.telegram.org/method/messages.checkUrlAuthMatchCode">messages.checkUrlAuthMatchCode</a> before proceeding
     /// </summary>
     public bool MatchCodesFirst { get; set; }
 
+    /// <summary>
+    /// Set if an OAuth request originated from an app rather than a website; when set, <code>domain</code> must be replaced in the confirmation prompt by <code>verified_app_name</code> (if present) or "Unverified App"
+    /// </summary>
     public bool IsApp { get; set; }
+
+    public bool RequestWallet { get; set; }
 
     /// <summary>
     /// Username of a bot, which will be used for user authorization. If not specified, the current bot's username will be assumed. The url's domain must be the same as the domain linked with the bot. See <a href="https://core.telegram.org/widgets/login#linking-your-domain-to-the-bot">Linking your domain to the bot</a> for more details.
@@ -44,66 +49,80 @@ public sealed partial class TUrlAuthResultRequest : IUrlAuthResult
     public string Domain { get; set; }
 
     /// <summary>
-    ///  
+    /// The browser the user used to make the OAuth request
     /// </summary>
     public string? Browser { get; set; }
 
     /// <summary>
-    ///  
+    /// The platform (operating system) of the user that made the OAuth request
     /// </summary>
     public string? Platform { get; set; }
 
     /// <summary>
-    ///  
+    /// The IP address of the user making the OAuth request
     /// </summary>
     public string? Ip { get; set; }
 
     /// <summary>
-    ///  
+    /// The location of the user, inferred from the IP address
     /// </summary>
     public string? Region { get; set; }
 
     /// <summary>
-    ///  
+    /// A list of emojis or codes, one of which is currently being shown on the login page of the website/app; the user must select the matching one and pass it to <a href="https://corefork.telegram.org/method/messages.acceptUrlAuth">messages.acceptUrlAuth</a>.<code>match_code</code>
     /// </summary>
     public TVector<string>? MatchCodes { get; set; }
 
     /// <summary>
-    ///  
+    /// May contain the ID of the account for which the login request was created; if it matches a logged-in account, clients should automatically switch to that account and re-invoke <a href="https://corefork.telegram.org/method/messages.requestUrlAuth">messages.requestUrlAuth</a> before showing the prompt
     /// </summary>
     public long? UserIdHint { get; set; }
 
+    /// <summary>
+    /// Can only be set if <code>is_app</code> is set and the app is verified; must replace <code>domain</code> in the confirmation prompt when present
+    /// </summary>
     public string? VerifiedAppName { get; set; }
 
-    public void ComputeFlag()
+    public long? TcSessionId { get; set; }
+
+    public string? TcClientId { get; set; }
+
+    public int CalculateFlags()
     {
-        if (RequestWriteAccess) { Flags = Flags.SetBit(0); }
-        if (RequestPhoneNumber) { Flags = Flags.SetBit(1); }
-        if (MatchCodesFirst) { Flags = Flags.SetBit(5); }
-        if (IsApp) { Flags = Flags.SetBit(6); }
-        if (Browser != null) { Flags = Flags.SetBit(2); }
-        if (Platform != null) { Flags = Flags.SetBit(2); }
-        if (Ip != null) { Flags = Flags.SetBit(2); }
-        if (Region != null) { Flags = Flags.SetBit(2); }
-        if (MatchCodes?.Count > 0) { Flags = Flags.SetBit(3); }
-        if (/*UserIdHint != 0 &&*/ UserIdHint.HasValue) { Flags = Flags.SetBit(4); }
-        if (VerifiedAppName != null) { Flags = Flags.SetBit(7); }
+        var flags = 0;
+        if (RequestWriteAccess) { flags = flags.SetBit(0); }
+        if (RequestPhoneNumber) { flags = flags.SetBit(1); }
+        if (MatchCodesFirst) { flags = flags.SetBit(5); }
+        if (IsApp) { flags = flags.SetBit(6); }
+        if (RequestWallet) { flags = flags.SetBit(8); }
+        if (Browser != null) { flags = flags.SetBit(2); }
+        if (Platform != null) { flags = flags.SetBit(2); }
+        if (Ip != null) { flags = flags.SetBit(2); }
+        if (Region != null) { flags = flags.SetBit(2); }
+        if (MatchCodes?.Count > 0) { flags = flags.SetBit(3); }
+        if (/*UserIdHint != 0 &&*/ UserIdHint.HasValue) { flags = flags.SetBit(4); }
+        if (VerifiedAppName != null) { flags = flags.SetBit(7); }
+        if (/*TcSessionId != 0 &&*/ TcSessionId.HasValue) { flags = flags.SetBit(9); }
+        if (TcClientId != null) { flags = flags.SetBit(10); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Bot);
         writer.Write(Domain);
-        if (Flags.IsBitSet(2)) { writer.Write(Browser); }
-        if (Flags.IsBitSet(2)) { writer.Write(Platform); }
-        if (Flags.IsBitSet(2)) { writer.Write(Ip); }
-        if (Flags.IsBitSet(2)) { writer.Write(Region); }
-        if (Flags.IsBitSet(3)) { writer.Write(MatchCodes); }
-        if (Flags.IsBitSet(4)) { writer.Write(UserIdHint.Value); }
-        if (Flags.IsBitSet(7)) { writer.Write(VerifiedAppName); }
+        if (flags.IsBitSet(2)) { writer.Write(Browser); }
+        if (flags.IsBitSet(2)) { writer.Write(Platform); }
+        if (flags.IsBitSet(2)) { writer.Write(Ip); }
+        if (flags.IsBitSet(2)) { writer.Write(Region); }
+        if (flags.IsBitSet(3)) { writer.Write(MatchCodes); }
+        if (flags.IsBitSet(4)) { writer.Write(UserIdHint.Value); }
+        if (flags.IsBitSet(7)) { writer.Write(VerifiedAppName); }
+        if (flags.IsBitSet(9)) { writer.Write(TcSessionId.Value); }
+        if (flags.IsBitSet(10)) { writer.Write(TcClientId); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -113,6 +132,7 @@ public sealed partial class TUrlAuthResultRequest : IUrlAuthResult
         if (Flags.IsBitSet(1)) { RequestPhoneNumber = true; }
         if (Flags.IsBitSet(5)) { MatchCodesFirst = true; }
         if (Flags.IsBitSet(6)) { IsApp = true; }
+        if (Flags.IsBitSet(8)) { RequestWallet = true; }
         Bot = buffer.Read<MyTelegram.Schema.IUser>();
         Domain = buffer.ReadString();
         if (Flags.IsBitSet(2)) { Browser = buffer.ReadString(); }
@@ -122,5 +142,7 @@ public sealed partial class TUrlAuthResultRequest : IUrlAuthResult
         if (Flags.IsBitSet(3)) { MatchCodes = buffer.Read<TVector<string>>(); }
         if (Flags.IsBitSet(4)) { UserIdHint = buffer.ReadInt64(); }
         if (Flags.IsBitSet(7)) { VerifiedAppName = buffer.ReadString(); }
+        if (Flags.IsBitSet(9)) { TcSessionId = buffer.ReadInt64(); }
+        if (Flags.IsBitSet(10)) { TcClientId = buffer.ReadString(); }
     }
 }

@@ -90,11 +90,10 @@ internal sealed class GetTopPeersHandler(
 
         var resultUsers = userIds.Count == 0
             ? []
-            : await userConverterService.GetUserListAsync(input, [.. userIds], layer: input.Layer);
+            : await userConverterService.GetUserListAsync(input, [.. userIds]);
         var resultChats = channelIds.Count == 0
             ? []
-            : await chatConverterService.GetChannelListAsync(input, [.. channelIds], channelMemberReadModels,
-                layer: input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, [.. channelIds], channelMemberReadModels);
 
         return new TTopPeers
         {

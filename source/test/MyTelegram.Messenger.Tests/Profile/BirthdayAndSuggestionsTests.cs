@@ -89,7 +89,7 @@ public class BirthdayAndSuggestionsTests
 
         var userConverter = new Mock<IUserConverterService>();
         userConverter.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
+                It.IsAny<bool>(), It.IsAny<bool>()))
             .ReturnsAsync([new TUser { Id = ContactId }]);
 
         var handler = new GetBirthdaysHandler(qp.Object, userAppService.Object, privacyAppService.Object, userConverter.Object);

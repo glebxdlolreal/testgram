@@ -213,12 +213,15 @@ public class WebEventsMongoTests
         (await Should.ThrowAsync<RpcException>(() => reqHandler.HandleAsync(CreateInput(UserId), new RequestRequestWebViewButton
         {
             UserId = new TInputUser { UserId = UserId, AccessHash = 1 },
-            Button = new TInputKeyboardButtonRequestPeer
+            Button = new TKeyboardButton
             {
                 Text = "Pick",
-                ButtonId = 1,
-                PeerType = new TRequestPeerTypeUser(),
-                MaxQuantity = 1
+                Type = new TInputButtonTypeRequestPeer
+                {
+                    ButtonId = 1,
+                    PeerType = new TRequestPeerTypeUser(),
+                    MaxQuantity = 1
+                }
             }
         }))).RpcError.Message.ShouldBe("USER_BOT_REQUIRED");
 
@@ -226,26 +229,30 @@ public class WebEventsMongoTests
         var created = Unwrap<TRequestedButton>(await reqHandler.HandleAsync(CreateInput(BotId), new RequestRequestWebViewButton
         {
             UserId = new TInputUser { UserId = UserId, AccessHash = 1 },
-            Button = new TInputKeyboardButtonRequestPeer
+            Button = new TKeyboardButton
             {
                 Text = "Pick Friend",
-                ButtonId = 42,
-                PeerType = new TRequestPeerTypeUser { Bot = false },
-                MaxQuantity = 2,
-                NameRequested = true,
-                UsernameRequested = true
+                Type = new TInputButtonTypeRequestPeer
+                {
+                    ButtonId = 42,
+                    PeerType = new TRequestPeerTypeUser { Bot = false },
+                    MaxQuantity = 2,
+                    NameRequested = true,
+                    UsernameRequested = true
+                }
             }
         }));
         created.WebappReqId.ShouldNotBeNullOrWhiteSpace();
 
-        var fetched = Unwrap<TKeyboardButtonRequestPeer>(await getHandler.HandleAsync(CreateInput(UserId), new RequestGetRequestedWebViewButton
+        var fetched = Unwrap<TKeyboardButton>(await getHandler.HandleAsync(CreateInput(UserId), new RequestGetRequestedWebViewButton
         {
             Bot = new TInputUser { UserId = BotId, AccessHash = 1 },
             WebappReqId = created.WebappReqId
         }));
-        fetched.ButtonId.ShouldBe(42);
+        var fetchedType = fetched.Type.ShouldBeOfType<TButtonTypeRequestPeer>();
+        fetchedType.ButtonId.ShouldBe(42);
         fetched.Text.ShouldBe("Pick Friend");
-        fetched.MaxQuantity.ShouldBe(2);
+        fetchedType.MaxQuantity.ShouldBe(2);
 
         await sendHandler.HandleAsync(CreateInput(UserId), new RequestSendBotRequestedPeer
         {
@@ -280,12 +287,15 @@ public class WebEventsMongoTests
         var createBotReq = Unwrap<TRequestedButton>(await reqHandler.HandleAsync(CreateInput(BotId), new RequestRequestWebViewButton
         {
             UserId = new TInputUser { UserId = UserId, AccessHash = 1 },
-            Button = new TInputKeyboardButtonRequestPeer
+            Button = new TKeyboardButton
             {
                 Text = "Create Bot",
-                ButtonId = 77,
-                PeerType = new TRequestPeerTypeCreateBot { SuggestedName = "Helper", SuggestedUsername = "helper_bot" },
-                MaxQuantity = 1
+                Type = new TInputButtonTypeRequestPeer
+                {
+                    ButtonId = 77,
+                    PeerType = new TRequestPeerTypeCreateBot { SuggestedName = "Helper", SuggestedUsername = "helper_bot" },
+                    MaxQuantity = 1
+                }
             }
         }));
 
@@ -323,8 +333,7 @@ public class WebEventsMongoTests
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(),
                 It.IsAny<IContactReadModel?>(),
                 It.IsAny<IContactReadModel?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(),
-                It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns(new TUser { Id = BotId, Bot = true, FirstName = "OAuthBot" });
 
         var writeAccess = new Mock<IBotWriteAccessService>();

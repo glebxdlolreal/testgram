@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema.Phone;
 
 /// <summary>
+/// Contains a live story's total donations and top donors, see <a href="https://corefork.telegram.org/api/group-calls#paid-live-story-donations">paid live story donations »</a>.
 /// <para>See <a href="https://corefork.telegram.org/type/phone.GroupCallStars" /></para>
 /// </summary>
 /// <remarks>
@@ -10,27 +11,27 @@ namespace MyTelegram.Schema.Phone;
 /// <see cref="TGroupCallStars"/> See <a href="https://corefork.telegram.org/constructor/phone.groupCallStars" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TGroupCallStars), nameof(TGroupCallStars))]
-public interface IGroupCallStars : IObject
+public partial interface IGroupCallStars : IObject
 {
     /// <summary>
-    ///  
+    /// Total Stars donated to the live story
     /// </summary>
     long TotalStars { get; set; }
 
     /// <summary>
-    ///  
+    /// Top donors
     /// See <a href="https://corefork.telegram.org/type/GroupCallDonor" />
     /// </summary>
     TVector<MyTelegram.Schema.IGroupCallDonor> TopDonors { get; set; }
 
     /// <summary>
-    ///  
+    /// Chats mentioned in <code>top_donors</code>
     /// See <a href="https://corefork.telegram.org/type/Chat" />
     /// </summary>
     TVector<MyTelegram.Schema.IChat> Chats { get; set; }
 
     /// <summary>
-    ///  
+    /// Users mentioned in <code>top_donors</code>
     /// See <a href="https://corefork.telegram.org/type/User" />
     /// </summary>
     TVector<MyTelegram.Schema.IUser> Users { get; set; }

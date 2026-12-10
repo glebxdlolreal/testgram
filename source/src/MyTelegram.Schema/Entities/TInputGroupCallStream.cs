@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Chunk of a livestream
+/// Identifies a media chunk of an RTMP-mode video chat, livestream or live story, see <a href="https://corefork.telegram.org/api/group-calls#downloading-media-chunks">playing an RTMP livestream »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputGroupCallStream" /></para>
 /// </summary>
 [TlObject(0x598a92a)]
@@ -16,23 +16,23 @@ public sealed partial class TInputGroupCallStream : IInputFileLocation
     public int Flags { get; set; }
 
     /// <summary>
-    /// Livestream info
+    /// RTMP-mode group call
     /// See <a href="https://corefork.telegram.org/type/InputGroupCall" />
     /// </summary>
     public MyTelegram.Schema.IInputGroupCall Call { get; set; }
 
     /// <summary>
-    /// Timestamp in milliseconds
+    /// Timestamp of the chunk to fetch, in milliseconds
     /// </summary>
     public long TimeMs { get; set; }
 
     /// <summary>
-    /// Specifies the duration of the video segment to fetch in milliseconds, by bitshifting <code>1000</code> to the right <code>scale</code> times: <code>duration_ms := 1000 &gt;&gt; scale</code>
+    /// Specifies the duration of the media segment to fetch in milliseconds, by bitshifting <code>1000</code> to the right <code>scale</code> times: <code>duration_ms := 1000 &gt;&gt; scale</code>
     /// </summary>
     public int Scale { get; set; }
 
     /// <summary>
-    /// Selected video channel
+    /// <a href="https://corefork.telegram.org/constructor/groupCallStreamChannel">groupCallStreamChannel</a>.<code>channel</code> value of the video channel to fetch; unified video uses channel <code>1</code>. Omit together with <code>video_quality</code> to fetch audio
     /// </summary>
     public int? VideoChannel { get; set; }
 
@@ -41,22 +41,24 @@ public sealed partial class TInputGroupCallStream : IInputFileLocation
     /// </summary>
     public int? VideoQuality { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*VideoChannel != 0 && */VideoChannel.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*VideoQuality != 0 && */VideoQuality.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*VideoChannel != 0 && */VideoChannel.HasValue) { flags = flags.SetBit(0); }
+        if (/*VideoQuality != 0 && */VideoQuality.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Call);
         writer.Write(TimeMs);
         writer.Write(Scale);
-        if (Flags.IsBitSet(0)) { writer.Write(VideoChannel.Value); }
-        if (Flags.IsBitSet(0)) { writer.Write(VideoQuality.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(VideoChannel.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(VideoQuality.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -14,7 +14,7 @@ public class MessageResponseService(
     ILayeredService<IMessageServiceResponseConverter> messageServiceLayeredService)
     : IMessageResponseService, ITransientDependency
 {
-    public ILayeredMessage ToLayeredData(TMessage latestLayerData, int layer)
+    public TMessage ToLayeredData(TMessage latestLayerData, int layer)
     {
         var media = messageMediaResponseService.ToLayeredData(latestLayerData.Media, layer);
         var targetLayerData = messageResponseLayeredService.GetConverter(layer).ToLayeredData(latestLayerData);
@@ -24,7 +24,7 @@ public class MessageResponseService(
         return targetLayerData;
     }
 
-    public ILayeredServiceMessage ToLayeredData(TMessageService latestLayerData, int layer)
+    public TMessageService ToLayeredData(TMessageService latestLayerData, int layer)
     {
         var targetLayerData = messageServiceLayeredService.GetConverter(layer).ToLayeredData(latestLayerData);
         targetLayerData.Reactions = messageReactionsResponseService.ToLayeredData(targetLayerData.Reactions, layer);

@@ -153,7 +153,7 @@ internal sealed class UpdatePaidMessagesPriceHandler(
         var chats = new TVector<IChat>();
 
         var updatedBroadcast = await chatConverterService.GetChannelAsync(
-            input, channelPeer.PeerId, checkChannelMember: true, channelMemberIsLeft: null, layer: input.Layer, throwIfNotFound: false);
+            input, channelPeer.PeerId, checkChannelMember: true, channelMemberIsLeft: null, throwIfNotFound: false);
         if (updatedBroadcast != null)
         {
             chats.Add(updatedBroadcast);
@@ -163,7 +163,7 @@ internal sealed class UpdatePaidMessagesPriceHandler(
         {
             updates.Add(new TUpdateChannel { ChannelId = activeMonoforumId.Value });
             var monoforumChat = await chatConverterService.GetChannelAsync(
-                input, activeMonoforumId.Value, checkChannelMember: true, channelMemberIsLeft: null, layer: input.Layer, throwIfNotFound: false);
+                input, activeMonoforumId.Value, checkChannelMember: true, channelMemberIsLeft: null, throwIfNotFound: false);
             if (monoforumChat != null)
             {
                 chats.Add(monoforumChat);

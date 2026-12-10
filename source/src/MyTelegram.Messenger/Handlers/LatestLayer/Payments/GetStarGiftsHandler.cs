@@ -33,8 +33,8 @@ internal sealed class GetStarGiftsHandler(
 
         var userIds = docs.Where(d => d.ReleasedByPeerType == 0 && d.ReleasedByPeerId > 0).Select(d => d.ReleasedByPeerId!.Value).Distinct().ToList();
         var channelIds = docs.Where(d => d.ReleasedByPeerType == 1 && d.ReleasedByPeerId > 0).Select(d => d.ReleasedByPeerId!.Value).Distinct().ToList();
-        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer) : [];
-        var chats = channelIds.Count > 0 ? await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer) : [];
+        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds) : [];
+        var chats = channelIds.Count > 0 ? await chatConverterService.GetChannelListAsync(input, channelIds) : [];
 
         return new TStarGifts
         {

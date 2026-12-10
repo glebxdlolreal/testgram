@@ -24,13 +24,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <c>channels.editPhoto</c> use. The file server owns <c>eventflow-documentreadmodel</c> and writes the
 /// row, so the wallpaper is downloadable and appears in the list the moment this returns.</para>
 ///
-/// <para>Layer 224 defines this method as <c>#e39a8f03</c>, with a <c>for_chat</c> flag; the generated
-/// request class here is the older <c>#dd853661</c>, which is what this fork's Android client sends. The
-/// newer constructor is served by the <c>LayerN</c> forwarder, which drops the flag: Android uploads a
-/// chat wallpaper <b>without</b> it (<c>MessagesController.uploadWallpaper</c> sets no flags) while
-/// tdesktop always sets it, so requiring it would refuse what the official client does. Every upload is
-/// therefore saved to the uploader's list, which is what Android assumes when it posts
-/// <c>wallpapersNeedReload</c> after the call.</para>
+/// <para>Layer 237 defines this method natively as <c>#e39a8f03</c>, carrying the <c>for_chat</c> flag.
+/// Android uploads a chat wallpaper without setting <c>for_chat</c> while tdesktop always sets it, so
+/// <c>for_chat</c> is persisted on the catalog row while every upload is still saved to the uploader's
+/// list (which Android assumes when posting <c>wallpapersNeedReload</c>).</para>
 /// </remarks>
 internal sealed class UploadWallPaperHandler(IMediaHelper mediaHelper, IWallPaperCatalog catalog,
     IUserWallPaperStore userWallPaperStore)
@@ -82,7 +79,7 @@ internal sealed class UploadWallPaperHandler(IMediaHelper mediaHelper, IWallPape
 
         var settings = WallPaperSettingsHelper.PairSharedFlags(obj.Settings as MyTelegram.Schema.TWallPaperSettings);
         var row = await catalog.InsertUploadedAsync(input.UserId, document.Id, mimeType,
-            IsPattern(mimeType, settings), forChat: false, settings);
+            IsPattern(mimeType, settings), forChat: obj.ForChat, settings);
 
         await userWallPaperStore.SaveAsync(input.UserId, row, settings);
 

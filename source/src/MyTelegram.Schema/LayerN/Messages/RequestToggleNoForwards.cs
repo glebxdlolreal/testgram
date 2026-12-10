@@ -40,4 +40,9 @@ public sealed class RequestToggleNoForwards : IRequest<MyTelegram.Schema.IUpdate
         Peer = buffer.Read<MyTelegram.Schema.IInputPeer>();
         Enabled = buffer.Read();
     }
+
+    public int GetLength()
+    {
+        return 4 + Peer.GetLength() + 4;
+    }
 }

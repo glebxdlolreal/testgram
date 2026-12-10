@@ -203,8 +203,8 @@ public sealed class ChatOwnershipTransferService(
         channelAppService.InvalidateCache(channelId);
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
 
-        var updatedChannel = await chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer);
-        var usersList = await userConverterService.GetUserListAsync(input, [input.UserId, targetUserId], layer: input.Layer);
+        var updatedChannel = await chatConverterService.GetChannelAsync(input, channelId, false, false);
+        var usersList = await userConverterService.GetUserListAsync(input, [input.UserId, targetUserId]);
 
         var updateChannel = new TUpdateChannel { ChannelId = channelId };
         var responseUpdates = new TUpdates
@@ -272,7 +272,7 @@ public sealed class ChatOwnershipTransferService(
             return new TUserEmpty { Id = 0 };
         }
 
-        return await userConverterService.GetUserAsync(input, futureCreatorUserId.Value, layer: input.Layer);
+        return await userConverterService.GetUserAsync(input, futureCreatorUserId.Value);
     }
 
     private async Task<long> ResolveTargetUserIdAsync(IRequestInput input, IInputUser? inputUser)

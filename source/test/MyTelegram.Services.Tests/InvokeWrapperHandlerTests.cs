@@ -486,5 +486,8 @@ public class InvokeWrapperHandlerTests
         public long UserId { get; set; }
         public long AccessHashKeyId => 0;
         public int Layer { get; set; }
+        public long InvokeAfterMsgId { get; set; }
+        public int DcId => 0;
+        public long TakeoutId { get; set; }
     }
 }

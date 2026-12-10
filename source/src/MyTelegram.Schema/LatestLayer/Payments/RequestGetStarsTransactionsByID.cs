@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 TRANSACTION_ID_INVALID The specified transaction ID is invalid. </c></para>
+/// <para><c>400 TRANSACTION_ID_INVALID The specified transaction ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getStarsTransactionsByID" /></para>
 /// </summary>
 /// <remarks>
@@ -24,7 +24,7 @@ public sealed partial class RequestGetStarsTransactionsByID : IRequest<MyTelegra
     public int Flags { get; set; }
 
     /// <summary>
-    /// If set, returns channel/bot ad revenue transactions in nanotons.
+    /// If set, returns channel/bot ad revenue transactions in nanograms.
     /// </summary>
     public bool Ton { get; set; }
 
@@ -40,16 +40,18 @@ public sealed partial class RequestGetStarsTransactionsByID : IRequest<MyTelegra
     /// </summary>
     public TVector<MyTelegram.Schema.IInputStarsTransaction> Id { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Ton) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Ton) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Id);
     }

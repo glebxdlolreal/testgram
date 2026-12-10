@@ -78,8 +78,7 @@ internal sealed class ReceivedCallHandler(
             input,
             [session.CallerId, session.CalleeId],
             false,
-            false,
-            input.Layer);
+            false);
 
         await objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, session.CallerId),

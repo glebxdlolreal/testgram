@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Used for <a href="https://telegram.org/blog/star-messages-gateway-2-0-and-more#save-even-more-on-user-verification">Telegram Gateway verification messages »</a>: indicate to the server that one or more <a href="https://corefork.telegram.org/constructor/message">message</a>s were received by the client, if requested by the <a href="https://corefork.telegram.org/constructor/message">message</a>.<strong>report_delivery_until_date</strong> flag or the equivalent flag in <a href="https://corefork.telegram.org/api/push-updates">push notifications</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.reportMessagesDelivery" /></para>
 /// </summary>
 /// <remarks>
@@ -38,16 +38,18 @@ public sealed partial class RequestReportMessagesDelivery : IRequest<IBool>
     /// </summary>
     public TVector<int> Id { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Push) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Push) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Id);
     }

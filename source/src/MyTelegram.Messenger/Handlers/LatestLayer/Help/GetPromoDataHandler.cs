@@ -115,7 +115,7 @@ internal sealed class GetPromoDataHandler : RpcResultObjectHandler<MyTelegram.Sc
             };
         }
 
-        var channelObj = await _chatConverterService.GetChannelAsync(input, channelId, false, false, input.Layer);
+        var channelObj = await _chatConverterService.GetChannelAsync(input, channelId, false, false);
 
         // The PSA text is rendered by the client as-is, so it has to be written in the language the
         // caller's client reported at initConnection.

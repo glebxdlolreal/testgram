@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema.Payments;
 
 /// <summary>
+/// List of currently active <a href="https://corefork.telegram.org/api/auctions">gift auctions »</a> where the user has placed a bid, or an indication that the locally cached list hasn't changed.
 /// <para>See <a href="https://corefork.telegram.org/type/payments.StarGiftActiveAuctions" /></para>
 /// </summary>
 /// <remarks>
@@ -12,6 +13,6 @@ namespace MyTelegram.Schema.Payments;
 /// </remarks>
 [JsonDerivedType(typeof(TStarGiftActiveAuctionsNotModified), nameof(TStarGiftActiveAuctionsNotModified))]
 [JsonDerivedType(typeof(TStarGiftActiveAuctions), nameof(TStarGiftActiveAuctions))]
-public interface IStarGiftActiveAuctions : IObject
+public partial interface IStarGiftActiveAuctions : IObject
 {
 }

@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TConfig"/> See <a href="https://corefork.telegram.org/constructor/config" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TConfig), nameof(TConfig))]
-public interface IConfig : IObject
+public partial interface IConfig : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -131,7 +131,7 @@ public interface IConfig : IObject
     int PushChatLimit { get; set; }
 
     /// <summary>
-    /// Only messages with age smaller than the one specified can be edited
+    /// Only messages with age (in seconds) smaller than the one specified in this field can be edited
     /// </summary>
     int EditTimeLimit { get; set; }
 
@@ -161,7 +161,7 @@ public interface IConfig : IObject
     int ChannelsReadMediaPeriod { get; set; }
 
     /// <summary>
-    /// Temporary <a href="https://corefork.telegram.org/passport">passport</a> sessions
+    /// Number of <a href="https://corefork.telegram.org/api/datacenter#parallel-sessions">parallel sessions</a> the client may open to the main connection of its home DC to increase throughput; if absent or <code>≤ 1</code>, a single main session must be used
     /// </summary>
     int? TmpSessions { get; set; }
 

@@ -15,6 +15,6 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TUrlAuthResultRequest), nameof(TUrlAuthResultRequest))]
 [JsonDerivedType(typeof(TUrlAuthResultAccepted), nameof(TUrlAuthResultAccepted))]
 [JsonDerivedType(typeof(TUrlAuthResultDefault), nameof(TUrlAuthResultDefault))]
-public interface IUrlAuthResult : IObject
+public partial interface IUrlAuthResult : IObject
 {
 }

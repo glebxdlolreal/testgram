@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 ABOUT_TOO_LONG About string too long.</c></para>
 /// <para><c>400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.</c></para>
-/// <para><c>400 FIRSTNAME_INVALID The first name is invalid. </c></para>
+/// <para><c>400 FIRSTNAME_INVALID The first name is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.updateProfile" /></para>
 /// </summary>
 /// <remarks>
@@ -39,21 +39,23 @@ public sealed partial class RequestUpdateProfile : IRequest<MyTelegram.Schema.IU
     /// </summary>
     public string? About { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (FirstName != null) { Flags = Flags.SetBit(0); }
-        if (LastName != null) { Flags = Flags.SetBit(1); }
-        if (About != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (FirstName != null) { flags = flags.SetBit(0); }
+        if (LastName != null) { flags = flags.SetBit(1); }
+        if (About != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(FirstName); }
-        if (Flags.IsBitSet(1)) { writer.Write(LastName); }
-        if (Flags.IsBitSet(2)) { writer.Write(About); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(FirstName); }
+        if (flags.IsBitSet(1)) { writer.Write(LastName); }
+        if (flags.IsBitSet(2)) { writer.Write(About); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

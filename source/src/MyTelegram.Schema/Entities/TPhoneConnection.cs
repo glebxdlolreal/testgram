@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Identifies an endpoint that can be used to connect to the other user in a phone call
+/// DEPRECATED (libtgvoip): Identifies an endpoint that can be used to connect to the other user in a phone call
 /// <para>See <a href="https://corefork.telegram.org/constructor/phoneConnection" /></para>
 /// </summary>
 [TlObject(0x9cc123c7)]
@@ -45,16 +45,18 @@ public sealed partial class TPhoneConnection : IPhoneConnection
     /// </summary>
     public ReadOnlyMemory<byte> PeerTag { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Tcp) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Tcp) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
         writer.Write(Ip);
         writer.Write(Ipv6);

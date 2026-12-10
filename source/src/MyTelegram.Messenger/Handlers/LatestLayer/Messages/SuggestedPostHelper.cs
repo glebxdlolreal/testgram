@@ -231,7 +231,7 @@ public static class SuggestedPostHelper
             Price = price,
             ScheduleDate = scheduleDate
         };
-        post.ComputeFlag();
+        post.Flags = post.CalculateFlags();
         return post;
     }
 

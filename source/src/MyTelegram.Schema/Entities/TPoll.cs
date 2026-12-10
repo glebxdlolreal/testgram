@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Poll
 /// <para>See <a href="https://corefork.telegram.org/constructor/poll" /></para>
 /// </summary>
-[TlObject(0xb8425be9)]
+[TlObject(0x966e2dbf)]
 public sealed partial class TPoll : IPoll
 {
-    public uint ConstructorId => 0xb8425be9;
+    public uint ConstructorId => 0x966e2dbf;
     /// <summary>
     /// ID of the poll
     /// </summary>
@@ -36,19 +36,39 @@ public sealed partial class TPoll : IPoll
     public bool MultipleChoice { get; set; }
 
     /// <summary>
-    /// Whether this is a quiz (with wrong and correct answers, results shown in the return type)
+    /// Whether this is a quiz (with wrong and correct answers, results shown in the return type). <br/>When creating a poll, the correct answers are specified in <a href="https://corefork.telegram.org/constructor/inputMediaPoll">inputMediaPoll</a>.<code>correct_answers</code>.
     /// </summary>
     public bool Quiz { get; set; }
 
+    /// <summary>
+    /// Whether users can add new answer options after the poll is created, see <a href="https://corefork.telegram.org/api/poll#open-answer-polls">open-answer polls »</a>
+    /// </summary>
     public bool OpenAnswers { get; set; }
 
+    /// <summary>
+    /// If set, users cannot change their vote after casting it
+    /// </summary>
     public bool RevotingDisabled { get; set; }
 
+    /// <summary>
+    /// Whether answer options are displayed in a randomized order to each user
+    /// </summary>
     public bool ShuffleAnswers { get; set; }
 
+    /// <summary>
+    /// Whether vote results are hidden from all participants until the poll is closed
+    /// </summary>
     public bool HideResultsUntilClose { get; set; }
 
+    /// <summary>
+    /// Whether the current user created this poll
+    /// </summary>
     public bool Creator { get; set; }
+
+    /// <summary>
+    /// Whether only subscribers can vote: a user may vote only if they are currently a member of the channel/supergroup and joined it at least 24 hours before the poll was posted, see <a href="https://corefork.telegram.org/api/poll#subscriber-only-polls">subscriber-only polls »</a>.
+    /// </summary>
+    public bool SubscribersOnly { get; set; }
 
     /// <summary>
     /// The question of the poll (only <a href="https://corefork.telegram.org/api/premium">Premium</a> users can use <a href="https://corefork.telegram.org/api/custom-emoji">custom emoji entities</a> here).
@@ -63,42 +83,55 @@ public sealed partial class TPoll : IPoll
     public TVector<MyTelegram.Schema.IPollAnswer> Answers { get; set; }
 
     /// <summary>
-    /// Amount of time in seconds the poll will be active after creation, 5-600. Can't be used together with close_date.
+    /// Amount of time in seconds the poll will be active after creation, up to <a href="https://corefork.telegram.org/api/config#poll-close-period-max"><code>poll_close_period_max</code> »</a> seconds. Can't be used together with close_date.
     /// </summary>
     public int? ClosePeriod { get; set; }
 
     /// <summary>
-    /// Point in time (Unix timestamp) when the poll will be automatically closed. Must be at least 5 and no more than 600 seconds in the future; can't be used together with close_period.
+    /// Point in time (Unix timestamp) when the poll will be automatically closed. Up to <a href="https://corefork.telegram.org/api/config#poll-close-period-max"><code>poll_close_period_max</code> »</a> seconds in the future; can't be used together with close_period.
     /// </summary>
     public int? CloseDate { get; set; }
 
+    /// <summary>
+    /// If set, only users from the specified ISO 3166-1 alpha-2 country codes may vote, see <a href="https://corefork.telegram.org/api/poll#country-restricted-polls">country-restricted polls »</a>; a user may vote only if the <a href="https://corefork.telegram.org/api/config#phone-country-iso2"><code>phone_country_iso2</code> »</a> configuration parameter is contained in this list.
+    /// </summary>
+    public TVector<string>? CountriesIso2 { get; set; }
+
+    /// <summary>
+    /// Hash for use with <a href="https://corefork.telegram.org/method/messages.getPollResults">messages.getPollResults</a>
+    /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Closed) { Flags = Flags.SetBit(0); }
-        if (PublicVoters) { Flags = Flags.SetBit(1); }
-        if (MultipleChoice) { Flags = Flags.SetBit(2); }
-        if (Quiz) { Flags = Flags.SetBit(3); }
-        if (OpenAnswers) { Flags = Flags.SetBit(6); }
-        if (RevotingDisabled) { Flags = Flags.SetBit(7); }
-        if (ShuffleAnswers) { Flags = Flags.SetBit(8); }
-        if (HideResultsUntilClose) { Flags = Flags.SetBit(9); }
-        if (Creator) { Flags = Flags.SetBit(10); }
-        if (/*ClosePeriod != 0 && */ClosePeriod.HasValue) { Flags = Flags.SetBit(4); }
-        if (/*CloseDate != 0 && */CloseDate.HasValue) { Flags = Flags.SetBit(5); }
+        var flags = 0;
+        if (Closed) { flags = flags.SetBit(0); }
+        if (PublicVoters) { flags = flags.SetBit(1); }
+        if (MultipleChoice) { flags = flags.SetBit(2); }
+        if (Quiz) { flags = flags.SetBit(3); }
+        if (OpenAnswers) { flags = flags.SetBit(6); }
+        if (RevotingDisabled) { flags = flags.SetBit(7); }
+        if (ShuffleAnswers) { flags = flags.SetBit(8); }
+        if (HideResultsUntilClose) { flags = flags.SetBit(9); }
+        if (Creator) { flags = flags.SetBit(10); }
+        if (SubscribersOnly) { flags = flags.SetBit(11); }
+        if (/*ClosePeriod != 0 && */ClosePeriod.HasValue) { flags = flags.SetBit(4); }
+        if (/*CloseDate != 0 && */CloseDate.HasValue) { flags = flags.SetBit(5); }
+        if (CountriesIso2?.Count > 0) { flags = flags.SetBit(12); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
         writer.Write(Id);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Question);
         writer.Write(Answers);
-        if (Flags.IsBitSet(4)) { writer.Write(ClosePeriod.Value); }
-        if (Flags.IsBitSet(5)) { writer.Write(CloseDate.Value); }
+        if (flags.IsBitSet(4)) { writer.Write(ClosePeriod.Value); }
+        if (flags.IsBitSet(5)) { writer.Write(CloseDate.Value); }
+        if (flags.IsBitSet(12)) { writer.Write(CountriesIso2); }
         writer.Write(Hash);
     }
 
@@ -115,10 +148,12 @@ public sealed partial class TPoll : IPoll
         if (Flags.IsBitSet(8)) { ShuffleAnswers = true; }
         if (Flags.IsBitSet(9)) { HideResultsUntilClose = true; }
         if (Flags.IsBitSet(10)) { Creator = true; }
+        if (Flags.IsBitSet(11)) { SubscribersOnly = true; }
         Question = buffer.Read<MyTelegram.Schema.ITextWithEntities>();
         Answers = buffer.Read<TVector<MyTelegram.Schema.IPollAnswer>>();
         if (Flags.IsBitSet(4)) { ClosePeriod = buffer.ReadInt32(); }
         if (Flags.IsBitSet(5)) { CloseDate = buffer.ReadInt32(); }
+        if (Flags.IsBitSet(12)) { CountriesIso2 = buffer.Read<TVector<string>>(); }
         Hash = buffer.ReadInt64();
     }
 }

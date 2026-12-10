@@ -62,7 +62,7 @@ internal sealed class DeleteMessagesHandler(
             // Create admin log entries immediately
             foreach (var msg in messages)
             {
-                var message = messageConverterService.ToMessage(input.UserId, msg, layer: input.Layer);
+                var message = messageConverterService.ToMessage(input.UserId, msg);
                 await AdminLogHelper.LogDeleteMessage(mongoDatabase, channelId, input.UserId, message);
             }
 

@@ -21,7 +21,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 USER_IS_BLOCKED You were blocked by this user.</c></para>
 /// <para><c>403 USER_NOT_MUTUAL_CONTACT The provided user is not a mutual contact.</c></para>
 /// <para><c>403 USER_PRIVACY_RESTRICTED The user's privacy settings do not allow you to do this.</c></para>
-/// <para><c>400 YOU_BLOCKED_USER You blocked this user. </c></para>
+/// <para><c>400 YOU_BLOCKED_USER You blocked this user.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.addChatUser" /></para>
 /// </summary>
 /// <remarks>
@@ -48,13 +48,9 @@ public sealed partial class RequestAddChatUser : IRequest<MyTelegram.Schema.Mess
     /// </summary>
     public int FwdLimit { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ChatId);
         writer.Write(UserId);

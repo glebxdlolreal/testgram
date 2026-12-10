@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Upload encrypted file and associate it to a secret chat (without actually sending it to the chat).
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 CHAT_ID_INVALID The provided chat id is invalid. </c></para>
+/// <para><c>400 CHAT_ID_INVALID The provided chat id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.uploadEncryptedFile" /></para>
 /// </summary>
 /// <remarks>
@@ -29,13 +29,9 @@ public sealed partial class RequestUploadEncryptedFile : IRequest<MyTelegram.Sch
     /// </summary>
     public MyTelegram.Schema.IInputEncryptedFile File { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(File);

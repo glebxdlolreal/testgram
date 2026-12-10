@@ -21,7 +21,7 @@ public sealed class Track2DomainAndConverterTests
     private const long NonAdminId = 10_003;
 
     private static RequestInfo Req(long userId = OwnerId) =>
-        RequestInfo.Empty with { UserId = userId, ReqMsgId = 1, RequestId = Guid.NewGuid(), Layer = 224 };
+        RequestInfo.Empty with { UserId = userId, ReqMsgId = 1, RequestId = Guid.NewGuid(), Layer = 237 };
 
     private static ChannelAggregate CreateSupergroup(bool broadcast = false, bool forum = false)
     {

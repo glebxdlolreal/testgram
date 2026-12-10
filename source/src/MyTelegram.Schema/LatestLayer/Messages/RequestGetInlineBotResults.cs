@@ -13,7 +13,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>406 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
 /// <para><c>400 INPUT_USER_DEACTIVATED The specified user was deleted.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
-/// <para><c>-503 Timeout Timeout while fetching data. </c></para>
+/// <para><c>-503 Timeout Timeout while fetching data.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getInlineBotResults" /></para>
 /// </summary>
 /// <remarks>
@@ -57,19 +57,21 @@ public sealed partial class RequestGetInlineBotResults : IRequest<MyTelegram.Sch
     /// </summary>
     public string Offset { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (GeoPoint != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (GeoPoint != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Bot);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(GeoPoint); }
+        if (flags.IsBitSet(0)) { writer.Write(GeoPoint); }
         writer.Write(Query);
         writer.Write(Offset);
     }

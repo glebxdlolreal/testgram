@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>400 PHONE_CODE_EXPIRED The phone code you provided has expired.</c></para>
 /// <para><c>400 PHONE_CODE_INVALID The provided phone code is invalid.</c></para>
 /// <para><c>406 PHONE_NUMBER_INVALID The phone number is invalid.</c></para>
-/// <para><c>400 PHONE_NUMBER_OCCUPIED The phone number is already in use. </c></para>
+/// <para><c>400 PHONE_NUMBER_OCCUPIED The phone number is already in use.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.changePhone" /></para>
 /// </summary>
 /// <remarks>
@@ -36,13 +36,9 @@ public sealed partial class RequestChangePhone : IRequest<MyTelegram.Schema.IUse
     /// </summary>
     public string PhoneCode { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(PhoneNumber);
         writer.Write(PhoneCodeHash);

@@ -74,7 +74,7 @@ internal sealed class GetChannelRecommendationsHandler(
         }
 
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, recommendation.Ids));
-        var channels = await chatConverterService.GetChannelListAsync(input, recommendation.Ids, channelMemberReadModels, layer: input.Layer);
+        var channels = await chatConverterService.GetChannelListAsync(input, recommendation.Ids, channelMemberReadModels);
 
         // Always a slice, for premium accounts too: the count doubles as the "show all N" total in the
         // panel header. For premium it equals the number of items, so no upsell is shown.

@@ -328,7 +328,7 @@ D9 1B DE C0 09 74 7A 5F 6F 66 66 73 65 74 00 00 A4 DF E0 2B 00 00 00 00 00 20 DC
                 ThumbSize = ""
             }
         };
-        obj.ComputeFlag();
+        obj.Flags = obj.CalculateFlags();
         //var stream = new MemoryStream();
         //var br = new BinaryReader(stream);
         ////var buffer = new ReadOnlySequence<byte>(value);

@@ -6,7 +6,8 @@ namespace MyTelegram.Schema.Auth;
 /// Login by importing an authorization token
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 API_ID_INVALID API ID invalid. </c></para>
+/// <para><c>400 API_ID_INVALID API ID invalid.</c></para>
+/// <para><c>400 WEBAUTH_TOKEN_EXPIRED The specified auth token has expired.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/auth.importWebTokenAuthorization" /></para>
 /// </summary>
 /// <remarks>
@@ -32,13 +33,9 @@ public sealed partial class RequestImportWebTokenAuthorization : IRequest<MyTele
     /// </summary>
     public string WebAuthToken { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ApiId);
         writer.Write(ApiHash);

@@ -42,7 +42,7 @@ public class StarsLedgerTests
     {
         var users = new Mock<IUserConverterService>(MockBehavior.Loose);
         users.Setup(u => u.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
+                It.IsAny<bool>(), It.IsAny<bool>()))
             .ReturnsAsync([]);
         return users.Object;
     }
@@ -51,7 +51,7 @@ public class StarsLedgerTests
     {
         var chats = new Mock<IChatConverterService>(MockBehavior.Loose);
         chats.Setup(c => c.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
             .ReturnsAsync([]);
         return chats.Object;
     }

@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Requested phone call
+/// Requested phone call, see <a href="https://corefork.telegram.org/api/calls">here »</a> for more info on the full flow.
 /// <para>See <a href="https://corefork.telegram.org/constructor/phoneCallRequested" /></para>
 /// </summary>
 [TlObject(0x14b0ed0c)]
@@ -56,16 +56,18 @@ public sealed partial class TPhoneCallRequested : IPhoneCall
     /// </summary>
     public MyTelegram.Schema.IPhoneCallProtocol Protocol { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Video) { Flags = Flags.SetBit(6); }
+        var flags = 0;
+        if (Video) { flags = flags.SetBit(6); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
         writer.Write(AccessHash);
         writer.Write(Date);

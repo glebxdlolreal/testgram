@@ -13,7 +13,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 FILTER_TITLE_EMPTY The title field of the filter is empty.</c></para>
 /// <para><c>400 MESSAGE_TOO_LONG The provided message is too long.</c></para>
 /// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.updateDialogFilter" /></para>
 /// </summary>
 /// <remarks>
@@ -40,18 +40,20 @@ public sealed partial class RequestUpdateDialogFilter : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IDialogFilter? Filter { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Filter != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Filter != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
-        if (Flags.IsBitSet(0)) { writer.Write(Filter); }
+        if (flags.IsBitSet(0)) { writer.Write(Filter); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

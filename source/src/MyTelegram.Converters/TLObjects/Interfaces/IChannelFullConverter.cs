@@ -2,5 +2,5 @@
 
 public interface IChannelFullConverter : ILayeredConverter
 {
-    ILayeredChannelFull ToChannelFull(IChannelFullReadModel channelFullReadModel);
+    TChannelFull ToChannelFull(IChannelFullReadModel channelFullReadModel);
 }

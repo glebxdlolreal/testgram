@@ -39,7 +39,6 @@ public class VoteDomainEventHandler(
 
         var selfUpdates = sendVoteConverterService.ToSelfUpdates(pollReadModel,
             chosenOptions,
-            domainEvent.AggregateEvent.RequestInfo.Layer,
             voterUserId,
             toPeer,
             msgId,

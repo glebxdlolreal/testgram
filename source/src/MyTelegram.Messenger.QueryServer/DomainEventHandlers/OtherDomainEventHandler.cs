@@ -117,8 +117,8 @@ public class OtherDomainEventHandler(
             return;
         }
 
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
-        var r = layeredAuthorizationService.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
+        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId);
+        var r = layeredAuthorizationService.GetConverter(Layers.LayerLatest)
             .CreateAuthorization(user);
 
         await _objectMessageSender.SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
@@ -132,7 +132,7 @@ public class OtherDomainEventHandler(
         CancellationToken cancellationToken)
     {
         return SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
-            layeredAuthorizationService.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
+            layeredAuthorizationService.GetConverter(Layers.LayerLatest)
                 .CreateSignUpAuthorization());
     }
 

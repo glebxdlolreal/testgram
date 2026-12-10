@@ -25,6 +25,7 @@ public sealed class SemanticRuleEngine()
             ["channels.exportInvite"] = "messages.exportChatInvite",
             ["channels.updatePinnedMessage"] = "messages.updatePinnedMessage",
             ["channels.kickFromChannel"] = "channels.editBanned",
+            ["channels.getFutureCreatorAfterLeave"] = "messages.getFutureChatCreatorAfterLeave",
             ["channels.getSponsoredMessages"] = "messages.getSponsoredMessages",
             ["channels.viewSponsoredMessage"] = "messages.viewSponsoredMessage",
             ["channels.clickSponsoredMessage"] = "messages.clickSponsoredMessage",
@@ -38,7 +39,7 @@ public sealed class SemanticRuleEngine()
             ["help.getTermsOfService"] = "help.getTermsOfServiceUpdate",
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly FrozenDictionary<string, string> L224ToL235ButtonTypeMap =
+    private static readonly FrozenDictionary<string, string> LegacyToUnifiedButtonTypeMap =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["keyboardButton"] = "buttonTypeDefault",
@@ -50,10 +51,10 @@ public sealed class SemanticRuleEngine()
             ["keyboardButtonSimpleWebView"] = "buttonTypeSimpleWebView",
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly FrozenDictionary<string, string> L235ButtonTypeToL224Map =
-        L224ToL235ButtonTypeMap.ToFrozenDictionary(kvp => kvp.Value, kvp => kvp.Key, StringComparer.Ordinal);
+    private static readonly FrozenDictionary<string, string> UnifiedToLegacyButtonTypeMap =
+        LegacyToUnifiedButtonTypeMap.ToFrozenDictionary(kvp => kvp.Value, kvp => kvp.Key, StringComparer.Ordinal);
 
-    private static readonly FrozenDictionary<string, string> L224ToL235InlineButtonTypeMap =
+    private static readonly FrozenDictionary<string, string> LegacyToUnifiedInlineButtonTypeMap =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["keyboardButtonUrl"] = "inlineButtonTypeUrl",
@@ -69,8 +70,8 @@ public sealed class SemanticRuleEngine()
             ["keyboardButtonCopy"] = "inlineButtonTypeCopy",
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly FrozenDictionary<string, string> L235InlineButtonTypeToL224Map =
-        L224ToL235InlineButtonTypeMap.ToFrozenDictionary(kvp => kvp.Value, kvp => kvp.Key, StringComparer.Ordinal);
+    private static readonly FrozenDictionary<string, string> UnifiedToLegacyInlineButtonTypeMap =
+        LegacyToUnifiedInlineButtonTypeMap.ToFrozenDictionary(kvp => kvp.Value, kvp => kvp.Key, StringComparer.Ordinal);
 
     public bool TryGetLegacyMethodAlias(string sourceMethodName, out string canonicalMethodName)
         => LegacyMethodAliases.TryGetValue(sourceMethodName, out canonicalMethodName!);
@@ -132,7 +133,7 @@ public sealed class SemanticRuleEngine()
             return true;
         }
 
-        // 2. Layer 235+ KeyboardButton (with ButtonType) <-> Layer <= 234 specialized KeyboardButton*
+        // 2. Layer 229+ KeyboardButton (with ButtonType) <-> Layer <= 228 specialized KeyboardButton*
         if (name == "keyboardButton"
             && src.Definition.ParamsByName.ContainsKey("type")
             && dstSchema.TryGetType("keyboardButton", out var dstKb)
@@ -143,7 +144,8 @@ public sealed class SemanticRuleEngine()
         }
 
         if (expectedBoxedType != "KeyboardInlineButton"
-            && L224ToL235ButtonTypeMap.TryGetValue(name, out var btnTypeName)
+            && !src.Definition.ParamsByName.ContainsKey("type")
+            && LegacyToUnifiedButtonTypeMap.TryGetValue(name, out var btnTypeName)
             && dstSchema.TryGetType("keyboardButton", out var unifiedKb)
             && unifiedKb.ParamsByName.ContainsKey("type")
             && dstSchema.TryGetType(btnTypeName, out var btnTypeDef))
@@ -152,20 +154,31 @@ public sealed class SemanticRuleEngine()
             return true;
         }
 
-        // 3. Layer 235+ KeyboardInlineButton / KeyboardInlineButtonRow <-> Layer <= 234 KeyboardButton* / KeyboardButtonRow
+        // 3. Layer 229+ KeyboardInlineButton / KeyboardInlineButtonRow <-> Layer <= 228 KeyboardButton* / KeyboardButtonRow
         if (name == "keyboardInlineButton"
-            && !dstSchema.TryGetType("keyboardInlineButton", out _))
+            && !dstSchema.TryGetType("keyboardInlineButton", out _)
+            && (dstSchema.TryGetType("keyboardButton", out _) || dstSchema.TryGetType("keyboardButtonCallback", out _)))
         {
             result = ConvertUnifiedInlineButtonToLegacy(src, srcSchema, dstSchema, transcodeValue);
             return true;
         }
 
-        if (L224ToL235InlineButtonTypeMap.TryGetValue(name, out var inlineTypeName)
+        if (LegacyToUnifiedInlineButtonTypeMap.TryGetValue(name, out var inlineTypeName)
             && (expectedBoxedType == "KeyboardInlineButton" || dstSchema.TryGetType("keyboardInlineButton", out _))
             && dstSchema.TryGetType("keyboardInlineButton", out var unifiedInlineKb)
             && dstSchema.TryGetType(inlineTypeName, out var inlineTypeDef))
         {
             result = ConvertLegacyInlineButtonToUnified(src, srcSchema, dstSchema, unifiedInlineKb, inlineTypeDef, transcodeValue);
+            return true;
+        }
+
+        if (expectedBoxedType == "KeyboardInlineButton"
+            && name != "keyboardInlineButton"
+            && dstSchema.TryGetType("keyboardInlineButton", out var fallbackInlineKb)
+            && (dstSchema.TryGetType("inlineButtonTypeDisabled", out var fallbackInlineTypeDef)
+                || dstSchema.TryGetType("inlineButtonTypeCallback", out fallbackInlineTypeDef)))
+        {
+            result = ConvertLegacyInlineButtonToUnified(src, srcSchema, dstSchema, fallbackInlineKb, fallbackInlineTypeDef, transcodeValue);
             return true;
         }
 
@@ -178,6 +191,7 @@ public sealed class SemanticRuleEngine()
         }
 
         if (name == "keyboardInlineButtonRow"
+            && (expectedBoxedType == "KeyboardButtonRow" || !dstSchema.TryGetType("keyboardInlineButtonRow", out _))
             && dstSchema.TryGetType("keyboardButtonRow", out var legacyRowDef))
         {
             result = ConvertInlineRowToLegacyRow(src, srcSchema, dstSchema, legacyRowDef, transcodeValue);
@@ -250,7 +264,7 @@ public sealed class SemanticRuleEngine()
         var dstName = dstDef.Name;
         var fields = new Dictionary<string, TlValue>(src.Fields, StringComparer.Ordinal);
 
-        // --- initConnection (Layers 9..110 -> 224) ---
+        // --- initConnection (Layers 9..110 -> 237) ---
         if (dstName == "initConnection")
         {
             if (!fields.ContainsKey("system_lang_code") && fields.TryGetValue("lang_code", out var lc))
@@ -724,11 +738,54 @@ public sealed class SemanticRuleEngine()
             fields.TryAdd("unread_important_count", new TlInt(0));
         }
 
+        // --- botVerification / botVerifierSettings / bots.setCustomVerification (TextWithEntities L230+ <-> string L<=229) ---
+        if (dstName == "botVerification")
+        {
+            AdaptTextWithEntitiesStringField(fields, "description", dstDef, dstSchema);
+        }
+        else if (dstName is "botVerifierSettings" or "bots.setCustomVerification")
+        {
+            AdaptTextWithEntitiesStringField(fields, "custom_description", dstDef, dstSchema);
+        }
+
+        // --- messages.composeMessageWithAI (change_tone:string L224 <-> tone:InputAiComposeTone L225+) ---
+        if (dstName == "messages.composeMessageWithAI")
+        {
+            if (fields.TryGetValue("change_tone", out var changeToneVal) && changeToneVal is TlString ctStr
+                && !fields.ContainsKey("tone")
+                && dstDef.ParamsByName.TryGetValue("tone", out var dstToneParam)
+                && dstToneParam.BaseType == "InputAiComposeTone"
+                && dstSchema.TryGetType("inputAiComposeToneDefault", out var toneDef))
+            {
+                fields["tone"] = new TlObject(toneDef, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+                {
+                    ["tone"] = ctStr
+                });
+            }
+            else if (fields.TryGetValue("tone", out var toneVal) && toneVal is TlObject toneObj
+                && !fields.ContainsKey("change_tone")
+                && dstDef.ParamsByName.TryGetValue("change_tone", out var dstCtParam)
+                && dstCtParam.BaseType == "string"
+                && toneObj.TryGetField("tone", out var innerTone) && innerTone is TlString innerToneStr)
+            {
+                fields["change_tone"] = innerToneStr;
+            }
+        }
+
+        // --- pageListOrderedItemBlocks / pageListOrderedItemText (num: required string L<=226 <-> optional flags.2?string L227+) ---
+        if (dstName is "pageListOrderedItemBlocks" or "pageListOrderedItemText"
+            && dstDef.ParamsByName.TryGetValue("num", out var numParam)
+            && !numParam.IsOptional
+            && !fields.ContainsKey("num"))
+        {
+            fields["num"] = new TlString(string.Empty);
+        }
+
         return fields;
     }
 
     /// <summary>
-    /// Adapts RPC responses when the return type itself changed between canonical Layer 224 and client Layer L.
+    /// Adapts RPC responses when the return type itself changed between Canonical Layer 237 and client Layer L.
     /// Returns true if an adaptation was applied.
     /// </summary>
     public bool TryAdaptRpcResponse(
@@ -740,8 +797,40 @@ public sealed class SemanticRuleEngine()
         Func<TlValue, TlLayerSchema, TlLayerSchema, string, bool, bool, string, string, TlValue?> transcodeValue,
         [NotNullWhen(true)] out TlValue? adapted)
     {
-        // 1. Layer 235+ channels.joinChannel & messages.importChatInvite: Updates -> messages.chatInviteJoinResultOk(updates)
+        // 1a. Canonical Layer 237 channels.joinChannel & messages.importChatInvite returns messages.ChatInviteJoinResult;
+        //     Client Layer <= 225 expects Updates -> unwrap messages.chatInviteJoinResultOk.updates
+        if (clientReturnType == "Updates"
+            && canonicalValue is TlObject joinResObj
+            && joinResObj.Definition.ReturnType == "messages.ChatInviteJoinResult")
+        {
+            if (joinResObj.Definition.Name == "messages.chatInviteJoinResultOk"
+                && joinResObj.TryGetField("updates", out var innerUpdates))
+            {
+                adapted = transcodeValue(innerUpdates, canonicalSchema, clientSchema, "Updates", false, false, clientMethodName, "result");
+                return adapted != null;
+            }
+
+            if (clientSchema.TryGetType("updates", out var emptyUpdatesDef))
+            {
+                var usersNode = joinResObj.TryGetField("users", out var uv)
+                    ? transcodeValue(uv, canonicalSchema, clientSchema, "User", true, false, "updates", "users") ?? new TlVector([], "User")
+                    : new TlVector([], "User");
+                adapted = new TlObject(emptyUpdatesDef, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+                {
+                    ["updates"] = new TlVector([], "Update"),
+                    ["users"] = usersNode,
+                    ["chats"] = new TlVector([], "Chat"),
+                    ["date"] = new TlInt(0),
+                    ["seq"] = new TlInt(0),
+                });
+                return true;
+            }
+        }
+
+        // 1b. Forward guard: Updates -> messages.chatInviteJoinResultOk(updates) when canonical value is Updates
         if (clientReturnType == "messages.ChatInviteJoinResult"
+            && canonicalValue is TlObject nonJoinResObj
+            && nonJoinResObj.Definition.ReturnType != "messages.ChatInviteJoinResult"
             && clientSchema.TryGetType("messages.chatInviteJoinResultOk", out var joinOkDef))
         {
             var transcodedUpdates = transcodeValue(canonicalValue, canonicalSchema, clientSchema, "Updates", false, false, "messages.chatInviteJoinResultOk", "updates");
@@ -917,6 +1006,15 @@ public sealed class SemanticRuleEngine()
             return true;
         }
 
+        // 10. Layer 226 account.toggleWebBrowserSettingsException: Updates -> Bool
+        if (clientMethodName == "account.toggleWebBrowserSettingsException"
+            && clientReturnType == "Bool"
+            && canonicalValue is not TlBool)
+        {
+            adapted = TlBool.True;
+            return true;
+        }
+
         adapted = null;
         return false;
     }
@@ -973,7 +1071,7 @@ public sealed class SemanticRuleEngine()
         Func<TlValue, TlLayerSchema, TlLayerSchema, string, bool, bool, string, string, TlValue?> transcodeValue)
     {
         var typeObj = src.TryGetField("type", out var tv) ? tv as TlObject : null;
-        var targetName = typeObj != null && L235ButtonTypeToL224Map.TryGetValue(typeObj.Definition.Name, out var mapped)
+        var targetName = typeObj != null && UnifiedToLegacyButtonTypeMap.TryGetValue(typeObj.Definition.Name, out var mapped)
             && dstSchema.TryGetType(mapped, out _)
                 ? mapped
                 : "keyboardButton";
@@ -1014,10 +1112,26 @@ public sealed class SemanticRuleEngine()
         Func<TlValue, TlLayerSchema, TlLayerSchema, string, bool, bool, string, string, TlValue?> transcodeValue)
     {
         var typeObj = src.TryGetField("type", out var tv) ? tv as TlObject : null;
-        var targetName = typeObj != null && L235InlineButtonTypeToL224Map.TryGetValue(typeObj.Definition.Name, out var mapped)
-            && dstSchema.TryGetType(mapped, out _)
-                ? mapped
-                : "keyboardButton";
+        string targetName;
+        if (typeObj != null && UnifiedToLegacyInlineButtonTypeMap.TryGetValue(typeObj.Definition.Name, out var mapped)
+            && dstSchema.TryGetType(mapped, out _))
+        {
+            targetName = mapped;
+        }
+        else if (typeObj?.Definition.Name == "inlineButtonTypeDisabled"
+            && dstSchema.TryGetType("keyboardButtonCallback", out _))
+        {
+            // Degrade Layer 229+ disabled inline buttons cleanly to empty-data callback button on Layers 62..228
+            targetName = "keyboardButtonCallback";
+        }
+        else if (dstSchema.TryGetType("keyboardButton", out _))
+        {
+            targetName = "keyboardButton";
+        }
+        else
+        {
+            targetName = "keyboardButtonCallback";
+        }
 
         var dstDef = dstSchema.TypesByName[targetName];
         var merged = new Dictionary<string, TlValue>(src.Fields, StringComparer.Ordinal);
@@ -1386,6 +1500,35 @@ public sealed class SemanticRuleEngine()
 
     private static bool IsTruthy(Dictionary<string, TlValue> fields, string name)
         => fields.TryGetValue(name, out var v) && v is TlBool { Value: true };
+
+    private static void AdaptTextWithEntitiesStringField(
+        Dictionary<string, TlValue> fields,
+        string fieldName,
+        TlDefinition dstDef,
+        TlLayerSchema dstSchema)
+    {
+        if (!fields.TryGetValue(fieldName, out var val)
+            || !dstDef.ParamsByName.TryGetValue(fieldName, out var targetParam))
+        {
+            return;
+        }
+
+        if (targetParam.BaseType == "string" && val is TlObject tweObj)
+        {
+            fields[fieldName] = tweObj.TryGetField("text", out var tv) && tv is TlString ts
+                ? ts
+                : new TlString(string.Empty);
+        }
+        else if (targetParam.BaseType == "TextWithEntities" && val is TlString strVal
+            && dstSchema.TryGetType("textWithEntities", out var tweDef))
+        {
+            fields[fieldName] = new TlObject(tweDef, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+            {
+                ["text"] = strVal,
+                ["entities"] = new TlVector([], "MessageEntity")
+            });
+        }
+    }
 
     private static Dictionary<string, int> ExtractPollOptionIndices(Dictionary<string, TlValue> fields)
     {

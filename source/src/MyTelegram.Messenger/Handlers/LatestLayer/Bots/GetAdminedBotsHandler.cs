@@ -41,7 +41,7 @@ internal sealed class GetAdminedBotsHandler(
         var result = new TVector<IUser>();
         foreach (var user in users)
         {
-            var converted = userConverterService.ToUser(input, user, layer: input.Layer);
+            var converted = userConverterService.ToUser(input, user);
             if (converted is TUser tUser)
             {
                 tUser.BotCanEdit = true;

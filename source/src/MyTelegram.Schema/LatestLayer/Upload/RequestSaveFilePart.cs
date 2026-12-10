@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Upload;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 FILE_PART_EMPTY The provided file part is empty.</c></para>
 /// <para><c>400 FILE_PART_INVALID The file part number is invalid.</c></para>
-/// <para><c>400 MSG_ID_INVALID Invalid message ID provided. </c></para>
+/// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/upload.saveFilePart" /></para>
 /// </summary>
 /// <remarks>
@@ -34,13 +34,9 @@ public sealed partial class RequestSaveFilePart : IRequest<IBool>
     /// </summary>
     public ReadOnlyMemory<byte> Bytes { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(FileId);
         writer.Write(FilePart);

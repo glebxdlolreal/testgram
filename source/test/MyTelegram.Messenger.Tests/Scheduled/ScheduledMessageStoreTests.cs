@@ -38,7 +38,7 @@ public class ScheduledMessageStoreTests
             Media = new TMessageMediaPhoto { Photo = new TPhoto { Id = 777, AccessHash = 5, FileReference = [1, 2], Sizes = new TVector<IPhotoSize>(), DcId = 2 } },
             Entities = new TVector<IMessageEntity>(new TMessageEntityBold { Offset = 0, Length = 2 }),
             InputReplyTo = new TInputReplyToMessage { ReplyToMsgId = 42 },
-            ReplyMarkup = new TReplyInlineMarkup { Rows = new TVector<IKeyboardButtonRow>() },
+            ReplyMarkup = new TReplyInlineMarkup { Rows = new TVector<IKeyboardInlineButtonRow>() },
             GroupId = 909,
             Silent = true,
             NoForwards = true

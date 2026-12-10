@@ -36,27 +36,29 @@ public sealed partial class TDocumentAttributeAudio : IDocumentAttribute
     public string? Performer { get; set; }
 
     /// <summary>
-    /// Waveform: consists in a series of bitpacked 5-bit values. <br/>Example implementation: <a href="https://github.com/DrKLO/Telegram/blob/96dce2c9aabc33b87db61d830aa087b6b03fe397/TMessagesProj/jni/audio.c#L546">android</a>.
+    /// Waveform: consists in a series of bitpacked 5-bit values. <br/>Example implementation: <a href="https://github.com/DrKLO/Telegram/blob/4d7a3a40c88ce28a211aa2814e9569389fc40567/TMessagesProj/jni/audio.c#L562">android</a>.
     /// </summary>
     public ReadOnlyMemory<byte>? Waveform { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Voice) { Flags = Flags.SetBit(10); }
-        if (Title != null) { Flags = Flags.SetBit(0); }
-        if (Performer != null) { Flags = Flags.SetBit(1); }
-        if (Waveform != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Voice) { flags = flags.SetBit(10); }
+        if (Title != null) { flags = flags.SetBit(0); }
+        if (Performer != null) { flags = flags.SetBit(1); }
+        if (Waveform != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Duration);
-        if (Flags.IsBitSet(0)) { writer.Write(Title); }
-        if (Flags.IsBitSet(1)) { writer.Write(Performer); }
-        if (Flags.IsBitSet(2)) { writer.Write(Waveform); }
+        if (flags.IsBitSet(0)) { writer.Write(Title); }
+        if (flags.IsBitSet(1)) { writer.Write(Performer); }
+        if (flags.IsBitSet(2)) { writer.Write(Waveform); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Manually mark dialog as unread
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.markDialogUnread" /></para>
 /// </summary>
 /// <remarks>
@@ -39,18 +39,20 @@ public sealed partial class RequestMarkDialogUnread : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputDialogPeer Peer { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Unread) { Flags = Flags.SetBit(0); }
-        if (ParentPeer != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Unread) { flags = flags.SetBit(0); }
+        if (ParentPeer != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(ParentPeer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(ParentPeer); }
         writer.Write(Peer);
     }
 

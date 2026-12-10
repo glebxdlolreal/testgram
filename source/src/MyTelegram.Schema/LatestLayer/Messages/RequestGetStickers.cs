@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Get stickers by emoji
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 EMOTICON_EMPTY The emoji is empty. </c></para>
+/// <para><c>400 EMOTICON_EMPTY The emoji is empty.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getStickers" /></para>
 /// </summary>
 /// <remarks>
@@ -27,13 +27,9 @@ public sealed partial class RequestGetStickers : IRequest<MyTelegram.Schema.Mess
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Emoticon);
         writer.Write(Hash);

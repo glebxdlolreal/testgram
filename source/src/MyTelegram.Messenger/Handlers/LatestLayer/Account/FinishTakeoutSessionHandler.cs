@@ -17,12 +17,25 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </remarks>
 internal sealed class FinishTakeoutSessionHandler(
     IMongoDatabase mongoDatabase,
-    ITakeoutOtherDataService? takeoutOtherDataService = null)
+    ITakeoutOtherDataService? takeoutOtherDataService = null,
+    ICacheManager<TakeoutCacheItem>? takeoutCacheManager = null,
+    ITakeoutSessionResolver? takeoutSessionResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestFinishTakeoutSession, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestFinishTakeoutSession obj)
     {
         var session = TakeoutContext.CurrentSession;
+        if (session == null && input.TakeoutId > 0)
+        {
+            session = takeoutSessionResolver != null
+                ? await takeoutSessionResolver.ResolveAsync(input)
+                : await TakeoutSessionResolver.LoadFromMongoAsync(mongoDatabase, input.UserId, input.TakeoutId);
+            if (session == null)
+            {
+                RpcErrors.RpcErrors400.TakeoutInvalid.ThrowRpcError();
+            }
+        }
+
         if (session == null)
         {
             RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
@@ -44,6 +57,10 @@ internal sealed class FinishTakeoutSessionHandler(
         }
 
         takeoutOtherDataService?.Invalidate(input.UserId, session.TakeoutId);
+        if (takeoutCacheManager != null)
+        {
+            await takeoutCacheManager.RemoveAsync(TakeoutCacheItem.GetCacheKey(input.UserId));
+        }
 
         return new TBoolTrue();
     }

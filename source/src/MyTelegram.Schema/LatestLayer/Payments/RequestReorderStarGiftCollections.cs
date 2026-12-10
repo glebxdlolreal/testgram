@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Payments;
 /// Reorder the <a href="https://corefork.telegram.org/api/gifts#gift-collections">star gift collections »</a> on an owned peer's profile.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.reorderStarGiftCollections" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestReorderStarGiftCollections : IRequest<IBool>
     /// </summary>
     public TVector<int> Order { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(Order);

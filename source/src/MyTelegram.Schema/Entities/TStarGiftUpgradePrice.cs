@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Indicates the price for a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">gift upgrade »</a> starting from a specific point in time.
 /// <para>See <a href="https://corefork.telegram.org/constructor/starGiftUpgradePrice" /></para>
 /// </summary>
 [TlObject(0x99ea331d)]
@@ -10,22 +11,18 @@ public sealed partial class TStarGiftUpgradePrice : IStarGiftUpgradePrice
 {
     public uint ConstructorId => 0x99ea331d;
     /// <summary>
-    ///  
+    /// UNIX timestamp indicating when the price will be in effect.
     /// </summary>
     public int Date { get; set; }
 
     /// <summary>
-    ///  
+    /// Upgrade price.
     /// </summary>
     public long UpgradeStars { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Date);
         writer.Write(UpgradeStars);

@@ -5,28 +5,25 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
     IMinConstructorReducer minConstructorReducer
     ) : IGetHistoryConverterService, ITransientDependency
 {
-    public IMessages ToMessages(IRequestWithAccessHashKeyId request, GetMessageOutput output, int layer)
+    public IMessages ToMessages(IRequestWithAccessHashKeyId request, GetMessageOutput output)
     {
         var messages = messageConverterService.ToMessageList(output.SelfUserId,
             output.MessageList,
             output.PollList,
             output.ChosenPollOptions,
-            output.UserReactionList,
-            layer);
+            output.UserReactionList);
 
         var users = userConverterService.ToUserList(request,
             output.UserList,
             output.PhotoList,
             output.ContactList,
-            output.PrivacyList,
-            layer);
+            output.PrivacyList);
 
         var channels = chatConverterService.ToChannelList(request,
             output.ChannelList,
             output.PhotoList,
             output.ChannelMemberList,
-            output.JoinedChannelIdList,
-            layer);
+            output.JoinedChannelIdList);
 
         // Peers the caller only sees because somebody else's message named them go out as min, so they
         // carry no relationship the caller does not have and get addressed through an

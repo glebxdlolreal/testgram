@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Contacts;
 /// <para><c>400 CONNECTION_LAYER_INVALID Layer invalid.</c></para>
 /// <para><c>400 STARREF_EXPIRED The specified referral link is invalid.</c></para>
 /// <para><c>400 USERNAME_INVALID The provided username is not valid.</c></para>
-/// <para><c>400 USERNAME_NOT_OCCUPIED The provided username is not occupied. </c></para>
+/// <para><c>400 USERNAME_NOT_OCCUPIED The provided username is not occupied.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.resolveUsername" /></para>
 /// </summary>
 /// <remarks>
@@ -35,18 +35,20 @@ public sealed partial class RequestResolveUsername : IRequest<MyTelegram.Schema.
     /// </summary>
     public string? Referer { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Referer != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Referer != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Username);
-        if (Flags.IsBitSet(0)) { writer.Write(Referer); }
+        if (flags.IsBitSet(0)) { writer.Write(Referer); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

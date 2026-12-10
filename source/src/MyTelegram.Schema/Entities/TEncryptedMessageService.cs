@@ -11,7 +11,7 @@ public sealed partial class TEncryptedMessageService : IEncryptedMessage
 {
     public uint ConstructorId => 0x23734b06;
     /// <summary>
-    /// Random message ID, assigned by the author of message
+    /// Random message ID, assigned by the author of message. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
@@ -30,13 +30,9 @@ public sealed partial class TEncryptedMessageService : IEncryptedMessage
     /// </summary>
     public ReadOnlyMemory<byte> Bytes { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(RandomId);
         writer.Write(ChatId);

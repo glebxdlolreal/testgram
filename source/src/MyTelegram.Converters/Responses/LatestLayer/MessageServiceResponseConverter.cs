@@ -4,7 +4,7 @@ internal sealed class MessageServiceResponseConverter : IMessageServiceResponseC
 {
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredServiceMessage ToLayeredData(TMessageService obj)
+    public TMessageService ToLayeredData(TMessageService obj)
     {
         return obj;
     }

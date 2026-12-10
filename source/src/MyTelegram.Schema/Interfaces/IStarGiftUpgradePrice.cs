@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Indicates the price for a <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">gift upgrade »</a> starting from a specific point in time.
 /// <para>See <a href="https://corefork.telegram.org/type/StarGiftUpgradePrice" /></para>
 /// </summary>
 /// <remarks>
@@ -10,15 +11,15 @@ namespace MyTelegram.Schema;
 /// <see cref="TStarGiftUpgradePrice"/> See <a href="https://corefork.telegram.org/constructor/starGiftUpgradePrice" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TStarGiftUpgradePrice), nameof(TStarGiftUpgradePrice))]
-public interface IStarGiftUpgradePrice : IObject
+public partial interface IStarGiftUpgradePrice : IObject
 {
     /// <summary>
-    ///  
+    /// UNIX timestamp indicating when the price will be in effect.
     /// </summary>
     int Date { get; set; }
 
     /// <summary>
-    ///  
+    /// Upgrade price.
     /// </summary>
     long UpgradeStars { get; set; }
 }

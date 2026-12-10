@@ -3,10 +3,10 @@
 namespace MyTelegram.Schema.Phone;
 
 /// <summary>
-/// Save phone call debug information
+/// Deprecated: send libtgvoip phone call debug information
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 CALL_PEER_INVALID The provided call peer object is invalid. </c></para>
+/// <para><c>400 CALL_PEER_INVALID The provided call peer object is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/phone.saveCallLog" /></para>
 /// </summary>
 /// <remarks>
@@ -24,18 +24,14 @@ public sealed partial class RequestSaveCallLog : IRequest<IBool>
     public MyTelegram.Schema.IInputPhoneCall Peer { get; set; }
 
     /// <summary>
-    /// Logs
+    /// Libtgvoip logs
     /// See <a href="https://corefork.telegram.org/type/InputFile" />
     /// </summary>
     public MyTelegram.Schema.IInputFile File { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(File);

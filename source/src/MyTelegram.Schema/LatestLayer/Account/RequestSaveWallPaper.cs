@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Install/uninstall <a href="https://corefork.telegram.org/api/wallpapers">wallpaper</a>
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 WALLPAPER_INVALID The specified wallpaper is invalid. </c></para>
+/// <para><c>400 WALLPAPER_INVALID The specified wallpaper is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.saveWallPaper" /></para>
 /// </summary>
 /// <remarks>
@@ -35,13 +35,9 @@ public sealed partial class RequestSaveWallPaper : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IWallPaperSettings Settings { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Wallpaper);
         writer.Write(Unsave);

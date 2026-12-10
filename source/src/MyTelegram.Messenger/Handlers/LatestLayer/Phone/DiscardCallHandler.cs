@@ -46,7 +46,7 @@ internal sealed class DiscardCallHandler(
 
         var currentDate = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var users = await userConverterService.GetUserListAsync(input, new List<long> { session.CallerId, session.CalleeId }, false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, new List<long> { session.CallerId, session.CalleeId }, false, false);
         var usersVector = new TVector<MyTelegram.Schema.IUser>(users);
 
         // Requirement 7.9: idempotent re-discard - return the existing phoneCallDiscarded

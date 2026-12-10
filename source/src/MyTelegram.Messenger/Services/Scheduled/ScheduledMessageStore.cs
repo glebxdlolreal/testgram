@@ -223,21 +223,22 @@ public class ScheduledMessageStore(
                          document.Item.MessageId != document.PreallocatedMessageId.Value
             ? document.Item with { MessageId = document.PreallocatedMessageId.Value }
             : document.Item;
-        var message = messageConverterService.ToMessage(selfUserId, renderItem, layer: layer);
+        var message = messageConverterService.ToMessage(selfUserId, renderItem);
         message.Id = document.ScheduledMessageId;
 
         // The message in the queue is dated at the moment it will be sent, not at the moment it was
         // queued: see https://corefork.telegram.org/api/scheduled-messages
-        if (message is ILayeredMessage layeredMessage)
+        switch (message)
         {
-            layeredMessage.Date = document.ScheduleDate;
-        }
-
-        if (message is MyTelegram.Schema.TMessage latestMessage)
-        {
-            latestMessage.EditDate = document.EditDate;
-            latestMessage.ScheduleRepeatPeriod = document.RepeatPeriod;
-            latestMessage.VideoProcessingPending = document.VideoProcessingPending;
+            case MyTelegram.Schema.TMessage latestMessage:
+                latestMessage.Date = document.ScheduleDate;
+                latestMessage.EditDate = document.EditDate;
+                latestMessage.ScheduleRepeatPeriod = document.RepeatPeriod;
+                latestMessage.VideoProcessingPending = document.VideoProcessingPending;
+                break;
+            case MyTelegram.Schema.TMessageService serviceMessage:
+                serviceMessage.Date = document.ScheduleDate;
+                break;
         }
 
         return message;

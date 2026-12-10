@@ -3,11 +3,11 @@
 namespace MyTelegram.Schema.Bots;
 
 /// <summary>
-/// Activate or deactivate a purchased <a href="https://fragment.com/">fragment.com</a> username associated to a bot we own.
+/// Activate or deactivate a purchased <a href="https://fragment.com">fragment.com</a> username associated to a bot we own.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 BOT_INVALID This is not a valid bot.</c></para>
-/// <para><c>400 USERNAME_NOT_MODIFIED The username was not modified. </c></para>
+/// <para><c>400 USERNAME_NOT_MODIFIED The username was not modified.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.toggleUsername" /></para>
 /// </summary>
 /// <remarks>
@@ -35,13 +35,9 @@ public sealed partial class RequestToggleUsername : IRequest<IBool>
     /// </summary>
     public bool Active { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Bot);
         writer.Write(Username);

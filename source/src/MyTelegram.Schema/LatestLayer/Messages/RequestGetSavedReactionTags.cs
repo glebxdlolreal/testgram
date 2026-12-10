@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Fetch the full list of <a href="https://corefork.telegram.org/api/saved-messages#tags">saved message tags</a> created by the user.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getSavedReactionTags" /></para>
 /// </summary>
 /// <remarks>
@@ -33,17 +33,19 @@ public sealed partial class RequestGetSavedReactionTags : IRequest<MyTelegram.Sc
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Peer != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Peer != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Peer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Peer); }
         writer.Write(Hash);
     }
 

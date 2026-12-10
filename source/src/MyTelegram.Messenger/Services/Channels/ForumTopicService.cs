@@ -831,7 +831,7 @@ public sealed class ForumTopicService(
 
         // Convert top messages and collect all referenced users/chats.
         var messagesList = topMessageReadModels.Count > 0
-            ? messageConverterService.ToMessageList(input.UserId, topMessageReadModels, [], [], [], input.Layer)
+            ? messageConverterService.ToMessageList(input.UserId, topMessageReadModels, [], [], [])
             : [];
 
         if (topMessageReadModels.Count > 0)
@@ -857,9 +857,9 @@ public sealed class ForumTopicService(
         var channelIdList = channelIds.ToList();
         var channelMembers = await queryProcessor.ProcessAsync(
             new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList)) ?? [];
-        var chats = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMembers, input.Layer) ?? [];
+        var chats = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMembers) ?? [];
         var users = userIds.Count > 0
-            ? (await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer) ?? [])
+            ? (await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false) ?? [])
             : [];
 
         var pts = await GetChannelPtsAsync(channelReadModel);

@@ -36,7 +36,7 @@ internal sealed class ResolveBusinessChatLinkHandler(
         var link = existing!.UserId == input.UserId
             ? existing
             : await chatLinkStore.ResolveAsync(slug, true) ?? existing;
-        var owner = await userConverterService.GetUserAsync(input, link.UserId, layer: input.Layer);
+        var owner = await userConverterService.GetUserAsync(input, link.UserId);
 
         return new TResolvedBusinessChatLinks
         {

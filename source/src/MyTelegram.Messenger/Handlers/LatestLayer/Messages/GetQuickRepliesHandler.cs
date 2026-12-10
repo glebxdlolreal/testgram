@@ -41,7 +41,7 @@ internal sealed class GetQuickRepliesHandler(
         }
 
         var firstMessages = listed.Select(p => p.Messages[0]).ToList();
-        var users = await userConverterService.GetUserListAsync(input, [userId], layer: input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, [userId]);
 
         return new TQuickReplies
         {
@@ -53,7 +53,7 @@ internal sealed class GetQuickRepliesHandler(
                 Count = p.Messages.Count
             })),
             Messages = new TVector<IMessage>(messageConverterService.ToMessageList(userId, firstMessages, null,
-                null, null, input.Layer)),
+                null, null)),
             Chats = [],
             Users = new TVector<IUser>(users)
         };

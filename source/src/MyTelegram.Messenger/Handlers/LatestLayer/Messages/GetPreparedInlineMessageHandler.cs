@@ -112,7 +112,7 @@ internal sealed class GetPreparedInlineMessageHandler(
         var users = new TVector<IUser>();
         if (botUser != null)
         {
-            users.Add(userConverterService.ToUser(input, botUser, layer: input.Layer));
+            users.Add(userConverterService.ToUser(input, botUser));
         }
 
         return new MyTelegram.Schema.Messages.TPreparedInlineMessage

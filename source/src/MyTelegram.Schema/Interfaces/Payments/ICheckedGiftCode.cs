@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Payments;
 /// <see cref="TCheckedGiftCode"/> See <a href="https://corefork.telegram.org/constructor/payments.checkedGiftCode" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TCheckedGiftCode), nameof(TCheckedGiftCode))]
-public interface ICheckedGiftCode : IObject
+public partial interface ICheckedGiftCode : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -45,7 +45,7 @@ public interface ICheckedGiftCode : IObject
     int Date { get; set; }
 
     /// <summary>
-    ///  
+    /// Duration of the gifted Telegram Premium subscription, in days.
     /// </summary>
     int Days { get; set; }
 

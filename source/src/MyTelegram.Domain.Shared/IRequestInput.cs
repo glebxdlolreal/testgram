@@ -46,6 +46,13 @@ public interface IRequestInput : IRequestWithAccessHashKeyId
     string ClientIp { get; }
     long SessionId { get; }
     //long AccessHashKeyId { get; }
+    long InvokeAfterMsgId { get; set; }
+    int DcId { get; }
+
+    /// <summary>
+    ///     Takeout session id when the request was wrapped in invokeWithTakeout, 0 otherwise
+    /// </summary>
+    long TakeoutId { get; set; }
 }
 
 public interface IRequestWithAccessHashKeyId

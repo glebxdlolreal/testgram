@@ -40,7 +40,7 @@ internal sealed class GetAttachMenuBotHandler(
         return new TAttachMenuBotsBot
         {
             Bot = attachMenuBotStore.ToAttachMenuBot(inputBot.UserId, botReadModel!.UserName ?? string.Empty, entry),
-            Users = new TVector<IUser>(userConverterService.ToUser(input, botReadModel, layer: input.Layer))
+            Users = new TVector<IUser>(userConverterService.ToUser(input, botReadModel))
         };
     }
 }

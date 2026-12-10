@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// You were gifted some toncoins.This service message should be displayed below the appropriate sticker from the <a href="https://corefork.telegram.org/constructor/inputStickerSetTonGifts">inputStickerSetTonGifts »</a> <a href="https://corefork.telegram.org/api/stickers#stickersets">stickerset »</a>:
+/// You were gifted some Grams.This service message should be displayed below the appropriate sticker from the <a href="https://corefork.telegram.org/constructor/inputStickerSetTonGifts">inputStickerSetTonGifts »</a> <a href="https://corefork.telegram.org/api/stickers#stickersets">stickerset »</a>:
 /// <para>See <a href="https://corefork.telegram.org/constructor/messageActionGiftTon" /></para>
 /// </summary>
 [TlObject(0xa8a3c699)]
@@ -31,7 +31,7 @@ public sealed partial class TMessageActionGiftTon : IMessageAction
     public string CryptoCurrency { get; set; }
 
     /// <summary>
-    /// Amount in the smallest unit of the cryptocurrency (for TONs, one billionth of a ton, AKA a nanoton).
+    /// Amount in the smallest unit of the cryptocurrency (for TONs, one billionth of a ton, AKA a nanogram).
     /// </summary>
     public long CryptoAmount { get; set; }
 
@@ -40,21 +40,23 @@ public sealed partial class TMessageActionGiftTon : IMessageAction
     /// </summary>
     public string? TransactionId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (TransactionId != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (TransactionId != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Currency);
         writer.Write(Amount);
         writer.Write(CryptoCurrency);
         writer.Write(CryptoAmount);
-        if (Flags.IsBitSet(0)) { writer.Write(TransactionId); }
+        if (flags.IsBitSet(0)) { writer.Write(TransactionId); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

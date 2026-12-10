@@ -6,7 +6,6 @@ namespace MyTelegram.Schema.Messages;
 /// React to message.Starting from layer 159, the reaction will be sent from the peer specified using <a href="https://corefork.telegram.org/method/messages.saveDefaultSendAs">messages.saveDefaultSendAs</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>403 ANONYMOUS_REACTIONS_DISABLED Sorry, anonymous administrators cannot leave reactions or participate in polls.</c></para>
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para><c>400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
 /// <para><c>403 CHAT_WRITE_FORBIDDEN You can't write in this chat.</c></para>
@@ -20,7 +19,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 REACTIONS_TOO_MANY The message already has exactly <code>reactions_uniq_max</code> reaction emojis, you can't react with a new emoji, see <a href="https://corefork.telegram.org/api/config#client-configuration">the docs for more info »</a>.</c></para>
 /// <para><c>400 REACTION_EMPTY Empty reaction provided.</c></para>
 /// <para><c>400 REACTION_INVALID The specified reaction is invalid.</c></para>
-/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels. </c></para>
+/// <para><c>403 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.sendReaction" /></para>
 /// </summary>
 /// <remarks>
@@ -63,21 +62,23 @@ public sealed partial class RequestSendReaction : IRequest<MyTelegram.Schema.IUp
     /// </summary>
     public TVector<MyTelegram.Schema.IReaction>? Reaction { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Big) { Flags = Flags.SetBit(1); }
-        if (AddToRecent) { Flags = Flags.SetBit(2); }
-        if (Reaction?.Count > 0) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Big) { flags = flags.SetBit(1); }
+        if (AddToRecent) { flags = flags.SetBit(2); }
+        if (Reaction?.Count > 0) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(MsgId);
-        if (Flags.IsBitSet(0)) { writer.Write(Reaction); }
+        if (flags.IsBitSet(0)) { writer.Write(Reaction); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

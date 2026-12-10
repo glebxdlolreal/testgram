@@ -26,7 +26,7 @@ public sealed record StoredRequestedWebViewButton(
 /// </summary>
 public interface IBotRequestedButtonStore
 {
-    Task<string> CreateAsync(long botId, long userId, TInputKeyboardButtonRequestPeer button);
+    Task<string> CreateAsync(long botId, long userId, TKeyboardButton button);
     Task<StoredRequestedWebViewButton?> GetAsync(long botId, long userId, string webappReqId);
     Task<StoredRequestedWebViewButton?> ConsumeAsync(long botId, long userId, string webappReqId);
 }
@@ -37,8 +37,15 @@ public class BotRequestedButtonStore(IMongoDatabase mongoDatabase)
     public const string CollectionName = "bot_webview_requested_buttons";
     private static readonly TimeSpan Retention = TimeSpan.FromHours(24);
 
-    public async Task<string> CreateAsync(long botId, long userId, TInputKeyboardButtonRequestPeer button)
+    public async Task<string> CreateAsync(long botId, long userId, TKeyboardButton button)
     {
+        var (buttonId, peerType, maxQuantity, nameRequested, usernameRequested, photoRequested) = button.Type switch
+        {
+            TInputButtonTypeRequestPeer inp => (inp.ButtonId, inp.PeerType, inp.MaxQuantity, inp.NameRequested, inp.UsernameRequested, inp.PhotoRequested),
+            TButtonTypeRequestPeer req => (req.ButtonId, req.PeerType, req.MaxQuantity, false, false, false),
+            _ => throw new ArgumentException("Expected request peer button type.", nameof(button))
+        };
+
         var reqId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var now = DateTime.UtcNow.ToTimestamp();
         var expireDate = DateTime.UtcNow.Add(Retention).ToTimestamp();
@@ -49,14 +56,14 @@ public class BotRequestedButtonStore(IMongoDatabase mongoDatabase)
             ["webapp_req_id"] = reqId,
             ["BotId"] = botId,
             ["UserId"] = userId,
-            ["button_id"] = button.ButtonId,
+            ["button_id"] = buttonId,
             ["text"] = button.Text ?? string.Empty,
             ["style"] = button.Style != null ? new BsonBinaryData(button.Style.ToBytes()) : BsonNull.Value,
-            ["peer_type"] = new BsonBinaryData(button.PeerType.ToBytes()),
-            ["max_quantity"] = button.MaxQuantity,
-            ["name_requested"] = button.NameRequested,
-            ["username_requested"] = button.UsernameRequested,
-            ["photo_requested"] = button.PhotoRequested,
+            ["peer_type"] = new BsonBinaryData(peerType.ToBytes()),
+            ["max_quantity"] = maxQuantity,
+            ["name_requested"] = nameRequested,
+            ["username_requested"] = usernameRequested,
+            ["photo_requested"] = photoRequested,
             ["created_at"] = now,
             ["expire_date"] = expireDate
         };

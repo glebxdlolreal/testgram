@@ -50,13 +50,16 @@ internal sealed class GetRequestedWebViewButtonHandler(
             WebEventsExtraRpcErrors.WebappReqIdInvalid.ThrowRpcError();
         }
 
-        return new TKeyboardButtonRequestPeer
+        return new TKeyboardButton
         {
             Text = stored!.Text,
             Style = stored.Style,
-            ButtonId = stored.ButtonId,
-            PeerType = stored.PeerType,
-            MaxQuantity = stored.MaxQuantity
+            Type = new TButtonTypeRequestPeer
+            {
+                ButtonId = stored.ButtonId,
+                PeerType = stored.PeerType,
+                MaxQuantity = stored.MaxQuantity
+            }
         };
     }
 }

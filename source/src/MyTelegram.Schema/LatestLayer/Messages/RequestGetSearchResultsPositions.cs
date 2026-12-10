@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Returns sparse positions of messages of the specified type in the chat to be used for shared media scroll implementation.Returns the results in reverse chronological order (i.e., in order of decreasing message_id).
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getSearchResultsPositions" /></para>
 /// </summary>
 /// <remarks>
@@ -50,18 +50,20 @@ public sealed partial class RequestGetSearchResultsPositions : IRequest<MyTelegr
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (SavedPeerId != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (SavedPeerId != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(2)) { writer.Write(SavedPeerId); }
+        if (flags.IsBitSet(2)) { writer.Write(SavedPeerId); }
         writer.Write(Filter);
         writer.Write(OffsetId);
         writer.Write(Limit);

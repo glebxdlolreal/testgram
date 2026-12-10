@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Stickers;
 /// Remove a sticker from the set where it belongs. The sticker set must have been created by the current user/bot.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 STICKER_INVALID The provided sticker is invalid. </c></para>
+/// <para><c>400 STICKER_INVALID The provided sticker is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stickers.removeStickerFromSet" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestRemoveStickerFromSet : IRequest<MyTelegram.Sc
     /// </summary>
     public MyTelegram.Schema.IInputDocument Sticker { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Sticker);
     }

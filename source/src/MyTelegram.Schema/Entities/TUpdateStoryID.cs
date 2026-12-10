@@ -16,17 +16,13 @@ public sealed partial class TUpdateStoryID : IUpdate
     public int Id { get; set; }
 
     /// <summary>
-    /// The <code>random_id</code> that was passed to <a href="https://corefork.telegram.org/method/stories.sendStory">stories.sendStory</a>.
+    /// The <code>random_id</code> that was passed to <a href="https://corefork.telegram.org/method/stories.sendStory">stories.sendStory</a>. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
         writer.Write(RandomId);

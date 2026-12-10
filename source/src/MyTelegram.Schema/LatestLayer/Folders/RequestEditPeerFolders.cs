@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Folders;
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para><c>400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
 /// <para><c>400 CHAT_ID_INVALID The provided chat id is invalid.</c></para>
-/// <para><c>400 FOLDER_ID_INVALID Invalid folder ID. </c></para>
+/// <para><c>400 FOLDER_ID_INVALID Invalid folder ID.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/folders.editPeerFolders" /></para>
 /// </summary>
 /// <remarks>
@@ -26,13 +26,9 @@ public sealed partial class RequestEditPeerFolders : IRequest<MyTelegram.Schema.
     /// </summary>
     public TVector<MyTelegram.Schema.IInputFolderPeer> FolderPeers { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(FolderPeers);
     }

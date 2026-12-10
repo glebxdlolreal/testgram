@@ -2,5 +2,5 @@
 
 public interface IDocumentConverter : ILayeredConverter
 {
-    ILayeredDocument ToDocument(IDocumentReadModel documentReadModel);
+    TDocument ToDocument(IDocumentReadModel documentReadModel);
 }

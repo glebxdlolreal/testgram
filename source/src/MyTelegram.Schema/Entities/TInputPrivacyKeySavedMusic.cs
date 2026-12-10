@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Whether the user can see the <a href="https://corefork.telegram.org/api/profile#music">songs we pinned to our profile »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputPrivacyKeySavedMusic" /></para>
 /// </summary>
 [TlObject(0x4dbe9226)]
 public sealed partial class TInputPrivacyKeySavedMusic : IInputPrivacyKey
 {
     public uint ConstructorId => 0x4dbe9226;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

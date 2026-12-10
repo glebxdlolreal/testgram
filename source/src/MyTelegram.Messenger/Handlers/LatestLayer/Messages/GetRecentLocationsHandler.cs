@@ -88,7 +88,7 @@ internal sealed class GetRecentLocationsHandler(
         // the converter's "a full page means there is more" heuristic must not fire and turn the
         // result into a messagesSlice with a paging cursor.
         output.Limit = locations.Count + 1;
-        return getHistoryConverterService.ToMessages(input, output, input.Layer);
+        return getHistoryConverterService.ToMessages(input, output);
     }
 
     private static TMessages Empty() => new()

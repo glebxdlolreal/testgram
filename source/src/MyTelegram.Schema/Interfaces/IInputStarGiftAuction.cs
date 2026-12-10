@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Identifies a <a href="https://corefork.telegram.org/api/auctions">collectible gift auction »</a>, either by the ID of the linked collectible gift or by an auction deep link slug.
 /// <para>See <a href="https://corefork.telegram.org/type/InputStarGiftAuction" /></para>
 /// </summary>
 /// <remarks>
@@ -12,6 +13,6 @@ namespace MyTelegram.Schema;
 /// </remarks>
 [JsonDerivedType(typeof(TInputStarGiftAuction), nameof(TInputStarGiftAuction))]
 [JsonDerivedType(typeof(TInputStarGiftAuctionSlug), nameof(TInputStarGiftAuctionSlug))]
-public interface IInputStarGiftAuction : IObject
+public partial interface IInputStarGiftAuction : IObject
 {
 }

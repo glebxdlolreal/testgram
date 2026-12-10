@@ -26,7 +26,7 @@ public sealed partial class TPeerColorOption : IPeerColorOption
     public int ColorId { get; set; }
 
     /// <summary>
-    /// Light mode palette. <br/>Will be empty for IDs <code>0</code> to <code>6</code> inclusive, in which case a palette containing a single color from the following colors should be used: red, orange, violet, green, cyan, blue, pink for indexes 0 to 6 (i.e. the same colors used for randomized fallback <a href="https://corefork.telegram.org/api/colors">message accent colors</a>).
+    /// Light mode palette. <br/>Will be empty for IDs <code>0</code> to <code>6</code> inclusive, in which case a palette containing a single color from the following colors should be used: red, orange, violet, green, cyan, blue, pink for indexes 0 to 6 (i.e. the same colors used for the <a href="https://corefork.telegram.org/api/colors#randomized-fallback-color-palette">randomized fallback color palette</a>).
     /// See <a href="https://corefork.telegram.org/type/help.PeerColorSet" />
     /// </summary>
     public MyTelegram.Schema.Help.IPeerColorSet? Colors { get; set; }
@@ -47,25 +47,27 @@ public sealed partial class TPeerColorOption : IPeerColorOption
     /// </summary>
     public int? GroupMinLevel { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Hidden) { Flags = Flags.SetBit(0); }
-        if (Colors != null) { Flags = Flags.SetBit(1); }
-        if (DarkColors != null) { Flags = Flags.SetBit(2); }
-        if (/*ChannelMinLevel != 0 && */ChannelMinLevel.HasValue) { Flags = Flags.SetBit(3); }
-        if (/*GroupMinLevel != 0 && */GroupMinLevel.HasValue) { Flags = Flags.SetBit(4); }
+        var flags = 0;
+        if (Hidden) { flags = flags.SetBit(0); }
+        if (Colors != null) { flags = flags.SetBit(1); }
+        if (DarkColors != null) { flags = flags.SetBit(2); }
+        if (/*ChannelMinLevel != 0 && */ChannelMinLevel.HasValue) { flags = flags.SetBit(3); }
+        if (/*GroupMinLevel != 0 && */GroupMinLevel.HasValue) { flags = flags.SetBit(4); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ColorId);
-        if (Flags.IsBitSet(1)) { writer.Write(Colors); }
-        if (Flags.IsBitSet(2)) { writer.Write(DarkColors); }
-        if (Flags.IsBitSet(3)) { writer.Write(ChannelMinLevel.Value); }
-        if (Flags.IsBitSet(4)) { writer.Write(GroupMinLevel.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(Colors); }
+        if (flags.IsBitSet(2)) { writer.Write(DarkColors); }
+        if (flags.IsBitSet(3)) { writer.Write(ChannelMinLevel.Value); }
+        if (flags.IsBitSet(4)) { writer.Write(GroupMinLevel.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

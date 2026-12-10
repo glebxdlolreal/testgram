@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Phone;
 /// <see cref="TGroupCallStreamRtmpUrl"/> See <a href="https://corefork.telegram.org/constructor/phone.groupCallStreamRtmpUrl" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TGroupCallStreamRtmpUrl), nameof(TGroupCallStreamRtmpUrl))]
-public interface IGroupCallStreamRtmpUrl : IObject
+public partial interface IGroupCallStreamRtmpUrl : IObject
 {
     /// <summary>
     /// RTMP URL
@@ -19,7 +19,7 @@ public interface IGroupCallStreamRtmpUrl : IObject
     string Url { get; set; }
 
     /// <summary>
-    /// Stream key
+    /// Secret stream key
     /// </summary>
     string Key { get; set; }
 }

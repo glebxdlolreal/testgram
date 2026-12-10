@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 INPUT_USER_DEACTIVATED The specified user was deleted.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para><c>400 USER_ID_INVALID The provided user ID is invalid.</c></para>
-/// <para><c>400 USER_NOT_PARTICIPANT You're not a member of this supergroup/channel. </c></para>
+/// <para><c>400 USER_NOT_PARTICIPANT You're not a member of this supergroup/channel.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.deleteChatUser" /></para>
 /// </summary>
 /// <remarks>
@@ -43,16 +43,18 @@ public sealed partial class RequestDeleteChatUser : IRequest<MyTelegram.Schema.I
     /// </summary>
     public MyTelegram.Schema.IInputUser UserId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (RevokeHistory) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (RevokeHistory) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ChatId);
         writer.Write(UserId);
     }

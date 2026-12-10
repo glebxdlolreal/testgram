@@ -69,7 +69,7 @@ internal sealed class GetPaymentFormHandler(
                     Currency = BotInvoiceHelper.StarsCurrency,
                     Prices = [new TLabeledPrice { Label = BusinessBotStarsTransfer.Title, Amount = transferInvoice.Stars }],
                 },
-                Users = new TVector<IUser>(userConverterService.ToUser(input, transferBot!, layer: input.Layer)),
+                Users = new TVector<IUser>(userConverterService.ToUser(input, transferBot!)),
             };
         }
 
@@ -599,7 +599,7 @@ internal sealed class GetPaymentFormHandler(
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
 
         var invoice = BotInvoiceHelper.ReadInvoice(storedInvoice);
-        var botTlUser = userConverterService.ToUser(input, botUser!, layer: input.Layer);
+        var botTlUser = userConverterService.ToUser(input, botUser!);
 
         if (!string.Equals(storedInvoice.Currency, BotInvoiceHelper.StarsCurrency, StringComparison.OrdinalIgnoreCase))
         {

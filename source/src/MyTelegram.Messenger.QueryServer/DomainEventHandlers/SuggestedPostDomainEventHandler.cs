@@ -54,8 +54,8 @@ public class SuggestedPostDomainEventHandler(
             var linkedPhoto = linkedBroadcastChannel != null
                 ? await photoAppService.GetAsync(linkedBroadcastChannel.PhotoId)
                 : null;
-            ILayeredUser? topicUser = topicUserId.HasValue
-                ? await userConverterService.GetUserAsync(RequestInfo.Empty, topicUserId.Value, false, false, 0)
+            TUser? topicUser = topicUserId.HasValue
+                ? await userConverterService.GetUserAsync(RequestInfo.Empty, topicUserId.Value, false, false)
                 : null;
 
             // Persist once on the monoforum pts stream so offline clients calling
@@ -96,11 +96,11 @@ public class SuggestedPostDomainEventHandler(
                 };
                 var chats = new TVector<IChat>
                 {
-                    chatConverterService.ToChannel(req, monoforum, monoforumPhoto, null, false, 0)
+                    chatConverterService.ToChannel(req, monoforum, monoforumPhoto, null, false)
                 };
                 if (linkedBroadcastChannel != null)
                 {
-                    chats.Add(chatConverterService.ToChannel(req, linkedBroadcastChannel, linkedPhoto, null, false, 0));
+                    chats.Add(chatConverterService.ToChannel(req, linkedBroadcastChannel, linkedPhoto, null, false));
                 }
 
                 var users = new TVector<IUser>();

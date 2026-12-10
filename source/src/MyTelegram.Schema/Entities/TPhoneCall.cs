@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Phone call
+/// Phone call, see <a href="https://corefork.telegram.org/api/calls">here »</a> for more info on the full flow.
 /// <para>See <a href="https://corefork.telegram.org/constructor/phoneCall" /></para>
 /// </summary>
 [TlObject(0x30535af5)]
@@ -26,7 +26,7 @@ public sealed partial class TPhoneCall : IPhoneCall
     public bool Video { get; set; }
 
     /// <summary>
-    /// If set, the other party supports upgrading of the call to a <a href="https://corefork.telegram.org/api/end-to-end/group-calls">conference call</a>.
+    /// If set, the other party supports <a href="https://corefork.telegram.org/api/calls#migrating-to-a-conference-call">migrating the call to a conference call »</a>; clients should only offer the migrate/"Add participants" option in the call UI when this flag is set.
     /// </summary>
     public bool ConferenceSupported { get; set; }
 
@@ -88,19 +88,21 @@ public sealed partial class TPhoneCall : IPhoneCall
     /// </summary>
     public MyTelegram.Schema.IDataJSON? CustomParameters { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (P2pAllowed) { Flags = Flags.SetBit(5); }
-        if (Video) { Flags = Flags.SetBit(6); }
-        if (ConferenceSupported) { Flags = Flags.SetBit(8); }
-        if (CustomParameters != null) { Flags = Flags.SetBit(7); }
+        var flags = 0;
+        if (P2pAllowed) { flags = flags.SetBit(5); }
+        if (Video) { flags = flags.SetBit(6); }
+        if (ConferenceSupported) { flags = flags.SetBit(8); }
+        if (CustomParameters != null) { flags = flags.SetBit(7); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
         writer.Write(AccessHash);
         writer.Write(Date);
@@ -111,7 +113,7 @@ public sealed partial class TPhoneCall : IPhoneCall
         writer.Write(Protocol);
         writer.Write(Connections);
         writer.Write(StartDate);
-        if (Flags.IsBitSet(7)) { writer.Write(CustomParameters); }
+        if (flags.IsBitSet(7)) { writer.Write(CustomParameters); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -147,6 +147,6 @@ internal sealed class GetMessagesHandler(
                 .ToList();
         }
 
-        return getHistoryConverterService.ToMessages(input, getMessageOutput, input.Layer);
+        return getHistoryConverterService.ToMessages(input, getMessageOutput);
     }
 }

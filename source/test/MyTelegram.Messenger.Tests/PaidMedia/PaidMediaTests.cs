@@ -203,9 +203,9 @@ public class PaidMediaTests
         var userConverter = new Mock<IUserConverterService>(MockBehavior.Loose);
         userConverter.Setup(u => u.ToUser(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IUserReadModel>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(),
-                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns((IRequestWithAccessHashKeyId _, IUserReadModel u, IReadOnlyCollection<IPhotoReadModel>? _,
-                    IContactReadModel? _, IContactReadModel? _, IReadOnlyCollection<IPrivacyReadModel>? _, int _) =>
+                    IContactReadModel? _, IContactReadModel? _, IReadOnlyCollection<IPrivacyReadModel>? _) =>
                 new TUser { Id = u.UserId, Bot = u.Bot, FirstName = u.FirstName });
 
         var stickerRecorder = new Mock<IAttachedStickerRecorder>(MockBehavior.Loose);

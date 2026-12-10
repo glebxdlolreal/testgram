@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Contacts;
 /// Obtain a list of sponsored peer search results for a given query
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 SEARCH_QUERY_EMPTY The search query is empty. </c></para>
+/// <para><c>400 SEARCH_QUERY_EMPTY The search query is empty.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.getSponsoredPeers" /></para>
 /// </summary>
 /// <remarks>
@@ -22,13 +22,9 @@ public sealed partial class RequestGetSponsoredPeers : IRequest<MyTelegram.Schem
     /// </summary>
     public string Q { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Q);
     }

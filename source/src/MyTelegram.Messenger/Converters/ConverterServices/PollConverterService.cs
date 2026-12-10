@@ -4,24 +4,22 @@ public class PollConverterService(
     ILayeredService<IPollConverter> pollLayeredService,
     ILayeredService<IPollResultsConverter> pollResultsLayeredService) : IPollConverterService, ITransientDependency
 {
-    public IPoll ToPoll(IPollReadModel pollReadModel, int layer = 0, long selfUserId = 0)
+    public IPoll ToPoll(IPollReadModel pollReadModel, long selfUserId = 0)
     {
-        return pollLayeredService.GetConverter(layer).ToPoll(pollReadModel, selfUserId);
+        return pollLayeredService.GetConverter(Layers.LayerLatest).ToPoll(pollReadModel, selfUserId);
     }
 
     public IPollResults ToPollResults(IPollReadModel pollReadModel,
         IList<string> chosenOptions,
-        int layer = 0,
         IReadOnlyCollection<long>? recentVoterPeerIds = null,
         long selfUserId = 0)
     {
-        return pollResultsLayeredService.GetConverter(layer)
+        return pollResultsLayeredService.GetConverter(Layers.LayerLatest)
             .ToPollResults(pollReadModel, chosenOptions, recentVoterPeerIds, selfUserId);
     }
 
     public IUpdates ToPollUpdates(IPollReadModel pollReadModel,
         IList<string> chosenOptions,
-        int layer = 0,
         bool min = true,
         Peer? peer = null,
         int? msgId = null,
@@ -29,7 +27,7 @@ public class PollConverterService(
         long selfUserId = 0,
         bool includePoll = false)
     {
-        var pollResults = ToPollResults(pollReadModel, chosenOptions, layer, recentVoterPeerIds, selfUserId);
+        var pollResults = ToPollResults(pollReadModel, chosenOptions, recentVoterPeerIds, selfUserId);
         pollResults.Min = min;
 
         var updateMessagePoll = new TUpdateMessagePoll
@@ -42,7 +40,7 @@ public class PollConverterService(
         // answers); for a plain tally refresh the results alone are enough.
         if (includePoll)
         {
-            updateMessagePoll.Poll = ToPoll(pollReadModel, layer, selfUserId);
+            updateMessagePoll.Poll = ToPoll(pollReadModel, selfUserId);
         }
 
         // peer and msg_id share a flag bit, so both are set or neither is. Clients can

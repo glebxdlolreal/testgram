@@ -51,7 +51,7 @@ internal sealed class GetPopularAppBotsHandler(
 
         var users = botIds.Count == 0
             ? []
-            : await userConverterService.GetUserListAsync(input, botIds, layer: input.Layer);
+            : await userConverterService.GetUserListAsync(input, botIds);
 
         return new MyTelegram.Schema.Bots.TPopularAppBots
         {

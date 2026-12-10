@@ -38,7 +38,7 @@ public class Track3PaymentsStarRefTests
         input.SetupGet(x => x.PermAuthKeyId).Returns(7001);
         input.SetupGet(x => x.AccessHashKeyId).Returns(7001);
         input.SetupGet(x => x.ReqMsgId).Returns(8001);
-        input.SetupGet(x => x.Layer).Returns(224);
+        input.SetupGet(x => x.Layer).Returns(237);
         return input.Object;
     }
 
@@ -114,7 +114,7 @@ public class Track3PaymentsStarRefTests
         userConverter.Setup(u => u.ToUser(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IUserReadModel>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(),
-                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns(new TUser { Id = BotUserId, Bot = true, FirstName = "ShopBot" });
 
         var suggestedHandler = new GetSuggestedStarRefBotsHandler(

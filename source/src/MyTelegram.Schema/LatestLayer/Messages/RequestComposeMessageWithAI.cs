@@ -3,47 +3,73 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
-/// <para>See <a href="" /></para>
+/// Invokes telegram's AI Editor that can translate, transform, fixup and/or emojify your message in a number of different ways, privately powered by <a href="https://cocoon.org">Cocoon</a>, see <a href="https://corefork.telegram.org/api/ai#compose-messages">here »</a> for more info!All of the modes specified below can be combined.
+/// <para><c>Possible errors</c></para>
+/// <para><c>Code Type Description</c></para>
+/// <para><c>400 AICOMPOSE_FLOOD_PREMIUM You've reached the daily limit of AI text transformations, upgrade to <a href="https://corefork.telegram.org/api/premium">Telegram Premium</a> to get <strong>50x</strong> times more AI text transformations per day!</c></para>
+/// <para><c>500 AICOMPOSE_TIMEOUT A timeout occurred while composing the message.</c></para>
+/// <para><c>400 AI_COMPOSE_TASK_MISSING No AI task was specified. The caller must provide at least one of: proofread, translate (with a target language), tone, or emojify.</c></para>
+/// <para><c>400 MESSAGE_EMPTY The provided message is empty.</c></para>
+/// <para>See <a href="https://corefork.telegram.org/method/messages.composeMessageWithAI" /></para>
 /// </summary>
 /// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
+/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-[TlObject(0xfd426afe)]
+[TlObject(0xdaecc589)]
 public sealed partial class RequestComposeMessageWithAI : IRequest<MyTelegram.Schema.Messages.IComposedMessageWithAI>
 {
-    public uint ConstructorId => 0xfd426afe;
+    public uint ConstructorId => 0xdaecc589;
 
+    /// <summary>
+    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
+    /// </summary>
     public int Flags { get; set; }
 
+    /// <summary>
+    /// If set, proofreads and fixes mistakes in the message
+    /// </summary>
     public bool Proofread { get; set; }
 
+    /// <summary>
+    /// If set, adds emojis to the message
+    /// </summary>
     public bool Emojify { get; set; }
 
     /// <summary>
+    /// The message
     /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
     public MyTelegram.Schema.ITextWithEntities Text { get; set; }
 
+    /// <summary>
+    /// If set, translates the message to the specified language
+    /// </summary>
     public string? TranslateToLang { get; set; }
 
-    public string? ChangeTone { get; set; }
+    /// <summary>
+    /// If set, rephrases the message using the specified <a href="https://corefork.telegram.org/api/ai#ai-compose-tones">AI composer tone »</a>
+    /// See <a href="https://corefork.telegram.org/type/InputAiComposeTone" />
+    /// </summary>
+    public MyTelegram.Schema.IInputAiComposeTone? Tone { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Proofread) { Flags = Flags.SetBit(0); }
-        if (Emojify) { Flags = Flags.SetBit(3); }
-        if (TranslateToLang != null) { Flags = Flags.SetBit(1); }
-        if (ChangeTone != null) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Proofread) { flags = flags.SetBit(0); }
+        if (Emojify) { flags = flags.SetBit(3); }
+        if (TranslateToLang != null) { flags = flags.SetBit(1); }
+        if (Tone != null) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Text);
-        if (Flags.IsBitSet(1)) { writer.Write(TranslateToLang); }
-        if (Flags.IsBitSet(2)) { writer.Write(ChangeTone); }
+        if (flags.IsBitSet(1)) { writer.Write(TranslateToLang); }
+        if (flags.IsBitSet(2)) { writer.Write(Tone); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -53,6 +79,6 @@ public sealed partial class RequestComposeMessageWithAI : IRequest<MyTelegram.Sc
         if (Flags.IsBitSet(3)) { Emojify = true; }
         Text = buffer.Read<MyTelegram.Schema.ITextWithEntities>();
         if (Flags.IsBitSet(1)) { TranslateToLang = buffer.ReadString(); }
-        if (Flags.IsBitSet(2)) { ChangeTone = buffer.ReadString(); }
+        if (Flags.IsBitSet(2)) { Tone = buffer.Read<MyTelegram.Schema.IInputAiComposeTone>(); }
     }
 }

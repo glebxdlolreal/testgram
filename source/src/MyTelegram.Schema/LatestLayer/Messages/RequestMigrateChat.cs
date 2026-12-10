@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>403 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 CHAT_ID_INVALID The provided chat id is invalid.</c></para>
 /// <para><c>500 CHAT_INVALID Invalid chat.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.migrateChat" /></para>
 /// </summary>
 /// <remarks>
@@ -26,13 +26,9 @@ public sealed partial class RequestMigrateChat : IRequest<MyTelegram.Schema.IUpd
     /// </summary>
     public long ChatId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ChatId);
     }

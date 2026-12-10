@@ -95,14 +95,14 @@ internal sealed class GetUnreadMentionsHandler(
         }
 
         // Build the real messages: returning stubs would leave the client with blank rows.
-        var messages = messageConverterService.ToMessageList(input.UserId, messageReadModels, [], [], [], input.Layer);
+        var messages = messageConverterService.ToMessageList(input.UserId, messageReadModels, [], [], []);
 
         var (userIds, channelIds) = messageAppService.GetExtraPeerIds(messageReadModels);
         var channelIdList = channelIds.ToList();
         var channelMemberReadModels = await queryProcessor.ProcessAsync(
             new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList));
-        var channels = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMemberReadModels, input.Layer);
-        var users = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer);
+        var channels = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMemberReadModels);
+        var users = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false);
 
         return new TMessagesSlice
         {

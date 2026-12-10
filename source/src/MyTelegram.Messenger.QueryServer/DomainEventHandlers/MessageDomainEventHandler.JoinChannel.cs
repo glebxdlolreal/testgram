@@ -20,14 +20,13 @@ public partial class MessageDomainEventHandler
     private async Task HandleJoinBySelfAsync(SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         var updates =
-            joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent, aggregateEvent.RequestInfo.Layer);
+            joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent);
         var user = await userConverterService.GetUserAsync(aggregateEvent.RequestInfo,
-            aggregateEvent.RequestInfo.UserId, layer: aggregateEvent.RequestInfo.Layer);
+            aggregateEvent.RequestInfo.UserId);
         var channel = await chatConverterService.GetChannelAsync(aggregateEvent.RequestInfo,
             aggregateEvent.MessageItem.ToPeer.PeerId,
             false,
-            false,
-            aggregateEvent.RequestInfo.Layer
+            false
         );
 
         if (updates is TUpdates tUpdates)
@@ -36,7 +35,12 @@ public partial class MessageDomainEventHandler
             tUpdates.Users.Add(user);
         }
 
-        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, updates, pts: aggregateEvent.MessageItem.Pts);
+        var joinResult = new TChatInviteJoinResultOk
+        {
+            Updates = updates
+        };
+
+        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, joinResult, pts: aggregateEvent.MessageItem.Pts);
         await PushUpdatesToPeerAsync(aggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
             excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId);
 
@@ -48,7 +52,7 @@ public partial class MessageDomainEventHandler
             }
         }
 
-        var updatesForMember = joinChannelConverterService.ToJoinChannelUpdates(-1, aggregateEvent, 0);
+        var updatesForMember = joinChannelConverterService.ToJoinChannelUpdates(-1, aggregateEvent);
         if (updatesForMember is TUpdates tUpdatesForMember)
         {
             tUpdatesForMember.Chats.Add(channel);
@@ -62,19 +66,24 @@ public partial class MessageDomainEventHandler
     private async Task HandleJoinByLinkAsync(SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         var userId = aggregateEvent.MessageItem.SenderUserId;
-        var updates = joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent, aggregateEvent.RequestInfo.Layer);
+        var updates = joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent);
 
         await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, updates, aggregateEvent.MessageItem.ToPeer.PeerId,
             [aggregateEvent.RequestInfo.UserId]);
 
-        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, updates, aggregateEvent.RequestInfo.UserId);
+        var joinResult = new TChatInviteJoinResultOk
+        {
+            Updates = updates
+        };
+
+        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, joinResult, aggregateEvent.RequestInfo.UserId);
 
         var selfOtherDeviceUpdates =
-            joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent, 0);
+            joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent);
         await PushUpdatesToPeerAsync(aggregateEvent.RequestInfo.UserId.ToUserPeer(), selfOtherDeviceUpdates,
             aggregateEvent.RequestInfo.PermAuthKeyId);
 
-        var updatesForChannelMember = joinChannelConverterService.ToJoinChannelUpdates(0, aggregateEvent, 0);
+        var updatesForChannelMember = joinChannelConverterService.ToJoinChannelUpdates(0, aggregateEvent);
         await UpdateChannelAndUserAsync(RequestInfo.Empty, updatesForChannelMember, aggregateEvent.MessageItem.ToPeer.PeerId,
             [aggregateEvent.RequestInfo.UserId]);
 

@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Human-readable info about a passkey associated to an account, returned when <a href="https://corefork.telegram.org/api/passkeys#creating-a-passkey">creating a passkey »</a> or <a href="https://corefork.telegram.org/api/passkeys#list-passkeys">listing passkeys »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/passkey" /></para>
 /// </summary>
 [TlObject(0x98613ebf)]
@@ -15,46 +16,48 @@ public sealed partial class TPasskey : IPasskey
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Unique passkey ID, usable for example in <a href="https://corefork.telegram.org/method/account.deletePasskey">account.deletePasskey</a>.
     /// </summary>
     public string Id { get; set; }
 
     /// <summary>
-    ///  
+    /// Human-readable passkey name
     /// </summary>
     public string Name { get; set; }
 
     /// <summary>
-    ///  
+    /// Creation date of the passkey
     /// </summary>
     public int Date { get; set; }
 
     /// <summary>
-    ///  
+    /// ID of the <a href="https://corefork.telegram.org/api/custom-emoji">custom emoji</a> used as icon for the software or password manager that created the passkey
     /// </summary>
     public long? SoftwareEmojiId { get; set; }
 
     /// <summary>
-    ///  
+    /// Date when the passkey was last used to log in
     /// </summary>
     public int? LastUsageDate { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*SoftwareEmojiId != 0 &&*/ SoftwareEmojiId.HasValue) { Flags = Flags.SetBit(0); }
-        if (/*LastUsageDate != 0 && */LastUsageDate.HasValue) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (/*SoftwareEmojiId != 0 &&*/ SoftwareEmojiId.HasValue) { flags = flags.SetBit(0); }
+        if (/*LastUsageDate != 0 && */LastUsageDate.HasValue) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
         writer.Write(Name);
         writer.Write(Date);
-        if (Flags.IsBitSet(0)) { writer.Write(SoftwareEmojiId.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(LastUsageDate.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(SoftwareEmojiId.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(LastUsageDate.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

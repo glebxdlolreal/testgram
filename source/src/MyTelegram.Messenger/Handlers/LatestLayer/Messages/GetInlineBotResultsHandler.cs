@@ -149,7 +149,7 @@ internal sealed class GetInlineBotResultsHandler(
         var botUser = await userAppService.GetAsync(botId);
         if (botUser != null)
         {
-            users.Add(userConverterService.ToUser(input, botUser, layer: input.Layer));
+            users.Add(userConverterService.ToUser(input, botUser));
         }
 
         return new MyTelegram.Schema.Messages.TBotResults

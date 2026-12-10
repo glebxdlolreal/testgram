@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TBotVerification"/> See <a href="https://corefork.telegram.org/constructor/botVerification" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TBotVerification), nameof(TBotVerification))]
-public interface IBotVerification : IObject
+public partial interface IBotVerification : IObject
 {
     /// <summary>
     /// ID of the bot that verified this peer
@@ -22,9 +22,4 @@ public interface IBotVerification : IObject
     /// Verification icon
     /// </summary>
     long Icon { get; set; }
-
-    /// <summary>
-    /// Verification description
-    /// </summary>
-    string Description { get; set; }
 }

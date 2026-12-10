@@ -49,8 +49,7 @@ internal sealed class ResolvePhoneHandler(
             input,
             userReadModel.UserId,
             skipSetContactProperties: false,
-            skipPrivacy: false,
-            layer: input.Layer);
+            skipPrivacy: false);
 
         return new TResolvedPeer
         {

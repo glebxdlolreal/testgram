@@ -3,7 +3,7 @@
 public interface IChannelResponseConverter
     : IResponseConverter<
         TChannel,
-        ILayeredChannel
+        TChannel
     >
 {
 }

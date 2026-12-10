@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 BOT_INVALID This is not a valid bot.</c></para>
-/// <para><c>400 PUBLIC_KEY_REQUIRED A public key is required. </c></para>
+/// <para><c>400 PUBLIC_KEY_REQUIRED A public key is required.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.getAuthorizationForm" /></para>
 /// </summary>
 /// <remarks>
@@ -33,13 +33,9 @@ public sealed partial class RequestGetAuthorizationForm : IRequest<MyTelegram.Sc
     /// </summary>
     public string PublicKey { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(BotId);
         writer.Write(Scope);

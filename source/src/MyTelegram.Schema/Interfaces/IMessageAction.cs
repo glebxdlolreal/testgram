@@ -70,11 +70,18 @@ namespace MyTelegram.Schema;
 /// <see cref="TMessageActionStarGiftPurchaseOfferDeclined"/> See <a href="https://corefork.telegram.org/constructor/messageActionStarGiftPurchaseOfferDeclined" /><br/>
 /// <see cref="TMessageActionNewCreatorPending"/> See <a href="https://corefork.telegram.org/constructor/messageActionNewCreatorPending" /><br/>
 /// <see cref="TMessageActionChangeCreator"/> See <a href="https://corefork.telegram.org/constructor/messageActionChangeCreator" /><br/>
-/// <see cref="TMessageActionNoForwardsToggle"/> See <a href="" /><br/>
-/// <see cref="TMessageActionNoForwardsRequest"/> See <a href="" /><br/>
-/// <see cref="TMessageActionPollAppendAnswer"/> See <a href="" /><br/>
-/// <see cref="TMessageActionPollDeleteAnswer"/> See <a href="" /><br/>
-/// <see cref="TMessageActionManagedBotCreated"/> See <a href="" /><br/>
+/// <see cref="TMessageActionNoForwardsToggle"/> See <a href="https://corefork.telegram.org/constructor/messageActionNoForwardsToggle" /><br/>
+/// <see cref="TMessageActionNoForwardsRequest"/> See <a href="https://corefork.telegram.org/constructor/messageActionNoForwardsRequest" /><br/>
+/// <see cref="TMessageActionPollAppendAnswer"/> See <a href="https://corefork.telegram.org/constructor/messageActionPollAppendAnswer" /><br/>
+/// <see cref="TMessageActionPollDeleteAnswer"/> See <a href="https://corefork.telegram.org/constructor/messageActionPollDeleteAnswer" /><br/>
+/// <see cref="TMessageActionManagedBotCreated"/> See <a href="https://corefork.telegram.org/constructor/messageActionManagedBotCreated" /><br/>
+/// <see cref="TMessageActionChangeCommunity"/> See <a href="https://corefork.telegram.org/constructor/messageActionChangeCommunity" /><br/>
+/// <see cref="TMessageActionChatJoinedViaCommunity"/> See <a href="https://corefork.telegram.org/constructor/messageActionChatJoinedViaCommunity" /><br/>
+/// <see cref="TMessageActionGramTransfer"/> See <a href="https://corefork.telegram.org/constructor/messageActionGramTransfer" /><br/>
+/// <see cref="TMessageActionWalletTonConnectRequest"/> See <a href="https://corefork.telegram.org/constructor/messageActionWalletTonConnectRequest" /><br/>
+/// <see cref="TMessageActionNoPaidMessagesTokenUsed"/> See <a href="https://corefork.telegram.org/constructor/messageActionNoPaidMessagesTokenUsed" /><br/>
+/// <see cref="TMessageActionStarGiftOnchainOffer"/> See <a href="https://corefork.telegram.org/constructor/messageActionStarGiftOnchainOffer" /><br/>
+/// <see cref="TMessageActionBotInvite"/> See <a href="https://corefork.telegram.org/constructor/messageActionBotInvite" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TMessageActionEmpty), nameof(TMessageActionEmpty))]
 [JsonDerivedType(typeof(TMessageActionChatCreate), nameof(TMessageActionChatCreate))]
@@ -124,7 +131,8 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TMessageActionPrizeStars), nameof(TMessageActionPrizeStars))]
 [JsonDerivedType(typeof(TMessageActionStarGift), nameof(TMessageActionStarGift))]
 [JsonDerivedType(typeof(TMessageActionStarGiftUnique), nameof(TMessageActionStarGiftUnique))]
-[JsonDerivedType(typeof(TMessageActionPaidMessage), nameof(TMessageActionPaidMessage))][JsonDerivedType(typeof(TMessageActionPaidMessagesRefunded), nameof(TMessageActionPaidMessagesRefunded))]
+[JsonDerivedType(typeof(TMessageActionPaidMessage), nameof(TMessageActionPaidMessage))]
+[JsonDerivedType(typeof(TMessageActionPaidMessagesRefunded), nameof(TMessageActionPaidMessagesRefunded))]
 [JsonDerivedType(typeof(TMessageActionPaidMessagesPrice), nameof(TMessageActionPaidMessagesPrice))]
 [JsonDerivedType(typeof(TMessageActionConferenceCall), nameof(TMessageActionConferenceCall))]
 [JsonDerivedType(typeof(TMessageActionTodoCompletions), nameof(TMessageActionTodoCompletions))]
@@ -143,6 +151,13 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TMessageActionPollAppendAnswer), nameof(TMessageActionPollAppendAnswer))]
 [JsonDerivedType(typeof(TMessageActionPollDeleteAnswer), nameof(TMessageActionPollDeleteAnswer))]
 [JsonDerivedType(typeof(TMessageActionManagedBotCreated), nameof(TMessageActionManagedBotCreated))]
-public interface IMessageAction : IObject
+[JsonDerivedType(typeof(TMessageActionChangeCommunity), nameof(TMessageActionChangeCommunity))]
+[JsonDerivedType(typeof(TMessageActionChatJoinedViaCommunity), nameof(TMessageActionChatJoinedViaCommunity))]
+[JsonDerivedType(typeof(TMessageActionGramTransfer), nameof(TMessageActionGramTransfer))]
+[JsonDerivedType(typeof(TMessageActionWalletTonConnectRequest), nameof(TMessageActionWalletTonConnectRequest))]
+[JsonDerivedType(typeof(TMessageActionNoPaidMessagesTokenUsed), nameof(TMessageActionNoPaidMessagesTokenUsed))]
+[JsonDerivedType(typeof(TMessageActionStarGiftOnchainOffer), nameof(TMessageActionStarGiftOnchainOffer))]
+[JsonDerivedType(typeof(TMessageActionBotInvite), nameof(TMessageActionBotInvite))]
+public partial interface IMessageAction : IObject
 {
 }

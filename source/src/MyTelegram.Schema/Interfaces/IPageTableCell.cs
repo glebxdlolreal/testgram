@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Represents a table in an <a href="https://instantview.telegram.org/">instant view table</a>
+/// Represents a table in an <a href="https://instantview.telegram.org">instant view table</a>
 /// <para>See <a href="https://corefork.telegram.org/type/PageTableCell" /></para>
 /// </summary>
 /// <remarks>
@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TPageTableCell"/> See <a href="https://corefork.telegram.org/constructor/pageTableCell" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TPageTableCell), nameof(TPageTableCell))]
-public interface IPageTableCell : IObject
+public partial interface IPageTableCell : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>

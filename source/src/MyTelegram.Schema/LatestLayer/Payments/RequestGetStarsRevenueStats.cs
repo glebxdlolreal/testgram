@@ -6,7 +6,9 @@ namespace MyTelegram.Schema.Payments;
 /// Get <a href="https://corefork.telegram.org/api/stars">Telegram Star revenue statistics »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
+/// <para><c>400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getStarsRevenueStats" /></para>
 /// </summary>
 /// <remarks>
@@ -38,17 +40,19 @@ public sealed partial class RequestGetStarsRevenueStats : IRequest<MyTelegram.Sc
     /// </summary>
     public MyTelegram.Schema.IInputPeer Peer { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Dark) { Flags = Flags.SetBit(0); }
-        if (Ton) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Dark) { flags = flags.SetBit(0); }
+        if (Ton) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
     }
 

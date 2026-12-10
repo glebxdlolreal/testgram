@@ -11,6 +11,7 @@ namespace MyTelegram.Schema.Stories;
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 IMAGE_PROCESS_FAILED Failure while processing image.</c></para>
+/// <para><c>400 MEDIA_CAPTION_TOO_LONG The caption is too long.</c></para>
 /// <para><c>400 MEDIA_EMPTY The provided media object is invalid.</c></para>
 /// <para><c>400 MEDIA_FILE_INVALID The specified media file is invalid.</c></para>
 /// <para><c>400 MEDIA_TYPE_INVALID The specified media type cannot be used in stories.</c></para>
@@ -21,7 +22,8 @@ namespace MyTelegram.Schema.Stories;
 /// <para><c>400 REACTION_INVALID The specified reaction is invalid.</c></para>
 /// <para><c>400 STORIES_TOO_MUCH You have hit the maximum active stories limit as specified by the <a href="https://corefork.telegram.org/api/config#story-expiring-limit-default"><code>story_expiring_limit_*</code> client configuration parameters</a>: you should buy a <a href="https://corefork.telegram.org/api/premium">Premium</a> subscription, delete an active story, or wait for the oldest story to expire.</c></para>
 /// <para><c>400 STORY_PERIOD_INVALID The specified story period is invalid for this account.</c></para>
-/// <para><c>400 VENUE_ID_INVALID The specified venue ID is invalid. </c></para>
+/// <para><c>400 VENUE_ID_INVALID The specified venue ID is invalid.</c></para>
+/// <para><c>400 VIDEO_DURATION_INVALID The duration of the specified video is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.sendStory" /></para>
 /// </summary>
 /// <remarks>
@@ -48,7 +50,7 @@ public sealed partial class RequestSendStory : IRequest<MyTelegram.Schema.IUpdat
     public bool Noforwards { get; set; }
 
     /// <summary>
-    /// Set this flag when reposting stories with <code>fwd_from_id</code>+<code>fwd_from_id</code>, if the <code>media</code> was modified before reposting.
+    /// Set this flag when reposting stories with <code>fwd_from_id</code>+<code>fwd_from_story</code>, if the <code>media</code> was modified before reposting.
     /// </summary>
     public bool FwdModified { get; set; }
 
@@ -88,7 +90,7 @@ public sealed partial class RequestSendStory : IRequest<MyTelegram.Schema.IUpdat
     public TVector<MyTelegram.Schema.IInputPrivacyRule> PrivacyRules { get; set; }
 
     /// <summary>
-    /// Unique client message ID required to prevent message resending.
+    /// Unique client message ID required to prevent message resending. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
@@ -114,42 +116,45 @@ public sealed partial class RequestSendStory : IRequest<MyTelegram.Schema.IUpdat
     public TVector<int>? Albums { get; set; }
 
     /// <summary>
+    /// If set, the audio track to play as background music for the story.
     /// See <a href="https://corefork.telegram.org/type/InputDocument" />
     /// </summary>
     public MyTelegram.Schema.IInputDocument? Music { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Pinned) { Flags = Flags.SetBit(2); }
-        if (Noforwards) { Flags = Flags.SetBit(4); }
-        if (FwdModified) { Flags = Flags.SetBit(7); }
-        if (MediaAreas?.Count > 0) { Flags = Flags.SetBit(5); }
-        if (Caption != null) { Flags = Flags.SetBit(0); }
-        if (Entities?.Count > 0) { Flags = Flags.SetBit(1); }
-        if (/*Period != 0 && */Period.HasValue) { Flags = Flags.SetBit(3); }
-        if (FwdFromId != null) { Flags = Flags.SetBit(6); }
-        if (/*FwdFromStory != 0 && */FwdFromStory.HasValue) { Flags = Flags.SetBit(6); }
-        if (Albums?.Count > 0) { Flags = Flags.SetBit(8); }
-        if (Music != null) { Flags = Flags.SetBit(9); }
+        var flags = 0;
+        if (Pinned) { flags = flags.SetBit(2); }
+        if (Noforwards) { flags = flags.SetBit(4); }
+        if (FwdModified) { flags = flags.SetBit(7); }
+        if (MediaAreas?.Count > 0) { flags = flags.SetBit(5); }
+        if (Caption != null) { flags = flags.SetBit(0); }
+        if (Entities?.Count > 0) { flags = flags.SetBit(1); }
+        if (/*Period != 0 && */Period.HasValue) { flags = flags.SetBit(3); }
+        if (FwdFromId != null) { flags = flags.SetBit(6); }
+        if (/*FwdFromStory != 0 && */FwdFromStory.HasValue) { flags = flags.SetBit(6); }
+        if (Albums?.Count > 0) { flags = flags.SetBit(8); }
+        if (Music != null) { flags = flags.SetBit(9); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Media);
-        if (Flags.IsBitSet(5)) { writer.Write(MediaAreas); }
-        if (Flags.IsBitSet(0)) { writer.Write(Caption); }
-        if (Flags.IsBitSet(1)) { writer.Write(Entities); }
+        if (flags.IsBitSet(5)) { writer.Write(MediaAreas); }
+        if (flags.IsBitSet(0)) { writer.Write(Caption); }
+        if (flags.IsBitSet(1)) { writer.Write(Entities); }
         writer.Write(PrivacyRules);
         writer.Write(RandomId);
-        if (Flags.IsBitSet(3)) { writer.Write(Period.Value); }
-        if (Flags.IsBitSet(6)) { writer.Write(FwdFromId); }
-        if (Flags.IsBitSet(6)) { writer.Write(FwdFromStory.Value); }
-        if (Flags.IsBitSet(8)) { writer.Write(Albums); }
-        if (Flags.IsBitSet(9)) { writer.Write(Music); }
+        if (flags.IsBitSet(3)) { writer.Write(Period.Value); }
+        if (flags.IsBitSet(6)) { writer.Write(FwdFromId); }
+        if (flags.IsBitSet(6)) { writer.Write(FwdFromStory.Value); }
+        if (flags.IsBitSet(8)) { writer.Write(Albums); }
+        if (flags.IsBitSet(9)) { writer.Write(Music); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

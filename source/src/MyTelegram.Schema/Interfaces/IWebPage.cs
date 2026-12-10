@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// <a href="https://instantview.telegram.org/">Instant View</a> webpage preview
+/// <a href="https://instantview.telegram.org">Instant View</a> webpage preview
 /// <para>See <a href="https://corefork.telegram.org/type/WebPage" /></para>
 /// </summary>
 /// <remarks>
@@ -17,7 +17,7 @@ namespace MyTelegram.Schema;
 [JsonDerivedType(typeof(TWebPagePending), nameof(TWebPagePending))]
 [JsonDerivedType(typeof(TWebPage), nameof(TWebPage))]
 [JsonDerivedType(typeof(TWebPageNotModified), nameof(TWebPageNotModified))]
-public interface IWebPage : IObject
+public partial interface IWebPage : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>

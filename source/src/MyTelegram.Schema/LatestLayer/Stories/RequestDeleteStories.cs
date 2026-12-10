@@ -10,7 +10,7 @@ namespace MyTelegram.Schema.Stories;
 /// <para><c>400 BUSINESS_CONNECTION_INVALID The <code>connection_id</code> passed to the wrapping <a href="https://corefork.telegram.org/api/business">invokeWithBusinessConnection</a> call is invalid.</c></para>
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 STORY_ID_EMPTY You specified no story IDs. </c></para>
+/// <para><c>400 STORY_ID_EMPTY You specified no story IDs.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.deleteStories" /></para>
 /// </summary>
 /// <remarks>
@@ -32,13 +32,9 @@ public sealed partial class RequestDeleteStories : IRequest<TVector<int>>
     /// </summary>
     public TVector<int> Id { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(Id);

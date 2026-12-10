@@ -55,7 +55,7 @@ public class UserDomainEventHandler(
             domainEvent.AggregateEvent.RequestInfo.AuthKeyId,
             domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
             userId));
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
+        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId);
         user.Self = true;
         // Fix the issue where a user is successfully created, but the ReadModel data is still being saved and hasn't finished yet.
         // When the Query server performs a query during this period, it returns an empty result, causing the client to display incorrect information.
@@ -67,7 +67,7 @@ public class UserDomainEventHandler(
             user.LastName = domainEvent.AggregateEvent.LastName;
             user.Phone = domainEvent.AggregateEvent.PhoneNumber;
         }
-        var r = layeredAuthorizationService.GetConverter(domainEvent.AggregateEvent.RequestInfo.Layer)
+        var r = layeredAuthorizationService.GetConverter(Layers.LayerLatest)
             .CreateAuthorization(user);
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
             r,
@@ -84,7 +84,7 @@ public class UserDomainEventHandler(
         }
 
         await InvalidateUserCacheAsync(userId);
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
+        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId);
 
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, user);
 
@@ -104,14 +104,14 @@ public class UserDomainEventHandler(
         var targetUserId = domainEvent.AggregateEvent.UserId != 0 ? domainEvent.AggregateEvent.UserId : req.UserId;
         await InvalidateUserCacheAsync(targetUserId);
 
-        var user = await userConverterService.GetUserAsync(req, targetUserId, layer: req.Layer);
+        var user = await userConverterService.GetUserAsync(req, targetUserId);
         var photoReadModel = await photoAppService.GetAsync(domainEvent.AggregateEvent.PhotoId);
 
         if (req.ReqMsgId != 0 && !string.IsNullOrEmpty(req.ConnectionId))
         {
             var photo = new MyTelegram.Schema.Photos.TPhoto
             {
-                Photo = photoLayeredConverter.GetConverter(req.Layer).ToPhoto(photoReadModel),
+                Photo = photoLayeredConverter.GetConverter(Layers.LayerLatest).ToPhoto(photoReadModel),
                 Users = [user]
             };
             await SendRpcMessageToClientAsync(req, photo);
@@ -127,14 +127,14 @@ public class UserDomainEventHandler(
         var targetUserId = domainEvent.AggregateEvent.UserId != 0 ? domainEvent.AggregateEvent.UserId : req.UserId;
         await InvalidateUserCacheAsync(targetUserId);
 
-        var user = await userConverterService.GetUserAsync(req, targetUserId, layer: req.Layer);
+        var user = await userConverterService.GetUserAsync(req, targetUserId);
         var photoReadModel = await photoAppService.GetAsync(domainEvent.AggregateEvent.PhotoId);
 
         if (req.ReqMsgId != 0 && !string.IsNullOrEmpty(req.ConnectionId))
         {
             var photo = new MyTelegram.Schema.Photos.TPhoto
             {
-                Photo = photoLayeredConverter.GetConverter(req.Layer).ToPhoto(photoReadModel),
+                Photo = photoLayeredConverter.GetConverter(Layers.LayerLatest).ToPhoto(photoReadModel),
                 Users = [user]
             };
             await SendRpcMessageToClientAsync(req, photo);
@@ -151,7 +151,7 @@ public class UserDomainEventHandler(
         var userId = e.UserId != 0 ? e.UserId : req.UserId;
         await InvalidateUserCacheAsync(userId);
 
-        var user = await userConverterService.GetUserAsync(req, userId, layer: req.Layer);
+        var user = await userConverterService.GetUserAsync(req, userId);
         await SendRpcMessageToClientAsync(req, user, userId);
 
         // Per https://corefork.telegram.org/api/profile#name-and-bio:
@@ -184,8 +184,7 @@ public class UserDomainEventHandler(
         var userId = domainEvent.AggregateEvent.UserId;
         await InvalidateUserCacheAsync(userId);
 
-        var emojiStatus = await emojiStatusResolver.ResolveAsync(domainEvent.AggregateEvent.EmojiStatus,
-            requestInfo.Layer);
+        var emojiStatus = await emojiStatusResolver.ResolveAsync(domainEvent.AggregateEvent.EmojiStatus);
 
         var updates = new TUpdates
         {
@@ -256,7 +255,7 @@ public class UserDomainEventHandler(
         var userId = domainEvent.AggregateEvent.UserId;
         await InvalidateUserCacheAsync(userId);
 
-        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId, layer: domainEvent.AggregateEvent.RequestInfo.Layer);
+        var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId);
 
         var updates = new TUpdates
         {
@@ -292,7 +291,7 @@ public class UserDomainEventHandler(
         await InvalidateUserCacheAsync(userId);
 
         var request = RequestInfo.Empty with { UserId = userId, Layer = Layers.LayerLatest };
-        var user = await userConverterService.GetUserAsync(request, userId, skipPrivacy: true, layer: Layers.LayerLatest);
+        var user = await userConverterService.GetUserAsync(request, userId, skipPrivacy: true);
         user.Self = true;
 
         var updates = new TUpdates
@@ -380,7 +379,7 @@ public class UserDomainEventHandler(
         if (includeUser)
         {
             var selfReq = RequestInfo.Empty with { UserId = userId, Layer = Layers.LayerLatest };
-            var selfUser = await userConverterService.GetUserAsync(selfReq, userId, skipPrivacy: true, layer: Layers.LayerLatest);
+            var selfUser = await userConverterService.GetUserAsync(selfReq, userId, skipPrivacy: true);
             selfUser.Self = true;
             selfUsers.Add(selfUser);
         }

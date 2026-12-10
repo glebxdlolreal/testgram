@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Phone;
 /// <see cref="TGroupParticipants"/> See <a href="https://corefork.telegram.org/constructor/phone.groupParticipants" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TGroupParticipants), nameof(TGroupParticipants))]
-public interface IGroupParticipants : IObject
+public partial interface IGroupParticipants : IObject
 {
     /// <summary>
     /// Number of participants
@@ -42,7 +42,7 @@ public interface IGroupParticipants : IObject
     TVector<MyTelegram.Schema.IUser> Users { get; set; }
 
     /// <summary>
-    /// Version info
+    /// Current participant-list version, used to apply and detect gaps in versioned <a href="https://corefork.telegram.org/constructor/updateGroupCallParticipants">updateGroupCallParticipants</a> updates
     /// </summary>
     int Version { get; set; }
 }

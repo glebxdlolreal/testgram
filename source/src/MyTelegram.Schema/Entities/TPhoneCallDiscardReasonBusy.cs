@@ -3,20 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// The phone call was discarded because the user is busy in another call
+/// The phone call was discarded because the user is busy in another call, see <a href="https://corefork.telegram.org/api/calls">here »</a> for more info.
 /// <para>See <a href="https://corefork.telegram.org/constructor/phoneCallDiscardReasonBusy" /></para>
 /// </summary>
 [TlObject(0xfaf7e8c9)]
 public sealed partial class TPhoneCallDiscardReasonBusy : IPhoneCallDiscardReason
 {
     public uint ConstructorId => 0xfaf7e8c9;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

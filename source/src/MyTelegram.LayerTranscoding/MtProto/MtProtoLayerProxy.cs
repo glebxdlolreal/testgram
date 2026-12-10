@@ -17,7 +17,7 @@ public sealed record PendingRpcInfo(
 
 /// <summary>
 /// Intercepts encrypted MTProto messages on GatewayServer ingress and egress,
-/// transparently transcoding between any client layer (Layers 2..237) and Canonical Layer 224.
+/// transparently transcoding between any client layer (Layers 2..237) and Canonical Layer 237.
 /// </summary>
 public sealed class MtProtoLayerProxy(
     MtProtoEnvelopeCrypto crypto,
@@ -237,16 +237,16 @@ public sealed class MtProtoLayerProxy(
         var detectedLayer = transcoder.DetectLayerInWrapperChain(payload);
         var effectiveLayer = detectedLayer ?? currentLayer;
 
-        // If client explicitly declared Layer 224 (canonical), persist it and check if payload needs no rewrite
+        // If client explicitly declared Layer 237 (canonical), persist it and check if payload needs no rewrite
         if (detectedLayer.HasValue && transcoder.Registry.IsValidLayer(detectedLayer.Value))
         {
             await layerStore.SetLayerAsync(authKeyId, sessionId, detectedLayer.Value, isMtProto1, cancellationToken).ConfigureAwait(false);
             currentLayer = detectedLayer.Value;
         }
 
-        // Fast-path: client is on canonical layer 224 and top-level constructor is already valid in canonical schema
-        // (and not account.uploadWallPaper#e39a8f03 which needs canonical #dd853661)
-        if (effectiveLayer == transcoder.Registry.CanonicalLayer && !NeedsCanonicalNormalizationOnLayer224(payload))
+        // Fast-path: client is on canonical layer 237 and payload constructor(s) are natively valid in canonical schema
+        if (effectiveLayer == transcoder.Registry.CanonicalLayer
+            && transcoder.IsValidInCanonicalSchema(payload))
         {
             return (false, payload, currentLayer);
         }
@@ -585,24 +585,6 @@ public sealed class MtProtoLayerProxy(
                 targetLayer);
             return (false, rpcResultBytes);
         }
-    }
-
-    private static bool NeedsCanonicalNormalizationOnLayer224(ReadOnlySpan<byte> payload)
-    {
-        if (payload.Length < 4)
-        {
-            return false;
-        }
-
-        var cid = BinaryPrimitives.ReadUInt32LittleEndian(payload);
-        // account.uploadWallPaper#e39a8f03 (jppgr L224) -> #dd853661 (Testgram canonical L224)
-        if (cid == 0xe39a8f03)
-        {
-            return true;
-        }
-
-        // Any constructor not directly known to canonical L224 (e.g., if client resumed without invokeWithLayer)
-        return false;
     }
 
     private static byte[] SerializeContainer(List<(long MsgId, int SeqNo, byte[] Body)> entries)

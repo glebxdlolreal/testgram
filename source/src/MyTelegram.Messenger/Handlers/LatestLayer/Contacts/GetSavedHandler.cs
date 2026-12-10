@@ -1,5 +1,6 @@
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Contacts;
+using MyTelegram.Messenger.Services.Takeout;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 
@@ -10,14 +11,18 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetSavedHandler(IQueryProcessor queryProcessor)
+internal sealed class GetSavedHandler(
+    IQueryProcessor queryProcessor,
+    ITakeoutSessionResolver? takeoutSessionResolver = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestGetSaved, TVector<MyTelegram.Schema.ISavedContact>>
 {
     protected override async Task<TVector<MyTelegram.Schema.ISavedContact>> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Contacts.RequestGetSaved obj)
     {
-        if (TakeoutContext.CurrentSession is not { Contacts: true })
+        var takeout = TakeoutContext.CurrentSession ??
+                      (takeoutSessionResolver != null ? await takeoutSessionResolver.ResolveAsync(input) : null);
+        if (takeout is not { Contacts: true })
         {
             RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
         }

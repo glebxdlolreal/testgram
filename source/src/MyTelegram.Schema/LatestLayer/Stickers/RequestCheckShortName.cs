@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Stickers;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 SHORT_NAME_INVALID The specified short name is invalid.</c></para>
-/// <para><c>400 SHORT_NAME_OCCUPIED The specified short name is already in use. </c></para>
+/// <para><c>400 SHORT_NAME_OCCUPIED The specified short name is already in use.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stickers.checkShortName" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestCheckShortName : IRequest<IBool>
     /// </summary>
     public string ShortName { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ShortName);
     }

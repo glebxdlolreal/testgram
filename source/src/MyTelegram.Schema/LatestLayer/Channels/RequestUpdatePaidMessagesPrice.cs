@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
 /// <para><c>400 CHANNEL_MONOFORUM_UNSUPPORTED <a href="https://corefork.telegram.org/api/channel#monoforums">Monoforums</a> do not support this feature.</c></para>
 /// <para><c>400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information.</c></para>
-/// <para><c>400 STARS_AMOUNT_INVALID The specified amount in stars is invalid. </c></para>
+/// <para><c>400 STARS_AMOUNT_INVALID The specified amount in stars is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.updatePaidMessagesPrice" /></para>
 /// </summary>
 /// <remarks>
@@ -41,16 +41,18 @@ public sealed partial class RequestUpdatePaidMessagesPrice : IRequest<MyTelegram
     /// </summary>
     public long SendPaidMessagesStars { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (BroadcastMessagesAllowed) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (BroadcastMessagesAllowed) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Channel);
         writer.Write(SendPaidMessagesStars);
     }

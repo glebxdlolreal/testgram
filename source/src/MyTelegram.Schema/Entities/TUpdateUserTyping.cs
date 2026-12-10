@@ -21,7 +21,7 @@ public sealed partial class TUpdateUserTyping : IUpdate
     public long UserId { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, this notification was sent within a <a href="https://corefork.telegram.org/api/forum#bot-forums">bot forum topic »</a>.
     /// </summary>
     public int? TopMsgId { get; set; }
 
@@ -31,18 +31,20 @@ public sealed partial class TUpdateUserTyping : IUpdate
     /// </summary>
     public MyTelegram.Schema.ISendMessageAction Action { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*TopMsgId != 0 && */TopMsgId.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*TopMsgId != 0 && */TopMsgId.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(UserId);
-        if (Flags.IsBitSet(0)) { writer.Write(TopMsgId.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(TopMsgId.Value); }
         writer.Write(Action);
     }
 

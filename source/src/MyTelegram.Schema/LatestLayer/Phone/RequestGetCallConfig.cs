@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema.Phone;
 
 /// <summary>
-/// Get phone call configuration to be passed to libtgvoip's shared config
+/// DEPRECATED: Get phone call configuration to be passed to the libtgvoip (deprecated) shared config.
 /// <para>See <a href="https://corefork.telegram.org/method/phone.getCallConfig" /></para>
 /// </summary>
 /// <remarks>
@@ -14,13 +14,9 @@ public sealed partial class RequestGetCallConfig : IRequest<MyTelegram.Schema.ID
 {
     public uint ConstructorId => 0x55451fa9;
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

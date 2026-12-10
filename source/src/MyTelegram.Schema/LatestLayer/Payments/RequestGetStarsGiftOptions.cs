@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 INPUT_USER_DEACTIVATED The specified user was deleted.</c></para>
 /// <para><c>400 USER_GIFT_UNAVAILABLE Gifts are not available in the current region (<a href="https://corefork.telegram.org/api/config#stars-gifts-enabled">stars_gifts_enabled</a> is equal to false).</c></para>
-/// <para><c>400 USER_ID_INVALID The provided user ID is invalid. </c></para>
+/// <para><c>400 USER_ID_INVALID The provided user ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getStarsGiftOptions" /></para>
 /// </summary>
 /// <remarks>
@@ -30,17 +30,19 @@ public sealed partial class RequestGetStarsGiftOptions : IRequest<TVector<MyTele
     /// </summary>
     public MyTelegram.Schema.IInputUser? UserId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (UserId != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (UserId != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(UserId); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(UserId); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

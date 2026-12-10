@@ -2,5 +2,5 @@
 
 public interface IChannelConverter : ILayeredConverter
 {
-    ILayeredChannel ToChannel(IChannelReadModel channelReadModel);
+    TChannel ToChannel(IChannelReadModel channelReadModel);
 }

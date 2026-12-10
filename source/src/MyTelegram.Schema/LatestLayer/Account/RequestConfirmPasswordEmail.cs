@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CODE_INVALID Code invalid.</c></para>
-/// <para><c>400 EMAIL_HASH_EXPIRED Email hash expired. </c></para>
+/// <para><c>400 EMAIL_HASH_EXPIRED Email hash expired.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.confirmPasswordEmail" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestConfirmPasswordEmail : IRequest<IBool>
     /// </summary>
     public string Code { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Code);
     }

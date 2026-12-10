@@ -18,7 +18,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 internal sealed class InitTakeoutSessionHandler(
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor,
-    IOptionsMonitor<TakeoutOptions>? takeoutOptions = null)
+    IOptionsMonitor<TakeoutOptions>? takeoutOptions = null,
+    ICacheManager<TakeoutCacheItem>? takeoutCacheManager = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestInitTakeoutSession, MyTelegram.Schema.Account.ITakeout>
 {
     private const string SessionsCollection = "takeout_sessions";
@@ -70,6 +71,26 @@ internal sealed class InitTakeoutSessionHandler(
                 ["Active"] = true,
             },
             new ReplaceOptions { IsUpsert = true });
+
+        if (takeoutCacheManager != null)
+        {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            await takeoutCacheManager.SetAsync(
+                TakeoutCacheItem.GetCacheKey(input.UserId),
+                new TakeoutCacheItem(
+                    obj.Contacts,
+                    obj.MessageUsers,
+                    obj.MessageChats,
+                    obj.MessageMegagroups,
+                    obj.MessageChannels,
+                    obj.Files,
+                    obj.FileMaxSize,
+                    id,
+                    input.UserId,
+                    now,
+                    now),
+                TakeoutCacheItem.IdleTimeoutSeconds);
+        }
 
         return new TTakeout { Id = id };
     }

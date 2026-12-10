@@ -212,7 +212,7 @@ public sealed partial class PremiumBotService(
 
         // tdlib refuses a form whose seller bot or payment provider it has never seen, so both ids
         // point at the bot and the bot comes with the form.
-        var bot = await userConverterService.GetUserAsync(input, BotUserId, layer: input.Layer);
+        var bot = await userConverterService.GetUserAsync(input, BotUserId);
 
         return new TPaymentForm
         {
@@ -383,11 +383,12 @@ public sealed partial class PremiumBotService(
         var noteId = (int)await idGenerator.NextIdAsync(IdType.MessageId, BotUserId);
         var replyMarkup = BotInvoiceHelper.WithBuyButton(new TReplyInlineMarkup
         {
-            Rows = new TVector<IKeyboardButtonRow>(new TKeyboardButtonRow
+            Rows = new TVector<IKeyboardInlineButtonRow>(new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonBuy
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
                 {
-                    Text = (russian ? "Заплатить " : "Pay ") + FormatPrice(prices, period.Amount)
+                    Text = (russian ? "Заплатить " : "Pay ") + FormatPrice(prices, period.Amount),
+                    Type = new TInlineButtonTypeBuy()
                 })
             })
         });
@@ -474,12 +475,15 @@ public sealed partial class PremiumBotService(
 
         return new TReplyInlineMarkup
         {
-            Rows = new TVector<IKeyboardButtonRow>(new TKeyboardButtonRow
+            Rows = new TVector<IKeyboardInlineButtonRow>(new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonCallback
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
                 {
                     Text = text,
-                    Data = $"{CallbackPrefix}{target}M/{noteId}"
+                    Type = new TInlineButtonTypeCallback
+                    {
+                        Data = Encoding.UTF8.GetBytes($"{CallbackPrefix}{target}M/{noteId}")
+                    }
                 })
             })
         };

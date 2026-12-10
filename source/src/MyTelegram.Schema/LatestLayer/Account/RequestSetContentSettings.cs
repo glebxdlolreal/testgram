@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Set sensitive content settings (for viewing or hiding NSFW content)
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>403 SENSITIVE_CHANGE_FORBIDDEN You can't change your sensitive content settings. </c></para>
+/// <para><c>403 SENSITIVE_CHANGE_FORBIDDEN You can't change your sensitive content settings.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.setContentSettings" /></para>
 /// </summary>
 /// <remarks>
@@ -27,16 +27,18 @@ public sealed partial class RequestSetContentSettings : IRequest<IBool>
     /// </summary>
     public bool SensitiveEnabled { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (SensitiveEnabled) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (SensitiveEnabled) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -277,7 +277,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         chatConverter.Setup(x => x.ToChannelList(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IChannelReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<long>?>(), It.IsAny<int>()))
+                It.IsAny<IReadOnlyCollection<long>?>()))
             .Returns(new List<IChat>());
         var exceptionsHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.GetNotifyExceptionsHandler",
             fixture.Server.Database, peerHelper.Object, topicStore, layeredNotify.Object,
@@ -336,8 +336,8 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         userConverter.Setup(x => x.ToUserListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IUserReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IContactReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
-            .ReturnsAsync(new List<ILayeredUser>());
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
+            .ReturnsAsync(new List<TUser>());
         var getAutoSave = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.GetAutoSaveSettingsHandler",
             store, new Mock<IUserAppService>().Object, new Mock<IChannelAppService>().Object,
             new Mock<IPhotoAppService>().Object, userConverter.Object,
@@ -452,8 +452,8 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         userConverter.Setup(x => x.ToUserListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IUserReadModel>>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IReadOnlyCollection<IContactReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
-            .ReturnsAsync(new List<ILayeredUser>());
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
+            .ReturnsAsync(new List<TUser>());
         var getHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.GetWebAuthorizationsHandler",
             store, new Mock<IUserAppService>().Object, new Mock<IPhotoAppService>().Object, userConverter.Object);
         var list = ((TRpcResult)await InvokeAsync(getHandler, CreateInput(uid), new RequestGetWebAuthorizations()))
@@ -826,7 +826,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         UserId: userId,
         AuthKeyId: 100L,
         PermAuthKeyId: permAuthKeyId,
-        Layer: 224,
+        Layer: 237,
         Date: 1700000000L,
         DeviceType: default,
         ClientIp: "127.0.0.1",

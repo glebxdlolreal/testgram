@@ -60,7 +60,7 @@ internal sealed class GetExportedChatInviteHandler(
             RpcErrors.RpcErrors400.InviteHashExpired.ThrowRpcError();
         }
 
-        var users = await userConverterService.GetUserListAsync(input, [chatInviteReadModel.AdminId], false, false, input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, [chatInviteReadModel.AdminId], false, false);
         return new TExportedChatInvite
         {
             Invite = await ChatInviteExportedFiller.ToExportedChatInviteAsync(chatInviteExportedConverterService, queryProcessor, chatInviteReadModel, input.Layer),

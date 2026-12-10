@@ -93,6 +93,6 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
             ChannelHistoryMinId = channelHistoryMinId,
             SavedPeerId = monoforumSavedPeerId
         });
-        return getHistoryConverterService.ToMessages(input, r, input.Layer);
+        return getHistoryConverterService.ToMessages(input, r);
     }
 }

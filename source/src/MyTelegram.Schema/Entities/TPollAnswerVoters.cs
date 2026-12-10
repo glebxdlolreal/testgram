@@ -36,26 +36,29 @@ public sealed partial class TPollAnswerVoters : IPollAnswerVoters
     public int? Voters { get; set; }
 
     /// <summary>
+    /// Peers of the most recent voters for this option; mutually exclusive with <code>voters</code>
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public TVector<MyTelegram.Schema.IPeer>? RecentVoters { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Chosen) { Flags = Flags.SetBit(0); }
-        if (Correct) { Flags = Flags.SetBit(1); }
-        if (/*Voters != 0 && */Voters.HasValue) { Flags = Flags.SetBit(2); }
-        if (RecentVoters?.Count > 0) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Chosen) { flags = flags.SetBit(0); }
+        if (Correct) { flags = flags.SetBit(1); }
+        if (/*Voters != 0 && */Voters.HasValue) { flags = flags.SetBit(2); }
+        if (RecentVoters?.Count > 0) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Option);
-        if (Flags.IsBitSet(2)) { writer.Write(Voters.Value); }
-        if (Flags.IsBitSet(2)) { writer.Write(RecentVoters); }
+        if (flags.IsBitSet(2)) { writer.Write(Voters.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(RecentVoters); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -30,11 +30,20 @@ internal sealed class ComposeMessageWithAIHandler(IAiTextService aiTextService)
 
         MessageEntityValidator.Validate(obj.Text!.Text, obj.Text.Entities);
 
+        var tone = obj.Tone switch
+        {
+            TInputAiComposeToneDefault d => d.Tone,
+            TInputAiComposeToneSlug s => s.Slug,
+            TInputAiComposeToneSingleUse su => su.CustomPrompt,
+            TInputAiComposeToneID id => id.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _ => null
+        };
+
         return await aiTextService.ComposeAsync(
             obj.Text.Text,
             obj.Proofread,
             obj.Emojify,
             obj.TranslateToLang,
-            obj.ChangeTone);
+            tone);
     }
 }

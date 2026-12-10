@@ -96,14 +96,13 @@ internal sealed class CheckChatlistInviteHandler(
         {
             var channelMembers = await queryProcessor.ProcessAsync(
                 new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
-            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds, channelMembers,
-                layer: input.Layer));
+            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds, channelMembers));
         }
 
         var userIds = peers.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).Distinct().ToList();
         if (userIds.Count > 0)
         {
-            users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false, input.Layer));
+            users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false));
         }
 
         return (chats, users);

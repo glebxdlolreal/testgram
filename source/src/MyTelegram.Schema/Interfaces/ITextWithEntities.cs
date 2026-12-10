@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Styled text with <a href="https://corefork.telegram.org/api/entities">message entities</a>
+/// Styled text with <a href="https://corefork.telegram.org/api/entities">message entities</a>API schema:
 /// <para>See <a href="https://corefork.telegram.org/type/TextWithEntities" /></para>
 /// </summary>
 /// <remarks>
@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TTextWithEntities"/> See <a href="https://corefork.telegram.org/constructor/textWithEntities" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TTextWithEntities), nameof(TTextWithEntities))]
-public interface ITextWithEntities : IObject
+public partial interface ITextWithEntities : IObject
 {
     /// <summary>
     /// Text

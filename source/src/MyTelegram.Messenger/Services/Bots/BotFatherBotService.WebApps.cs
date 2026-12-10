@@ -389,7 +389,7 @@ public partial class BotFatherBotService
             return;
         }
 
-        var rows = new List<TKeyboardButtonRow>();
+        var rows = new List<TKeyboardInlineButtonRow>();
         foreach (var bot in bots)
         {
             var username = bot["Username"].AsString;

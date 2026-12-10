@@ -70,7 +70,7 @@ public sealed class StarGiftAuctionService(
             : AuctionHelper.ToState(auction);
 
         var topIds = AuctionHelper.Ranked(auction).Take(3).Select(b => b.UserId).Where(id => id > 0).ToList();
-        var users = topIds.Count > 0 ? await userConverterService.GetUserListAsync(input, topIds, layer: input.Layer) : [];
+        var users = topIds.Count > 0 ? await userConverterService.GetUserListAsync(input, topIds) : [];
 
         return new MyTelegram.Schema.Payments.TStarGiftAuctionState
         {
@@ -128,7 +128,7 @@ public sealed class StarGiftAuctionService(
     {
         var docs = await Acquired.Find(x => x.GiftId == giftId && x.UserId == input.UserId).SortBy(x => x.Round).ThenBy(x => x.Pos).ToListAsync();
         var userIds = docs.Where(d => d.PeerChannelId == 0).Select(d => d.PeerUserId > 0 ? d.PeerUserId : d.UserId).Distinct().ToList();
-        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds, layer: input.Layer) : [];
+        var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds) : [];
         return new TStarGiftAuctionAcquiredGifts
         {
             Gifts = new TVector<IStarGiftAuctionAcquiredGift>(docs.Select(d => (IStarGiftAuctionAcquiredGift)new TStarGiftAuctionAcquiredGift

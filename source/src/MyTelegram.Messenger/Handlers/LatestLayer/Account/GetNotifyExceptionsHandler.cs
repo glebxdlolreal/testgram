@@ -143,7 +143,7 @@ internal sealed class GetNotifyExceptionsHandler(
         {
             var userModels = await userAppService.GetListAsync(userIds.ToList());
             var photos = await photoAppService.GetPhotosAsync(userModels);
-            var tlUsers = await userConverterService.ToUserListAsync(input, userModels, photos, layer: input.Layer);
+            var tlUsers = await userConverterService.ToUserListAsync(input, userModels, photos);
             users.AddRange(tlUsers);
         }
 
@@ -152,7 +152,7 @@ internal sealed class GetNotifyExceptionsHandler(
         {
             var channelModels = await channelAppService.GetListAsync(channelIds.ToList());
             var photos = await photoAppService.GetPhotosAsync(channelModels);
-            var tlChats = chatConverterService.ToChannelList(input, channelModels, photos, null, layer: input.Layer);
+            var tlChats = chatConverterService.ToChannelList(input, channelModels, photos, null);
             chats.AddRange(tlChats);
         }
 

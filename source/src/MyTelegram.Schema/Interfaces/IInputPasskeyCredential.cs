@@ -3,15 +3,14 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Credential used to register a <a href="https://corefork.telegram.org/api/passkeys">passkey »</a> or to log in with one.
 /// <para>See <a href="https://corefork.telegram.org/type/InputPasskeyCredential" /></para>
 /// </summary>
 /// <remarks>
 /// <para>Implementations:</para>
 /// <see cref="TInputPasskeyCredentialPublicKey"/> See <a href="https://corefork.telegram.org/constructor/inputPasskeyCredentialPublicKey" /><br/>
-/// <see cref="TInputPasskeyCredentialFirebasePNV"/> See <a href="https://corefork.telegram.org/constructor/inputPasskeyCredentialFirebasePNV" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TInputPasskeyCredentialPublicKey), nameof(TInputPasskeyCredentialPublicKey))]
-[JsonDerivedType(typeof(TInputPasskeyCredentialFirebasePNV), nameof(TInputPasskeyCredentialFirebasePNV))]
-public interface IInputPasskeyCredential : IObject
+public partial interface IInputPasskeyCredential : IObject
 {
 }

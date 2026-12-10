@@ -74,7 +74,6 @@ internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPee
         // A min result makes clients discard them.
         var updates = pollConverterService.ToPollUpdates(pollReadModel,
             pollAnswers?.Select(p => p.Option).ToArray() ?? [],
-            input.Layer,
             min: false,
             peer: peer,
             msgId: obj.MsgId,

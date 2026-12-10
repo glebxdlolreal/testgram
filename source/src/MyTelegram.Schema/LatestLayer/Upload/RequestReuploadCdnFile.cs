@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Upload;
 /// <para><c>400 FILE_TOKEN_INVALID The master DC did not accept the <code>file_token</code> (e.g., the token has expired). Continue downloading the file from the master DC using upload.getFile.</c></para>
 /// <para><c>400 LOCATION_INVALID The provided location is invalid.</c></para>
 /// <para><c>400 REQUEST_TOKEN_INVALID The master DC did not accept the <code>request_token</code> from the CDN DC. Continue downloading the file from the master DC using upload.getFile.</c></para>
-/// <para><c>400 RSA_DECRYPT_FAILED Internal RSA decryption failed. </c></para>
+/// <para><c>400 RSA_DECRYPT_FAILED Internal RSA decryption failed.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/upload.reuploadCdnFile" /></para>
 /// </summary>
 /// <remarks>
@@ -32,13 +32,9 @@ public sealed partial class RequestReuploadCdnFile : IRequest<TVector<MyTelegram
     /// </summary>
     public ReadOnlyMemory<byte> RequestToken { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(FileToken);
         writer.Write(RequestToken);

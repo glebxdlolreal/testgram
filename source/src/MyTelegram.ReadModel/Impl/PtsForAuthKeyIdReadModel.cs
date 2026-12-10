@@ -20,12 +20,12 @@ public class PtsForAuthKeyIdReadModel : IPtsForAuthKeyIdReadModel,
         PeerId = domainEvent.AggregateEvent.PeerId;
         PermAuthKeyId = domainEvent.AggregateEvent.PermAuthKeyId;
 
-        if (domainEvent.AggregateEvent.GlobalSeqNo != 0)
+        if (domainEvent.AggregateEvent.GlobalSeqNo > GlobalSeqNo)
         {
             GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
         }
 
-        if (domainEvent.AggregateEvent.Pts != 0)
+        if (domainEvent.AggregateEvent.Pts > Pts)
         {
             Pts = domainEvent.AggregateEvent.Pts;
         }

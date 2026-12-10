@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHANNEL_INVALID The provided channel is invalid.</c></para>
-/// <para><c>400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information. </c></para>
+/// <para><c>400 CHAT_NOT_MODIFIED No changes were made to chat information because the new information you passed is identical to the current information.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.toggleAntiSpam" /></para>
 /// </summary>
 /// <remarks>
@@ -30,13 +30,9 @@ public sealed partial class RequestToggleAntiSpam : IRequest<MyTelegram.Schema.I
     /// </summary>
     public bool Enabled { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Channel);
         writer.Write(Enabled);

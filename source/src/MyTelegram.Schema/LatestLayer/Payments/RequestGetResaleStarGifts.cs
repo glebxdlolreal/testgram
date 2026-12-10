@@ -6,8 +6,8 @@ namespace MyTelegram.Schema.Payments;
 /// Get <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">collectible gifts</a> of a specific type currently on resale, see <a href="https://corefork.telegram.org/api/gifts#reselling-collectible-gifts">here »</a> for more info.<code>sort_by_price</code> and <code>sort_by_num</code> are mutually exclusive, if neither are set results are sorted by the unixtime (descending) when their resell price was last changed.See <a href="https://corefork.telegram.org/api/gifts#sending-gifts">here »</a> for detailed documentation on this method.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 STARGIFT_ATTRIBUTE_INVALID  </c></para>
-/// <para><c>400 STARGIFT_INVALID The passed gift is invalid. </c></para>
+/// <para><c>400 STARGIFT_ATTRIBUTE_INVALID One of the specified star gift attributes is invalid.</c></para>
+/// <para><c>400 STARGIFT_INVALID The passed gift is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getResaleStarGifts" /></para>
 /// </summary>
 /// <remarks>
@@ -34,11 +34,18 @@ public sealed partial class RequestGetResaleStarGifts : IRequest<MyTelegram.Sche
     public bool SortByNum { get; set; }
 
     /// <summary>
-    ///  
+    /// Only return collectible gifts that can be bought and used for <a href="https://corefork.telegram.org/api/gifts#crafting-collectible-gifts">crafting »</a>; render each returned gift's <a href="https://corefork.telegram.org/constructor/starGiftUnique">starGiftUnique</a>.<code>craft_chance_permille</code> as its crafting success contribution.
     /// </summary>
     public bool ForCraft { get; set; }
 
+    /// <summary>
+    /// Only return gifts that can be bought using <a href="https://corefork.telegram.org/api/stars">Stars</a>.
+    /// </summary>
     public bool StarsOnly { get; set; }
+
+    public bool TonOnly { get; set; }
+
+    public bool FragmentOnly { get; set; }
 
     /// <summary>
     /// If a previous call to the method was made and <a href="https://corefork.telegram.org/constructor/payments.resaleStarGifts">payments.resaleStarGifts</a>.<code>attributes_hash</code> was set, pass it here to avoid returning any results if they haven't changed. <br/>Otherwise, set this flag and pass <code>0</code> to return <a href="https://corefork.telegram.org/constructor/payments.resaleStarGifts">payments.resaleStarGifts</a>.<code>attributes_hash</code> and <a href="https://corefork.telegram.org/constructor/payments.resaleStarGifts">payments.resaleStarGifts</a>.<code>attributes</code>, <strong>these two fields will not be set</strong> if this flag is not set.
@@ -66,24 +73,28 @@ public sealed partial class RequestGetResaleStarGifts : IRequest<MyTelegram.Sche
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (SortByPrice) { Flags = Flags.SetBit(1); }
-        if (SortByNum) { Flags = Flags.SetBit(2); }
-        if (ForCraft) { Flags = Flags.SetBit(4); }
-        if (StarsOnly) { Flags = Flags.SetBit(5); }
-        if (/*AttributesHash != 0 &&*/ AttributesHash.HasValue) { Flags = Flags.SetBit(0); }
-        if (Attributes?.Count > 0) { Flags = Flags.SetBit(3); }
+        var flags = 0;
+        if (SortByPrice) { flags = flags.SetBit(1); }
+        if (SortByNum) { flags = flags.SetBit(2); }
+        if (ForCraft) { flags = flags.SetBit(4); }
+        if (StarsOnly) { flags = flags.SetBit(5); }
+        if (TonOnly) { flags = flags.SetBit(6); }
+        if (FragmentOnly) { flags = flags.SetBit(7); }
+        if (/*AttributesHash != 0 &&*/ AttributesHash.HasValue) { flags = flags.SetBit(0); }
+        if (Attributes?.Count > 0) { flags = flags.SetBit(3); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(AttributesHash.Value); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(AttributesHash.Value); }
         writer.Write(GiftId);
-        if (Flags.IsBitSet(3)) { writer.Write(Attributes); }
+        if (flags.IsBitSet(3)) { writer.Write(Attributes); }
         writer.Write(Offset);
         writer.Write(Limit);
     }
@@ -95,6 +106,8 @@ public sealed partial class RequestGetResaleStarGifts : IRequest<MyTelegram.Sche
         if (Flags.IsBitSet(2)) { SortByNum = true; }
         if (Flags.IsBitSet(4)) { ForCraft = true; }
         if (Flags.IsBitSet(5)) { StarsOnly = true; }
+        if (Flags.IsBitSet(6)) { TonOnly = true; }
+        if (Flags.IsBitSet(7)) { FragmentOnly = true; }
         if (Flags.IsBitSet(0)) { AttributesHash = buffer.ReadInt64(); }
         GiftId = buffer.ReadInt64();
         if (Flags.IsBitSet(3)) { Attributes = buffer.Read<TVector<MyTelegram.Schema.IStarGiftAttributeId>>(); }

@@ -34,6 +34,7 @@ internal sealed class MsgResendReqHandler(
                 sessionMessageQueueProcessor.Enqueue(
                     new DataResultResponseReceivedEvent(
                         input.ConnectionId,
+                        input.PermAuthKeyId,
                         input.AuthKeyId,
                         input.SessionId,
                         msgId,

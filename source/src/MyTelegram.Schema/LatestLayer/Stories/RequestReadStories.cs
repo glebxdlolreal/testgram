@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Stories;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 MAX_ID_INVALID The provided max ID is invalid.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
-/// <para><c>400 STORIES_NEVER_CREATED This peer hasn't ever posted any stories. </c></para>
+/// <para><c>400 STORIES_NEVER_CREATED This peer hasn't ever posted any stories.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stories.readStories" /></para>
 /// </summary>
 /// <remarks>
@@ -30,13 +30,9 @@ public sealed partial class RequestReadStories : IRequest<TVector<int>>
     /// </summary>
     public int MaxId { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(MaxId);

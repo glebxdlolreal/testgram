@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Payments;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 GIFT_SLUG_EXPIRED The specified gift slug has expired.</c></para>
-/// <para><c>400 GIFT_SLUG_INVALID The specified slug is invalid. </c></para>
+/// <para><c>400 GIFT_SLUG_INVALID The specified slug is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.checkGiftCode" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestCheckGiftCode : IRequest<MyTelegram.Schema.Pa
     /// </summary>
     public string Slug { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Slug);
     }

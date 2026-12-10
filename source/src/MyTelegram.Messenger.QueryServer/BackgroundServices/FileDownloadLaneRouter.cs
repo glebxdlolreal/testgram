@@ -292,7 +292,7 @@ public sealed class FileDownloadLaneRouter(
         var input = new RequestInput(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
             eventData.ReqMsgId, eventData.SeqNumber, eventData.UserId, eventData.AuthKeyId, eventData.PermAuthKeyId,
             eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId,
-            eventData.AccessHashKeyId);
+            eventData.AccessHashKeyId, eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId);
         await objectMessageSender.SendMessageToPeerAsync(input.ToRequestInfo(), new TRpcResult
         {
             ReqMsgId = eventData.ReqMsgId,
@@ -343,7 +343,7 @@ public sealed class FileDownloadLaneRouter(
         var input = new RequestInput(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
             eventData.ReqMsgId, eventData.SeqNumber, eventData.UserId, eventData.AuthKeyId, eventData.PermAuthKeyId,
             eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId,
-            eventData.AccessHashKeyId);
+            eventData.AccessHashKeyId, eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId);
         await objectMessageSender.SendMessageToPeerAsync(input.ToRequestInfo(), new TRpcResult
         {
             ReqMsgId = eventData.ReqMsgId,
@@ -407,7 +407,8 @@ public sealed class FileDownloadLaneRouter(
             await queryDataProcessor.ProcessAsync(
                 new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
                     eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
-                    eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId));
+                    eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
+                    eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId));
             return true;
         }
 
@@ -430,7 +431,8 @@ public sealed class FileDownloadLaneRouter(
         await queryDataProcessor.ProcessAsync(
             new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
                 eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
-                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId));
+                eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
+                eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId));
         return true;
     }
 

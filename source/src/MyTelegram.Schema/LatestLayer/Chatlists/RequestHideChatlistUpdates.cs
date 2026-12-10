@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Chatlists;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 FILTER_ID_INVALID The specified filter ID is invalid.</c></para>
-/// <para><c>400 FILTER_NOT_SUPPORTED The specified filter cannot be used in this context. </c></para>
+/// <para><c>400 FILTER_NOT_SUPPORTED The specified filter cannot be used in this context.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/chatlists.hideChatlistUpdates" /></para>
 /// </summary>
 /// <remarks>
@@ -24,13 +24,9 @@ public sealed partial class RequestHideChatlistUpdates : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputChatlist Chatlist { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Chatlist);
     }

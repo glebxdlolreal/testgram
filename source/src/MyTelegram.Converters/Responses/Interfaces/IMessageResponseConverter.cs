@@ -3,7 +3,7 @@
 public interface IMessageResponseConverter
     : IResponseConverter<
         TMessage,
-        ILayeredMessage
+        TMessage
     >
 {
 }

@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Represents a message <a href="https://corefork.telegram.org/api/drafts">draft</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/draftMessage" /></para>
 /// </summary>
-[TlObject(0x96eaa5eb)]
-public sealed partial class TDraftMessage : ILayeredDraftMessage
+[TlObject(0x9cb1d4fa)]
+public sealed partial class TDraftMessage : IDraftMessage
 {
-    public uint ConstructorId => 0x96eaa5eb;
+    public uint ConstructorId => 0x9cb1d4fa;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -64,29 +64,45 @@ public sealed partial class TDraftMessage : ILayeredDraftMessage
     /// </summary>
     public MyTelegram.Schema.ISuggestedPost? SuggestedPost { get; set; }
 
-    public void ComputeFlag()
+    /// <summary>
+    /// See <a href="https://corefork.telegram.org/type/RichMessage" />
+    /// </summary>
+    public MyTelegram.Schema.IRichMessage? RichMessage { get; set; }
+
+    /// <summary>
+    /// See <a href="https://corefork.telegram.org/type/InputAiComposeStyle" />
+    /// </summary>
+    public MyTelegram.Schema.IInputAiComposeStyle? AiStyle { get; set; }
+
+    public int CalculateFlags()
     {
-        if (NoWebpage) { Flags = Flags.SetBit(1); }
-        if (InvertMedia) { Flags = Flags.SetBit(6); }
-        if (ReplyTo != null) { Flags = Flags.SetBit(4); }
-        if (Entities?.Count > 0) { Flags = Flags.SetBit(3); }
-        if (Media != null) { Flags = Flags.SetBit(5); }
-        if (/*Effect != 0 &&*/ Effect.HasValue) { Flags = Flags.SetBit(7); }
-        if (SuggestedPost != null) { Flags = Flags.SetBit(8); }
+        var flags = 0;
+        if (NoWebpage) { flags = flags.SetBit(1); }
+        if (InvertMedia) { flags = flags.SetBit(6); }
+        if (ReplyTo != null) { flags = flags.SetBit(4); }
+        if (Entities?.Count > 0) { flags = flags.SetBit(3); }
+        if (Media != null) { flags = flags.SetBit(5); }
+        if (/*Effect != 0 &&*/ Effect.HasValue) { flags = flags.SetBit(7); }
+        if (SuggestedPost != null) { flags = flags.SetBit(8); }
+        if (RichMessage != null) { flags = flags.SetBit(9); }
+        if (AiStyle != null) { flags = flags.SetBit(10); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(4)) { writer.Write(ReplyTo); }
+        writer.Write(flags);
+        if (flags.IsBitSet(4)) { writer.Write(ReplyTo); }
         writer.Write(Message);
-        if (Flags.IsBitSet(3)) { writer.Write(Entities); }
-        if (Flags.IsBitSet(5)) { writer.Write(Media); }
+        if (flags.IsBitSet(3)) { writer.Write(Entities); }
+        if (flags.IsBitSet(5)) { writer.Write(Media); }
         writer.Write(Date);
-        if (Flags.IsBitSet(7)) { writer.Write(Effect.Value); }
-        if (Flags.IsBitSet(8)) { writer.Write(SuggestedPost); }
+        if (flags.IsBitSet(7)) { writer.Write(Effect.Value); }
+        if (flags.IsBitSet(8)) { writer.Write(SuggestedPost); }
+        if (flags.IsBitSet(9)) { writer.Write(RichMessage); }
+        if (flags.IsBitSet(10)) { writer.Write(AiStyle); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -101,5 +117,7 @@ public sealed partial class TDraftMessage : ILayeredDraftMessage
         Date = buffer.ReadInt32();
         if (Flags.IsBitSet(7)) { Effect = buffer.ReadInt64(); }
         if (Flags.IsBitSet(8)) { SuggestedPost = buffer.Read<MyTelegram.Schema.ISuggestedPost>(); }
+        if (Flags.IsBitSet(9)) { RichMessage = buffer.Read<MyTelegram.Schema.IRichMessage>(); }
+        if (Flags.IsBitSet(10)) { AiStyle = buffer.Read<MyTelegram.Schema.IInputAiComposeStyle>(); }
     }
 }

@@ -23,6 +23,7 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
     private readonly IFileReferenceHelper _fileReferenceHelper;
     private readonly ITakeoutOtherDataService? _takeoutOtherDataService;
     private readonly ITakeoutFileForwarder? _takeoutFileForwarder;
+    private readonly ITakeoutSessionResolver? _takeoutSessionResolver;
 
     public GetFileHandler(
         IMongoDatabase database,
@@ -33,7 +34,8 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         IAccessHashHelper2 accessHashHelper,
         IFileReferenceHelper fileReferenceHelper,
         ITakeoutOtherDataService? takeoutOtherDataService = null,
-        ITakeoutFileForwarder? takeoutFileForwarder = null)
+        ITakeoutFileForwarder? takeoutFileForwarder = null,
+        ITakeoutSessionResolver? takeoutSessionResolver = null)
     {
         _database = database;
         _logger = logger;
@@ -44,6 +46,7 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         _fileReferenceHelper = fileReferenceHelper;
         _takeoutOtherDataService = takeoutOtherDataService;
         _takeoutFileForwarder = takeoutFileForwarder;
+        _takeoutSessionResolver = takeoutSessionResolver;
     }
 
     protected override async Task<MyTelegram.Schema.Upload.IFile> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Upload.RequestGetFile obj)
@@ -62,6 +65,17 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         if (obj.Location is TInputTakeoutFileLocation)
         {
             var takeoutSession = TakeoutContext.CurrentSession;
+            if (takeoutSession == null && input.TakeoutId > 0)
+            {
+                takeoutSession = _takeoutSessionResolver != null
+                    ? await _takeoutSessionResolver.ResolveAsync(input)
+                    : await TakeoutSessionResolver.LoadFromMongoAsync(_database, input.UserId, input.TakeoutId);
+                if (takeoutSession == null)
+                {
+                    RpcErrors.RpcErrors400.TakeoutInvalid.ThrowRpcError();
+                }
+            }
+
             if (takeoutSession == null)
             {
                 RpcErrors.RpcErrors403.TakeoutRequired.ThrowRpcError();
@@ -261,7 +275,7 @@ internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.
         // wrapper to messenger-query-server rather than the file download lane. Forward the unwrapped
         // request to file-server so stored documents, photos, thumbnails, profile pictures, stories,
         // profile music and custom emojis download seamlessly from MinIO.
-        if (TakeoutContext.CurrentSession != null && _takeoutFileForwarder != null)
+        if ((TakeoutContext.CurrentSession != null || input.TakeoutId > 0) && _takeoutFileForwarder != null)
         {
             await _takeoutFileForwarder.ForwardAsync(input, obj);
             return null!;

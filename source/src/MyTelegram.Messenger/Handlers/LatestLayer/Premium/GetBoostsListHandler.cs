@@ -94,7 +94,7 @@ internal sealed class GetBoostsListHandler(
         if (userIds.Count > 0)
         {
             var userReadModels = await userAppService.GetListAsync(userIds.ToList());
-            users.AddRange(userReadModels.Select(u => (IUser)userConverterService.ToUser(input, u, layer: input.Layer)));
+            users.AddRange(userReadModels.Select(u => (IUser)userConverterService.ToUser(input, u)));
         }
 
         return new TBoostsList

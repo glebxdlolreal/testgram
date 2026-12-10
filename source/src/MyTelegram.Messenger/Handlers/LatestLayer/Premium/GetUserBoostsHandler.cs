@@ -81,7 +81,7 @@ internal sealed class GetUserBoostsHandler(
         var userReadModel = await userAppService.GetAsync((long?)targetUserId);
         if (userReadModel != null)
         {
-            users.Add(userConverterService.ToUser(input, userReadModel, layer: input.Layer));
+            users.Add(userConverterService.ToUser(input, userReadModel));
         }
 
         return new TBoostsList

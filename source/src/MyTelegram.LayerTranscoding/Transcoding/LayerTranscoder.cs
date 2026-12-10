@@ -23,7 +23,7 @@ public sealed class LayerTranscoder(
 
     /// <summary>
     /// Transcodes an incoming application-layer request from <paramref name="currentClientLayer"/>
-    /// (or a newly discovered layer inside invokeWithLayer*) into Canonical Layer 224 bytes.
+    /// (or a newly discovered layer inside invokeWithLayer*) into Canonical Layer 237 bytes.
     /// </summary>
     public InboundTranscodeResult TranscodeRequestToCanonical(
         ReadOnlySpan<byte> payload,
@@ -90,7 +90,7 @@ public sealed class LayerTranscoder(
         catch (TlParseException ex) when (ex.UnknownConstructorId is uint unknownCid
             && !dstSchema.TryGetById(unknownCid, out _))
         {
-            // Client sent a method/constructor unknown to both the bundle and Canonical Layer 224
+            // Client sent a method/constructor unknown to both the bundle and Canonical Layer 237
             // (e.g. newly added client-specific L237 methods like messages.getShareTheme#761b1c73
             // or bots.exportBotToken#0063b089): return honest 400 METHOD_INVALID instead of forwarding
             // unparseable bytes that SessionServer drops with "Unsupported request".
@@ -134,8 +134,8 @@ public sealed class LayerTranscoder(
         }
         else
         {
-            // Method exists in client schema (e.g. brand-new Layer 225..237 feature like wallet.* / feed.*
-            // or obsolete Layer 2..71 method without a 224 counterpart): return honest 400 METHOD_INVALID.
+            // Method exists in client schema (e.g. obsolete Layer 2..71 method without a Canonical Layer 237
+            // counterpart): return honest 400 METHOD_INVALID.
             return new InboundTranscodeResult(
                 Success: true,
                 CanonicalBytes: null,
@@ -148,7 +148,7 @@ public sealed class LayerTranscoder(
                 SyntheticErrorMessage: "METHOD_INVALID");
         }
 
-        // Transcode the entire wrapper + query tree into Canonical Layer 224
+        // Transcode the entire wrapper + query tree into Canonical Layer 237
         var transcoded = TranscodeRequestObject(srcObj, srcSchema, dstSchema);
         if (transcoded == null)
         {
@@ -178,7 +178,7 @@ public sealed class LayerTranscoder(
     }
 
     /// <summary>
-    /// Transcodes an outgoing RPC result from Canonical Layer 224 into <paramref name="clientLayer"/>.
+    /// Transcodes an outgoing RPC result from Canonical Layer 237 into <paramref name="clientLayer"/>.
     /// </summary>
     public byte[] TranscodeRpcResultToClient(
         ReadOnlySpan<byte> canonicalPayload,
@@ -236,7 +236,7 @@ public sealed class LayerTranscoder(
     }
 
     /// <summary>
-    /// Transcodes an unsolicited server push (boxed Updates object) from Canonical Layer 224 into <paramref name="clientLayer"/>.
+    /// Transcodes an unsolicited server push (boxed Updates object) from Canonical Layer 237 into <paramref name="clientLayer"/>.
     /// </summary>
     public byte[] TranscodePushToClient(ReadOnlySpan<byte> canonicalPayload, int clientLayer)
     {
@@ -257,7 +257,7 @@ public sealed class LayerTranscoder(
     {
         var srcName = srcObj.Definition.Name;
 
-        // Normalize legacy invokeWithLayer2..18 AND generic invokeWithLayer(L, query) -> invokeWithLayer(224, transcodedQuery).
+        // Normalize legacy invokeWithLayer2..18 AND generic invokeWithLayer(L, query) -> invokeWithLayer(237, transcodedQuery).
         // Note: SessionServer's InvokeWithLayerHandler throws NotSupportedException if Query is not initConnection
         // (Layers 2..8 predate initConnection!). Since GatewayServer already persisted clientLayer = L,
         // unwrap invokeWithLayer when the inner query is not initConnection so Layers 2..8 work natively.
@@ -869,5 +869,95 @@ public sealed class LayerTranscoder(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Fast check verifying that a payload (peeling outer invokeWith*/invokeAfter* wrappers) uses
+    /// constructor IDs natively valid in the canonical schema so Layer 237 clients take the zero-rewrite
+    /// fast path, while historical CIDs (e.g. Android DrKLO sending updates.getDifference#25939651 or
+    /// messages.importChatInvite#6c50051c) or unbundled methods fall through to normalization / 400 METHOD_INVALID.
+    /// </summary>
+    public bool IsValidInCanonicalSchema(ReadOnlySpan<byte> payload, int depth = 0)
+    {
+        if (depth > 16 || payload.Length < 4)
+        {
+            return true;
+        }
+
+        var cid = BinaryPrimitives.ReadUInt32LittleEndian(payload);
+        if (!registry.CanonicalServerSchema.TryGetById(cid, out _))
+        {
+            return false;
+        }
+
+        // invokeWithLayer#da9b0d0d layer:int query:!X
+        if (cid == ObjectIdConsts.InvokeWithLayer && payload.Length >= 12)
+        {
+            return IsValidInCanonicalSchema(payload[8..], depth + 1);
+        }
+
+        // invokeWithoutUpdates#bf9459b7 query:!X
+        if (cid == 0xbf9459b7 && payload.Length >= 8)
+        {
+            return IsValidInCanonicalSchema(payload[4..], depth + 1);
+        }
+
+        // invokeAfterMsg#cb9f372d msg_id:long query:!X
+        if (cid == 0xcb9f372d && payload.Length >= 16)
+        {
+            return IsValidInCanonicalSchema(payload[12..], depth + 1);
+        }
+
+        // invokeAfterMsgs#3dc4b4f0 msg_ids:Vector<long> query:!X
+        if (cid == 0x3dc4b4f0 && payload.Length >= 16)
+        {
+            var r = new TlBinaryReader(payload);
+            _ = r.ReadUInt32();
+            if (r.ReadUInt32() == TlSchemaParser.VectorConstructorId)
+            {
+                var count = r.ReadInt32();
+                if (count >= 0 && count <= 10000 && r.Remaining >= count * 8 + 4)
+                {
+                    return IsValidInCanonicalSchema(payload[(r.Position + count * 8)..], depth + 1);
+                }
+            }
+
+            return true;
+        }
+
+        // invokeWithTakeout#aca9fd2e takeout_id:long query:!X
+        if (cid == 0xaca9fd2e && payload.Length >= 16)
+        {
+            return IsValidInCanonicalSchema(payload[12..], depth + 1);
+        }
+
+        // invokeWithBusinessConnection#dd289f8e connection_id:string query:!X
+        if (cid == 0xdd289f8e && payload.Length >= 8)
+        {
+            try
+            {
+                var r = new TlBinaryReader(payload);
+                _ = r.ReadUInt32();
+                _ = r.ReadBytes();
+                if (r.Remaining >= 4)
+                {
+                    return IsValidInCanonicalSchema(payload[r.Position..], depth + 1);
+                }
+            }
+            catch (TlParseException)
+            {
+                return true;
+            }
+
+            return true;
+        }
+
+        // invokeWithMessagesRange#365275f2 range:MessageRange query:!X
+        if (cid == 0x365275f2 && payload.Length >= 20)
+        {
+            return IsValidInCanonicalSchema(payload[16..], depth + 1);
+        }
+
+        return true;
     }
 }

@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// An <a href="https://corefork.telegram.org/api/gifts#collectible-gifts">owned collectible gift »</a> as emoji status.<strong>Cannot</strong> be passed to <a href="https://corefork.telegram.org/method/account.updateEmojiStatus">account.updateEmojiStatus</a>, must be converted to an <a href="https://corefork.telegram.org/constructor/inputEmojiStatusCollectible">inputEmojiStatusCollectible</a> first before passing it to that method.
+/// An owned or <a href="https://corefork.telegram.org/api/gifts#hosted-collectible-gifts">hosted collectible gift »</a> as emoji status.<strong>Cannot</strong> be passed to <a href="https://corefork.telegram.org/method/account.updateEmojiStatus">account.updateEmojiStatus</a>, must be converted to an <a href="https://corefork.telegram.org/constructor/inputEmojiStatusCollectible">inputEmojiStatusCollectible</a> first before passing it to that method.
 /// <para>See <a href="https://corefork.telegram.org/constructor/emojiStatusCollectible" /></para>
 /// </summary>
 [TlObject(0x7184603b)]
@@ -65,16 +65,18 @@ public sealed partial class TEmojiStatusCollectible : IEmojiStatus
     /// </summary>
     public int? Until { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*Until != 0 && */Until.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*Until != 0 && */Until.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(CollectibleId);
         writer.Write(DocumentId);
         writer.Write(Title);
@@ -84,7 +86,7 @@ public sealed partial class TEmojiStatusCollectible : IEmojiStatus
         writer.Write(EdgeColor);
         writer.Write(PatternColor);
         writer.Write(TextColor);
-        if (Flags.IsBitSet(0)) { writer.Write(Until.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(Until.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

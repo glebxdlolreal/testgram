@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Bots;
 /// Allow the specified bot to send us messages
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 BOT_INVALID This is not a valid bot. </c></para>
+/// <para><c>400 BOT_INVALID This is not a valid bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.allowSendMessage" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestAllowSendMessage : IRequest<MyTelegram.Schema
     /// </summary>
     public MyTelegram.Schema.IInputUser Bot { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Bot);
     }

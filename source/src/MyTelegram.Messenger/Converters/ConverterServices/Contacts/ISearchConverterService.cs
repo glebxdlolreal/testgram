@@ -2,8 +2,8 @@
 
 public interface ISearchConverterService
 {
-    IFound ToFound(IRequestWithAccessHashKeyId request, SearchContactOutput output, int layer);
+    IFound ToFound(IRequestWithAccessHashKeyId request, SearchContactOutput output);
 
-    Task<IFound> ToFoundAsync(IRequestWithAccessHashKeyId request, SearchContactOutput output, int layer) =>
-        Task.FromResult(ToFound(request, output, layer));
+    Task<IFound> ToFoundAsync(IRequestWithAccessHashKeyId request, SearchContactOutput output) =>
+        Task.FromResult(ToFound(request, output));
 }

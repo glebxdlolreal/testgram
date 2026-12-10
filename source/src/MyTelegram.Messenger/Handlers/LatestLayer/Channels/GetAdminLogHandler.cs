@@ -105,7 +105,7 @@ internal sealed class GetAdminLogHandler(
         var users = new TVector<IUser>();
         if (userIds.Count > 0)
         {
-            var userList = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer);
+            var userList = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false);
             users = new TVector<IUser>(userList.Cast<IUser>());
         }
 
@@ -115,7 +115,7 @@ internal sealed class GetAdminLogHandler(
         var channelReadModels = await channelAppService.GetListAsync(channelIds);
         foreach (var readModel in channelReadModels)
         {
-            chats.Add(chatConverterService.ToChannel(input, readModel, null, null, false, input.Layer));
+            chats.Add(chatConverterService.ToChannel(input, readModel, null, null, false));
         }
 
         return new TAdminLogResults

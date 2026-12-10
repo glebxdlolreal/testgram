@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Object contains info on group members.
+/// Contains the full list of members of <a href="https://corefork.telegram.org/api/channel#basic-groups">basic groups »</a>; is <strong>NOT</strong> usable for supergroups/channels.
 /// <para>See <a href="https://corefork.telegram.org/type/ChatParticipants" /></para>
 /// </summary>
 /// <remarks>
@@ -13,7 +13,7 @@ namespace MyTelegram.Schema;
 /// </remarks>
 [JsonDerivedType(typeof(TChatParticipantsForbidden), nameof(TChatParticipantsForbidden))]
 [JsonDerivedType(typeof(TChatParticipants), nameof(TChatParticipants))]
-public interface IChatParticipants : IObject
+public partial interface IChatParticipants : IObject
 {
     /// <summary>
     /// Group ID

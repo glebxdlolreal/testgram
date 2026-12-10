@@ -160,9 +160,9 @@ public class DraftUpdateTests
             var userConverterService = new Mock<IUserConverterService>(MockBehavior.Loose);
             userConverterService
                 .Setup(p => p.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
-                .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> userIds, bool _, bool _, int _) =>
-                    [.. userIds.Select(ILayeredUser (id) => new TUser { Id = id })]);
+                    It.IsAny<bool>(), It.IsAny<bool>()))
+                .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> userIds, bool _, bool _) =>
+                    [.. userIds.Select(id => new TUser { Id = id })]);
 
             var draftMessageConverter = new Mock<IDraftMessageConverter>(MockBehavior.Loose);
             draftMessageConverter

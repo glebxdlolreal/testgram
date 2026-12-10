@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Get privacy settings of current account
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PRIVACY_KEY_INVALID The privacy key is invalid. </c></para>
+/// <para><c>400 PRIVACY_KEY_INVALID The privacy key is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.getPrivacy" /></para>
 /// </summary>
 /// <remarks>
@@ -23,13 +23,9 @@ public sealed partial class RequestGetPrivacy : IRequest<MyTelegram.Schema.Accou
     /// </summary>
     public MyTelegram.Schema.IInputPrivacyKey Key { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Key);
     }

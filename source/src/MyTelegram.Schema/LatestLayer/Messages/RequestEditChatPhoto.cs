@@ -12,7 +12,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para><c>400 PHOTO_CROP_SIZE_SMALL Photo is too small.</c></para>
 /// <para><c>400 PHOTO_EXT_INVALID The extension of the photo is invalid.</c></para>
-/// <para><c>400 PHOTO_INVALID Photo invalid. </c></para>
+/// <para><c>400 PHOTO_INVALID Photo invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.editChatPhoto" /></para>
 /// </summary>
 /// <remarks>
@@ -34,13 +34,9 @@ public sealed partial class RequestEditChatPhoto : IRequest<MyTelegram.Schema.IU
     /// </summary>
     public MyTelegram.Schema.IInputChatPhoto Photo { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(ChatId);
         writer.Write(Photo);

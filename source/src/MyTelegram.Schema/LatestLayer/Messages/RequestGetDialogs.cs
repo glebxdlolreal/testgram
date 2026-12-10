@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 FOLDER_ID_INVALID Invalid folder ID.</c></para>
 /// <para><c>400 OFFSET_PEER_ID_INVALID The provided offset peer is invalid.</c></para>
 /// <para><c>400 PINNED_DIALOGS_TOO_MUCH Too many pinned dialogs.</c></para>
-/// <para><c>400 TAKEOUT_INVALID The specified takeout ID is invalid. </c></para>
+/// <para><c>400 TAKEOUT_INVALID The specified takeout ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getDialogs" /></para>
 /// </summary>
 /// <remarks>
@@ -63,18 +63,20 @@ public sealed partial class RequestGetDialogs : IRequest<MyTelegram.Schema.Messa
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (ExcludePinned) { Flags = Flags.SetBit(0); }
-        if (/*FolderId != 0 && */FolderId.HasValue) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (ExcludePinned) { flags = flags.SetBit(0); }
+        if (/*FolderId != 0 && */FolderId.HasValue) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(FolderId.Value); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(FolderId.Value); }
         writer.Write(OffsetDate);
         writer.Write(OffsetId);
         writer.Write(OffsetPeer);

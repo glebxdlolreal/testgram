@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Account;
 /// Terminate a <a href="https://corefork.telegram.org/api/takeout">takeout session, see here » for more info</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>403 TAKEOUT_REQUIRED A <a href="https://corefork.telegram.org/api/takeout">takeout</a> session needs to be initialized first, <a href="https://corefork.telegram.org/api/takeout">see here » for more info</a>. </c></para>
+/// <para><c>403 TAKEOUT_REQUIRED A <a href="https://corefork.telegram.org/api/takeout">takeout</a> session needs to be initialized first, <a href="https://corefork.telegram.org/api/takeout">see here » for more info</a>.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.finishTakeoutSession" /></para>
 /// </summary>
 /// <remarks>
@@ -27,16 +27,18 @@ public sealed partial class RequestFinishTakeoutSession : IRequest<IBool>
     /// </summary>
     public bool Success { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Success) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Success) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

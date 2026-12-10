@@ -7,11 +7,11 @@ public class UpdatesConverterService(
     ILayeredService<IDraftMessageConverter> draftMessageLayeredService) : IUpdatesConverterService, ITransientDependency
 {
 
-    public IUpdates ToChannelMessageUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent, int layer, bool mentioned = false)
+    public IUpdates ToChannelMessageUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent, bool mentioned = false)
     {
         if (aggregateEvent.IsSendGroupedMessages)
         {
-            return CreateSendGroupedChannelMessageUpdates(selfUserId, aggregateEvent, layer);
+            return CreateSendGroupedChannelMessageUpdates(selfUserId, aggregateEvent);
         }
 
         var item = aggregateEvent.MessageItems.First();
@@ -22,8 +22,7 @@ public class UpdatesConverterService(
                 selfUserId,
                 //selfUserId,
                 aggregateEvent.MessageItem,
-                mentioned: mentioned,
-                layer: layer
+                mentioned: mentioned
             );
 
         // Skip if message is null
@@ -57,13 +56,13 @@ public class UpdatesConverterService(
         };
     }
 
-    private IUpdates CreateSendGroupedChannelMessageUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent, int layer)
+    private IUpdates CreateSendGroupedChannelMessageUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         // Receivers (selfUserId == -1 means channel members other than the sender) only receive
         // updateNewChannelMessage: updateMessageID and updateReadChannelInbox belong to the sender.
         List<IUpdate> updateList = aggregateEvent.MessageItems.Select(item => (IUpdate)new TUpdateNewChannelMessage
         {
-            Message = messageConverterService.ToMessage(selfUserId, item, layer: layer),
+            Message = messageConverterService.ToMessage(selfUserId, item),
             Pts = item.Pts,
             PtsCount = 1
         }).ToList();
@@ -77,12 +76,12 @@ public class UpdatesConverterService(
         };
     }
     public IUpdates ToChannelUpdates(IRequestWithAccessHashKeyId request, IChannelReadModel channelReadModel,
-        IPhotoReadModel? photoReadModel, int layer)
+        IPhotoReadModel? photoReadModel)
     {
-        var channel = chatConverterService.ToChannel(request, channelReadModel, photoReadModel, null, false, layer);
-        if (channel is ILayeredChannel layeredChannel)
+        var channel = chatConverterService.ToChannel(request, channelReadModel, photoReadModel, null, false);
+        if (channel is TChannel tChannel)
         {
-            layeredChannel.Left = false;
+            tChannel.Left = false;
         }
 
         return new TUpdates
@@ -96,7 +95,7 @@ public class UpdatesConverterService(
     }
 
     public async Task<IUpdates> ToCreateChannelUpdatesAsync(ChannelCreatedEvent eventData,
-        SendOutboxMessageCompletedSagaEvent aggregateEvent, bool createUpdatesForSelf, int layer)
+        SendOutboxMessageCompletedSagaEvent aggregateEvent, bool createUpdatesForSelf)
     {
         var channelId = eventData.ChannelId;
         var item = aggregateEvent.MessageItem;
@@ -108,14 +107,12 @@ public class UpdatesConverterService(
             new TMessageActionChannelCreate { Title = eventData.Title },
             item.Date,
             0,
-            createUpdatesForSelf,
-            layer
+            createUpdatesForSelf
             );
         var updateChannel = new TUpdateChannel { ChannelId = eventData.ChannelId };
         updateList.Insert(1, updateChannel);
         //var channel = GetChatConverter().ToChannel(eventData);
-        var channel = await chatConverterService.GetChannelAsync(eventData.RequestInfo, channelId, false, false,
-            layer);
+        var channel = await chatConverterService.GetChannelAsync(eventData.RequestInfo, channelId, false, false);
 
         var updates = new TUpdates
         {
@@ -162,11 +159,10 @@ public class UpdatesConverterService(
     }
 
     public virtual IUpdates ToDraftsUpdates(IReadOnlyCollection<IDraftReadModel> draftReadModels,
-        int layer,
         IEnumerable<IUser>? users = null,
         IEnumerable<IChat>? chats = null)
     {
-        var converter = draftMessageLayeredService.GetConverter(layer);
+        var converter = draftMessageLayeredService.GetConverter(Layers.LayerLatest);
         var draftUpdates = draftReadModels
             // Drafts written before the saved event carried its peer: there is no peer to name them by.
             .Where(p => p.Peer != null)
@@ -267,11 +263,11 @@ public class UpdatesConverterService(
     //    return ToUpdatePinnedMessageUpdates(aggregateEvent, true);
     //}
 
-    public IUpdates ToUpdatePinnedMessageServiceUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent, int layer)
+    public IUpdates ToUpdatePinnedMessageServiceUpdates(long selfUserId, SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         var item = aggregateEvent.MessageItem;
 
-        var update = ToMessageServiceUpdate(selfUserId, item, layer);
+        var update = ToMessageServiceUpdate(selfUserId, item);
         return new TUpdates
         {
             Date = item.Date,
@@ -287,7 +283,7 @@ public class UpdatesConverterService(
     //    return ToUpdatePinnedMessageUpdates(aggregateEvent, false);
     //}
 
-    public IUpdates ToUpdatePinnedMessageUpdates(SendOutboxMessageCompletedSagaEvent aggregateEvent, int layer)
+    public IUpdates ToUpdatePinnedMessageUpdates(SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         var item = aggregateEvent.MessageItem;
         var updateMessageId = new TUpdateMessageID
@@ -298,7 +294,7 @@ public class UpdatesConverterService(
 
         var fromPeer = item.SendAs ?? item.SenderPeer;
 
-        var update = ToMessageServiceUpdate(aggregateEvent.RequestInfo.UserId, item with { SenderPeer = item.SendAs ?? item.SenderPeer }, layer);
+        var update = ToMessageServiceUpdate(aggregateEvent.RequestInfo.UserId, item with { SenderPeer = item.SendAs ?? item.SenderPeer });
 
         return new TUpdates
         {
@@ -314,7 +310,7 @@ public class UpdatesConverterService(
     {
         var item = aggregateEvent.MessageItem;
 
-        var update = ToMessageServiceUpdate(0, item, 0);
+        var update = ToMessageServiceUpdate(0, item);
         return new TUpdates
         {
             Updates = new TVector<IUpdate>(update),
@@ -357,7 +353,7 @@ public class UpdatesConverterService(
         IMessageAction messageAction,
         int date,
         int? replyToMsgId,
-        bool createUpdatesForSelf, int layer)
+        bool createUpdatesForSelf)
     {
         var updateMessageId = new TUpdateMessageID { Id = messageId, RandomId = randomId };
         var updateReadChannelInbox = new TUpdateReadChannelInbox
@@ -383,7 +379,7 @@ public class UpdatesConverterService(
         {
             Pts = pts,
             PtsCount = 1,
-            Message = messageResponseService.ToLayeredData(message, layer)
+            Message = messageResponseService.ToLayeredData(message, Layers.LayerLatest)
         };
 
         return [updateMessageId, updateReadChannelInbox, updateNewChannelMessage];
@@ -394,12 +390,11 @@ public class UpdatesConverterService(
         int pts,
         long selfUserId = 0,
         List<long>? userReactions = null,
-        long? linkedChannelId = null,
-        int layer = 0
+        long? linkedChannelId = null
     )
     {
         var message = messageConverterService
-            .ToMessage(selfUserId, item, userReactions, layer: layer);
+            .ToMessage(selfUserId, item, userReactions);
 
         IUpdate update = item.ToPeer.PeerType switch
         {
@@ -444,9 +439,9 @@ public class UpdatesConverterService(
         };
     }
 
-    private IUpdate ToMessageServiceUpdate(long selfUserId, MessageItem item, int layer)
+    private IUpdate ToMessageServiceUpdate(long selfUserId, MessageItem item)
     {
-        var m = messageConverterService.ToMessage(selfUserId, item, layer: layer);
+        var m = messageConverterService.ToMessage(selfUserId, item);
 
         // Skip if message is null - return empty update
         if (m == null)

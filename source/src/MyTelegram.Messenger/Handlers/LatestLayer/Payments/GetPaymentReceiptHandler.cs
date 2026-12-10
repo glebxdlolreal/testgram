@@ -47,7 +47,7 @@ internal sealed class GetPaymentReceiptHandler(
         var bot = await queryProcessor.ProcessAsync(new GetUserByIdQuery(receipt.BotId));
         if (bot != null)
         {
-            users.Add(userConverterService.ToUser(input, bot, layer: input.Layer));
+            users.Add(userConverterService.ToUser(input, bot));
         }
 
         // Paid by card: the ordinary receipt (clients open the card check for it, and the Stars

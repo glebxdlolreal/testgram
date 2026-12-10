@@ -6,10 +6,10 @@ namespace MyTelegram.Schema.Updates;
 /// The new updates
 /// <para>See <a href="https://corefork.telegram.org/constructor/updates.channelDifference" /></para>
 /// </summary>
-[TlObject(0x2064674e)]
+[TlObject(0xd29de13d)]
 public sealed partial class TChannelDifference : IChannelDifference
 {
-    public uint ConstructorId => 0x2064674e;
+    public uint ConstructorId => 0xd29de13d;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -29,6 +29,11 @@ public sealed partial class TChannelDifference : IChannelDifference
     /// Clients are supposed to refetch the channel difference after timeout seconds have elapsed, if the user is <a href="https://corefork.telegram.org/api/updates#subscribing-to-updates-of-channels-supergroups">currently viewing the chat, see here »</a> for more info.
     /// </summary>
     public int? Timeout { get; set; }
+
+    /// <summary>
+    /// See <a href="https://corefork.telegram.org/type/ForumTopic" />
+    /// </summary>
+    public TVector<MyTelegram.Schema.IForumTopic>? Topics { get; set; }
 
     /// <summary>
     /// New messages
@@ -54,19 +59,23 @@ public sealed partial class TChannelDifference : IChannelDifference
     /// </summary>
     public TVector<MyTelegram.Schema.IUser> Users { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Final) { Flags = Flags.SetBit(0); }
-        if (/*Timeout != 0 && */Timeout.HasValue) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Final) { flags = flags.SetBit(0); }
+        if (/*Timeout != 0 && */Timeout.HasValue) { flags = flags.SetBit(1); }
+        if (Topics?.Count > 0) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Pts);
-        if (Flags.IsBitSet(1)) { writer.Write(Timeout.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(Timeout.Value); }
+        if (flags.IsBitSet(2)) { writer.Write(Topics); }
         writer.Write(NewMessages);
         writer.Write(OtherUpdates);
         writer.Write(Chats);
@@ -79,6 +88,7 @@ public sealed partial class TChannelDifference : IChannelDifference
         if (Flags.IsBitSet(0)) { Final = true; }
         Pts = buffer.ReadInt32();
         if (Flags.IsBitSet(1)) { Timeout = buffer.ReadInt32(); }
+        if (Flags.IsBitSet(2)) { Topics = buffer.Read<TVector<MyTelegram.Schema.IForumTopic>>(); }
         NewMessages = buffer.Read<TVector<MyTelegram.Schema.IMessage>>();
         OtherUpdates = buffer.Read<TVector<MyTelegram.Schema.IUpdate>>();
         Chats = buffer.Read<TVector<MyTelegram.Schema.IChat>>();

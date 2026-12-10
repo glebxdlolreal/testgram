@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Identifies the active group call associated with a <a href="https://corefork.telegram.org/api/group-calls#live-stories">live story »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/messageMediaVideoStream" /></para>
 /// </summary>
 [TlObject(0xca5cab89)]
@@ -15,26 +16,28 @@ public sealed partial class TMessageMediaVideoStream : IMessageMedia
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Whether the live story uses <a href="https://corefork.telegram.org/api/group-calls#stream-mode">RTMP livestream mode »</a>
     /// </summary>
     public bool RtmpStream { get; set; }
 
     /// <summary>
-    ///  
+    /// Active live story group call
     /// See <a href="https://corefork.telegram.org/type/InputGroupCall" />
     /// </summary>
     public MyTelegram.Schema.IInputGroupCall Call { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (RtmpStream) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (RtmpStream) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Call);
     }
 

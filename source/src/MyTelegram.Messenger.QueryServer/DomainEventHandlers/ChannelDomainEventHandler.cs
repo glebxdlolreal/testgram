@@ -85,8 +85,7 @@ public class ChannelDomainEventHandler(
         var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
             domainEvent.AggregateEvent.ChannelId,
             false,
-            false,
-            domainEvent.AggregateEvent.RequestInfo.Layer
+            false
         );
         var updates = new TUpdates
         {
@@ -119,7 +118,7 @@ public class ChannelDomainEventHandler(
         if (string.IsNullOrEmpty(requestInfo.ConnectionId))
         {
             var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty,
-                item.Item1, item.Item2, 0);
+                item.Item1, item.Item2);
             await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, domainEvent.AggregateEvent.ChannelId),
                 updates);
 
@@ -209,7 +208,7 @@ public class ChannelDomainEventHandler(
         var channelId = domainEvent.AggregateEvent.ChannelId;
         channelAppService.InvalidateCache(channelId);
 
-        var channel = await chatConverterService.GetChannelAsync(requestInfo, channelId, false, false, requestInfo.Layer);
+        var channel = await chatConverterService.GetChannelAsync(requestInfo, channelId, false, false);
         var now = DateTime.UtcNow.ToTimestamp();
         var selfUpdates = new TUpdates
         {
@@ -245,7 +244,7 @@ public class ChannelDomainEventHandler(
             channelReadModel: channelReadModel, channelPhotoReadModel: photoReadModel);
 
         // The other devices of the requester are excluded from the member broadcast above
-        var updatesForRequester = updatesConverterService.ToChannelUpdates(requestInfo, channelReadModel, photoReadModel, requestInfo.Layer);
+        var updatesForRequester = updatesConverterService.ToChannelUpdates(requestInfo, channelReadModel, photoReadModel);
         await PushUpdatesToPeerAsync(requestInfo.UserId.ToUserPeer(), updatesForRequester,
             excludeAuthKeyId: requestInfo.PermAuthKeyId, skipSaveUpdates: true);
     }
@@ -277,11 +276,11 @@ public class ChannelDomainEventHandler(
         foreach (var adminUserId in adminUserIds)
         {
             var channelForAdmin = await chatConverterService.GetChannelAsync(
-                RequestInfo.Empty with { UserId = adminUserId }, channelId, false, false, 0);
+                RequestInfo.Empty with { UserId = adminUserId }, channelId, false, false);
             await PushUpdatesToPeerAsync(adminUserId.ToUserPeer(), CreateUpdateChannelUpdates(channelId, channelForAdmin));
         }
 
-        var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, channelId, false, false, 0);
+        var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, channelId, false, false);
         await PushUpdatesToPeerAsync(channelId.ToChannelPeer(), CreateUpdateChannelUpdates(channelId, channel),
             excludeUserIds: adminUserIds);
     }
@@ -387,7 +386,7 @@ public class ChannelDomainEventHandler(
         CancellationToken cancellationToken)
     {
         var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.ChannelId, false, false, domainEvent.AggregateEvent.RequestInfo.Layer);
+            domainEvent.AggregateEvent.ChannelId, false, false);
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TUpdates
         {
             Chats = [channel],
@@ -399,12 +398,11 @@ public class ChannelDomainEventHandler(
         var channelForMember = await chatConverterService.GetChannelAsync(RequestInfo.Empty with { UserId = domainEvent.AggregateEvent.MemberUserId },
             domainEvent.AggregateEvent.ChannelId,
             false,
-            false,
-            0);
-        if (channelForMember is ILayeredChannel layeredChannel)
+            false);
+        if (channelForMember is TChannel tChannel)
         {
-            layeredChannel.BannedRights = domainEvent.AggregateEvent.BannedRights.ToChatBannedRights();
-            layeredChannel.AdminRights = null;
+            tChannel.BannedRights = domainEvent.AggregateEvent.BannedRights.ToChatBannedRights();
+            tChannel.AdminRights = null;
         }
 
         await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.MemberUserId.ToUserPeer(), new TUpdates
@@ -432,8 +430,7 @@ public class ChannelDomainEventHandler(
         var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
             domainEvent.AggregateEvent.ChannelId,
             false,
-            true,
-            domainEvent.AggregateEvent.RequestInfo.Layer
+            true
         );
 
         var updates = new TUpdates
@@ -454,7 +451,7 @@ public class ChannelDomainEventHandler(
         CancellationToken cancellationToken)
     {
         var exportedChatInvite = chatInviteExportedConverterService
-            .ToExportedChatInvite(domainEvent.AggregateEvent, domainEvent.AggregateEvent.RequestInfo.Layer);
+            .ToExportedChatInvite(domainEvent.AggregateEvent);
         return SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, exportedChatInvite);
     }
 
@@ -493,8 +490,7 @@ public class ChannelDomainEventHandler(
                     item.Item1,
                     item.Item2,
                     null,
-                    false,
-                    domainEvent.AggregateEvent.RequestInfo.Layer
+                    false
                 );
                 var date = DateTime.UtcNow.ToTimestamp();
                 var invitedUsers = new TInvitedUsers
@@ -579,15 +575,13 @@ public class ChannelDomainEventHandler(
             updates.Updates.Add(updateChannelParticipant);
         }
 
-        var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, aggregateEvent.ChannelId, false, false,
-            aggregateEvent.RequestInfo.Layer);
+        var channel = await chatConverterService.GetChannelAsync(RequestInfo.Empty, aggregateEvent.ChannelId, false, false);
         updates.Chats.Add(channel);
 
         var userReadModels = await userAppService.GetListAsync(aggregateEvent.MemberUserIds.ToList());
         var photoReadModels = await photoAppService.GetPhotosAsync(userReadModels);
 
-        var users = userConverterService.ToUserList(RequestInfo.Empty, userReadModels, photoReadModels, [], [],
-            aggregateEvent.RequestInfo.Layer);
+        var users = userConverterService.ToUserList(RequestInfo.Empty, userReadModels, photoReadModels, [], []);
 
         updates.Users = new TVector<IUser>(users);
 
@@ -702,8 +696,8 @@ public class ChannelDomainEventHandler(
             selfUserId = memberUserId;
         }
 
-        var updates = updatesConverterService.ToChannelUpdates(requestInfo, channelReadModel, channelPhotoReadModel, requestInfo.Layer);
-        var updatesForMember = updatesConverterService.ToChannelUpdates(RequestInfo.Empty with { UserId = memberUserId }, channelReadModel, channelPhotoReadModel, 0);
+        var updates = updatesConverterService.ToChannelUpdates(requestInfo, channelReadModel, channelPhotoReadModel);
+        var updatesForMember = updatesConverterService.ToChannelUpdates(RequestInfo.Empty with { UserId = memberUserId }, channelReadModel, channelPhotoReadModel);
 
         await SendRpcMessageToClientAsync(requestInfo, updates);
         if (memberUserId != 0)
@@ -729,7 +723,7 @@ public class ChannelDomainEventHandler(
     )
     {
         var channel =
-            await chatConverterService.GetChannelAsync(requestInfo with { UserId = channelMemberUserId }, channelId, false, false, requestInfo.Layer);
+            await chatConverterService.GetChannelAsync(requestInfo with { UserId = channelMemberUserId }, channelId, false, false);
 
         var updates = new TUpdates
         {
@@ -822,7 +816,7 @@ public class ChannelDomainEventHandler(
             return;
         }
 
-        var invite = chatInviteExportedConverterService.ToExportedChatInvite(chatInviteReadModel, Layers.LayerLatest);
+        var invite = chatInviteExportedConverterService.ToExportedChatInvite(chatInviteReadModel);
         var userReadModel = await userAppService.GetAsync(aggregateEvent.UserId);
         var users = await userConverterService.GetUserListAsync(RequestInfo.Empty, [aggregateEvent.UserId]);
 
@@ -845,7 +839,7 @@ public class ChannelDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<ApproveJoinChannelSaga, ApproveJoinChannelSagaId, ApproveJoinChannelCompletedSagaEvent> domainEvent, CancellationToken cancellationToken)
     {
         var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.ChannelId, false, false, domainEvent.AggregateEvent.RequestInfo.Layer);
+            domainEvent.AggregateEvent.ChannelId, false, false);
         var updates = new TUpdates
         {
             Updates = [],
@@ -926,7 +920,7 @@ public class ChannelDomainEventHandler(
         if (domainEvent.AggregateEvent.Broadcast)
         {
             var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
-                domainEvent.AggregateEvent.ChannelId, false, false, domainEvent.AggregateEvent.RequestInfo.Layer);
+                domainEvent.AggregateEvent.ChannelId, false, false);
             var updates = new TUpdates
             {
                 Updates = [],
@@ -934,8 +928,14 @@ public class ChannelDomainEventHandler(
                 Chats = [channel],
                 Date = DateTime.UtcNow.ToTimestamp()
             };
+            var result = new TChatInviteJoinResultOk
+            {
+                Updates = updates
+            };
 
-            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
+            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, result);
+            await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
+                excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
         }
     }
 
@@ -944,7 +944,7 @@ public class ChannelDomainEventHandler(
         if (domainEvent.AggregateEvent.Broadcast)
         {
             var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
-                domainEvent.AggregateEvent.ChannelId, false, false, domainEvent.AggregateEvent.RequestInfo.Layer);
+                domainEvent.AggregateEvent.ChannelId, false, false);
             var updates = new TUpdates
             {
                 Updates = [new TUpdateChannel
@@ -955,8 +955,14 @@ public class ChannelDomainEventHandler(
                 Chats = [channel],
                 Date = DateTime.UtcNow.ToTimestamp()
             };
+            var joinResult = new TChatInviteJoinResultOk
+            {
+                Updates = updates
+            };
 
-            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
+            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, joinResult);
+            await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
+                excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
         }
     }
 
@@ -968,12 +974,10 @@ public class ChannelDomainEventHandler(
         {
             var invite = chatInviteExportedConverterService
                 .ToExportedChatInvite(domainEvent.AggregateEvent.ChatInviteEditedEvent,
-                    domainEvent.AggregateEvent.ChatInviteEditedEvent.Hash,
-                    requestInfo.Layer);
+                    domainEvent.AggregateEvent.ChatInviteEditedEvent.Hash);
             var newInvite = chatInviteExportedConverterService
                 .ToExportedChatInvite(domainEvent.AggregateEvent.ChatInviteEditedEvent,
-                    domainEvent.AggregateEvent.ChatInviteEditedEvent.NewHash!,
-                    requestInfo.Layer);
+                    domainEvent.AggregateEvent.ChatInviteEditedEvent.NewHash!);
             newInvite.Revoked = false;
 
             var exportedChatInvite = new TExportedChatInviteReplaced
@@ -988,7 +992,7 @@ public class ChannelDomainEventHandler(
         else
         {
             var invite = chatInviteExportedConverterService
-                .ToExportedChatInvite(aggregateEvent, aggregateEvent.Hash, requestInfo.Layer);
+                .ToExportedChatInvite(aggregateEvent, aggregateEvent.Hash);
 
             var exportedChatInvite = new TExportedChatInvite
             {
@@ -1021,7 +1025,7 @@ public class ChannelDomainEventHandler(
         channelAppService.InvalidateCache(channelId);
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
         var item = await GetChannelAndPhotoAsync(channelId);
-        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2);
         await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
     }
 
@@ -1040,7 +1044,7 @@ public class ChannelDomainEventHandler(
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TBoolTrue());
         var item = await GetChannelAndPhotoAsync(channelId);
-        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2);
         await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
     }
 
@@ -1073,7 +1077,7 @@ public class ChannelDomainEventHandler(
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TBoolTrue());
         var item = await GetChannelAndPhotoAsync(channelId);
-        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2);
         await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
     }
 
@@ -1084,7 +1088,7 @@ public class ChannelDomainEventHandler(
         await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(channelId));
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TBoolTrue());
         var item = await GetChannelAndPhotoAsync(channelId);
-        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2, 0);
+        var updates = updatesConverterService.ToChannelUpdates(RequestInfo.Empty, item.Item1, item.Item2);
         await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId), updates);
     }
 }

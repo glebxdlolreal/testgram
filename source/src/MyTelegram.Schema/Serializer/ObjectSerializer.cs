@@ -55,6 +55,13 @@ public class ObjectSerializer<T> : ISerializer<T>
             return (T)obj;
         }
 
+        if (SerializerObjectMappings.TryGetLegacyDeserializer(constructorId, out var legacyDeserializer))
+        {
+            var obj = legacyDeserializer(ref buffer);
+
+            return (T)obj;
+        }
+
         if (constructorId == VectorConstructorId)
         {
             // typeOfT=TVector<TItem>

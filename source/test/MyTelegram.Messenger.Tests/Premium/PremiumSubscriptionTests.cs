@@ -135,7 +135,8 @@ public class PremiumSubscriptionTests
 
         sent.Count.ShouldBe(2);
         sent[0].Media.ShouldBeOfType<TMessageMediaInvoice>();
-        sent[0].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardButtonBuy>();
+        sent[0].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0]
+            .ShouldBeOfType<TKeyboardInlineButton>().Type.ShouldBeOfType<TInlineButtonTypeBuy>();
         sent[1].Message.ShouldStartWith("Pay the invoice above");
         var stored = await mongo.Database.GetCollection<BotInvoiceDocument>(BotInvoiceHelper.CollectionName)
             .Find(d => d.MsgId == 77).FirstAsync();
@@ -163,12 +164,12 @@ public class PremiumSubscriptionTests
         await bot.HandleMessageAsync(Input(), "/start 12");
         await bot.HandleMessageAsync(Input(), "/start 24");
 
-        var monthly = sent[1].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardButtonCallback>();
+        var monthly = sent[1].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardInlineButton>();
         monthly.Text.ShouldBe("Switch to 2-year (-58% per month)"); // as on real Telegram
-        monthly.Data.ShouldStartWith("init/24M/");
-        var yearly = sent[3].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardButtonCallback>();
+        Encoding.UTF8.GetString(monthly.Type.ShouldBeOfType<TInlineButtonTypeCallback>().Data.Span).ShouldStartWith("init/24M/");
+        var yearly = sent[3].ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>().Rows[0].Buttons[0].ShouldBeOfType<TKeyboardInlineButton>();
         yearly.Text.ShouldBe("Switch to monthly for 299,00\u00a0RUB per month");
-        yearly.Data.ShouldStartWith("init/1M/");
+        Encoding.UTF8.GetString(yearly.Type.ShouldBeOfType<TInlineButtonTypeCallback>().Data.Span).ShouldStartWith("init/1M/");
         sent[5].ReplyMarkup.ShouldBeOfType<TReplyKeyboardHide>();
         sent[1].Entities.ShouldHaveSingleItem().ShouldBeOfType<TMessageEntityBold>().Length.ShouldBe("Pay the invoice above".Length);
     }

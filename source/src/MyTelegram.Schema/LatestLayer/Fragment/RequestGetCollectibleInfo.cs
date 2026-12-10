@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Fragment;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 COLLECTIBLE_INVALID The specified collectible is invalid.</c></para>
-/// <para><c>400 COLLECTIBLE_NOT_FOUND The specified collectible could not be found. </c></para>
+/// <para><c>400 COLLECTIBLE_NOT_FOUND The specified collectible could not be found.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/fragment.getCollectibleInfo" /></para>
 /// </summary>
 /// <remarks>
@@ -24,13 +24,9 @@ public sealed partial class RequestGetCollectibleInfo : IRequest<MyTelegram.Sche
     /// </summary>
     public MyTelegram.Schema.IInputCollectible Collectible { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Collectible);
     }

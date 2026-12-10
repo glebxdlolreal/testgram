@@ -304,13 +304,7 @@ internal sealed class SendBotRequestedPeerHandler(
     private static (IRequestPeerType PeerType, int MaxQuantity, bool NameRequested, bool UsernameRequested, bool PhotoRequested)?
         FindRequestPeerButton(IReplyMarkup? markup, int buttonId)
     {
-        IEnumerable<IKeyboardButtonRow>? rows = markup switch
-        {
-            TReplyKeyboardMarkup kb => kb.Rows,
-            TReplyInlineMarkup inline => inline.Rows,
-            _ => null
-        };
-        if (rows == null)
+        if (markup is not TReplyKeyboardMarkup { Rows: { } rows })
         {
             return null;
         }
@@ -319,14 +313,19 @@ internal sealed class SendBotRequestedPeerHandler(
         {
             foreach (var btn in row.Buttons ?? [])
             {
-                if (btn is TInputKeyboardButtonRequestPeer inp && inp.ButtonId == buttonId)
+                if (btn is not TKeyboardButton kbBtn)
+                {
+                    continue;
+                }
+
+                if (kbBtn.Type is TInputButtonTypeRequestPeer inp && inp.ButtonId == buttonId)
                 {
                     return (inp.PeerType, inp.MaxQuantity, inp.NameRequested, inp.UsernameRequested, inp.PhotoRequested);
                 }
 
-                if (btn is TKeyboardButtonRequestPeer kb && kb.ButtonId == buttonId)
+                if (kbBtn.Type is TButtonTypeRequestPeer req && req.ButtonId == buttonId)
                 {
-                    return (kb.PeerType, kb.MaxQuantity, false, false, false);
+                    return (req.PeerType, req.MaxQuantity, false, false, false);
                 }
             }
         }

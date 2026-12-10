@@ -31,7 +31,7 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>400 USER_KICKED This user was kicked from this supergroup/channel.</c></para>
 /// <para><c>403 USER_NOT_MUTUAL_CONTACT The provided user is not a mutual contact.</c></para>
 /// <para><c>403 USER_PRIVACY_RESTRICTED The user's privacy settings do not allow you to do this.</c></para>
-/// <para><c>403 USER_RESTRICTED You're spamreported, you can't create channels or chats. </c></para>
+/// <para><c>403 USER_RESTRICTED You're spamreported, you can't create channels or chats.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.editAdmin" /></para>
 /// </summary>
 /// <remarks>
@@ -66,24 +66,26 @@ public sealed partial class RequestEditAdmin : IRequest<MyTelegram.Schema.IUpdat
     public MyTelegram.Schema.IChatAdminRights AdminRights { get; set; }
 
     /// <summary>
-    /// Indicates the role (rank) of the admin in the group: just an arbitrary string
+    /// Indicates the role (rank) of the admin in the group: just an arbitrary string. If the flag is not set, the rank is left unchanged.
     /// </summary>
     public string? Rank { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Rank != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Rank != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Channel);
         writer.Write(UserId);
         writer.Write(AdminRights);
-        if (Flags.IsBitSet(0)) { writer.Write(Rank); }
+        if (flags.IsBitSet(0)) { writer.Write(Rank); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

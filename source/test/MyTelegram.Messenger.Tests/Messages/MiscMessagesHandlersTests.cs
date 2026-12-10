@@ -773,7 +773,7 @@ public class MiscMessagesHandlersTests(MiscMessagesMongoFixture mongoFixture) : 
             .ReturnsAsync(new GetMessageOutput());
 
         var converter = new Mock<IGetHistoryConverterService>();
-        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>(), It.IsAny<int>()))
+        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
             .Returns(new TMessages { Chats = [], Messages = [], Users = [], Topics = [] });
 
         var handler = new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetMessagesHandler(
@@ -822,7 +822,7 @@ public class MiscMessagesHandlersTests(MiscMessagesMongoFixture mongoFixture) : 
         channel.SetupGet(c => c.TopMessageId).Returns(10);
         channelAppService.Setup(c => c.GetAsync((long?)GroupId)).ReturnsAsync(channel.Object);
 
-        chatConverter.Setup(c => c.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), GroupId, false, false, It.IsAny<int>()))
+        chatConverter.Setup(c => c.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), GroupId, false, false, It.IsAny<bool>()))
             .ReturnsAsync(new TChannel { Id = GroupId, Title = "Group", Photo = new TChatPhotoEmpty(), Date = 1 });
 
         var req1 = new Mock<IJoinChannelRequestReadModel>();
@@ -892,8 +892,8 @@ public class MiscMessagesHandlersTests(MiscMessagesMongoFixture mongoFixture) : 
     public void SendMessageConverterService_FixesMentionedFlag_AndHandlesAllPeerTypesWithoutThrowing()
     {
         var msgConverter = new Mock<IMessageConverterService>();
-        msgConverter.Setup(m => m.ToMessage(It.IsAny<long>(), It.IsAny<MessageItem>(), It.IsAny<List<long>?>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .Returns((long _, MessageItem item, List<long>? _, bool _, int _) => new TMessage
+        msgConverter.Setup(m => m.ToMessage(It.IsAny<long>(), It.IsAny<MessageItem>(), It.IsAny<List<long>?>(), It.IsAny<bool>()))
+            .Returns((long _, MessageItem item, List<long>? _, bool _) => new TMessage
             {
                 Id = item.MessageId,
                 Message = item.Message,
@@ -946,7 +946,7 @@ public class MiscMessagesHandlersTests(MiscMessagesMongoFixture mongoFixture) : 
             false,
             false,
             []);
-        sut.ToSelfOtherDeviceUpdates(emptyPeerOutbox, 222).ShouldBeOfType<TUpdates>();
+        sut.ToSelfOtherDeviceUpdates(emptyPeerOutbox).ShouldBeOfType<TUpdates>();
     }
 
     // ------------------------------------------------------------------

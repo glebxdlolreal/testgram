@@ -59,7 +59,7 @@ internal sealed class GetChannelsHandler(
         }
 
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
-        var channels = await chatConverterService.GetChannelListAsync(input, channelIds, channelMemberReadModels, layer: input.Layer);
+        var channels = await chatConverterService.GetChannelListAsync(input, channelIds, channelMemberReadModels);
 
         // Return channelForbidden for deleted channels so clients refreshing locally cached peers
         // learn that the channel is gone instead of getting an empty response.
@@ -76,7 +76,7 @@ internal sealed class GetChannelsHandler(
                 var deletedChannel = await channelAppService.GetAsync((long?)missingId);
                 if (deletedChannel is { IsDeleted: true })
                 {
-                    channels.Add(chatConverterService.ToChannel(input, deletedChannel, null, null, null, input.Layer));
+                    channels.Add(chatConverterService.ToChannel(input, deletedChannel, null, null, null));
                 }
             }
         }

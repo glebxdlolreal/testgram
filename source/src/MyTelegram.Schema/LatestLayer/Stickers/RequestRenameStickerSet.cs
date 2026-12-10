@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Stickers;
 /// Renames a stickerset.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 STICKERSET_INVALID The provided sticker set is invalid. </c></para>
+/// <para><c>400 STICKERSET_INVALID The provided sticker set is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stickers.renameStickerSet" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestRenameStickerSet : IRequest<MyTelegram.Schema
     /// </summary>
     public string Title { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Stickerset);
         writer.Write(Title);

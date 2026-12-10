@@ -34,7 +34,7 @@ internal sealed class ImportBotAuthorizationHandler(
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel!.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
 
         var photos = await photoAppService.GetPhotosAsync(userReadModel);
-        ILayeredUser user = userConverterService.ToUser(input, userReadModel, photos, layer: input.Layer);
+        TUser user = userConverterService.ToUser(input, userReadModel, photos);
         user.Self = true;
         return layeredService.GetConverter(input.Layer).CreateAuthorization(user);
     }

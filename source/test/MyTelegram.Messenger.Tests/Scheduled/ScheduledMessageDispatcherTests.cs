@@ -106,8 +106,8 @@ public class ScheduledMessageDispatcherTests
 
         var messageConverterService = new Mock<IMessageConverterService>();
         messageConverterService.Setup(p => p.ToMessage(It.IsAny<long>(), It.IsAny<MessageItem>(),
-                It.IsAny<List<long>?>(), It.IsAny<bool>(), It.IsAny<int>()))
-            .Returns<long, MessageItem, List<long>?, bool, int>((_, item, _, _, _) =>
+                It.IsAny<List<long>?>(), It.IsAny<bool>()))
+            .Returns<long, MessageItem, List<long>?, bool>((_, item, _, _) =>
                 new TMessage { Id = item.MessageId, Message = item.Message, PeerId = new TPeerUser { UserId = item.ToPeer.PeerId } });
 
         var store = new ScheduledMessageStore(database, messageConverterService.Object, null!, null!, null!,

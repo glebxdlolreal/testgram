@@ -3,20 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// The phone call was disconnected
+/// The phone call was disconnected, see <a href="https://corefork.telegram.org/api/calls">here »</a> for more info.
 /// <para>See <a href="https://corefork.telegram.org/constructor/phoneCallDiscardReasonDisconnect" /></para>
 /// </summary>
 [TlObject(0xe095c1a0)]
 public sealed partial class TPhoneCallDiscardReasonDisconnect : IPhoneCallDiscardReason
 {
     public uint ConstructorId => 0xe095c1a0;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

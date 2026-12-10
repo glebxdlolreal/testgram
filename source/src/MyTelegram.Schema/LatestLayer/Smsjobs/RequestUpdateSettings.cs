@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Smsjobs;
 /// Update SMS job settings (official clients only).
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 NOT_JOINED The current user hasn't joined the Peer-to-Peer Login Program. </c></para>
+/// <para><c>400 NOT_JOINED The current user hasn't joined the Peer-to-Peer Login Program.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/smsjobs.updateSettings" /></para>
 /// </summary>
 /// <remarks>
@@ -27,16 +27,18 @@ public sealed partial class RequestUpdateSettings : IRequest<IBool>
     /// </summary>
     public bool AllowInternational { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (AllowInternational) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (AllowInternational) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

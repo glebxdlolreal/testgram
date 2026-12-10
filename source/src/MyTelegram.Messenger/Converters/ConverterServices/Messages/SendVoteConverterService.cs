@@ -6,14 +6,13 @@ internal sealed class SendVoteConverterService(IPollConverterService pollConvert
 {
     public IUpdates ToSelfUpdates(IPollReadModel pollReadModel,
         List<string> chosenOptions,
-        int layer,
         long selfUserId = 0,
         Peer? peer = null,
         int? msgId = null,
         IReadOnlyCollection<long>? recentVoterPeerIds = null)
     {
-        var poll = pollConverterService.ToPoll(pollReadModel, layer, selfUserId);
-        var pollResults = pollConverterService.ToPollResults(pollReadModel, chosenOptions, layer, recentVoterPeerIds,
+        var poll = pollConverterService.ToPoll(pollReadModel, selfUserId);
+        var pollResults = pollConverterService.ToPollResults(pollReadModel, chosenOptions, recentVoterPeerIds,
             selfUserId);
 
         var updateMessagePoll = new TUpdateMessagePoll

@@ -9,7 +9,7 @@ namespace MyTelegram.Schema.Contacts;
 /// <para><c>400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.</c></para>
 /// <para><c>400 CONTACT_ID_INVALID The provided contact ID is invalid.</c></para>
 /// <para><c>400 CONTACT_NAME_EMPTY Contact name empty.</c></para>
-/// <para><c>400 MSG_ID_INVALID Invalid message ID provided. </c></para>
+/// <para><c>400 MSG_ID_INVALID Invalid message ID provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.addContact" /></para>
 /// </summary>
 /// <remarks>
@@ -52,27 +52,29 @@ public sealed partial class RequestAddContact : IRequest<MyTelegram.Schema.IUpda
     public string Phone { get; set; }
 
     /// <summary>
-    ///  
+    /// A private note for this contact, only visible to us; see <a href="https://corefork.telegram.org/api/contacts#private-notes-for-contacts">here »</a> for more info on contact notes.
     /// See <a href="https://corefork.telegram.org/type/TextWithEntities" />
     /// </summary>
     public MyTelegram.Schema.ITextWithEntities? Note { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (AddPhonePrivacyException) { Flags = Flags.SetBit(0); }
-        if (Note != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (AddPhonePrivacyException) { flags = flags.SetBit(0); }
+        if (Note != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Id);
         writer.Write(FirstName);
         writer.Write(LastName);
         writer.Write(Phone);
-        if (Flags.IsBitSet(1)) { writer.Write(Note); }
+        if (flags.IsBitSet(1)) { writer.Write(Note); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

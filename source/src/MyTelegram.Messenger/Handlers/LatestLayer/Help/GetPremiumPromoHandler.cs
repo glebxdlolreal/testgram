@@ -33,7 +33,7 @@ internal sealed class GetPremiumPromoHandler(
         promo.VideoSections = new TVector<string>(videos.Select(x => x.Section).ToList());
         promo.Videos = new TVector<IDocument>(videos.Select(x => x.Document).ToList());
 
-        var self = await userConverterService.GetUserAsync(input, input.UserId, skipPrivacy: true, layer: input.Layer);
+        var self = await userConverterService.GetUserAsync(input, input.UserId, skipPrivacy: true);
         self.Self = true;
         promo.Users = new TVector<IUser>(self);
 

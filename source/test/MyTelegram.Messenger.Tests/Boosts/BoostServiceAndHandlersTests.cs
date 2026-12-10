@@ -144,9 +144,8 @@ public class BoostServiceAndHandlersTests
             .Setup(x => x.GetChannelListAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.IsAny<List<long>>(),
-                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<int>()))
-            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, IReadOnlyCollection<IChannelMemberReadModel>? _, int _) =>
+                It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
+            .ReturnsAsync((IRequestWithAccessHashKeyId _, List<long> ids, IReadOnlyCollection<IChannelMemberReadModel>? _) =>
                 ids.Select(id => (IChat)new TChannel { Id = id, Title = $"Ch{id}", Photo = new TChatPhotoEmpty() }).ToList());
 
         var botMember = new Mock<IChannelMemberReadModel>(MockBehavior.Loose);
@@ -564,9 +563,8 @@ public class BoostServiceAndHandlersTests
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(),
                 It.IsAny<IContactReadModel?>(),
                 It.IsAny<IContactReadModel?>(),
-                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(),
-                It.IsAny<int>()))
-            .Returns((IRequestWithAccessHashKeyId _, IUserReadModel u, IReadOnlyCollection<IPhotoReadModel>? _, IContactReadModel? _, IContactReadModel? _, IReadOnlyCollection<IPrivacyReadModel>? _, int _) =>
+                It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
+            .Returns((IRequestWithAccessHashKeyId _, IUserReadModel u, IReadOnlyCollection<IPhotoReadModel>? _, IContactReadModel? _, IContactReadModel? _, IReadOnlyCollection<IPrivacyReadModel>? _) =>
                 new TUser { Id = u.UserId, FirstName = $"U{u.UserId}" });
 
         var listHandler = new GetBoostsListHandler(
@@ -690,11 +688,11 @@ public class BoostServiceAndHandlersTests
 
         var userConverter = new Mock<IUserConverterService>(MockBehavior.Loose);
         userConverter
-            .Setup(x => x.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false, It.IsAny<int>()))
+            .Setup(x => x.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), false, false))
             .ReturnsAsync([new TUser { Id = UserA, FirstName = "Booster" }]);
         var chatConverter = new Mock<IChatConverterService>(MockBehavior.Loose);
         chatConverter
-            .Setup(x => x.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<long>(), true, null, It.IsAny<int>(), false))
+            .Setup(x => x.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<long>(), true, null, false))
             .ReturnsAsync(new TChannel { Id = ChannelIdVal, Title = "Chan", Photo = new TChatPhotoEmpty() });
 
         var opts = new MyTelegramMessengerServerOptions

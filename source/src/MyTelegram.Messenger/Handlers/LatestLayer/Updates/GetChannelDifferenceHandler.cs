@@ -40,7 +40,8 @@ internal sealed class GetChannelDifferenceHandler(
     IPtsHelper? ptsHelper = null,
     IChatConverterService? chatConverterService = null,
     IUserConverterService? userConverterService = null,
-    IMessageConverterService? messageConverterService = null)
+    IMessageConverterService? messageConverterService = null,
+    ICommandBus? commandBus = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Updates.RequestGetChannelDifference, MyTelegram.Schema.Updates.IChannelDifference>
 {
     private readonly ILogger<GetChannelDifferenceHandler> _logger = logger;
@@ -223,11 +224,36 @@ internal sealed class GetChannelDifferenceHandler(
                 };
             }
 
-            var r = differenceConverterService.ToChannelDifference(input, dto, isChannelMember, allUpdateList, maxPts, layer: input.Layer);
+            var r = differenceConverterService.ToChannelDifference(input, dto, isChannelMember, allUpdateList, maxPts);
             if (updatesReadModels.Count > 0)
             {
                 var channelMaxGlobalSeqNo = updatesReadModels.Max(p => p.GlobalSeqNo);
                 await ackCacheService.AddRpcPtsToCacheAsync(input.ReqMsgId, 0, channelMaxGlobalSeqNo, new Peer(PeerType.Channel, channelId), true);
+
+                // session-server:1.49.237+ no longer publishes ACK callbacks, so advance the per-auth-key
+                // GlobalSeqNo cursor monotonically whenever this channel difference delivered newer updates.
+                if (commandBus != null && input.PermAuthKeyId != 0 && channelMaxGlobalSeqNo > 0)
+                {
+                    var currentCursor = await queryProcessor.ProcessAsync(
+                        new GetPtsByPermAuthKeyIdQuery(input.UserId, input.PermAuthKeyId));
+                    if (channelMaxGlobalSeqNo > (currentCursor?.GlobalSeqNo ?? 0))
+                    {
+                        try
+                        {
+                            await commandBus.PublishAsync(new UpdatePtsForAuthKeyIdCommand(
+                                PtsId.Create(input.UserId, input.PermAuthKeyId),
+                                input.UserId,
+                                input.PermAuthKeyId,
+                                0,
+                                0,
+                                channelMaxGlobalSeqNo));
+                        }
+                        catch (global::EventFlow.Exceptions.OptimisticConcurrencyException)
+                        {
+                            // Another concurrent request already advanced the cursor.
+                        }
+                    }
+                }
             }
 
             return r;
@@ -259,8 +285,7 @@ internal sealed class GetChannelDifferenceHandler(
                 history.MessageList,
                 history.PollList,
                 history.ChosenPollOptions,
-                history.UserReactionList,
-                input.Layer)
+                history.UserReactionList)
             : [];
 
         var chats = history != null && chatConverterService != null
@@ -269,8 +294,7 @@ internal sealed class GetChannelDifferenceHandler(
                 history.ChannelList,
                 history.PhotoList,
                 history.ChannelMemberList,
-                history.JoinedChannelIdList,
-                input.Layer)
+                history.JoinedChannelIdList)
             : [];
 
         var users = history != null && userConverterService != null
@@ -279,8 +303,7 @@ internal sealed class GetChannelDifferenceHandler(
                 history.UserList,
                 history.PhotoList,
                 history.ContactList,
-                history.PrivacyList,
-                input.Layer)
+                history.PrivacyList)
             : [];
 
         var topMessageId = history?.MessageList.Count > 0

@@ -32,14 +32,14 @@ internal sealed class GetBlockedHandler(
             .Select(p => p.TargetPeerId)
             .Distinct()
             .ToList();
-        var users = new List<ILayeredUser>();
+        var users = new List<TUser>();
         if (userIds.Count > 0)
         {
             var contactReadModels = await queryProcessor.ProcessAsync(new GetContactListQuery(input.UserId, userIds), CancellationToken.None);
             var userReadModels = await userAppService.GetListAsync(userIds);
             var privacyReadModels = await privacyAppService.GetPrivacyListAsync(userIds);
             var photos = await photoAppService.GetPhotosAsync(userReadModels, contactReadModels);
-            users = await userConverterService.ToUserListAsync(input, userReadModels, photos, contactReadModels, privacyReadModels, input.Layer);
+            users = await userConverterService.ToUserListAsync(input, userReadModels, photos, contactReadModels, privacyReadModels);
             await userConverterService.ApplyStatusReciprocityAsync(input.UserId, users, contactReadModels);
         }
 
@@ -50,7 +50,7 @@ internal sealed class GetBlockedHandler(
             .ToList();
         var chats = channelIds.Count == 0
             ? []
-            : await chatConverterService.GetChannelListAsync(input, channelIds, layer: input.Layer);
+            : await chatConverterService.GetChannelListAsync(input, channelIds);
 
         var basicChatIds = page.Items
             .Where(p => p.TargetPeerType == PeerType.Chat)
@@ -59,7 +59,7 @@ internal sealed class GetBlockedHandler(
             .ToList();
         if (basicChatIds.Count > 0)
         {
-            var resolvedBasicChats = await chatConverterService.GetChannelListAsync(input, basicChatIds, layer: input.Layer);
+            var resolvedBasicChats = await chatConverterService.GetChannelListAsync(input, basicChatIds);
             var resolvedById = resolvedBasicChats.ToDictionary(c => c.Id);
             foreach (var chatId in basicChatIds)
             {

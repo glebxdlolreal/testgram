@@ -14,7 +14,7 @@ internal static class ChatInviteExportedFiller
         IChatInviteReadModel readModel,
         int layer)
     {
-        var exported = converterService.ToExportedChatInvite(readModel, layer);
+        var exported = converterService.ToExportedChatInvite(readModel);
 
         // subscription_expired counts members that joined through a paid link and have since let
         // their Star subscription lapse. It is only meaningful for paid links.

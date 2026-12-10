@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 EMOJI_INVALID The specified theme emoji is valid.</c></para>
 /// <para><c>400 EMOJI_NOT_MODIFIED The theme wasn't changed.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.setChatTheme" /></para>
 /// </summary>
 /// <remarks>
@@ -31,13 +31,9 @@ public sealed partial class RequestSetChatTheme : IRequest<MyTelegram.Schema.IUp
     /// </summary>
     public MyTelegram.Schema.IInputChatTheme Theme { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(Theme);

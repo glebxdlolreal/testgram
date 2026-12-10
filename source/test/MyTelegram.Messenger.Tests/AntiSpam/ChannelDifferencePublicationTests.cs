@@ -156,11 +156,11 @@ public sealed class ChannelDifferencePublicationTests
                     It.IsAny<IReadOnlyCollection<IMessageReadModel>>(),
                     It.IsAny<IReadOnlyCollection<IPollReadModel>>(),
                     It.IsAny<IReadOnlyCollection<IPollAnswerVoterReadModel>>(),
-                    It.IsAny<IReadOnlyCollection<IUserReactionReadModel>>(), It.IsAny<int>()))
+                    It.IsAny<IReadOnlyCollection<IUserReactionReadModel>>()))
                 .Returns((long _, IReadOnlyCollection<IMessageReadModel> rows,
                     IReadOnlyCollection<IPollReadModel>? polls,
                     IReadOnlyCollection<IPollAnswerVoterReadModel>? answers,
-                    IReadOnlyCollection<IUserReactionReadModel>? reactions, int layer) =>
+                    IReadOnlyCollection<IUserReactionReadModel>? reactions) =>
                     rows.Select(x => (IMessage)new TMessageEmpty { Id = x.MessageId }).ToList());
             var updates = new Mock<IUpdatesResponseService>();
             updates.Setup(x => x.ToLayeredData(It.IsAny<long>(), It.IsAny<long>(),

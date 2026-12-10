@@ -112,7 +112,7 @@ public class StoryResponseBuilder(
         if (userIds.Count > 0)
         {
             var userList = await userConverterService.GetUserListAsync(
-                input, userIds.ToList(), false, false, input.Layer);
+                input, userIds.ToList(), false, false);
             foreach (var user in userList)
             {
                 users.Add((IUser)user);
@@ -125,7 +125,7 @@ public class StoryResponseBuilder(
             var channelMemberReadModels = await queryProcessor.ProcessAsync(
                 new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList));
             var channelList = await chatConverterService.GetChannelListAsync(
-                input, channelIdList, channelMemberReadModels, input.Layer);
+                input, channelIdList, channelMemberReadModels);
             foreach (var chat in channelList)
             {
                 chats.Add(chat);

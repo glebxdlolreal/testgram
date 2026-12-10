@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Human-readable info about a passkey associated to an account, returned when <a href="https://corefork.telegram.org/api/passkeys#creating-a-passkey">creating a passkey »</a> or <a href="https://corefork.telegram.org/api/passkeys#list-passkeys">listing passkeys »</a>.
 /// <para>See <a href="https://corefork.telegram.org/type/Passkey" /></para>
 /// </summary>
 /// <remarks>
@@ -10,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TPasskey"/> See <a href="https://corefork.telegram.org/constructor/passkey" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TPasskey), nameof(TPasskey))]
-public interface IPasskey : IObject
+public partial interface IPasskey : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -18,27 +19,27 @@ public interface IPasskey : IObject
     int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// Unique passkey ID, usable for example in <a href="https://corefork.telegram.org/method/account.deletePasskey">account.deletePasskey</a>.
     /// </summary>
     string Id { get; set; }
 
     /// <summary>
-    ///  
+    /// Human-readable passkey name
     /// </summary>
     string Name { get; set; }
 
     /// <summary>
-    ///  
+    /// Creation date of the passkey
     /// </summary>
     int Date { get; set; }
 
     /// <summary>
-    ///  
+    /// ID of the <a href="https://corefork.telegram.org/api/custom-emoji">custom emoji</a> used as icon for the software or password manager that created the passkey
     /// </summary>
     long? SoftwareEmojiId { get; set; }
 
     /// <summary>
-    ///  
+    /// Date when the passkey was last used to log in
     /// </summary>
     int? LastUsageDate { get; set; }
 }

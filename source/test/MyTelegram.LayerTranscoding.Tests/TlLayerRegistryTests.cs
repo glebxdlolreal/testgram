@@ -7,7 +7,7 @@ public sealed class TlLayerRegistryTests
     [Fact]
     public void Registry_LoadsAll189Layers_FromLayer2ToLayer237()
     {
-        Registry.CanonicalLayer.ShouldBe(224);
+        Registry.CanonicalLayer.ShouldBe(237);
         Registry.MinSupportedLayer.ShouldBe(2);
         Registry.MaxSupportedLayer.ShouldBe(237);
         Registry.ExactLayers.Count.ShouldBe(189);
@@ -64,10 +64,11 @@ public sealed class TlLayerRegistryTests
         canonical.TryGetById(new TConfig().ConstructorId, out _).ShouldBeTrue();
         canonical.TryGetById(new TDialog().ConstructorId, out _).ShouldBeTrue();
         canonical.TryGetById(new TChannel().ConstructorId, out _).ShouldBeTrue();
-        canonical.TryGetById(0xdd853661, out var uploadWp).ShouldBeTrue();
+        canonical.TryGetById(0xe39a8f03, out var uploadWp).ShouldBeTrue();
         uploadWp!.Name.ShouldBe("account.uploadWallPaper");
-        canonical.FunctionsByName["account.uploadWallPaper"].ConstructorId.ShouldBe(0xdd853661u);
+        canonical.FunctionsByName["account.uploadWallPaper"].ConstructorId.ShouldBe(0xe39a8f03u);
         canonical.TryGetById(0x55fb0996, out var pch).ShouldBeTrue();
         pch!.Name.ShouldBe("messages.getPersonalChannelHistory");
+        canonical.FunctionsByName["messages.getPersonalChannelHistory"].ConstructorId.ShouldBe(0x55fb0996u);
     }
 }

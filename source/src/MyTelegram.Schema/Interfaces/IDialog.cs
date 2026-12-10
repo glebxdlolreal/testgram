@@ -10,29 +10,14 @@ namespace MyTelegram.Schema;
 /// <para>Implementations:</para>
 /// <see cref="TDialog"/> See <a href="https://corefork.telegram.org/constructor/dialog" /><br/>
 /// <see cref="TDialogFolder"/> See <a href="https://corefork.telegram.org/constructor/dialogFolder" /><br/>
+/// <see cref="TDialogCommunity"/> See <a href="https://corefork.telegram.org/constructor/dialogCommunity" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TDialog), nameof(TDialog))]
 [JsonDerivedType(typeof(TDialogFolder), nameof(TDialogFolder))]
-public interface IDialog : IObject
+[JsonDerivedType(typeof(TDialogCommunity), nameof(TDialogCommunity))]
+public partial interface IDialog : IObject
 {
-    /// <summary>
-    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
-    /// </summary>
     int Flags { get; set; }
 
-    /// <summary>
-    /// Is this folder pinned
-    /// </summary>
     bool Pinned { get; set; }
-
-    /// <summary>
-    /// Peer in folder
-    /// See <a href="https://corefork.telegram.org/type/Peer" />
-    /// </summary>
-    MyTelegram.Schema.IPeer Peer { get; set; }
-
-    /// <summary>
-    /// Latest message ID of dialog
-    /// </summary>
-    int TopMessage { get; set; }
 }

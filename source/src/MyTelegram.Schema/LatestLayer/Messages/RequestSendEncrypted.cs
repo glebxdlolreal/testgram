@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 DATA_TOO_LONG Data too long.</c></para>
 /// <para><c>400 ENCRYPTION_DECLINED The secret chat was declined.</c></para>
 /// <para><c>500 MSG_WAIT_FAILED A waiting call returned an error.</c></para>
-/// <para><c>403 USER_IS_BLOCKED You were blocked by this user. </c></para>
+/// <para><c>403 USER_IS_BLOCKED You were blocked by this user.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.sendEncrypted" /></para>
 /// </summary>
 /// <remarks>
@@ -39,7 +39,7 @@ public sealed partial class RequestSendEncrypted : IRequest<MyTelegram.Schema.Me
     public MyTelegram.Schema.IInputEncryptedChat Peer { get; set; }
 
     /// <summary>
-    /// Unique client message ID, necessary to avoid message resending
+    /// Unique client message ID, necessary to avoid message resending. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     public long RandomId { get; set; }
 
@@ -48,16 +48,18 @@ public sealed partial class RequestSendEncrypted : IRequest<MyTelegram.Schema.Me
     /// </summary>
     public ReadOnlyMemory<byte> Data { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Silent) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Silent) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(RandomId);
         writer.Write(Data);

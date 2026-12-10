@@ -79,7 +79,7 @@ public sealed class EmbeddedMongoServer : IDisposable
             ?? throw new InvalidOperationException("No mongod binary is available on this machine.");
 
         var port = GetFreeTcpPort();
-        var dataDir = Path.Combine(Path.GetTempPath(), $"stats_it_mongo_{Guid.NewGuid():N}");
+        var dataDir = Path.Combine(ResolveTempRoot(), $"stats_it_mongo_{Guid.NewGuid():N}");
         Directory.CreateDirectory(dataDir);
 
         var startInfo = new ProcessStartInfo
@@ -159,6 +159,33 @@ public sealed class EmbeddedMongoServer : IDisposable
 
         throw new TimeoutException(
             $"mongod did not become ready within {timeout.TotalSeconds:0}s. Last error: {last?.Message}");
+    }
+
+    private static string ResolveTempRoot()
+    {
+        var defaultTemp = Path.GetTempPath();
+        // MongoDB refuses createIndexes when the filesystem hosting --dbpath has < 500 MiB free.
+        // Parallel test fixtures can each reserve ~150 MiB of WiredTiger journal files, so fall back
+        // to /dev/shm on Linux whenever the default temp filesystem has < 2 GiB free.
+        const long minComfortableBytes = 2L * 1024 * 1024 * 1024;
+        const long minShmBytes = 1024L * 1024 * 1024;
+        if (OperatingSystem.IsLinux() && Directory.Exists("/dev/shm"))
+        {
+            try
+            {
+                if (new DriveInfo(defaultTemp).AvailableFreeSpace < minComfortableBytes &&
+                    new DriveInfo("/dev/shm").AvailableFreeSpace >= minShmBytes)
+                {
+                    return "/dev/shm";
+                }
+            }
+            catch
+            {
+                // fall back to default temp path
+            }
+        }
+
+        return defaultTemp;
     }
 
     private static int GetFreeTcpPort()

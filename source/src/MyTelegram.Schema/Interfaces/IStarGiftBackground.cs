@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// Contains the default background palette of a <a href="https://corefork.telegram.org/api/gifts#listing-all-possible-collectible-variants">gift type »</a>.
 /// <para>See <a href="https://corefork.telegram.org/type/StarGiftBackground" /></para>
 /// </summary>
 /// <remarks>
@@ -10,20 +11,20 @@ namespace MyTelegram.Schema;
 /// <see cref="TStarGiftBackground"/> See <a href="https://corefork.telegram.org/constructor/starGiftBackground" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TStarGiftBackground), nameof(TStarGiftBackground))]
-public interface IStarGiftBackground : IObject
+public partial interface IStarGiftBackground : IObject
 {
     /// <summary>
-    ///  
+    /// Center color of the background palette, in RGB24 format.
     /// </summary>
     int CenterColor { get; set; }
 
     /// <summary>
-    ///  
+    /// Edge color of the background palette, in RGB24 format.
     /// </summary>
     int EdgeColor { get; set; }
 
     /// <summary>
-    ///  
+    /// Text color to use on top of the background palette, in RGB24 format.
     /// </summary>
     int TextColor { get; set; }
 }

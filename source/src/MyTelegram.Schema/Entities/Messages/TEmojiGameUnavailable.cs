@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
+/// Dice game information.
 /// <para>See <a href="https://corefork.telegram.org/constructor/messages.emojiGameUnavailable" /></para>
 /// </summary>
 [TlObject(0x59e65335)]
 public sealed partial class TEmojiGameUnavailable : IEmojiGameInfo
 {
     public uint ConstructorId => 0x59e65335;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

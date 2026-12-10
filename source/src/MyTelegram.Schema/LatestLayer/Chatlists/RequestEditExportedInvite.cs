@@ -11,7 +11,7 @@ namespace MyTelegram.Schema.Chatlists;
 /// <para><c>400 FILTER_NOT_SUPPORTED The specified filter cannot be used in this context.</c></para>
 /// <para><c>400 INVITE_SLUG_EMPTY The specified invite slug is empty.</c></para>
 /// <para><c>400 INVITE_SLUG_EXPIRED The specified chat folder link has expired.</c></para>
-/// <para><c>400 PEERS_LIST_EMPTY The specified list of peers is empty. </c></para>
+/// <para><c>400 PEERS_LIST_EMPTY The specified list of peers is empty.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/chatlists.editExportedInvite" /></para>
 /// </summary>
 /// <remarks>
@@ -49,21 +49,23 @@ public sealed partial class RequestEditExportedInvite : IRequest<MyTelegram.Sche
     /// </summary>
     public TVector<MyTelegram.Schema.IInputPeer>? Peers { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Title != null) { Flags = Flags.SetBit(1); }
-        if (Peers?.Count > 0) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Title != null) { flags = flags.SetBit(1); }
+        if (Peers?.Count > 0) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Chatlist);
         writer.Write(Slug);
-        if (Flags.IsBitSet(1)) { writer.Write(Title); }
-        if (Flags.IsBitSet(2)) { writer.Write(Peers); }
+        if (flags.IsBitSet(1)) { writer.Write(Title); }
+        if (flags.IsBitSet(2)) { writer.Write(Peers); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

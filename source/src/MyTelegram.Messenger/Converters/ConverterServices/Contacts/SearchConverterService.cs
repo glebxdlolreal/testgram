@@ -5,49 +5,45 @@ internal sealed class SearchConverterService(
     IChatConverterService chatConverterService)
     : ISearchConverterService, ITransientDependency
 {
-    public IFound ToFound(IRequestWithAccessHashKeyId request, SearchContactOutput output, int layer)
+    public IFound ToFound(IRequestWithAccessHashKeyId request, SearchContactOutput output)
     {
         var users = userConverterService.ToUserList(
             request,
             output.UserList,
             output.PhotoList,
             output.ContactList,
-            output.PrivacyList,
-            layer);
+            output.PrivacyList);
 
-        return BuildFound(request, output, users, layer);
+        return BuildFound(request, output, users);
     }
 
-    public async Task<IFound> ToFoundAsync(IRequestWithAccessHashKeyId request, SearchContactOutput output, int layer)
+    public async Task<IFound> ToFoundAsync(IRequestWithAccessHashKeyId request, SearchContactOutput output)
     {
         var users = await userConverterService.ToUserListAsync(
             request,
             output.UserList,
             output.PhotoList,
             output.ContactList,
-            output.PrivacyList,
-            layer);
+            output.PrivacyList);
 
         if (request.UserId > 0 && users.Count > 0)
         {
             await userConverterService.ApplyStatusReciprocityAsync(request.UserId, users, output.ContactList);
         }
 
-        return BuildFound(request, output, users, layer);
+        return BuildFound(request, output, users);
     }
 
     private IFound BuildFound(
         IRequestWithAccessHashKeyId request,
         SearchContactOutput output,
-        List<ILayeredUser> users,
-        int layer)
+        List<TUser> users)
     {
         var myChannels = chatConverterService.ToChannelList(
             request,
             output.MyChannelList,
             output.PhotoList,
-            output.ChannelMemberList,
-            layer: layer);
+            output.ChannelMemberList);
 
         var myChannelIdSet = output.MyChannelList.Select(c => c.ChannelId).ToHashSet();
         var filteredOtherChannels = output.ChannelList
@@ -59,8 +55,7 @@ internal sealed class SearchConverterService(
             filteredOtherChannels,
             output.PhotoList,
             [],
-            null,
-            layer);
+            null);
 
         var chatsById = new Dictionary<long, IChat>();
         foreach (var ch in myChannels)

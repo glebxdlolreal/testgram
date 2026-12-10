@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>420 2FA_CONFIRM_WAIT_%d Since this account is active and protected by a 2FA password, we will delete it in 1 week for security purposes. You can cancel this process at any time, you'll be able to reset your account in %d seconds.</c></para>
-/// <para><c>400 PASSWORD_HASH_INVALID The provided password hash is invalid. </c></para>
+/// <para><c>400 PASSWORD_HASH_INVALID The provided password hash is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.deleteAccount" /></para>
 /// </summary>
 /// <remarks>
@@ -34,18 +34,20 @@ public sealed partial class RequestDeleteAccount : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputCheckPasswordSRP? Password { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Password != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Password != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Reason);
-        if (Flags.IsBitSet(0)) { writer.Write(Password); }
+        if (flags.IsBitSet(0)) { writer.Write(Password); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

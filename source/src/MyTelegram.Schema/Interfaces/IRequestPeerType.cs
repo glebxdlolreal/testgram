@@ -11,13 +11,13 @@ namespace MyTelegram.Schema;
 /// <see cref="TRequestPeerTypeUser"/> See <a href="https://corefork.telegram.org/constructor/requestPeerTypeUser" /><br/>
 /// <see cref="TRequestPeerTypeChat"/> See <a href="https://corefork.telegram.org/constructor/requestPeerTypeChat" /><br/>
 /// <see cref="TRequestPeerTypeBroadcast"/> See <a href="https://corefork.telegram.org/constructor/requestPeerTypeBroadcast" /><br/>
-/// <see cref="TRequestPeerTypeCreateBot"/> See <a href="" /><br/>
+/// <see cref="TRequestPeerTypeCreateBot"/> See <a href="https://corefork.telegram.org/constructor/requestPeerTypeCreateBot" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TRequestPeerTypeUser), nameof(TRequestPeerTypeUser))]
 [JsonDerivedType(typeof(TRequestPeerTypeChat), nameof(TRequestPeerTypeChat))]
 [JsonDerivedType(typeof(TRequestPeerTypeBroadcast), nameof(TRequestPeerTypeBroadcast))]
 [JsonDerivedType(typeof(TRequestPeerTypeCreateBot), nameof(TRequestPeerTypeCreateBot))]
-public interface IRequestPeerType : IObject
+public partial interface IRequestPeerType : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>

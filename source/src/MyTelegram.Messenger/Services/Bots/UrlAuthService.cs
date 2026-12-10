@@ -52,26 +52,27 @@ public class UrlAuthService(
     public async Task<IReplyMarkup?> NormalizeAsync(long senderUserId, IReplyMarkup? markup)
     {
         if (markup is not TReplyInlineMarkup inline ||
-            !inline.Rows.OfType<TKeyboardButtonRow>().Any(r => r.Buttons.OfType<TInputKeyboardButtonUrlAuth>().Any()))
+            !inline.Rows.OfType<TKeyboardInlineButtonRow>().Any(r =>
+                r.Buttons.OfType<TKeyboardInlineButton>().Any(b => b.Type is TInputInlineButtonTypeUrlAuth)))
         {
             return markup;
         }
 
         var buttonId = 0;
-        var rows = new TVector<IKeyboardButtonRow>();
+        var rows = new TVector<IKeyboardInlineButtonRow>();
         foreach (var row in inline.Rows)
         {
-            if (row is not TKeyboardButtonRow buttonRow)
+            if (row is not TKeyboardInlineButtonRow buttonRow)
             {
                 rows.Add(row);
                 continue;
             }
 
-            var buttons = new TVector<IKeyboardButton>();
+            var buttons = new TVector<IKeyboardInlineButton>();
             foreach (var button in buttonRow.Buttons)
             {
                 buttonId++;
-                if (button is not TInputKeyboardButtonUrlAuth input)
+                if (button is not TKeyboardInlineButton { Type: TInputInlineButtonTypeUrlAuth input } inlineBtn)
                 {
                     buttons.Add(button);
                     continue;
@@ -94,17 +95,20 @@ public class UrlAuthService(
                         .Set("RequestWriteAccess", input.RequestWriteAccess),
                     new UpdateOptions { IsUpsert = true });
 
-                buttons.Add(new TKeyboardButtonUrlAuth
+                buttons.Add(new TKeyboardInlineButton
                 {
-                    Text = input.Text,
-                    FwdText = input.FwdText,
-                    Url = input.Url,
-                    Style = input.Style,
-                    ButtonId = buttonId
+                    Text = inlineBtn.Text,
+                    Style = inlineBtn.Style,
+                    Type = new TInlineButtonTypeUrlAuth
+                    {
+                        FwdText = input.FwdText,
+                        Url = input.Url,
+                        ButtonId = buttonId
+                    }
                 });
             }
 
-            rows.Add(new TKeyboardButtonRow { Buttons = buttons });
+            rows.Add(new TKeyboardInlineButtonRow { Buttons = buttons });
         }
 
         return new TReplyInlineMarkup { Rows = rows };
@@ -147,7 +151,7 @@ public class UrlAuthService(
         var bot = await userAppService.GetAsync(target.BotId);
         return new TUrlAuthResultRequest
         {
-            Bot = userConverterService.ToUser(input, bot, layer: input.Layer),
+            Bot = userConverterService.ToUser(input, bot),
             Domain = target.Domain,
             RequestWriteAccess = target.RequestWriteAccess && !await botWriteAccessService.CanSendAsync(input.UserId, target.BotId)
         };
@@ -325,7 +329,7 @@ public class UrlAuthService(
 
         return new TUrlAuthResultRequest
         {
-            Bot = userConverterService.ToUser(input, bot!, layer: input.Layer),
+            Bot = userConverterService.ToUser(input, bot!),
             Domain = domain,
             RequestWriteAccess = requestWriteAccess,
             RequestPhoneNumber = requestPhoneNumber,
@@ -665,8 +669,11 @@ public class UrlAuthService(
             markup = buffer.Read<IReplyMarkup>();
         }
 
-        var button = (markup as TReplyInlineMarkup)?.Rows.OfType<TKeyboardButtonRow>()
-            .SelectMany(p => p.Buttons).OfType<TKeyboardButtonUrlAuth>()
+        var button = (markup as TReplyInlineMarkup)?.Rows.OfType<TKeyboardInlineButtonRow>()
+            .SelectMany(p => p.Buttons)
+            .OfType<TKeyboardInlineButton>()
+            .Select(p => p.Type)
+            .OfType<TInlineButtonTypeUrlAuth>()
             .FirstOrDefault(p => p.ButtonId == buttonId);
         if (message == null || button == null)
         {

@@ -37,7 +37,7 @@ public static class GameHighScoresBuilder
 
             foreach (var userReadModel in userReadModels)
             {
-                users.Add(userConverterService.ToUser(input, userReadModel, layer: input.Layer));
+                users.Add(userConverterService.ToUser(input, userReadModel));
             }
         }
 

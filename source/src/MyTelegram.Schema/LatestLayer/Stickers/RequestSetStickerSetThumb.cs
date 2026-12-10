@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Stickers;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 STICKERSET_INVALID The provided sticker set is invalid.</c></para>
 /// <para><c>400 STICKER_THUMB_PNG_NOPNG Incorrect stickerset thumb file provided, PNG / WEBP expected.</c></para>
-/// <para><c>400 STICKER_THUMB_TGS_NOTGS Incorrect stickerset TGS thumb file provided. </c></para>
+/// <para><c>400 STICKER_THUMB_TGS_NOTGS Incorrect stickerset TGS thumb file provided.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stickers.setStickerSetThumb" /></para>
 /// </summary>
 /// <remarks>
@@ -41,20 +41,22 @@ public sealed partial class RequestSetStickerSetThumb : IRequest<MyTelegram.Sche
     /// </summary>
     public long? ThumbDocumentId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Thumb != null) { Flags = Flags.SetBit(0); }
-        if (/*ThumbDocumentId != 0 &&*/ ThumbDocumentId.HasValue) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (Thumb != null) { flags = flags.SetBit(0); }
+        if (/*ThumbDocumentId != 0 &&*/ ThumbDocumentId.HasValue) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Stickerset);
-        if (Flags.IsBitSet(0)) { writer.Write(Thumb); }
-        if (Flags.IsBitSet(1)) { writer.Write(ThumbDocumentId.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(Thumb); }
+        if (flags.IsBitSet(1)) { writer.Write(ThumbDocumentId.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Fetch (a subset or all) messages in a <a href="https://corefork.telegram.org/api/business#quick-reply-shortcuts">quick reply shortcut »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 SHORTCUT_INVALID The specified shortcut is invalid. </c></para>
+/// <para><c>400 SHORTCUT_INVALID The specified shortcut is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getQuickReplyMessages" /></para>
 /// </summary>
 /// <remarks>
@@ -37,18 +37,20 @@ public sealed partial class RequestGetQuickReplyMessages : IRequest<MyTelegram.S
     /// </summary>
     public long Hash { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Id?.Count > 0) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Id?.Count > 0) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ShortcutId);
-        if (Flags.IsBitSet(0)) { writer.Write(Id); }
+        if (flags.IsBitSet(0)) { writer.Write(Id); }
         writer.Write(Hash);
     }
 

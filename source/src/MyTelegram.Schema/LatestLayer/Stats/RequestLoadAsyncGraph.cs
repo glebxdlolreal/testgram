@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Stats;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 GRAPH_EXPIRED_RELOAD This graph has expired, please obtain a new graph token.</c></para>
 /// <para><c>400 GRAPH_INVALID_RELOAD Invalid graph token provided, please reload the stats and provide the updated token.</c></para>
-/// <para><c>400 GRAPH_OUTDATED_RELOAD The graph is outdated, please get a new async token using stats.getBroadcastStats. </c></para>
+/// <para><c>400 GRAPH_OUTDATED_RELOAD The graph is outdated, please get a new async token using stats.getBroadcastStats.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/stats.loadAsyncGraph" /></para>
 /// </summary>
 /// <remarks>
@@ -34,18 +34,20 @@ public sealed partial class RequestLoadAsyncGraph : IRequest<MyTelegram.Schema.I
     /// </summary>
     public long? X { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*X != 0 &&*/ X.HasValue) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (/*X != 0 &&*/ X.HasValue) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Token);
-        if (Flags.IsBitSet(0)) { writer.Write(X.Value); }
+        if (flags.IsBitSet(0)) { writer.Write(X.Value); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

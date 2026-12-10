@@ -43,8 +43,7 @@ internal sealed class MigrateChatHandler(
             input,
             obj.ChatId,
             false,
-            false,
-            input.Layer);
+            false);
 
         return new TUpdates
         {

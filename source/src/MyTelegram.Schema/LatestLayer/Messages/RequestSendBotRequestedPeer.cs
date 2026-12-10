@@ -7,7 +7,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 MESSAGE_ID_INVALID The provided message id is invalid.</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.sendBotRequestedPeer" /></para>
 /// </summary>
 /// <remarks>
@@ -18,6 +18,9 @@ public sealed partial class RequestSendBotRequestedPeer : IRequest<MyTelegram.Sc
 {
     public uint ConstructorId => 0x6c5cf2a7;
 
+    /// <summary>
+    /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
+    /// </summary>
     public int Flags { get; set; }
 
     /// <summary>
@@ -31,6 +34,9 @@ public sealed partial class RequestSendBotRequestedPeer : IRequest<MyTelegram.Sc
     /// </summary>
     public int? MsgId { get; set; }
 
+    /// <summary>
+    /// If the button was prepared for a <a href="https://corefork.telegram.org/api/bots/buttons#requesting-peers-via-mini-apps">Mini App »</a>, the Mini App request ID returned by <a href="https://corefork.telegram.org/method/bots.requestWebViewButton">bots.requestWebViewButton</a>.
+    /// </summary>
     public string? WebappReqId { get; set; }
 
     /// <summary>
@@ -44,20 +50,22 @@ public sealed partial class RequestSendBotRequestedPeer : IRequest<MyTelegram.Sc
     /// </summary>
     public TVector<MyTelegram.Schema.IInputPeer> RequestedPeers { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (/*MsgId != 0 && */MsgId.HasValue) { Flags = Flags.SetBit(0); }
-        if (WebappReqId != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (/*MsgId != 0 && */MsgId.HasValue) { flags = flags.SetBit(0); }
+        if (WebappReqId != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(MsgId.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(WebappReqId); }
+        if (flags.IsBitSet(0)) { writer.Write(MsgId.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(WebappReqId); }
         writer.Write(ButtonId);
         writer.Write(RequestedPeers);
     }

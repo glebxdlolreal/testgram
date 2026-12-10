@@ -536,13 +536,14 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             closeDate = CurrentDate + poll.ClosePeriod.Value;
         }
 
+        var tPoll = poll as TPoll;
         var command = new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, inputMediaPoll.Poll.PublicVoters, poll.Question.Text, poll.Answers.Select((p, index) => new PollAnswer(p.Text.Text, index.ToString(), p.Text.Entities.ToBytes())).ToList(), inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(), inputMediaPoll.Solution, solutionEntities, questionEntities, creatorUserId,
             poll.ClosePeriod,
             closeDate,
-            poll.OpenAnswers,
-            poll.RevotingDisabled,
-            poll.ShuffleAnswers,
-            poll.HideResultsUntilClose);
+            tPoll?.OpenAnswers ?? false,
+            tPoll?.RevotingDisabled ?? false,
+            tPoll?.ShuffleAnswers ?? false,
+            tPoll?.HideResultsUntilClose ?? false);
         await commandBus.PublishAsync(command);
     }
 }

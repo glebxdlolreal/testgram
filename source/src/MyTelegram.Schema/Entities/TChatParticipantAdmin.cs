@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Chat admin
+/// <a href="https://corefork.telegram.org/api/channel#basic-groups">Basic group</a> admin (not usable by supergroups).
 /// <para>See <a href="https://corefork.telegram.org/constructor/chatParticipantAdmin" /></para>
 /// </summary>
 [TlObject(0x360d5d2)]
@@ -31,24 +31,26 @@ public sealed partial class TChatParticipantAdmin : IChatParticipant
     public int Date { get; set; }
 
     /// <summary>
-    ///  
+    /// The participant's <a href="https://corefork.telegram.org/api/rank">tag »</a>.
     /// </summary>
     public string? Rank { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Rank != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Rank != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(UserId);
         writer.Write(InviterId);
         writer.Write(Date);
-        if (Flags.IsBitSet(0)) { writer.Write(Rank); }
+        if (flags.IsBitSet(0)) { writer.Write(Rank); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

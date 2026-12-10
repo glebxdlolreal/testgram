@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Phone call
+/// Identifies a <a href="https://corefork.telegram.org/api/calls">phone call</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputPhoneCall" /></para>
 /// </summary>
 [TlObject(0x1e36fded)]
@@ -20,13 +20,9 @@ public sealed partial class TInputPhoneCall : IInputPhoneCall
     /// </summary>
     public long AccessHash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
         writer.Write(AccessHash);

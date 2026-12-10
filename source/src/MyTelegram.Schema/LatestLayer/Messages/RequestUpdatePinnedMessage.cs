@@ -18,7 +18,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>400 MESSAGE_ID_INVALID The provided message id is invalid.</c></para>
 /// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para><c>400 PIN_RESTRICTED You can't pin messages.</c></para>
-/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels. </c></para>
+/// <para><c>400 USER_BANNED_IN_CHANNEL You're banned from sending messages in supergroups/channels.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.updatePinnedMessage" /></para>
 /// </summary>
 /// <remarks>
@@ -60,18 +60,20 @@ public sealed partial class RequestUpdatePinnedMessage : IRequest<MyTelegram.Sch
     /// </summary>
     public int Id { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Silent) { Flags = Flags.SetBit(0); }
-        if (Unpin) { Flags = Flags.SetBit(1); }
-        if (PmOneside) { Flags = Flags.SetBit(2); }
+        var flags = 0;
+        if (Silent) { flags = flags.SetBit(0); }
+        if (Unpin) { flags = flags.SetBit(1); }
+        if (PmOneside) { flags = flags.SetBit(2); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Id);
     }

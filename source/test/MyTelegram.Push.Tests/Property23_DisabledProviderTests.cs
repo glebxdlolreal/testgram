@@ -171,7 +171,6 @@ public class Property23_DisabledProviderTests
             OnlySendToThisAuthKeyId: null,
             Pts: 0,
             Qts: null,
-            GlobalSeqNo: 0,
             PushData: pushData,
             ExcludeUserIds: null);
 

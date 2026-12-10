@@ -353,7 +353,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         userConverter.Setup(x => x.ToUser(
                 It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IUserReadModel>(),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(),
-                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
+                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .Returns(new TUser { Id = TestUserId });
 
         var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.RecoverPasswordHandler",
@@ -658,7 +658,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         UserId: userId,
         AuthKeyId: 100L,
         PermAuthKeyId: permAuthKeyId,
-        Layer: 224,
+        Layer: 237,
         Date: 1700000000L,
         DeviceType: default,
         ClientIp: "127.0.0.1",

@@ -33,9 +33,8 @@ internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService acc
             RpcErrors.RpcErrors400.PasswordMissing.ThrowRpcError();
         }
 
-        if (obj.Password is not TInputCheckPasswordSRP srp ||
-            await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId) != input.UserId ||
-            !await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray()))
+        if (obj.TmpPassword.IsEmpty ||
+            !await twoFactorService.ValidateTmpPasswordAsync(input.UserId, obj.TmpPassword))
         {
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
         }

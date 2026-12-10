@@ -7,16 +7,22 @@ namespace MyTelegram.Schema.Contacts;
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 QUERY_TOO_SHORT The query string is too short.</c></para>
-/// <para><c>400 SEARCH_QUERY_EMPTY The search query is empty. </c></para>
+/// <para><c>400 SEARCH_QUERY_EMPTY The search query is empty.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/contacts.search" /></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-[TlObject(0x11f812d8)]
+[TlObject(0x5f58d0f)]
 public sealed partial class RequestSearch : IRequest<MyTelegram.Schema.Contacts.IFound>
 {
-    public uint ConstructorId => 0x11f812d8;
+    public uint ConstructorId => 0x5f58d0f;
+
+    public int Flags { get; set; }
+
+    public bool Broadcasts { get; set; }
+
+    public bool Bots { get; set; }
 
     /// <summary>
     /// Target substring
@@ -28,20 +34,28 @@ public sealed partial class RequestSearch : IRequest<MyTelegram.Schema.Contacts.
     /// </summary>
     public int Limit { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
+        var flags = 0;
+        if (Broadcasts) { flags = flags.SetBit(0); }
+        if (Bots) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
+        writer.Write(flags);
         writer.Write(Q);
         writer.Write(Limit);
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
     {
+        Flags = buffer.ReadInt32();
+        if (Flags.IsBitSet(0)) { Broadcasts = true; }
+        if (Flags.IsBitSet(1)) { Bots = true; }
         Q = buffer.ReadString();
         Limit = buffer.ReadInt32();
     }

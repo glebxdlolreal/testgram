@@ -37,11 +37,10 @@ public class ScheduledMessagesResponseBuilder(
             userIds.Add(peer.PeerId);
         }
 
-        var users = await userConverterService.GetUserListAsync(input, userIds.Distinct().ToList(),
-            layer: input.Layer);
+        var users = await userConverterService.GetUserListAsync(input, userIds.Distinct().ToList());
 
         var chats = peer.PeerType == PeerType.Channel
-            ? await chatConverterService.GetChannelListAsync(input, [peer.PeerId], layer: input.Layer)
+            ? await chatConverterService.GetChannelListAsync(input, [peer.PeerId])
             : [];
 
         return new TMessages

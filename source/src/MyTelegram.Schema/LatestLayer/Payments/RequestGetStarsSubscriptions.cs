@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Payments;
 /// Obtain a list of active, expired or cancelled <a href="https://corefork.telegram.org/api/invites#paid-invite-links">Telegram Star subscriptions »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid. </c></para>
+/// <para><c>400 PEER_ID_INVALID The provided peer id is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/payments.getStarsSubscriptions" /></para>
 /// </summary>
 /// <remarks>
@@ -38,16 +38,18 @@ public sealed partial class RequestGetStarsSubscriptions : IRequest<MyTelegram.S
     /// </summary>
     public string Offset { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (MissingBalance) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (MissingBalance) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
         writer.Write(Offset);
     }

@@ -175,4 +175,18 @@ public static partial class LoggerExtensions
         "Failed to process WebSocket data, closing the connection. ConnectionId: {ConnectionId}",
         EventName = "WebSocketDataProcessingFailed")]
     public static partial void WebSocketDataProcessingFailed(this ILogger logger, Exception exception, string? connectionId);
+
+    [LoggerMessage(
+        2022,
+        LogLevel.Debug,
+        "Quick ack dropped, the connection is closed. ConnectionId: {ConnectionId}, QuickAckToken: {QuickAckToken:x8}",
+        EventName = "QuickAckDropped")]
+    public static partial void QuickAckDropped(this ILogger logger, uint quickAckToken, string? connectionId);
+
+    [LoggerMessage(
+        2023,
+        LogLevel.Debug,
+        "Quick ack dropped. ConnectionId: {ConnectionId}, QuickAckToken: {QuickAckToken:x8}, Reason: {Reason}",
+        EventName = "QuickAckRejected")]
+    public static partial void QuickAckRejected(this ILogger logger, uint quickAckToken, QuickAckAcceptResult reason, string? connectionId);
 }

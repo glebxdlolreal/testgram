@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
+/// The <a href="https://corefork.telegram.org/api/forum#forum-topics">pinned topics</a> of a forum have changed.
 /// <para>See <a href="https://corefork.telegram.org/constructor/updatePinnedForumTopics" /></para>
 /// </summary>
 [TlObject(0xdef143d0)]
@@ -15,28 +16,30 @@ public sealed partial class TUpdatePinnedForumTopics : IUpdate
     public int Flags { get; set; }
 
     /// <summary>
-    ///  
+    /// The supergroup forum, private chat (for forum-enabled bots) or bot forum (for users) where the topic is located.
     /// See <a href="https://corefork.telegram.org/type/Peer" />
     /// </summary>
     public MyTelegram.Schema.IPeer Peer { get; set; }
 
     /// <summary>
-    ///  
+    /// Ordered list containing the IDs of all pinned topics.
     /// </summary>
     public TVector<int>? Order { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Order?.Count > 0) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Order?.Count > 0) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(Peer);
-        if (Flags.IsBitSet(0)) { writer.Write(Order); }
+        if (flags.IsBitSet(0)) { writer.Write(Order); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

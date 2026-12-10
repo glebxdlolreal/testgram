@@ -8,7 +8,6 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 BOT_BUSINESS_MISSING The specified bot is not a business bot (the <a href="https://corefork.telegram.org/constructor/user">user</a>.<code>bot_business</code> flag is not set).</c></para>
 /// <para><c>400 BUSINESS_RECIPIENTS_EMPTY You didn't set any flag in inputBusinessBotRecipients, thus the bot cannot work with <em>any</em> peer.</c></para>
-/// <para><c>403 PREMIUM_ACCOUNT_REQUIRED A premium account is required to execute this action. </c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.updateConnectedBot" /></para>
 /// </summary>
 /// <remarks>
@@ -47,18 +46,20 @@ public sealed partial class RequestUpdateConnectedBot : IRequest<MyTelegram.Sche
     /// </summary>
     public MyTelegram.Schema.IInputBusinessBotRecipients Recipients { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (Deleted) { Flags = Flags.SetBit(1); }
-        if (Rights != null) { Flags = Flags.SetBit(0); }
+        var flags = 0;
+        if (Deleted) { flags = flags.SetBit(1); }
+        if (Rights != null) { flags = flags.SetBit(0); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(0)) { writer.Write(Rights); }
+        writer.Write(flags);
+        if (flags.IsBitSet(0)) { writer.Write(Rights); }
         writer.Write(Bot);
         writer.Write(Recipients);
     }

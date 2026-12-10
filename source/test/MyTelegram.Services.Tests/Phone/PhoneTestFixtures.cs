@@ -178,7 +178,7 @@ public static class PhoneTestFixtures
         {
             var users = new Mock<MyTelegram.Messenger.Converters.ConverterServices.IUserConverterService>();
             users.Setup(x => x.GetUserListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                    It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<int>()))
+                    It.IsAny<bool>(), It.IsAny<bool>()))
                 .ReturnsAsync([]);
             return users.Object;
         }
@@ -187,7 +187,7 @@ public static class PhoneTestFixtures
         {
             var chats = new Mock<MyTelegram.Messenger.Converters.ConverterServices.IChatConverterService>();
             chats.Setup(x => x.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(),
-                    It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(), It.IsAny<int>()))
+                    It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
                 .ReturnsAsync([]);
             return chats.Object;
         }

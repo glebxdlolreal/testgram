@@ -286,7 +286,7 @@ public class MinConstructorReducerTests
 
     private static void Reduce(
         IReadOnlyCollection<IMessageReadModel> messages,
-        IReadOnlyCollection<ILayeredUser>? users = null,
+        IReadOnlyCollection<IUser>? users = null,
         IReadOnlyCollection<IChat>? chats = null,
         long callerUserId = CallerUserId)
     {

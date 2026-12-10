@@ -6,10 +6,10 @@ namespace MyTelegram.Schema;
 /// Reply to a message.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputReplyToMessage" /></para>
 /// </summary>
-[TlObject(0x3bd4b7c2)]
+[TlObject(0x75c1ad70)]
 public sealed partial class TInputReplyToMessage : IInputReplyTo
 {
-    public uint ConstructorId => 0x3bd4b7c2;
+    public uint ConstructorId => 0x75c1ad70;
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
     /// </summary>
@@ -58,34 +58,46 @@ public sealed partial class TInputReplyToMessage : IInputReplyTo
     /// </summary>
     public int? TodoItemId { get; set; }
 
+    /// <summary>
+    /// If set, sends the message as a <a href="https://corefork.telegram.org/api/poll#replying-to-poll-options">reply to a specific poll answer option »</a>, containing the <code>option</code> bytes of the desired answer.
+    /// </summary>
     public ReadOnlyMemory<byte>? PollOption { get; set; }
 
-    public void ComputeFlag()
+    /// <summary>
+    /// See <a href="https://corefork.telegram.org/type/RichText" />
+    /// </summary>
+    public TVector<MyTelegram.Schema.IRichText>? QuoteRich { get; set; }
+
+    public int CalculateFlags()
     {
-        if (/*TopMsgId != 0 && */TopMsgId.HasValue) { Flags = Flags.SetBit(0); }
-        if (ReplyToPeerId != null) { Flags = Flags.SetBit(1); }
-        if (QuoteText != null) { Flags = Flags.SetBit(2); }
-        if (QuoteEntities?.Count > 0) { Flags = Flags.SetBit(3); }
-        if (/*QuoteOffset != 0 && */QuoteOffset.HasValue) { Flags = Flags.SetBit(4); }
-        if (MonoforumPeerId != null) { Flags = Flags.SetBit(5); }
-        if (/*TodoItemId != 0 && */TodoItemId.HasValue) { Flags = Flags.SetBit(6); }
-        if (PollOption != null) { Flags = Flags.SetBit(7); }
+        var flags = 0;
+        if (/*TopMsgId != 0 && */TopMsgId.HasValue) { flags = flags.SetBit(0); }
+        if (ReplyToPeerId != null) { flags = flags.SetBit(1); }
+        if (QuoteText != null) { flags = flags.SetBit(2); }
+        if (QuoteEntities?.Count > 0) { flags = flags.SetBit(3); }
+        if (/*QuoteOffset != 0 && */QuoteOffset.HasValue) { flags = flags.SetBit(4); }
+        if (MonoforumPeerId != null) { flags = flags.SetBit(5); }
+        if (/*TodoItemId != 0 && */TodoItemId.HasValue) { flags = flags.SetBit(6); }
+        if (PollOption != null) { flags = flags.SetBit(7); }
+        if (QuoteRich?.Count > 0) { flags = flags.SetBit(8); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(ReplyToMsgId);
-        if (Flags.IsBitSet(0)) { writer.Write(TopMsgId.Value); }
-        if (Flags.IsBitSet(1)) { writer.Write(ReplyToPeerId); }
-        if (Flags.IsBitSet(2)) { writer.Write(QuoteText); }
-        if (Flags.IsBitSet(3)) { writer.Write(QuoteEntities); }
-        if (Flags.IsBitSet(4)) { writer.Write(QuoteOffset.Value); }
-        if (Flags.IsBitSet(5)) { writer.Write(MonoforumPeerId); }
-        if (Flags.IsBitSet(6)) { writer.Write(TodoItemId.Value); }
-        if (Flags.IsBitSet(7)) { writer.Write(PollOption); }
+        if (flags.IsBitSet(0)) { writer.Write(TopMsgId.Value); }
+        if (flags.IsBitSet(1)) { writer.Write(ReplyToPeerId); }
+        if (flags.IsBitSet(2)) { writer.Write(QuoteText); }
+        if (flags.IsBitSet(3)) { writer.Write(QuoteEntities); }
+        if (flags.IsBitSet(4)) { writer.Write(QuoteOffset.Value); }
+        if (flags.IsBitSet(5)) { writer.Write(MonoforumPeerId); }
+        if (flags.IsBitSet(6)) { writer.Write(TodoItemId.Value); }
+        if (flags.IsBitSet(7)) { writer.Write(PollOption); }
+        if (flags.IsBitSet(8)) { writer.Write(QuoteRich); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)
@@ -100,5 +112,6 @@ public sealed partial class TInputReplyToMessage : IInputReplyTo
         if (Flags.IsBitSet(5)) { MonoforumPeerId = buffer.Read<MyTelegram.Schema.IInputPeer>(); }
         if (Flags.IsBitSet(6)) { TodoItemId = buffer.ReadInt32(); }
         if (Flags.IsBitSet(7)) { PollOption = buffer.ReadBytes(); }
+        if (Flags.IsBitSet(8)) { QuoteRich = buffer.Read<TVector<MyTelegram.Schema.IRichText>>(); }
     }
 }

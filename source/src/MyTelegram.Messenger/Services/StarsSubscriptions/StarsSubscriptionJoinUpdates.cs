@@ -33,7 +33,7 @@ public static class StarsSubscriptionJoinUpdates
     {
         // The membership is being created by the import saga right now, so the chat is rendered as
         // joined rather than read back from a read model that may not have caught up yet.
-        var channel = await chatConverterService.GetChannelAsync(request, channelId, false, false, layer);
+        var channel = await chatConverterService.GetChannelAsync(request, channelId, false, false);
 
         return new TUpdates
         {

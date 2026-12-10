@@ -16,7 +16,7 @@ namespace MyTelegram.Push.Tests;
 public class PushDataWireCompatibilityTests
 {
     private static LayeredPushMessageCreatedIntegrationEvent Event(int? reportDeliveryUntilDate) => new(
-        PeerType.Channel, 800000000001, new byte[] { 1, 2, 3 }, 11, 12, null, null, 363118, null, 9790080,
+        PeerType.Channel, 800000000001, new byte[] { 1, 2, 3 }, 11, 12, null, null, 363118, null,
         new PushData("CHANNEL_MESSAGE_TEXT", ["Chat", "spam"], 2010001,
             new PushNotificationCustomData { ChannelId = 800000000001, MsgId = 10734, ReportDeliveryUntilDate = reportDeliveryUntilDate },
             "default"),
@@ -38,7 +38,7 @@ public class PushDataWireCompatibilityTests
         // Field order of the session-server's reader: everything up to and including ExcludeUserIds.
         buffer.ReadByte(); buffer.ReadInt64(); buffer.ReadMemory();
         buffer.ReadNullableInt64(); buffer.ReadNullableInt64(); buffer.ReadNullableInt64(); buffer.ReadNullableInt64();
-        buffer.ReadInt32(); buffer.ReadNullableInt32(); buffer.ReadInt64();
+        buffer.ReadInt32(); buffer.ReadNullableInt32();
         var pushData = buffer.ReadPushData()!;
         var excludeUserIds = buffer.ReadList();
 

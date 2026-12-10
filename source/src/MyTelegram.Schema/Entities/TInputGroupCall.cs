@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Points to a specific group call
+/// Points to a specific <a href="https://corefork.telegram.org/api/group-calls">group call</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/inputGroupCall" /></para>
 /// </summary>
 [TlObject(0xd8aa840f)]
@@ -20,13 +20,9 @@ public sealed partial class TInputGroupCall : IInputGroupCall
     /// </summary>
     public long AccessHash { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Id);
         writer.Write(AccessHash);

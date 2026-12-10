@@ -268,5 +268,8 @@ public class InvokeAfterMsgsHandlerTests
         public long UserId => 0;
         public long AccessHashKeyId => 0;
         public int Layer { get; set; }
+        public long InvokeAfterMsgId { get; set; }
+        public int DcId => 0;
+        public long TakeoutId { get; set; }
     }
 }

@@ -21,7 +21,9 @@ public sealed class ForwardedReplyMarkupProvider(IUserAppService userAppService)
             return null;
         }
 
-        var buy = markup.Rows.SelectMany(row => row.Buttons ?? []).OfType<TKeyboardButtonBuy>().FirstOrDefault();
+        var buy = markup.Rows.SelectMany(row => row.Buttons ?? [])
+            .OfType<TKeyboardInlineButton>()
+            .FirstOrDefault(b => b.Type is TInlineButtonTypeBuy);
         if (buy == null)
         {
             return null;
@@ -35,12 +37,16 @@ public sealed class ForwardedReplyMarkupProvider(IUserAppService userAppService)
 
         return new TReplyInlineMarkup
         {
-            Rows = new TVector<IKeyboardButtonRow>(new TKeyboardButtonRow
+            Rows = new TVector<IKeyboardInlineButtonRow>(new TKeyboardInlineButtonRow
             {
-                Buttons = new TVector<IKeyboardButton>(new TKeyboardButtonUrl
+                Buttons = new TVector<IKeyboardInlineButton>(new TKeyboardInlineButton
                 {
                     Text = buy.Text,
-                    Url = $"https://t.me/{bot.UserName}?start={Uri.EscapeDataString(startParam)}"
+                    Style = buy.Style,
+                    Type = new TInlineButtonTypeUrl
+                    {
+                        Url = $"https://t.me/{bot.UserName}?start={Uri.EscapeDataString(startParam)}"
+                    }
                 })
             })
         };

@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TChatAdminRights"/> See <a href="https://corefork.telegram.org/constructor/chatAdminRights" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TChatAdminRights), nameof(TChatAdminRights))]
-public interface IChatAdminRights : IObject
+public partial interface IChatAdminRights : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -64,7 +64,7 @@ public interface IChatAdminRights : IObject
     bool Anonymous { get; set; }
 
     /// <summary>
-    /// If set, allows the admin to change group call/livestream settings
+    /// If set, allows the admin to create and administer <a href="https://corefork.telegram.org/api/group-calls#video-chats-livestreams">video chats/livestreams »</a>
     /// </summary>
     bool ManageCall { get; set; }
 
@@ -99,7 +99,7 @@ public interface IChatAdminRights : IObject
     bool ManageDirectMessages { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, allows the admin to modify the <a href="https://corefork.telegram.org/api/rank">member tag »</a> of any user.
     /// </summary>
     bool ManageRanks { get; set; }
 }

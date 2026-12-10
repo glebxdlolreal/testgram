@@ -12,7 +12,7 @@ namespace MyTelegram.Schema.Channels;
 /// <para><c>403 CHAT_WRITE_FORBIDDEN You can't write in this chat.</c></para>
 /// <para><c>400 LINK_NOT_MODIFIED Discussion link not modified.</c></para>
 /// <para><c>400 MEGAGROUP_ID_INVALID Invalid supergroup ID.</c></para>
-/// <para><c>400 MEGAGROUP_PREHISTORY_HIDDEN Group with hidden history for new members can't be set as discussion groups. </c></para>
+/// <para><c>400 MEGAGROUP_PREHISTORY_HIDDEN Group with hidden history for new members can't be set as discussion groups.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/channels.setDiscussionGroup" /></para>
 /// </summary>
 /// <remarks>
@@ -35,13 +35,9 @@ public sealed partial class RequestSetDiscussionGroup : IRequest<IBool>
     /// </summary>
     public MyTelegram.Schema.IInputChannel Group { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Broadcast);
         writer.Write(Group);

@@ -13,7 +13,7 @@ namespace MyTelegram.Schema.Auth;
 /// <para><c>406 PHONE_NUMBER_INVALID The phone number is invalid.</c></para>
 /// <para><c>400 PHONE_NUMBER_UNOCCUPIED The phone number is not yet being used.</c></para>
 /// <para><c>500 SIGN_IN_FAILED Failure while signing in.</c></para>
-/// <para><c>406 UPDATE_APP_TO_LOGIN Please update your client to login. </c></para>
+/// <para><c>406 UPDATE_APP_TO_LOGIN Please update your client to login.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/auth.signIn" /></para>
 /// </summary>
 /// <remarks>
@@ -50,21 +50,23 @@ public sealed partial class RequestSignIn : IRequest<MyTelegram.Schema.Auth.IAut
     /// </summary>
     public MyTelegram.Schema.IEmailVerification? EmailVerification { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (PhoneCode != null) { Flags = Flags.SetBit(0); }
-        if (EmailVerification != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (PhoneCode != null) { flags = flags.SetBit(0); }
+        if (EmailVerification != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
+        writer.Write(flags);
         writer.Write(PhoneNumber);
         writer.Write(PhoneCodeHash);
-        if (Flags.IsBitSet(0)) { writer.Write(PhoneCode); }
-        if (Flags.IsBitSet(1)) { writer.Write(EmailVerification); }
+        if (flags.IsBitSet(0)) { writer.Write(PhoneCode); }
+        if (flags.IsBitSet(1)) { writer.Write(EmailVerification); }
     }
 
     public void Deserialize(ref ReadOnlyMemory<byte> buffer)

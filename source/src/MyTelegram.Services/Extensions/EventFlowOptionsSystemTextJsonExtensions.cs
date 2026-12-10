@@ -1,5 +1,6 @@
 ﻿using EventFlow;
 using Microsoft.Extensions.DependencyInjection;
+using MyTelegram.Schema.Extensions;
 using MyTelegram.Services.NativeAot;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -29,6 +30,7 @@ public static class EventFlowOptionsSystemTextJsonExtensions
             // To improve compilation speed, remove the JsonSerializableAttribute of JsonSerializeContext
             // in debug mode and fallback to reflection mode.
             options.TypeInfoResolverChain.Add(new DefaultJsonTypeInfoResolver());
+            options.AddLegacyReplyMarkupCompat();
         });
 
         return services;

@@ -80,8 +80,7 @@ public sealed class PeerSettingsMessageDomainEventHandler(
         {
             await peerSettingsService.PushUpdateAsync(
                 senderId,
-                toPeer,
-                layer: domainEvent.AggregateEvent.RequestInfo.Layer);
+                toPeer);
         }
     }
 }

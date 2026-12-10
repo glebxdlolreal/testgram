@@ -478,11 +478,11 @@ public class GiveawayFeaturesTests
         userApp.Setup(x => x.GetListAsync(It.IsAny<IEnumerable<long>>()))
             .ReturnsAsync([MockUser(MemberA)]);
         var chatConv = new Mock<IChatConverterService>();
-        chatConv.Setup(x => x.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), MainChannelId, false, false, It.IsAny<int>(), false))
+        chatConv.Setup(x => x.GetChannelAsync(It.IsAny<IRequestWithAccessHashKeyId>(), MainChannelId, false, false, false))
             .ReturnsAsync(new TChannel { Id = MainChannelId, Title = "Main", Photo = new TChatPhotoEmpty() });
         var userConv = new Mock<IUserConverterService>();
-        userConv.Setup(x => x.ToUser(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IUserReadModel>(), It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(), It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>(), It.IsAny<int>()))
-            .Returns((IRequestWithAccessHashKeyId _, IUserReadModel u, IReadOnlyCollection<IPhotoReadModel>? _, IContactReadModel? _, IContactReadModel? _, IReadOnlyCollection<IPrivacyReadModel>? _, int _) =>
+        userConv.Setup(x => x.ToUser(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IUserReadModel>(), It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(), It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
+            .Returns((IRequestWithAccessHashKeyId _, IUserReadModel u, IReadOnlyCollection<IPhotoReadModel>? _, IContactReadModel? _, IContactReadModel? _, IReadOnlyCollection<IPrivacyReadModel>? _) =>
                 new TUser { Id = u.UserId, FirstName = u.FirstName });
 
         var checkHandler = new CheckGiftCodeHandler(mongo.Database, userApp.Object, chatConv.Object, userConv.Object);

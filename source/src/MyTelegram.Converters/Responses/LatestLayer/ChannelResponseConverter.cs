@@ -4,7 +4,7 @@ internal sealed class ChannelResponseConverter : IChannelResponseConverter, ITra
 {
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredChannel ToLayeredData(TChannel obj)
+    public TChannel ToLayeredData(TChannel obj)
     {
         return obj;
     }

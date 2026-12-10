@@ -3,19 +3,16 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// <para>See <a href="" /></para>
+/// Filter for poll messages, see <a href="https://corefork.telegram.org/api/poll#searching-for-polls">searching for polls »</a>
+/// <para>See <a href="https://corefork.telegram.org/constructor/inputMessagesFilterPoll" /></para>
 /// </summary>
 [TlObject(0xfa2bc90a)]
 public sealed partial class TInputMessagesFilterPoll : IMessagesFilter
 {
     public uint ConstructorId => 0xfa2bc90a;
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
     }
 

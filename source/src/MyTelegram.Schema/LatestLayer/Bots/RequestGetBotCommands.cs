@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Bots;
 /// Obtain a list of bot commands for the specified bot scope and language code
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot. </c></para>
+/// <para><c>400 USER_BOT_REQUIRED This method can only be called by a bot.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/bots.getBotCommands" /></para>
 /// </summary>
 /// <remarks>
@@ -28,13 +28,9 @@ public sealed partial class RequestGetBotCommands : IRequest<TVector<MyTelegram.
     /// </summary>
     public string LangCode { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Scope);
         writer.Write(LangCode);

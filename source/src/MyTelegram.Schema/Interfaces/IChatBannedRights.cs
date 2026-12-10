@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TChatBannedRights"/> See <a href="https://corefork.telegram.org/constructor/chatBannedRights" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TChatBannedRights), nameof(TChatBannedRights))]
-public interface IChatBannedRights : IObject
+public partial interface IChatBannedRights : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -64,22 +64,22 @@ public interface IChatBannedRights : IObject
     bool SendPolls { get; set; }
 
     /// <summary>
-    /// If set, does not allow any user to change the description of a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>
+    /// If set, does not allow a user to change the description of a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>
     /// </summary>
     bool ChangeInfo { get; set; }
 
     /// <summary>
-    /// If set, does not allow any user to invite users in a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>
+    /// If set, does not allow a user to invite users in a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>
     /// </summary>
     bool InviteUsers { get; set; }
 
     /// <summary>
-    /// If set, does not allow any user to pin messages in a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>
+    /// If set, does not allow a user to pin messages in a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>
     /// </summary>
     bool PinMessages { get; set; }
 
     /// <summary>
-    /// If set, does not allow any user to create, delete or modify <a href="https://corefork.telegram.org/api/forum#forum-topics">forum topics »</a>.
+    /// If set, does not allow a user to create, delete or modify <a href="https://corefork.telegram.org/api/forum#forum-topics">forum topics »</a>.
     /// </summary>
     bool ManageTopics { get; set; }
 
@@ -119,7 +119,7 @@ public interface IChatBannedRights : IObject
     bool SendPlain { get; set; }
 
     /// <summary>
-    ///  
+    /// If set, does not allow a user to edit their own custom <a href="https://corefork.telegram.org/api/rank">tag (rank) »</a> in a <a href="https://corefork.telegram.org/api/channel">supergroup/chat</a>.
     /// </summary>
     bool EditRank { get; set; }
 

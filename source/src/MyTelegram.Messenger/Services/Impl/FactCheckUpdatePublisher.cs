@@ -20,7 +20,7 @@ public sealed class FactCheckUpdatePublisher(
         int date,
         CancellationToken cancellationToken = default)
     {
-        var callerMessage = messageConverterService.ToMessage(input.UserId, messageReadModel, layer: input.Layer);
+        var callerMessage = messageConverterService.ToMessage(input.UserId, messageReadModel);
         if (callerMessage is not TMessage callerTMessage)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();

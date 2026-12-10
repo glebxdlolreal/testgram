@@ -3,6 +3,7 @@
 namespace MyTelegram.Schema.Account;
 
 /// <summary>
+/// List of <a href="https://corefork.telegram.org/api/passkeys#list-passkeys">passkeys »</a> associated to the current account.
 /// <para>See <a href="https://corefork.telegram.org/type/account.Passkeys" /></para>
 /// </summary>
 /// <remarks>
@@ -10,10 +11,10 @@ namespace MyTelegram.Schema.Account;
 /// <see cref="TPasskeys"/> See <a href="https://corefork.telegram.org/constructor/account.passkeys" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TPasskeys), nameof(TPasskeys))]
-public interface IPasskeys : IObject
+public partial interface IPasskeys : IObject
 {
     /// <summary>
-    ///  
+    /// List of passkeys that can be used to log into the current account
     /// See <a href="https://corefork.telegram.org/type/Passkey" />
     /// </summary>
     TVector<MyTelegram.Schema.IPasskey> Passkeys { get; set; }

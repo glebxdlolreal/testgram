@@ -51,12 +51,12 @@ internal sealed class SearchPostsHandler(IQueryProcessor queryProcessor, ITokeni
         var limit = NormalizeLimit(obj.Limit);
         var tokens = tokenizer.BuildSearchTokens(query);
         var messageReadModels = await queryProcessor.ProcessAsync(new SearchPostsQuery(hashtag, query, tokens, obj.OffsetRate, peer.PeerId, obj.OffsetId, limit));
-        var messages = messageConverterService.ToMessageList(input.UserId, messageReadModels, [], [], [], input.Layer);
+        var messages = messageConverterService.ToMessageList(input.UserId, messageReadModels, [], [], []);
         var(userIds, channelIds) = messageAppService.GetExtraPeerIds(messageReadModels);
         var channelIdList = channelIds.ToList();
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIdList));
-        var channels = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMemberReadModels, input.Layer);
-        var users = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false, input.Layer);
+        var channels = await chatConverterService.GetChannelListAsync(input, channelIdList, channelMemberReadModels);
+        var users = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false);
 
         // A global post search is the clearest case of seeing peers the caller has nothing to do
         // with: they are reading public channels they are not a member of, so senders and referenced

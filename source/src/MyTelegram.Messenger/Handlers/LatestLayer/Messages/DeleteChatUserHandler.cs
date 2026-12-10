@@ -105,7 +105,7 @@ internal sealed class DeleteChatUserHandler(
                 ViewMessages = true,
                 UntilDate = 0
             };
-            kickSchemaRights.ComputeFlag();
+            kickSchemaRights.Flags = kickSchemaRights.CalculateFlags();
             var kickRights = ChatBannedRights.FromValue(kickSchemaRights.Flags, 0);
 
             var prevParticipant = channelMember!.BannedRights != 0

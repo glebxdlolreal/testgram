@@ -26,7 +26,7 @@ internal sealed class GetPinnedDialogsHandler(
         var getDialogOutput = await dialogAppService.GetDialogsAsync(new GetDialogInput { Pinned = true, OwnerId = userId, Limit = DefaultPageSize, FolderId = obj.FolderId });
         var cachedPts = ptsHelper.GetCachedPts(input.UserId);
         getDialogOutput.CachedPts = cachedPts;
-        var peerDialogs = dialogConverterService.ToPeerDialogs(input, getDialogOutput, input.Layer);
+        var peerDialogs = dialogConverterService.ToPeerDialogs(input, getDialogOutput);
 
         if (obj.FolderId == 0)
         {

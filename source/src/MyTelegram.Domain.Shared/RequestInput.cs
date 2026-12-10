@@ -20,7 +20,10 @@ public record RequestInput(
     DeviceType DeviceType,
     string ClientIp,
     long SessionId,
-    long AccessHashKeyId
+    long AccessHashKeyId,
+    long InvokeAfterMsgId = 0,
+    int DcId = 0,
+    long TakeoutId = 0
 ) : IRequestInput
 {
     public uint ObjectId { get; set; } = ObjectId;
@@ -28,5 +31,7 @@ public record RequestInput(
     public DeviceType DeviceType { get; set; } = DeviceType;
 
     public long UserId { get; set; } = UserId;
-    public long AccessHashKeyId { get; set; }= AccessHashKeyId;
+    public long AccessHashKeyId { get; set; } = AccessHashKeyId;
+    public long InvokeAfterMsgId { get; set; } = InvokeAfterMsgId;
+    public long TakeoutId { get; set; } = TakeoutId;
 }

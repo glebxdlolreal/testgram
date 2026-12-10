@@ -6,7 +6,7 @@ internal sealed class ChannelConverter : IChannelConverter, ITransientDependency
 {
     public int Layer => Layers.LayerLatest;
 
-    public ILayeredChannel ToChannel(IChannelReadModel channelReadModel)
+    public TChannel ToChannel(IChannelReadModel channelReadModel)
     {
         var channel = new TChannel();
         channel.Id = channelReadModel.ChannelId;

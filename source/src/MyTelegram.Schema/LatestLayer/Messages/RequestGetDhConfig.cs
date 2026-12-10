@@ -6,7 +6,7 @@ namespace MyTelegram.Schema.Messages;
 /// Returns configuration parameters for Diffie-Hellman key generation. Can also return a random sequence of bytes of required length.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
-/// <para><c>400 RANDOM_LENGTH_INVALID Random length invalid. </c></para>
+/// <para><c>400 RANDOM_LENGTH_INVALID Random length invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.getDhConfig" /></para>
 /// </summary>
 /// <remarks>
@@ -27,13 +27,9 @@ public sealed partial class RequestGetDhConfig : IRequest<MyTelegram.Schema.Mess
     /// </summary>
     public int RandomLength { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Version);
         writer.Write(RandomLength);

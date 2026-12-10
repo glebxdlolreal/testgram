@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema.Phone;
 
 /// <summary>
-/// Contains info about a group call, and partial info about its participants.
+/// Contains group call information and an initial participant page, see <a href="https://corefork.telegram.org/api/group-calls#getting-info-about-a-group-call">getting info about a group call »</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/phone.groupCall" /></para>
 /// </summary>
 [TlObject(0x9e727aad)]
@@ -39,13 +39,9 @@ public sealed partial class TGroupCall : IGroupCall
     /// </summary>
     public TVector<MyTelegram.Schema.IUser> Users { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Call);
         writer.Write(Participants);

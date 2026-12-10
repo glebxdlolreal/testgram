@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Account;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 PARENT_PEER_INVALID The specified <code>parent_peer</code> is invalid.</c></para>
 /// <para><c>400 UNSUPPORTED <code>require_payment</code> cannot be <em>set</em> by users, only by monoforums: users must instead use the <a href="https://corefork.telegram.org/constructor/inputPrivacyKeyNoPaidMessages">inputPrivacyKeyNoPaidMessages</a> privacy setting to remove a previously added exemption.</c></para>
-/// <para><c>400 USER_ID_INVALID The provided user ID is invalid. </c></para>
+/// <para><c>400 USER_ID_INVALID The provided user ID is invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/account.toggleNoPaidMessagesException" /></para>
 /// </summary>
 /// <remarks>
@@ -46,19 +46,21 @@ public sealed partial class RequestToggleNoPaidMessagesException : IRequest<IBoo
     /// </summary>
     public MyTelegram.Schema.IInputUser UserId { get; set; }
 
-    public void ComputeFlag()
+    public int CalculateFlags()
     {
-        if (RefundCharged) { Flags = Flags.SetBit(0); }
-        if (RequirePayment) { Flags = Flags.SetBit(2); }
-        if (ParentPeer != null) { Flags = Flags.SetBit(1); }
+        var flags = 0;
+        if (RefundCharged) { flags = flags.SetBit(0); }
+        if (RequirePayment) { flags = flags.SetBit(2); }
+        if (ParentPeer != null) { flags = flags.SetBit(1); }
+        return flags;
     }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
+        var flags = CalculateFlags();
         writer.Write(ConstructorId);
-        writer.Write(Flags);
-        if (Flags.IsBitSet(1)) { writer.Write(ParentPeer); }
+        writer.Write(flags);
+        if (flags.IsBitSet(1)) { writer.Write(ParentPeer); }
         writer.Write(UserId);
     }
 

@@ -11,7 +11,7 @@ namespace MyTelegram.Schema;
 /// <see cref="TInputSingleMedia"/> See <a href="https://corefork.telegram.org/constructor/inputSingleMedia" /><br/>
 /// </remarks>
 [JsonDerivedType(typeof(TInputSingleMedia), nameof(TInputSingleMedia))]
-public interface IInputSingleMedia : IObject
+public partial interface IInputSingleMedia : IObject
 {
     /// <summary>
     /// Flags, see <a href="https://corefork.telegram.org/mtproto/TL-combinators#conditional-fields">TL conditional fields</a>
@@ -25,7 +25,7 @@ public interface IInputSingleMedia : IObject
     MyTelegram.Schema.IInputMedia Media { get; set; }
 
     /// <summary>
-    /// Unique client media ID required to prevent message resending
+    /// Unique client media ID required to prevent message resending. See <a href="https://corefork.telegram.org/api/updates#updatemessageid-updates">here »</a> for more info on random ID deduplication and updateMessageID mapping.
     /// </summary>
     long RandomId { get; set; }
 

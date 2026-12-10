@@ -499,12 +499,15 @@ public sealed partial class PremiumBotService
         await SendAsync(userId, text, [Bold(text, gift), Bold(text, button)], new TReplyKeyboardMarkup
         {
             Resize = true,
-            Rows = new TVector<IKeyboardButtonRow>(Row(new TKeyboardButtonRequestPeer
+            Rows = new TVector<IKeyboardButtonRow>(Row(new TKeyboardButton
             {
                 Text = $" 👉 {button}",
-                ButtonId = ButtonGiftRecipient,
-                PeerType = new TRequestPeerTypeUser { Bot = false },
-                MaxQuantity = MaxGiftRecipients
+                Type = new TButtonTypeRequestPeer
+                {
+                    ButtonId = ButtonGiftRecipient,
+                    PeerType = new TRequestPeerTypeUser { Bot = false },
+                    MaxQuantity = MaxGiftRecipients
+                }
             }))
         });
     }
@@ -538,7 +541,7 @@ public sealed partial class PremiumBotService
             : $"Thank you, the contact has been received. Now you can choose a gift subscription for {names}:\n\n";
         var prices = await purchasePricing.ForUserAsync(userId);
         var (text, entities) = TermList(head, gifts, russian, prices);
-        var rows = new TVector<IKeyboardButtonRow>();
+        var rows = new TVector<IKeyboardInlineButtonRow>();
         var ids = string.Join(',', recipients.Select(r => r.UserId.ToString(CultureInfo.InvariantCulture)));
 
         foreach (var gift in gifts)
@@ -547,10 +550,10 @@ public sealed partial class PremiumBotService
             var label = $"{recipients.Count}x Premium for {MonthsText(gift.Months, false)}";
             var slug = await SaveLinkInvoiceAsync(userId, $"premcodes{RandomHex(16)}", "Premium Gifts", "Gift to your contacts",
                 label, amount, prices.Currency, $"premium-gift:{gift.Months}:{ids}");
-            rows.Add(Row(new TKeyboardButtonUrl
+            rows.Add(InlineRow(new TKeyboardInlineButton
             {
                 Text = $"{(russian ? "На" : "For")} {MonthsText(gift.Months, russian)} - {FormatPrice(amount, prices.Currency)}",
-                Url = $"https://t.me/${slug}"
+                Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
             }));
         }
 
@@ -589,15 +592,18 @@ public sealed partial class PremiumBotService
             {
                 Resize = true,
                 Rows = new TVector<IKeyboardButtonRow>(
-                    Row(new TKeyboardButton { Text = StarsBuy(russian) }),
-                    Row(new TKeyboardButtonRequestPeer
+                    Row(new TKeyboardButton { Text = StarsBuy(russian), Type = new TButtonTypeDefault() }),
+                    Row(new TKeyboardButton
                     {
                         Text = russian ? "Подарить Звёзды Telegram" : "Gift Telegram Stars",
-                        ButtonId = ButtonStarsRecipient,
-                        PeerType = new TRequestPeerTypeUser { Bot = false },
-                        MaxQuantity = 1
+                        Type = new TButtonTypeRequestPeer
+                        {
+                            ButtonId = ButtonStarsRecipient,
+                            PeerType = new TRequestPeerTypeUser { Bot = false },
+                            MaxQuantity = 1
+                        }
                     }),
-                    Row(new TKeyboardButton { Text = Cancel(russian) }))
+                    Row(new TKeyboardButton { Text = Cancel(russian), Type = new TButtonTypeDefault() }))
             });
     }
 
@@ -614,10 +620,10 @@ public sealed partial class PremiumBotService
         await SendAsync(userId, "⭐️", markup: new TReplyKeyboardHide());
 
         var prices = await purchasePricing.ForUserAsync(userId);
-        var rows = new TVector<IKeyboardButtonRow>();
+        var rows = new TVector<IKeyboardInlineButtonRow>();
         foreach (var pair in StarsCatalog.TopupOffers.Chunk(2))
         {
-            var row = new TKeyboardButtonRow { Buttons = new TVector<IKeyboardButton>() };
+            var row = new TKeyboardInlineButtonRow { Buttons = new TVector<IKeyboardInlineButton>() };
             foreach (var pack in pair)
             {
                 var label = $"{pack.Stars} Telegram Stars";
@@ -628,10 +634,10 @@ public sealed partial class PremiumBotService
                     : await SaveLinkInvoiceAsync(userId, $"stars_gift{recipient.UserId}_{pack.Stars}", "Telegram Stars Gift",
                         $"{label} for {DisplayName(recipient)}", label, amount, prices.Currency,
                         $"stars:{pack.Stars}:{recipient.UserId}");
-                row.Buttons.Add(new TKeyboardButtonUrl
+                row.Buttons.Add(new TKeyboardInlineButton
                 {
                     Text = $"{pack.Stars} ⭐️ ({FormatPrice(amount, prices.Currency)})",
-                    Url = $"https://t.me/${slug}"
+                    Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
                 });
             }
 
@@ -679,25 +685,31 @@ public sealed partial class PremiumBotService
         {
             Resize = true,
             Rows = new TVector<IKeyboardButtonRow>(
-                Row(new TKeyboardButtonRequestPeer
+                Row(new TKeyboardButton
                 {
                     Text = russian ? "👉 Выбрать канал" : "👉 Select Channel",
-                    ButtonId = ButtonChannel,
-                    PeerType = new TRequestPeerTypeBroadcast
+                    Type = new TButtonTypeRequestPeer
                     {
-                        UserAdminRights = new TChatAdminRights { PostMessages = true, Other = true }
-                    },
-                    MaxQuantity = 1
+                        ButtonId = ButtonChannel,
+                        PeerType = new TRequestPeerTypeBroadcast
+                        {
+                            UserAdminRights = new TChatAdminRights { PostMessages = true, Other = true }
+                        },
+                        MaxQuantity = 1
+                    }
                 }),
-                Row(new TKeyboardButtonRequestPeer
+                Row(new TKeyboardButton
                 {
                     Text = russian ? "👉 Выбрать группу" : "👉 Select Group",
-                    ButtonId = ButtonGroup,
-                    PeerType = new TRequestPeerTypeChat
+                    Type = new TButtonTypeRequestPeer
                     {
-                        UserAdminRights = new TChatAdminRights { DeleteMessages = true, Other = true }
-                    },
-                    MaxQuantity = 1
+                        ButtonId = ButtonGroup,
+                        PeerType = new TRequestPeerTypeChat
+                        {
+                            UserAdminRights = new TChatAdminRights { DeleteMessages = true, Other = true }
+                        },
+                        MaxQuantity = 1
+                    }
                 }))
         };
 
@@ -738,12 +750,15 @@ public sealed partial class PremiumBotService
         var (text, entities) = TermList(head, gifts, russian, prices);
         entities.Insert(0, Bold(head, russian ? "срок действия" : "duration"));
 
-        var rows = new TVector<IKeyboardButtonRow>(gifts.Select(gift => (IKeyboardButtonRow)Row(new TKeyboardButtonCallback
+        var rows = new TVector<IKeyboardInlineButtonRow>(gifts.Select(gift => (IKeyboardInlineButtonRow)InlineRow(new TKeyboardInlineButton
         {
             Text = russian
                 ? $"На {MonthsText(gift.Months, true)} - {FormatPrice(prices, premiumOptions.Value.GiftPrice(gift.Months, 1))}"
                 : $"{MonthsText(gift.Months, false)} - {FormatPrice(prices, premiumOptions.Value.GiftPrice(gift.Months, 1))}",
-            Data = $"{GiveawayCallbackPrefix}{channel.ChannelId}/{gift.Months}"
+            Type = new TInlineButtonTypeCallback
+            {
+                Data = Encoding.UTF8.GetBytes($"{GiveawayCallbackPrefix}{channel.ChannelId}/{gift.Months}")
+            }
         })));
 
         return (text, entities, new TReplyInlineMarkup { Rows = rows });
@@ -762,12 +777,15 @@ public sealed partial class PremiumBotService
             : $"{o.Stars} stars, {o.YearlyBoosts} {(o.YearlyBoosts == 1 ? "boost" : "boosts")}");
         var text = head + string.Join('\n', lines);
 
-        var rows = new TVector<IKeyboardButtonRow>(offers.Chunk(2).Select(pair => (IKeyboardButtonRow)new TKeyboardButtonRow
+        var rows = new TVector<IKeyboardInlineButtonRow>(offers.Chunk(2).Select(pair => (IKeyboardInlineButtonRow)new TKeyboardInlineButtonRow
         {
-            Buttons = new TVector<IKeyboardButton>(pair.Select(o => (IKeyboardButton)new TKeyboardButtonCallback
+            Buttons = new TVector<IKeyboardInlineButton>(pair.Select(o => (IKeyboardInlineButton)new TKeyboardInlineButton
             {
                 Text = $"{o.Stars} ⭐️ - {FormatPrice(prices.StarsPrice(o.Amount), prices.Currency)}",
-                Data = $"{StarsGiveawayCallbackPrefix}{channel.ChannelId}/{o.Stars}"
+                Type = new TInlineButtonTypeCallback
+                {
+                    Data = Encoding.UTF8.GetBytes($"{StarsGiveawayCallbackPrefix}{channel.ChannelId}/{o.Stars}")
+                }
             }))
         }));
 
@@ -828,10 +846,10 @@ public sealed partial class PremiumBotService
         }
 
         var prices = await purchasePricing.ForUserAsync(userId);
-        var rows = new TVector<IKeyboardButtonRow>();
+        var rows = new TVector<IKeyboardInlineButtonRow>();
         foreach (var pair in GiveawayQuantities.Chunk(2))
         {
-            var row = new TKeyboardButtonRow { Buttons = new TVector<IKeyboardButton>() };
+            var row = new TKeyboardInlineButtonRow { Buttons = new TVector<IKeyboardInlineButton>() };
             foreach (var quantity in pair)
             {
                 var amount = prices.Price(premiumOptions.Value.GiftPrice(months, quantity));
@@ -839,20 +857,23 @@ public sealed partial class PremiumBotService
                     $"Get more boosts for your channel by creating a giveaway in {channel.Title}.",
                     $"{quantity}x Premium for {MonthsText(months, false)}", amount, prices.Currency,
                     $"premium-giveaway:{channel.ChannelId}:{months}:{quantity}");
-                row.Buttons.Add(new TKeyboardButtonUrl
+                row.Buttons.Add(new TKeyboardInlineButton
                 {
                     Text = $"{quantity}x {months}{(russian ? "м." : "mo")} ({FormatPrice(amount, prices.Currency)})",
-                    Url = $"https://t.me/${slug}"
+                    Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
                 });
             }
 
             rows.Add(row);
         }
 
-        rows.Add(Row(new TKeyboardButtonCallback
+        rows.Add(InlineRow(new TKeyboardInlineButton
         {
             Text = russian ? "« Изменить срок подписки" : "« Back to duration",
-            Data = $"{GiveawayCallbackPrefix}{channel.ChannelId}"
+            Type = new TInlineButtonTypeCallback
+            {
+                Data = Encoding.UTF8.GetBytes($"{GiveawayCallbackPrefix}{channel.ChannelId}")
+            }
         }));
 
         var (text, bold) = russian
@@ -872,7 +893,7 @@ public sealed partial class PremiumBotService
         var prices = await purchasePricing.ForUserAsync(userId);
         var amount = prices.StarsPrice(offer.Amount);
         var price = FormatPrice(amount, prices.Currency);
-        var buttons = new List<IKeyboardButton>();
+        var buttons = new List<IKeyboardInlineButton>();
         foreach (var (users, perUserStars, _) in offer.Winners)
         {
             var boosts = offer.YearlyBoosts;
@@ -880,24 +901,27 @@ public sealed partial class PremiumBotService
                 $"Get {boosts} {(boosts == 1 ? "boost" : "boosts")} for your channel by creating a giveaway in {channel.Title}.",
                 $"{stars} stars shared between {users} winners", amount, prices.Currency,
                 $"stars-giveaway:{channel.ChannelId}:{stars}:{users}");
-            buttons.Add(new TKeyboardButtonUrl
+            buttons.Add(new TKeyboardInlineButton
             {
                 Text = russian
                     ? $"{users} {Plural(users, "победитель", "победителя", "победителей")}, {perUserStars} ⭐️ каждому"
                     : $"{users} {(users == 1 ? "winner" : "winners")}, {perUserStars} ⭐️ each",
-                Url = $"https://t.me/${slug}"
+                Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
             });
         }
 
         // Two to a row, the last one alone when the count is odd, as on real Telegram.
-        var rows = new TVector<IKeyboardButtonRow>(buttons.Chunk(2).Select(pair => (IKeyboardButtonRow)new TKeyboardButtonRow
+        var rows = new TVector<IKeyboardInlineButtonRow>(buttons.Chunk(2).Select(pair => (IKeyboardInlineButtonRow)new TKeyboardInlineButtonRow
         {
-            Buttons = new TVector<IKeyboardButton>(pair)
+            Buttons = new TVector<IKeyboardInlineButton>(pair)
         }));
-        rows.Add(Row(new TKeyboardButtonCallback
+        rows.Add(InlineRow(new TKeyboardInlineButton
         {
             Text = russian ? "« Изменить количество звёзд" : "« Change the number of stars",
-            Data = $"{StarsGiveawayCallbackPrefix}{channel.ChannelId}"
+            Type = new TInlineButtonTypeCallback
+            {
+                Data = Encoding.UTF8.GetBytes($"{StarsGiveawayCallbackPrefix}{channel.ChannelId}")
+            }
         }));
 
         var (lead, bold) = russian
@@ -1141,10 +1165,16 @@ public sealed partial class PremiumBotService
 
     private static TKeyboardButtonRow Row(IKeyboardButton button) => new() { Buttons = new TVector<IKeyboardButton>(button) };
 
+    private static TKeyboardInlineButtonRow InlineRow(IKeyboardInlineButton button) => new() { Buttons = new TVector<IKeyboardInlineButton>(button) };
+
     private static TReplyKeyboardMarkup Keyboard(bool resize, params string[] buttons) => new()
     {
         Resize = resize,
-        Rows = new TVector<IKeyboardButtonRow>(buttons.Select(text => (IKeyboardButtonRow)Row(new TKeyboardButton { Text = text })))
+        Rows = new TVector<IKeyboardButtonRow>(buttons.Select(text => (IKeyboardButtonRow)Row(new TKeyboardButton
+        {
+            Text = text,
+            Type = new TButtonTypeDefault()
+        })))
     };
 
     private static TMessageEntityBold Bold(string text, string part) =>

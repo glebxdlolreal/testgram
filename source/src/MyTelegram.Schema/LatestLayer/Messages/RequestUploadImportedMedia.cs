@@ -8,7 +8,7 @@ namespace MyTelegram.Schema.Messages;
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 CHAT_ADMIN_REQUIRED You must be an admin in this chat to do this.</c></para>
 /// <para><c>400 IMPORT_ID_INVALID The specified import ID is invalid.</c></para>
-/// <para><c>400 MEDIA_INVALID Media invalid. </c></para>
+/// <para><c>400 MEDIA_INVALID Media invalid.</c></para>
 /// <para>See <a href="https://corefork.telegram.org/method/messages.uploadImportedMedia" /></para>
 /// </summary>
 /// <remarks>
@@ -41,13 +41,9 @@ public sealed partial class RequestUploadImportedMedia : IRequest<MyTelegram.Sch
     /// </summary>
     public MyTelegram.Schema.IInputMedia Media { get; set; }
 
-    public void ComputeFlag()
-    {
-    }
 
     public void Serialize(IBufferWriter<byte> writer)
     {
-        ComputeFlag();
         writer.Write(ConstructorId);
         writer.Write(Peer);
         writer.Write(ImportId);
