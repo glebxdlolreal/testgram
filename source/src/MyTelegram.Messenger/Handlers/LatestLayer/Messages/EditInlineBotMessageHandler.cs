@@ -126,7 +126,7 @@ internal sealed class EditInlineBotMessageHandler(
             }
             else
             {
-                media = await mediaHelper.SaveMediaAsync(obj.Media);
+                media = await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
             }
         }
         else if (obj.NoWebpage && storedMedia is TMessageMediaWebPage)

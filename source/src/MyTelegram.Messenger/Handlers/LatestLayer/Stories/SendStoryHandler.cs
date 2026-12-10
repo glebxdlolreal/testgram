@@ -30,7 +30,8 @@ internal sealed class SendStoryHandler(
     IFileReferenceHelper fileReferenceHelper,
     IBoostLevelCalculator boostLevelCalculator,
     IPublicForwardStore? publicForwardStore = null,
-    IChannelAppService? channelAppService = null)
+    IChannelAppService? channelAppService = null,
+    IStoryResponseBuilder? storyResponseBuilder = null)
     : RpcResultObjectHandler<RequestSendStory, IUpdates>
 {
     /// <summary>
@@ -76,7 +77,8 @@ internal sealed class SendStoryHandler(
 
             if (existing != null)
             {
-                return BuildUpdates(existing, obj.RandomId, input.UserId);
+                var (existingPhoto, existingDocument) = await LoadStoryMediaReadModelsAsync(existing);
+                return BuildUpdates(existing, obj.RandomId, input.UserId, existingPhoto, existingDocument);
             }
         }
 
@@ -107,7 +109,7 @@ internal sealed class SendStoryHandler(
         // whichever admin happened to post them.
         var storyId = await idGenerator.NextIdAsync(IdType.StoryId, ownerPeerId);
 
-        var media = await storyMediaService.SaveStoryMediaAsync(obj.Media);
+        var media = await storyMediaService.SaveStoryMediaAsync(obj.Media, input.UserId);
         var hashtags = StoryHelper.ExtractHashtags(obj.Caption);
         var privacyRules = StoryHelper.ParsePrivacyRules(obj.PrivacyRules);
 
@@ -163,7 +165,9 @@ internal sealed class SendStoryHandler(
 
         await RecordStatsAsync(storyDocument, ownerPeerId, ownerPeerType, storyId);
 
-        var updates = BuildUpdates(storyDocument, obj.RandomId, input.UserId);
+        var (photo, document) = await LoadStoryMediaReadModelsAsync(storyDocument);
+
+        var updates = BuildUpdates(storyDocument, obj.RandomId, input.UserId, photo, document);
 
         // The poster gets the story in this RPC's result; everyone else needs a push.
         await storyUpdatesSender.PushStoryUpdateAsync(
@@ -175,7 +179,8 @@ internal sealed class SendStoryHandler(
                     new TUpdateStory
                     {
                         Peer = StoryHelper.CreatePeer(ownerPeerType, ownerPeerId),
-                        Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, storyDocument)
+                        Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, storyDocument,
+                            photo: photo, document: document)
                     }
                 },
                 Chats = new TVector<IChat>(),
@@ -427,7 +432,37 @@ internal sealed class SendStoryHandler(
                 forwardingPeerType));
     }
 
-    private IUpdates BuildUpdates(StoryDocument storyDocument, long randomId, long requestingUserId)
+    private async Task<(IPhotoReadModel? Photo, IDocumentReadModel? Document)> LoadStoryMediaReadModelsAsync(
+        StoryDocument storyDocument)
+    {
+        if (storyResponseBuilder == null)
+        {
+            return (null, null);
+        }
+
+        if (storyDocument.MediaType == 1)
+        {
+            var photos = await storyResponseBuilder.GetStoryPhotosAsync([storyDocument]);
+            photos.TryGetValue(storyDocument.MediaFileId, out var photo);
+            return (photo, null);
+        }
+
+        if (storyDocument.MediaType == 2)
+        {
+            var documents = await storyResponseBuilder.GetStoryDocumentsAsync([storyDocument]);
+            documents.TryGetValue(storyDocument.MediaFileId, out var document);
+            return (null, document);
+        }
+
+        return (null, null);
+    }
+
+    private IUpdates BuildUpdates(
+        StoryDocument storyDocument,
+        long randomId,
+        long requestingUserId,
+        IPhotoReadModel? photo,
+        IDocumentReadModel? document)
     {
         return new TUpdates
         {
@@ -442,7 +477,7 @@ internal sealed class SendStoryHandler(
                 {
                     Peer = StoryHelper.CreatePeer(storyDocument.OwnerPeerType, storyDocument.OwnerPeerId),
                     Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper,
-                        storyDocument, requestingUserId, includePrivacy: true)
+                        storyDocument, requestingUserId, includePrivacy: true, photo: photo, document: document)
                 }
             },
             Chats = new TVector<IChat>(),

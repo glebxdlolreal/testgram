@@ -189,4 +189,11 @@ public static partial class LoggerExtensions
         "Quick ack dropped. ConnectionId: {ConnectionId}, QuickAckToken: {QuickAckToken:x8}, Reason: {Reason}",
         EventName = "QuickAckRejected")]
     public static partial void QuickAckRejected(this ILogger logger, uint quickAckToken, QuickAckAcceptResult reason, string? connectionId);
+
+    [LoggerMessage(
+        2024,
+        LogLevel.Debug,
+        "Client connection reset or aborted. ConnectionId: {ConnectionId}, Reason: {Message}",
+        EventName = "ConnectionResetByPeer")]
+    public static partial void ConnectionResetByPeer(this ILogger logger, string? connectionId, string? message);
 }

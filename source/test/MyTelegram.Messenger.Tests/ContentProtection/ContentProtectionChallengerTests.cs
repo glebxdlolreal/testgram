@@ -689,6 +689,7 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
         noForwardsEx.RpcError.ShouldBe(RpcErrors.RpcErrors400.ChatForwardsRestricted);
 
         idGenerator.Verify(x => x.NextIdAsync(It.IsAny<IdType>(), It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        storyMediaService.Verify(x => x.SaveStoryMediaAsync(It.IsAny<IInputMedia>(), It.IsAny<long>()), Times.Never);
         storyMediaService.Verify(x => x.SaveStoryMediaAsync(It.IsAny<IInputMedia>()), Times.Never);
     }
 

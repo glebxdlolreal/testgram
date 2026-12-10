@@ -499,6 +499,26 @@ func TestDataChannel_TheCameraIsToldTheLargestPictureAnyViewerWants(t *testing.T
 	waitFor(t, "idealHeight to drop to 180", func() bool { return strings.Contains(camera.lastMessage(), `"idealHeight":180`) })
 }
 
+func TestDataChannel_OddStreamID_DoesNotCollideWithNegotiatedChannel(t *testing.T) {
+	s := newTestSFU(t)
+	client := newTGClient(t)
+	client.dcStreamID = 1 // RFC 8832: DTLS server allocates odd SCTP stream IDs (1, 3, ...)
+	join(t, s, 33, "odd-stream", client)
+	defer s.End(33)
+
+	waitFor(t, "odd-stream DCEP data channel to open on both sides", func() bool {
+		if !client.dcOpen.Load() {
+			return false
+		}
+		for _, st := range s.Stats(33) {
+			if st.Key == "odd-stream" && st.DataChannel {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func TestParseReceiverVideoConstraints_FollowsTgcallsShape(t *testing.T) {
 	c, ok := parseReceiverVideoConstraints([]byte(`{"colibriClass":"ReceiverVideoConstraints","defaultConstraints":{"maxHeight":0},"onStageEndpoints":["e1"],"constraints":{"e1":{"minHeight":720,"maxHeight":720},"e2":{"maxHeight":180},"e3":{}}}`))
 	if !ok {

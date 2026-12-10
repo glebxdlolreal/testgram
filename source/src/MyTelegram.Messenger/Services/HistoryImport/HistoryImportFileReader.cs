@@ -41,7 +41,7 @@ public class HistoryImportFileReader(
             return staged;
         }
 
-        return await ReadThroughFileServerAsync(file, fileName, maxBytes, cancellationToken);
+        return await ReadThroughFileServerAsync(userId, file, fileName, maxBytes, cancellationToken);
     }
 
     /// <summary>
@@ -49,7 +49,7 @@ public class HistoryImportFileReader(
     /// store, and reads it back from there. The document is the export file itself, which the server
     /// is expected to keep anyway.
     /// </summary>
-    private async Task<byte[]?> ReadThroughFileServerAsync(IInputFile file, string fileName, long maxBytes,
+    private async Task<byte[]?> ReadThroughFileServerAsync(long userId, IInputFile file, string fileName, long maxBytes,
         CancellationToken cancellationToken)
     {
         IMessageMedia? media;
@@ -64,7 +64,7 @@ public class HistoryImportFileReader(
                 {
                     FileName = string.IsNullOrWhiteSpace(fileName) ? "chat.txt" : fileName
                 })
-            });
+            }, userId);
         }
         catch (Exception ex)
         {

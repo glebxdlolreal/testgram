@@ -39,7 +39,7 @@ internal sealed class UploadImportedMediaHandler(
             RpcErrors.RpcErrors400.ImportFileInvalid.ThrowRpcError();
         }
 
-        var media = await mediaHelper.SaveMediaAsync(obj.Media);
+        var media = await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
         if (media == null)
         {
             RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();

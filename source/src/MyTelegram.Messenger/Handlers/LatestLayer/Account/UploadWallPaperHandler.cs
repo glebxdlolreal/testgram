@@ -68,7 +68,7 @@ internal sealed class UploadWallPaperHandler(IMediaHelper mediaHelper, IWallPape
             File = obj.File,
             MimeType = mimeType,
             Attributes = new TVector<MyTelegram.Schema.IDocumentAttribute>()
-        });
+        }, input.UserId);
 
         if (media is not MyTelegram.Schema.TMessageMediaDocument { Document: MyTelegram.Schema.TDocument document })
         {

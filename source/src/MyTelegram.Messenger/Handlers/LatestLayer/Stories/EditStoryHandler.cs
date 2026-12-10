@@ -26,7 +26,8 @@ internal sealed class EditStoryHandler(
     IStoryMediaService storyMediaService,
     IStoryUpdatesSender storyUpdatesSender,
     IMessageEntityService messageEntityService,
-    IFileReferenceHelper fileReferenceHelper)
+    IFileReferenceHelper fileReferenceHelper,
+    IStoryResponseBuilder? storyResponseBuilder = null)
     : RpcResultObjectHandler<RequestEditStory, IUpdates>
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -80,7 +81,7 @@ internal sealed class EditStoryHandler(
         {
             // Resolve the media the same way sendStory does: storing the upload's InputFile.Id would
             // leave the story pointing at an id that cannot be downloaded.
-            var media = await storyMediaService.SaveStoryMediaAsync(obj.Media);
+            var media = await storyMediaService.SaveStoryMediaAsync(obj.Media, input.UserId);
 
             updates.Add(Builders<StoryDocument>.Update.Set(s => s.MediaType, media.MediaType));
             updates.Add(Builders<StoryDocument>.Update.Set(s => s.MediaFileId, media.FileId));
@@ -148,6 +149,22 @@ internal sealed class EditStoryHandler(
 
         var updatedStory = await _storyCollection.Find(filter).FirstOrDefaultAsync() ?? story!;
 
+        IPhotoReadModel? photo = null;
+        IDocumentReadModel? document = null;
+        if (storyResponseBuilder != null)
+        {
+            if (updatedStory.MediaType == 1)
+            {
+                var photos = await storyResponseBuilder.GetStoryPhotosAsync([updatedStory]);
+                photos.TryGetValue(updatedStory.MediaFileId, out photo);
+            }
+            else if (updatedStory.MediaType == 2)
+            {
+                var documents = await storyResponseBuilder.GetStoryDocumentsAsync([updatedStory]);
+                documents.TryGetValue(updatedStory.MediaFileId, out document);
+            }
+        }
+
         var peer = StoryHelper.CreatePeer(ownerPeerType, ownerPeerId);
 
         await storyUpdatesSender.PushStoryUpdateAsync(
@@ -159,7 +176,8 @@ internal sealed class EditStoryHandler(
                     new TUpdateStory
                     {
                         Peer = peer,
-                        Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, updatedStory)
+                        Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, updatedStory,
+                            photo: photo, document: document)
                     }
                 },
                 Chats = new TVector<IChat>(),
@@ -175,7 +193,8 @@ internal sealed class EditStoryHandler(
                 new TUpdateStory
                 {
                     Peer = peer,
-                    Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, updatedStory, input.UserId, includePrivacy: true)
+                    Story = StoryHelper.ConvertToStoryItem(fileReferenceHelper, updatedStory,
+                        input.UserId, includePrivacy: true, photo: photo, document: document)
                 }
             },
             Chats = new TVector<IChat>(),

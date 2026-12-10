@@ -549,7 +549,8 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             hashHelper, cache, new Mock<IEventBus>().Object, importUserApp.Object,
             layered.Object, importUserConverter.Object, new Mock<IPhotoAppService>().Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportAuthorizationHandler>.Instance,
-            new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions { ThisDcId = 1 }));
+            new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions { ThisDcId = 1 }),
+            null);
 
         var dcEx = await Should.ThrowAsync<RpcException>(() => InvokeAsync(wrongDcHandler, CreateInput(),
             new RequestImportAuthorization { Id = exported.Id, Bytes = exported.Bytes }));
@@ -560,7 +561,8 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             hashHelper, cache, new Mock<IEventBus>().Object, importUserApp.Object,
             layered.Object, importUserConverter.Object, new Mock<IPhotoAppService>().Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportAuthorizationHandler>.Instance,
-            new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(serverOpts));
+            new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(serverOpts),
+            null);
 
         var imported = await InvokeAsync(importHandler, CreateInput(),
             new RequestImportAuthorization { Id = exported.Id, Bytes = exported.Bytes });

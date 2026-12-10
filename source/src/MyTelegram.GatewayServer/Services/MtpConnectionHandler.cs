@@ -1,4 +1,5 @@
 ﻿using System.Buffers.Binary;
+using System.Net.Sockets;
 using Microsoft.Extensions.Options;
 using MyTelegram.GatewayServer.Configurations;
 
@@ -404,13 +405,25 @@ public sealed class MtpConnectionHandler(
             // The byte stream cannot be resynchronized: close the connection.
             logger.ConnectionClosedOnTransportError(clientData.ConnectionId, ex.Message);
         }
+        catch (ConnectionResetException ex)
+        {
+            logger.ConnectionResetByPeer(clientData.ConnectionId, ex.Message);
+        }
+        catch (ConnectionAbortedException ex)
+        {
+            logger.ConnectionResetByPeer(clientData.ConnectionId, ex.Message);
+        }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
         {
         }
-        catch (IOException)
-            when (cancellationToken.IsCancellationRequested)
+        catch (IOException ex)
+            when (cancellationToken.IsCancellationRequested || IsExpectedDisconnect(ex))
         {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                logger.ConnectionResetByPeer(clientData.ConnectionId, ex.Message);
+            }
         }
         catch (ObjectDisposedException)
             when (cancellationToken.IsCancellationRequested)
@@ -536,18 +549,35 @@ public sealed class MtpConnectionHandler(
                 }
             }
         }
+        catch (ConnectionResetException)
+        {
+        }
+        catch (ConnectionAbortedException)
+        {
+        }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
         {
         }
-        catch (IOException)
-            when (cancellationToken.IsCancellationRequested)
+        catch (IOException ex)
+            when (cancellationToken.IsCancellationRequested || IsExpectedDisconnect(ex))
         {
         }
         catch (ObjectDisposedException)
             when (cancellationToken.IsCancellationRequested)
         {
         }
+    }
+
+    private static bool IsExpectedDisconnect(IOException ex)
+    {
+        return ex.InnerException is SocketException
+        {
+            SocketErrorCode: SocketError.ConnectionReset
+                or SocketError.ConnectionAborted
+                or SocketError.Shutdown
+                or SocketError.OperationAborted
+        };
     }
 
     private int WriteOutboundItemToPipe(

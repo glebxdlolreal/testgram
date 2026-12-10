@@ -136,7 +136,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
                 // upload_max_fileparts_default / _premium: 2 GB, or 4 GB with Premium.
                 // See https://corefork.telegram.org/api/premium#doubled-limits
                 await premiumLimitGuard.EnsureUploadPartsAsync(input.UserId, obj.Media);
-                media = await mediaHelper.SaveMediaAsync(obj.Media);
+                media = await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
             }
         }
 

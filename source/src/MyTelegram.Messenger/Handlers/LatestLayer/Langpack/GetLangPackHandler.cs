@@ -15,8 +15,14 @@ internal sealed class GetLangPackHandler(ILanguageCacheService languageCacheServ
 {
     protected override async Task<ILangPackDifference> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Langpack.RequestGetLangPack obj)
     {
-        var langPack = obj.LangPack ?? input.DeviceType.ToString().ToLower();
+        var langPack = LangPackFallbackHelper.Resolve(obj.LangPack, input.DeviceType);
         var languageReadModel = await languageCacheService.GetLanguageAsync(obj.LangCode, langPack);
+        if (languageReadModel == null && LangPackFallbackHelper.CanFallbackToDefault(obj.LangPack, langPack))
+        {
+            langPack = LangPackFallbackHelper.DefaultLangPack;
+            languageReadModel = await languageCacheService.GetLanguageAsync(obj.LangCode, langPack);
+        }
+
         if (languageReadModel == null)
         {
             RpcErrors.RpcErrors400.LangPackInvalid.ThrowRpcError();

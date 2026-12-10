@@ -122,7 +122,11 @@ internal sealed class GetGiveawayInfoHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
-        var giveawayDoc = await FindGiveawayDocumentAsync(giveawayChannelId, giveawayLaunchMsgId);
+        var giveawayDoc = await FindGiveawayDocumentAsync(
+            giveawayChannelId,
+            giveawayLaunchMsgId,
+            messageReadModel?.Media2 as TMessageMediaGiveaway,
+            messageReadModel?.Date ?? 0);
         if (giveawayDoc == null)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
@@ -279,7 +283,11 @@ internal sealed class GetGiveawayInfoHandler(
         };
     }
 
-    private async Task<BsonDocument?> FindGiveawayDocumentAsync(long channelId, int launchMsgId)
+    private async Task<BsonDocument?> FindGiveawayDocumentAsync(
+        long channelId,
+        int launchMsgId,
+        TMessageMediaGiveaway? mediaGiveaway = null,
+        int messageDate = 0)
     {
         var collection = database.GetCollection<BsonDocument>(GiveawayDocumentReader.GiveawaysCollectionName);
         var fb = Builders<BsonDocument>.Filter;
@@ -297,7 +305,7 @@ internal sealed class GetGiveawayInfoHandler(
                 return byMsgId;
             }
 
-            // Legacy fallback: MsgId was 0 on older rows; resolve RandomId from raw message document.
+            // Legacy fallback 1: MsgId was 0 on older rows; resolve RandomId from raw message document.
             var msgCol = database.GetCollection<BsonDocument>("eventflow-messagereadmodel");
             var msgDoc = await msgCol.Find(
                 fb.And(
@@ -314,22 +322,106 @@ internal sealed class GetGiveawayInfoHandler(
                             fb.Eq("RandomId", fallbackRandomId)))).FirstOrDefaultAsync();
                 if (byRandomId != null)
                 {
-                    if (GiveawayDocumentReader.GetInt32(byRandomId, "MsgId") <= 0)
-                    {
-                        await collection.UpdateOneAsync(
-                            fb.Eq("_id", byRandomId["_id"]),
-                            Builders<BsonDocument>.Update.Set("MsgId", launchMsgId));
-                        byRandomId["MsgId"] = launchMsgId;
-                        var key = byRandomId["_id"].ToString() ?? string.Empty;
-                        await boostService.UpdateGiveawayBoostMessageIdAsync(key, launchMsgId);
-                    }
-
+                    await BackfillLegacyGiveawayMsgIdAsync(collection, byRandomId, launchMsgId);
                     return byRandomId;
+                }
+            }
+
+            // Legacy fallback 2: older message read models do not store RandomId; match unlinked
+            // giveaway rows (MsgId <= 0) by channel, UntilDate, StartDate, and prize shape.
+            if (mediaGiveaway is { UntilDate: > 0 })
+            {
+                var candidates = await collection.Find(
+                    fb.And(
+                        fb.Eq("ChannelId", channelId),
+                        fb.Lte("MsgId", 0),
+                        fb.Eq("UntilDate", mediaGiveaway.UntilDate))).ToListAsync();
+
+                var matched = MatchLegacyGiveawayCandidate(candidates, mediaGiveaway, messageDate);
+                if (matched != null)
+                {
+                    await BackfillLegacyGiveawayMsgIdAsync(collection, matched, launchMsgId);
+                    return matched;
                 }
             }
         }
 
         return null;
+    }
+
+    private async Task BackfillLegacyGiveawayMsgIdAsync(
+        IMongoCollection<BsonDocument> collection,
+        BsonDocument giveawayDoc,
+        int launchMsgId)
+    {
+        if (GiveawayDocumentReader.GetInt32(giveawayDoc, "MsgId") > 0)
+        {
+            return;
+        }
+
+        await collection.UpdateOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", giveawayDoc["_id"]),
+            Builders<BsonDocument>.Update.Set("MsgId", launchMsgId));
+        giveawayDoc["MsgId"] = launchMsgId;
+        var key = giveawayDoc["_id"].ToString() ?? string.Empty;
+        await boostService.UpdateGiveawayBoostMessageIdAsync(key, launchMsgId);
+    }
+
+    private static BsonDocument? MatchLegacyGiveawayCandidate(
+        List<BsonDocument> candidates,
+        TMessageMediaGiveaway mediaGiveaway,
+        int messageDate)
+    {
+        if (candidates.Count == 0)
+        {
+            return null;
+        }
+
+        var filtered = candidates.Where(doc =>
+        {
+            var winners = GiveawayDocumentReader.GetInt32(doc, "Winners");
+            if (winners > 0 && winners != mediaGiveaway.Quantity)
+            {
+                return false;
+            }
+
+            if (mediaGiveaway.Stars is > 0)
+            {
+                return GiveawayDocumentReader.GetInt64(doc, "Stars") == mediaGiveaway.Stars.Value;
+            }
+
+            if (mediaGiveaway.Months is > 0)
+            {
+                return GiveawayDocumentReader.GetInt32(doc, "Months") == mediaGiveaway.Months.Value;
+            }
+
+            return true;
+        }).ToList();
+
+        if (filtered.Count == 0)
+        {
+            return null;
+        }
+
+        if (messageDate > 0)
+        {
+            var exactDate = filtered.FirstOrDefault(doc => GiveawayDocumentReader.GetInt32(doc, "StartDate") == messageDate);
+            if (exactDate != null)
+            {
+                return exactDate;
+            }
+
+            var closest = filtered
+                .Select(doc => (Doc: doc, Delta: Math.Abs(GiveawayDocumentReader.GetInt32(doc, "StartDate") - messageDate)))
+                .OrderBy(x => x.Delta)
+                .First();
+            if (closest.Delta <= 60)
+            {
+                return closest.Doc;
+            }
+        }
+
+        return filtered.Count == 1 ? filtered[0] : null;
     }
 
     private static Task<bool> IsActiveMemberAsync(IMongoCollection<BsonDocument> memberCol, long channelId, long userId) =>

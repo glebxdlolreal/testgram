@@ -30,15 +30,6 @@ internal sealed class ReadHistoryHandler(
             return new TBoolTrue();
         }
 
-        if (obj.MaxId > 0)
-        {
-            var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(channelId, obj.MaxId).Value));
-            if (messageReadModel == null)
-            {
-                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-            }
-        }
-
         var dialogReadModel = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, channelId.ToChannelPeer()).Value));
         if (dialogReadModel == null)
         {
@@ -49,8 +40,17 @@ internal sealed class ReadHistoryHandler(
         channelReadModel.ThrowExceptionIfChannelDeleted();
 
         // max_id == 0 reads the entire channel history up to the latest message.
-        var maxId = obj.MaxId > 0 ? obj.MaxId : channelReadModel!.TopMessageId;
-        if (maxId <= 0 || dialogReadModel.ReadInboxMaxId >= maxId)
+        // Positive max_id values may reference deleted messages or lag behind channel history resets;
+        // clamp against TopMessageId instead of failing with MESSAGE_ID_INVALID (which causes clients
+        // to retry channels.readHistory in a tight loop).
+        var topMessageId = channelReadModel!.TopMessageId;
+        if (topMessageId <= 0)
+        {
+            return new TBoolTrue();
+        }
+
+        var maxId = obj.MaxId > 0 ? Math.Min(obj.MaxId, topMessageId) : topMessageId;
+        if (dialogReadModel.ReadInboxMaxId >= maxId)
         {
             return new TBoolFalse();
         }

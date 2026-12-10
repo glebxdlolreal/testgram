@@ -1,4 +1,7 @@
 using System.Security.Cryptography;
+using System.Text.Json;
+using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
@@ -22,7 +25,8 @@ internal sealed class ImportAuthorizationHandler(
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
     ILogger<ImportAuthorizationHandler> logger,
-    IOptionsMonitor<MyTelegramMessengerServerOptions>? options = null)
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? options = null,
+    IMongoDatabase? mongoDatabase = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportAuthorization, MyTelegram.Schema.Auth.IAuthorization>
 {
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(
@@ -72,17 +76,33 @@ internal sealed class ImportAuthorizationHandler(
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        await eventBus.PublishAsync(new BindUserIdToSessionEvent(
-            userReadModel!.UserId,
-            input.AuthKeyId,
-            input.PermAuthKeyId,
-            cachedAuthItem.AccessHashKeyId));
+        // Publish UserSignInSuccessEvent before BindUserIdToSessionEvent so the exported
+        // AccessHashKeyId is applied last and is never overwritten by a keyless sign-in event.
         await eventBus.PublishAsync(new UserSignInSuccessEvent(
             input.ReqMsgId,
             input.AuthKeyId,
             input.PermAuthKeyId,
-            userReadModel.UserId,
+            userReadModel!.UserId,
             PasswordState.None));
+        await eventBus.PublishAsync(new BindUserIdToSessionEvent(
+            userReadModel.UserId,
+            input.AuthKeyId,
+            input.PermAuthKeyId,
+            cachedAuthItem.AccessHashKeyId));
+
+        // Clients often bind a Media temporary auth key to this DC's permanent auth key before
+        // auth.importAuthorization completes on the Generic connection. Propagate the exported
+        // AccessHashKeyId to every already-bound unexpired sibling temp key so session-server
+        // validates upload.getFile access hashes against the same AccessHashKeyId as the main DC.
+        var siblingTempAuthKeyIds = await GetBoundSiblingTempAuthKeyIdsAsync(input.PermAuthKeyId, input.AuthKeyId);
+        foreach (var siblingTempKeyId in siblingTempAuthKeyIds)
+        {
+            await eventBus.PublishAsync(new BindUserIdToSessionEvent(
+                userReadModel.UserId,
+                siblingTempKeyId,
+                input.PermAuthKeyId,
+                cachedAuthItem.AccessHashKeyId));
+        }
 
         var photos = await photoAppService.GetPhotosAsync(userReadModel);
         TUser user = userConverterService.ToUser(input, userReadModel, photos);
@@ -112,5 +132,103 @@ internal sealed class ImportAuthorizationHandler(
             d.Id == targetDcId &&
             !string.IsNullOrWhiteSpace(d.IpAddress) &&
             thisDcIps.Contains(d.IpAddress.Trim()));
+    }
+
+    private async Task<List<long>> GetBoundSiblingTempAuthKeyIdsAsync(long permAuthKeyId, long currentAuthKeyId)
+    {
+        if (mongoDatabase == null || permAuthKeyId == 0)
+        {
+            return [];
+        }
+
+        var result = new HashSet<long>();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        try
+        {
+            var devicesCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-devicereadmodel");
+            var devices = await devicesCol
+                .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId))
+                .Project(Builders<BsonDocument>.Projection.Include("TempAuthKeyId").Include("TempAuthKeyExpiresAt"))
+                .ToListAsync();
+            foreach (var doc in devices)
+            {
+                var tempKeyId = TryGetInt64(doc, "TempAuthKeyId");
+                var expiresAt = TryGetInt64(doc, "TempAuthKeyExpiresAt");
+                if (tempKeyId != 0 && tempKeyId != currentAuthKeyId && (expiresAt <= 0 || expiresAt > now))
+                {
+                    result.Add(tempKeyId);
+                }
+            }
+
+            var authKeysCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
+            var authKeyDoc = await authKeysCol
+                .Find(Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId))
+                .Project(Builders<BsonDocument>.Projection.Include("_id"))
+                .FirstOrDefaultAsync();
+            if (authKeyDoc != null && authKeyDoc.TryGetValue("_id", out var idVal) && idVal.IsString)
+            {
+                var aggregateId = idVal.AsString;
+                var eventsCol = mongoDatabase.GetCollection<BsonDocument>("eventflow.events");
+                var events = await eventsCol
+                    .Find(Builders<BsonDocument>.Filter.Eq("AggregateId", aggregateId))
+                    .Project(Builders<BsonDocument>.Projection.Include("Metadata").Include("Data"))
+                    .ToListAsync();
+                foreach (var ev in events)
+                {
+                    if (!ev.TryGetValue("Metadata", out var metaVal) || !metaVal.IsString ||
+                        !metaVal.AsString.Contains("BindTempAuthKeyToPermanentAuthKeyEvent", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (!ev.TryGetValue("Data", out var dataVal) || !dataVal.IsString)
+                    {
+                        continue;
+                    }
+
+                    using var json = JsonDocument.Parse(dataVal.AsString);
+                    var root = json.RootElement;
+                    if (!root.TryGetProperty("TempAuthKeyId", out var tempKeyProp) ||
+                        !tempKeyProp.TryGetInt64(out var tempKeyId) ||
+                        tempKeyId == 0 ||
+                        tempKeyId == currentAuthKeyId)
+                    {
+                        continue;
+                    }
+
+                    var expiresAt = root.TryGetProperty("ExpiresAt", out var expProp) && expProp.TryGetInt64(out var exp)
+                        ? exp
+                        : 0L;
+                    if (expiresAt <= 0 || expiresAt > now)
+                    {
+                        result.Add(tempKeyId);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to resolve bound sibling temporary auth keys for PermAuthKeyId {PermAuthKeyId}",
+                permAuthKeyId);
+        }
+
+        return [.. result];
+    }
+
+    private static long TryGetInt64(BsonDocument doc, string field)
+    {
+        if (!doc.TryGetValue(field, out var val) || val.IsBsonNull)
+        {
+            return 0;
+        }
+
+        return val.BsonType switch
+        {
+            BsonType.Int64 => val.AsInt64,
+            BsonType.Int32 => val.AsInt32,
+            BsonType.Double => (long)val.AsDouble,
+            _ => 0
+        };
     }
 }

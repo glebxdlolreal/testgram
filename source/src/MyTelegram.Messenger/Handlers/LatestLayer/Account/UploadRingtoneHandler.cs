@@ -105,7 +105,7 @@ internal sealed class UploadRingtoneHandler(
             File = obj.File,
             MimeType = obj.MimeType,
             Attributes = attributes
-        });
+        }, input.UserId);
 
         if (media is not MyTelegram.Schema.TMessageMediaDocument
             {

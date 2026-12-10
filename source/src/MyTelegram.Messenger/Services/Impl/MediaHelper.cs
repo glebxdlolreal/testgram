@@ -416,7 +416,7 @@ public class MediaHelper(
         };
     }
 
-    private async Task<IMessageMedia> CreateMediaOnFileServerAsync(IInputMedia media)
+    private async Task<IMessageMedia> CreateMediaOnFileServerAsync(IInputMedia media, long userId)
     {
         try
         {
@@ -480,10 +480,7 @@ public class MediaHelper(
             }
 
             var client = GrpcClientFactory.CreateMediaServiceClient(options.CurrentValue.FileServerGrpcServiceUrl);
-            var r = await client.SaveMediaAsync(new SaveMediaRequest
-            {
-                Media = ByteString.CopyFrom(media.ToBytes())
-            })
+            var r = await client.SaveMediaAsync(BuildSaveMediaRequest(media, userId))
                 .ResponseAsync;
             var result = r.Media.Memory.ToTObject<IMessageMedia>();
 
@@ -545,6 +542,12 @@ public class MediaHelper(
 
         throw new InvalidOperationException();
     }
+
+    internal static SaveMediaRequest BuildSaveMediaRequest(IInputMedia media, long userId) => new()
+    {
+        Media = ByteString.CopyFrom(media.ToBytes()),
+        UserId = userId
+    };
 
     private IMessageMedia CreateMediaPoll(TInputMediaPoll inputMediaPoll)
     {
@@ -706,7 +709,7 @@ public class MediaHelper(
             case TInputMediaPhotoExternal:
             case TInputMediaUploadedDocument:
             case TInputMediaUploadedPhoto:
-                return await CreateMediaOnFileServerAsync(media);
+                return await CreateMediaOnFileServerAsync(media, selfUserId);
             case TInputMediaPaidMedia inputMediaPaidMedia:
                 return CreateMediaPaidMedia(inputMediaPaidMedia);
             case TInputMediaGame inputMediaGame:

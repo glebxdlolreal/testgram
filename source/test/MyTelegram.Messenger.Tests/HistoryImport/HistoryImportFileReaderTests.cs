@@ -48,7 +48,7 @@ public class HistoryImportFileReaderTests
         var bytes = await reader.ReadAsync(UserId, File, "_chat.txt", 1024);
 
         Encoding.UTF8.GetString(bytes!).ShouldBe("hello");
-        mediaHelper.Verify(p => p.SaveMediaAsync(It.IsAny<IInputMedia>()), Times.Never);
+        mediaHelper.Verify(p => p.SaveMediaAsync(It.IsAny<IInputMedia>(), It.IsAny<long>()), Times.Never);
     }
 
     [RequiresMongoDbFact]
@@ -57,7 +57,7 @@ public class HistoryImportFileReaderTests
         using var mongo = EmbeddedMongoServer.Start();
 
         var mediaHelper = new Mock<IMediaHelper>(MockBehavior.Loose);
-        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>()))
+        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>(), UserId))
             .ReturnsAsync(new TMessageMediaDocument
             {
                 Document = new TDocument
@@ -89,7 +89,7 @@ public class HistoryImportFileReaderTests
 
         // The export file is stored as a plain document, not as a sticker or a photo.
         mediaHelper.Verify(p => p.SaveMediaAsync(It.Is<IInputMedia>(m =>
-            m is TInputMediaUploadedDocument && ((TInputMediaUploadedDocument)m).MimeType == "text/plain")),
+            m is TInputMediaUploadedDocument && ((TInputMediaUploadedDocument)m).MimeType == "text/plain"), UserId),
             Times.Once);
     }
 
@@ -99,7 +99,7 @@ public class HistoryImportFileReaderTests
         using var mongo = EmbeddedMongoServer.Start();
 
         var mediaHelper = new Mock<IMediaHelper>(MockBehavior.Loose);
-        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>()))
+        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>(), UserId))
             .ThrowsAsync(new RpcException(RpcErrors.RpcErrors400.FileIdInvalid));
 
         var reader = CreateReader(mongo.Database, mediaHelper, storage: null);

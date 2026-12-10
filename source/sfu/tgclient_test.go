@@ -40,9 +40,10 @@ type tgClient struct {
 	keyframes atomic.Int64
 	layerPLIs [3]atomic.Int64
 
-	dc       *webrtc.DataChannel
-	dcOpen   atomic.Bool
-	messages []string
+	dc         *webrtc.DataChannel
+	dcStreamID uint16
+	dcOpen     atomic.Bool
+	messages   []string
 }
 
 func newTGClient(t *testing.T) *tgClient { return newTGClientWith(t, false) }
@@ -203,8 +204,8 @@ func (c *tgClient) connect(tr *Transport) {
 	if err := c.pc.SetLocalDescription(answer); err != nil {
 		c.t.Fatal(err)
 	}
-	// tgcalls' channel: stream 0, label "data", opened with DCEP by the client.
-	id := uint16(0)
+	// tgcalls' channel: label "data", opened with DCEP by the client (stream 0 or odd stream 1 per RFC 8832).
+	id := c.dcStreamID
 	dc, err := c.pc.CreateDataChannel("data", &webrtc.DataChannelInit{ID: &id})
 	if err != nil {
 		c.t.Fatal(err)

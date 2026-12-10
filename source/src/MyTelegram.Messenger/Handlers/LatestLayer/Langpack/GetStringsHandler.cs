@@ -14,7 +14,13 @@ internal sealed class GetStringsHandler(ILanguageCacheService languageCacheServi
 {
     protected override async Task<TVector<ILangPackString>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Langpack.RequestGetStrings obj)
     {
-        var foundLanguageItems = await languageCacheService.GetLanguageTextsAsync(obj.LangCode, obj.LangPack, obj.Keys);
+        var langPack = LangPackFallbackHelper.Resolve(obj.LangPack, input.DeviceType);
+        var foundLanguageItems = await languageCacheService.GetLanguageTextsAsync(obj.LangCode, langPack, obj.Keys);
+        if (foundLanguageItems.Count == 0 && LangPackFallbackHelper.CanFallbackToDefault(obj.LangPack, langPack))
+        {
+            foundLanguageItems = await languageCacheService.GetLanguageTextsAsync(
+                obj.LangCode, LangPackFallbackHelper.DefaultLangPack, obj.Keys);
+        }
         var langPackStrings = langPackStringConverterService.ToLangPackStrings(foundLanguageItems);
         // 3. Identify which keys were NOT found and add them as "Deleted".
         if (foundLanguageItems.Count != obj.Keys.Count)

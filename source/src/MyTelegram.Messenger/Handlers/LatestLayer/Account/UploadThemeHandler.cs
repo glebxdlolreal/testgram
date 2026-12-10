@@ -58,7 +58,7 @@ internal sealed class UploadThemeHandler(
                         FileName = fileName
                     }
                 }
-            });
+            }, input.UserId);
         }
         catch (RpcException)
         {
@@ -101,7 +101,7 @@ internal sealed class UploadThemeHandler(
         // receive a real downloadable thumbnail.
         if (obj.Thumb != null && document.Thumbs.Count == 0)
         {
-            await TryPersistThemeThumbAsync(document, obj.Thumb);
+            await TryPersistThemeThumbAsync(document, obj.Thumb, input.UserId);
         }
 
         await cloudThemeService.RecordUploadedDocumentAsync(input.UserId, document, format);
@@ -113,7 +113,7 @@ internal sealed class UploadThemeHandler(
         return document;
     }
 
-    private async Task TryPersistThemeThumbAsync(MyTelegram.Schema.TDocument document, MyTelegram.Schema.IInputFile thumbFile)
+    private async Task TryPersistThemeThumbAsync(MyTelegram.Schema.TDocument document, MyTelegram.Schema.IInputFile thumbFile, long userId)
     {
         var tempPath = Path.Combine(Path.GetTempPath(), $"theme-thumb-{document.Id}-{Guid.NewGuid():N}.jpg");
         try
@@ -126,7 +126,7 @@ internal sealed class UploadThemeHandler(
                 {
                     new MyTelegram.Schema.TDocumentAttributeFilename { FileName = "theme-preview.jpg" }
                 }
-            });
+            }, userId);
 
             if (thumbMedia is not MyTelegram.Schema.TMessageMediaDocument { Document: MyTelegram.Schema.TDocument thumbDoc } ||
                 thumbDoc.Id == 0)

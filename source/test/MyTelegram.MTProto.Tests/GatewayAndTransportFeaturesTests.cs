@@ -1,8 +1,15 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.IO.Pipelines;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MyTelegram.Abstractions;
@@ -417,6 +424,82 @@ public class GatewayAndTransportFeaturesTests
 
         ctx.Response.StatusCode.ShouldBe(StatusCodes.Status200OK);
         respStream.ToArray().ShouldBe(pushedPayload);
+    }
+
+    [Fact]
+    public async Task MtpConnectionHandler_does_not_log_Error_on_ConnectionResetException()
+    {
+        var logs = new List<(LogLevel Level, EventId EventId)>();
+        var logger = new CapturingLogger<MtpConnectionHandler>(logs);
+        var lifetime = new StubHostApplicationLifetime();
+        var disconnectedQueue = new NoopQueueProcessor<ClientDisconnectedEvent>();
+
+        var handler = new MtpConnectionHandler(
+            new ClientManager(),
+            CreateMessageParser(),
+            new DelegateDispatcher(_ => Task.CompletedTask),
+            logger,
+            new CapturingClientDataSender([]),
+            lifetime,
+            disconnectedQueue,
+            Options.Create(new MyTelegramGatewayServerOption { ThisDcId = 2 }));
+
+        var connection = new ResettingConnectionContext(
+            new ConnectionResetException("Connection reset by peer", new SocketException((int)SocketError.ConnectionReset)));
+
+        await handler.OnConnectedAsync(connection);
+
+        logs.ShouldNotContain(l => l.Level >= LogLevel.Error);
+        logs.ShouldContain(l => l.Level == LogLevel.Debug && l.EventId.Name == "ConnectionResetByPeer");
+    }
+
+    private sealed class CapturingLogger<T>(List<(LogLevel Level, EventId EventId)> logs) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            logs.Add((logLevel, eventId));
+    }
+
+    private sealed class StubHostApplicationLifetime : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => CancellationToken.None;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() { }
+    }
+
+    private sealed class NoopQueueProcessor<T> : IMessageQueueProcessor<T>
+    {
+        public void Enqueue(T message, long key) { }
+        public Task ProcessAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class ResettingPipeReader(Exception exception) : PipeReader
+    {
+        public override bool TryRead(out ReadResult result) { result = default; return false; }
+        public override ValueTask<ReadResult> ReadAsync(CancellationToken cancellationToken = default) => ValueTask.FromException<ReadResult>(exception);
+        public override void AdvanceTo(SequencePosition consumed) { }
+        public override void AdvanceTo(SequencePosition consumed, SequencePosition examined) { }
+        public override void CancelPendingRead() { }
+        public override void Complete(Exception? exception = null) { }
+    }
+
+    private sealed class ResettingConnectionContext(Exception readException) : ConnectionContext
+    {
+        private readonly Pipe _outPipe = new();
+        public override string ConnectionId { get; set; } = "reset-test-conn";
+        public override IFeatureCollection Features { get; } = new FeatureCollection();
+        public override IDictionary<object, object?> Items { get; set; } = new Dictionary<object, object?>();
+        public override IDuplexPipe Transport { get; set; } = new DuplexPipePair(new ResettingPipeReader(readException), new Pipe().Writer);
+        public override EndPoint? RemoteEndPoint { get; set; } = new IPEndPoint(IPAddress.Loopback, 12345);
+        public override EndPoint? LocalEndPoint { get; set; } = new IPEndPoint(IPAddress.Loopback, 443);
+
+        private sealed class DuplexPipePair(PipeReader input, PipeWriter output) : IDuplexPipe
+        {
+            public PipeReader Input { get; } = input;
+            public PipeWriter Output { get; } = output;
+        }
     }
 
     private sealed class DelegateDispatcher(Func<IMtpMessage, Task> onDispatch) : IMtpMessageDispatcher

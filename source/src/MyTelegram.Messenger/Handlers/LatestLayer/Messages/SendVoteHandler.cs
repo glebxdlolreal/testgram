@@ -50,13 +50,13 @@ internal sealed class SendVoteHandler(
         var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId, ownerPeerId), default);
         if (pollId == null)
         {
-            RpcErrors.RpcErrors400.PollQuestionInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
         var pollReadModel = await queryProcessor.ProcessAsync(new GetPollQuery(pollId!.Value));
         if (pollReadModel == null)
         {
-            RpcErrors.RpcErrors400.PollQuestionInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
         if (pollReadModel!.Closed || (pollReadModel.CloseDate is > 0 && pollReadModel.CloseDate <= CurrentDate))

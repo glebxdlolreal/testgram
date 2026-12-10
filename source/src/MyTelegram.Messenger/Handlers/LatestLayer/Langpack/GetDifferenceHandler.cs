@@ -13,7 +13,13 @@ internal sealed class GetDifferenceHandler(ILanguageCacheService languageCacheSe
 {
     protected override async Task<ILangPackDifference> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Langpack.RequestGetDifference obj)
     {
-        var texts = await languageCacheService.GetLanguageDifferenceAsync(obj.LangCode, obj.LangPack, obj.FromVersion);
+        var langPack = LangPackFallbackHelper.Resolve(obj.LangPack, input.DeviceType);
+        var texts = await languageCacheService.GetLanguageDifferenceAsync(obj.LangCode, langPack, obj.FromVersion);
+        if (texts.Count == 0 && LangPackFallbackHelper.CanFallbackToDefault(obj.LangPack, langPack))
+        {
+            texts = await languageCacheService.GetLanguageDifferenceAsync(
+                obj.LangCode, LangPackFallbackHelper.DefaultLangPack, obj.FromVersion);
+        }
         var version = texts.FirstOrDefault()?.LanguageVersion ?? obj.FromVersion;
         var langPackDifference = new TLangPackDifference
         {

@@ -16,7 +16,14 @@ internal sealed class GetLanguageHandler(ILanguageCacheService languageCacheServ
 {
     protected override async Task<ILangPackLanguage> HandleCoreAsync(IRequestInput input, RequestGetLanguage obj)
     {
-        var languageReadModel = await languageCacheService.GetLanguageAsync(obj.LangCode, obj.LangPack);
+        var langPack = LangPackFallbackHelper.Resolve(obj.LangPack, input.DeviceType);
+        var languageReadModel = await languageCacheService.GetLanguageAsync(obj.LangCode, langPack);
+        if (languageReadModel == null && LangPackFallbackHelper.CanFallbackToDefault(obj.LangPack, langPack))
+        {
+            langPack = LangPackFallbackHelper.DefaultLangPack;
+            languageReadModel = await languageCacheService.GetLanguageAsync(obj.LangCode, langPack);
+        }
+
         if (languageReadModel == null)
         {
             RpcErrors.RpcErrors400.LangPackInvalid.ThrowRpcError();

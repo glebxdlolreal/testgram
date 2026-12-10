@@ -39,6 +39,8 @@ public interface IStoryMediaService
     /// Throws <c>MEDIA_EMPTY</c> / <c>MEDIA_TYPE_INVALID</c> rather than a bare exception on failure.
     /// </summary>
     Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media);
+
+    Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media, long uploaderUserId);
 }
 
 /// <summary>
@@ -54,9 +56,12 @@ public class StoryMediaService(
     IMongoDatabase mongoDatabase,
     ILogger<StoryMediaService> logger) : IStoryMediaService, ITransientDependency
 {
-    public async Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media)
+    public Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media) =>
+        SaveStoryMediaAsync(media, 0);
+
+    public async Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media, long uploaderUserId)
     {
-        var savedMedia = await mediaHelper.SaveMediaAsync(media);
+        var savedMedia = await mediaHelper.SaveMediaAsync(media, uploaderUserId);
         if (savedMedia == null)
         {
             RpcErrors.RpcErrors400.MediaEmpty.ThrowRpcError();

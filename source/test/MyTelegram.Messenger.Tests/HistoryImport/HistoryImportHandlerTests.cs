@@ -290,7 +290,7 @@ public class HistoryImportHandlerTests
     private static IHistoryImportFileReader FileReader(IMongoDatabase database)
     {
         var mediaHelper = new Mock<IMediaHelper>(MockBehavior.Loose);
-        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>())).ReturnsAsync((IMessageMedia?)null);
+        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>(), It.IsAny<long>())).ReturnsAsync((IMessageMedia?)null);
 
         return new HistoryImportFileReader(database, mediaHelper.Object,
             new Mock<IStoredFileStorage>(MockBehavior.Loose).Object,
@@ -300,7 +300,7 @@ public class HistoryImportHandlerTests
     private static object CreateUploadHandler(IHistoryImportStore store)
     {
         var mediaHelper = new Mock<IMediaHelper>(MockBehavior.Loose);
-        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>()))
+        mediaHelper.Setup(p => p.SaveMediaAsync(It.IsAny<IInputMedia>(), It.IsAny<long>()))
             .ReturnsAsync(new TMessageMediaEmpty());
 
         return Activate("UploadImportedMediaHandler", PeerHelper(), Validator(), store, mediaHelper.Object);

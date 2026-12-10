@@ -83,10 +83,11 @@ func layerForHeight(height, layers int) int {
 }
 
 // openDataChannel makes the offer carry an SCTP section. The channel itself is pre-negotiated
-// on a stream tgcalls never uses, so nothing is sent on it; the client's own channel arrives
-// through OnDataChannel when its DCEP OPEN does.
+// on a high stream ID well above the low even/odd IDs (0, 1, ...) that tgcalls allocates via
+// RFC 8832 DCEP depending on its DTLS role, so nothing collides with the client's "data"
+// channel when its DCEP OPEN arrives through OnDataChannel.
 func (p *Participant) openDataChannel() error {
-	negotiated, id := true, uint16(1)
+	negotiated, id := true, uint16(255)
 	if _, err := p.pc.CreateDataChannel("sfu", &webrtc.DataChannelInit{Negotiated: &negotiated, ID: &id}); err != nil {
 		return err
 	}
