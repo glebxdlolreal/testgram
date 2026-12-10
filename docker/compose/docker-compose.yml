@@ -2,6 +2,132 @@
   tg-net:
     driver: bridge
 
+# Shared help.getAppConfig overrides forwarded to both messenger-command-server and
+# messenger-query-server so server-side limit enforcement and client-advertised appConfig
+# always match. Empty values leave AppConfigHelper defaults intact; App__AppConfig__OverridesJson
+# can override or remove (via JSON null) any of the 300+ keys without editing this file.
+x-app-config-env: &app-config-env
+  App__AppConfig__BroadcastOnChange: ${App__AppConfig__BroadcastOnChange:-true}
+  App__AppConfig__BroadcastDelaySeconds: ${App__AppConfig__BroadcastDelaySeconds:-2}
+  App__AppConfig__OverridesJson: ${App__AppConfig__OverridesJson:-}
+  App__AppConfig__summarize_enabled: ${App__AppConfig__summarize_enabled:-}
+  App__AppConfig__aicompose_tone_examples_num: ${App__AppConfig__aicompose_tone_examples_num:-}
+  App__AppConfig__aicompose_tone_prompt_length_max: ${App__AppConfig__aicompose_tone_prompt_length_max:-}
+  App__AppConfig__aicompose_tone_saved_limit_default: ${App__AppConfig__aicompose_tone_saved_limit_default:-}
+  App__AppConfig__aicompose_tone_saved_limit_premium: ${App__AppConfig__aicompose_tone_saved_limit_premium:-}
+  App__AppConfig__aicompose_tone_title_length_max: ${App__AppConfig__aicompose_tone_title_length_max:-}
+  App__AppConfig__translations_manual_enabled: ${App__AppConfig__translations_manual_enabled:-}
+  App__AppConfig__translations_auto_enabled: ${App__AppConfig__translations_auto_enabled:-}
+  App__AppConfig__transcribe_audio_trial_weekly_number: ${App__AppConfig__transcribe_audio_trial_weekly_number:-}
+  App__AppConfig__transcribe_audio_trial_duration_max: ${App__AppConfig__transcribe_audio_trial_duration_max:-}
+  App__AppConfig__speech_to_text: ${App__AppConfig__speech_to_text:-}
+  App__AppConfig__message_length_limit_default: ${App__AppConfig__message_length_limit_default:-}
+  App__AppConfig__message_length_limit_premium: ${App__AppConfig__message_length_limit_premium:-}
+  App__AppConfig__caption_length_limit_default: ${App__AppConfig__caption_length_limit_default:-}
+  App__AppConfig__caption_length_limit_premium: ${App__AppConfig__caption_length_limit_premium:-}
+  App__AppConfig__message_primary_edited_date: ${App__AppConfig__message_primary_edited_date:-}
+  App__AppConfig__message_typing_draft_ttl: ${App__AppConfig__message_typing_draft_ttl:-}
+  App__AppConfig__quote_length_max: ${App__AppConfig__quote_length_max:-}
+  App__AppConfig__rich_message_posting: ${App__AppConfig__rich_message_posting:-}
+  App__AppConfig__rich_message_length_limit: ${App__AppConfig__rich_message_length_limit:-}
+  App__AppConfig__rich_message_max_blocks: ${App__AppConfig__rich_message_max_blocks:-}
+  App__AppConfig__rich_message_max_depth: ${App__AppConfig__rich_message_max_depth:-}
+  App__AppConfig__rich_message_max_media: ${App__AppConfig__rich_message_max_media:-}
+  App__AppConfig__rich_message_max_table_cols: ${App__AppConfig__rich_message_max_table_cols:-}
+  App__AppConfig__news_feed: ${App__AppConfig__news_feed:-}
+  App__AppConfig__poll_answers_max: ${App__AppConfig__poll_answers_max:-}
+  App__AppConfig__poll_answer_delete_period: ${App__AppConfig__poll_answer_delete_period:-}
+  App__AppConfig__poll_close_period_max: ${App__AppConfig__poll_close_period_max:-}
+  App__AppConfig__poll_countries_max: ${App__AppConfig__poll_countries_max:-}
+  App__AppConfig__poll_question_length_max: ${App__AppConfig__poll_question_length_max:-}
+  App__AppConfig__poll_answer_length_max: ${App__AppConfig__poll_answer_length_max:-}
+  App__AppConfig__poll_solution_length_max: ${App__AppConfig__poll_solution_length_max:-}
+  App__AppConfig__poll_caption_length_max: ${App__AppConfig__poll_caption_length_max:-}
+  App__AppConfig__todo_items_max: ${App__AppConfig__todo_items_max:-}
+  App__AppConfig__todo_title_length_max: ${App__AppConfig__todo_title_length_max:-}
+  App__AppConfig__todo_item_length_max: ${App__AppConfig__todo_item_length_max:-}
+  App__AppConfig__premium_purchase_blocked: ${App__AppConfig__premium_purchase_blocked:-}
+  App__AppConfig__premium_bot_username: ${App__AppConfig__premium_bot_username:-}
+  App__AppConfig__premium_gift_attach_menu_icon: ${App__AppConfig__premium_gift_attach_menu_icon:-}
+  App__AppConfig__premium_gift_text_field_icon: ${App__AppConfig__premium_gift_text_field_icon:-}
+  App__AppConfig__premium_promo_order: ${App__AppConfig__premium_promo_order:-}
+  App__AppConfig__stars_purchase_blocked: ${App__AppConfig__stars_purchase_blocked:-}
+  App__AppConfig__stars_gifts_enabled: ${App__AppConfig__stars_gifts_enabled:-}
+  App__AppConfig__stars_paid_messages_available: ${App__AppConfig__stars_paid_messages_available:-}
+  App__AppConfig__stars_paid_reactions_available: ${App__AppConfig__stars_paid_reactions_available:-}
+  App__AppConfig__stars_paid_message_amount_max: ${App__AppConfig__stars_paid_message_amount_max:-}
+  App__AppConfig__stars_paid_post_amount_max: ${App__AppConfig__stars_paid_post_amount_max:-}
+  App__AppConfig__stars_paid_reaction_amount_max: ${App__AppConfig__stars_paid_reaction_amount_max:-}
+  App__AppConfig__stars_groupcall_message_amount_max: ${App__AppConfig__stars_groupcall_message_amount_max:-}
+  App__AppConfig__stars_live_stream_pin_amount_max: ${App__AppConfig__stars_live_stream_pin_amount_max:-}
+  App__AppConfig__stars_spend_topup_invoice_disabled: ${App__AppConfig__stars_spend_topup_invoice_disabled:-}
+  App__AppConfig__stars_resale_ton_topup_enabled: ${App__AppConfig__stars_resale_ton_topup_enabled:-}
+  App__AppConfig__stars_rating_learnmore_url: ${App__AppConfig__stars_rating_learnmore_url:-}
+  App__AppConfig__stargifts_blocked: ${App__AppConfig__stargifts_blocked:-}
+  App__AppConfig__stargifts_craft_minted_first_source: ${App__AppConfig__stargifts_craft_minted_first_source:-}
+  App__AppConfig__stargifts_fixed_sale_enabled: ${App__AppConfig__stargifts_fixed_sale_enabled:-}
+  App__AppConfig__stargifts_fragment_resale_enabled: ${App__AppConfig__stargifts_fragment_resale_enabled:-}
+  App__AppConfig__onchain_stargift_offers_enabled: ${App__AppConfig__onchain_stargift_offers_enabled:-}
+  App__AppConfig__stargifts_merged_resale_collections_limit: ${App__AppConfig__stargifts_merged_resale_collections_limit:-}
+  App__AppConfig__stargifts_stars_resale: ${App__AppConfig__stargifts_stars_resale:-}
+  App__AppConfig__stargifts_ton_resale: ${App__AppConfig__stargifts_ton_resale:-}
+  App__AppConfig__enable_gifts_in_profile: ${App__AppConfig__enable_gifts_in_profile:-}
+  App__AppConfig__starref_program_allowed: ${App__AppConfig__starref_program_allowed:-}
+  App__AppConfig__starref_connect_allowed: ${App__AppConfig__starref_connect_allowed:-}
+  App__AppConfig__starref_min_commission_permille: ${App__AppConfig__starref_min_commission_permille:-}
+  App__AppConfig__starref_max_commission_permille: ${App__AppConfig__starref_max_commission_permille:-}
+  App__AppConfig__giveaway_gifts_purchase_available: ${App__AppConfig__giveaway_gifts_purchase_available:-}
+  App__AppConfig__community_peers_limit: ${App__AppConfig__community_peers_limit:-}
+  App__AppConfig__community_bot_peers_limit: ${App__AppConfig__community_bot_peers_limit:-}
+  App__AppConfig__ephemeral_welcome_messages_max: ${App__AppConfig__ephemeral_welcome_messages_max:-}
+  App__AppConfig__hidden_members_group_size_min: ${App__AppConfig__hidden_members_group_size_min:-}
+  App__AppConfig__telegram_antispam_group_size_min: ${App__AppConfig__telegram_antispam_group_size_min:-}
+  App__AppConfig__forum_upgrade_participants_min: ${App__AppConfig__forum_upgrade_participants_min:-}
+  App__AppConfig__channel_color_level_min: ${App__AppConfig__channel_color_level_min:-}
+  App__AppConfig__channel_profile_color_level_min: ${App__AppConfig__channel_profile_color_level_min:-}
+  App__AppConfig__stories_posting: ${App__AppConfig__stories_posting:-}
+  App__AppConfig__stories_entities: ${App__AppConfig__stories_entities:-}
+  App__AppConfig__stories_all_hidden: ${App__AppConfig__stories_all_hidden:-}
+  App__AppConfig__stories_export_nopublic_link: ${App__AppConfig__stories_export_nopublic_link:-}
+  App__AppConfig__story_expire_period: ${App__AppConfig__story_expire_period:-}
+  App__AppConfig__story_weather_preload: ${App__AppConfig__story_weather_preload:-}
+  App__AppConfig__group_call_message_length_limit: ${App__AppConfig__group_call_message_length_limit:-}
+  App__AppConfig__group_call_message_ttl: ${App__AppConfig__group_call_message_ttl:-}
+  App__AppConfig__group_call_dred_loss: ${App__AppConfig__group_call_dred_loss:-}
+  App__AppConfig__conference_call_size_limit: ${App__AppConfig__conference_call_size_limit:-}
+  App__AppConfig__confcall_use_vp8: ${App__AppConfig__confcall_use_vp8:-}
+  App__AppConfig__settings_display_passkeys: ${App__AppConfig__settings_display_passkeys:-}
+  App__AppConfig__ios_display_passkeys: ${App__AppConfig__ios_display_passkeys:-}
+  App__AppConfig__passkeys_account_passkeys_max: ${App__AppConfig__passkeys_account_passkeys_max:-}
+  App__AppConfig__bots_create_limit_default: ${App__AppConfig__bots_create_limit_default:-}
+  App__AppConfig__bots_create_limit_premium: ${App__AppConfig__bots_create_limit_premium:-}
+  App__AppConfig__bot_additional_usernames_limit: ${App__AppConfig__bot_additional_usernames_limit:-}
+  App__AppConfig__bot_allowed_suffixes: ${App__AppConfig__bot_allowed_suffixes:-}
+  App__AppConfig__bot_invites_enabled: ${App__AppConfig__bot_invites_enabled:-}
+  App__AppConfig__agent_bot_ids: ${App__AppConfig__agent_bot_ids:-}
+  App__AppConfig__gif_search_username: ${App__AppConfig__gif_search_username:-}
+  App__AppConfig__gif_search_branding: ${App__AppConfig__gif_search_branding:-}
+  App__AppConfig__music_search_username: ${App__AppConfig__music_search_username:-}
+  App__AppConfig__weather_search_username: ${App__AppConfig__weather_search_username:-}
+  App__AppConfig__stories_venue_search_username: ${App__AppConfig__stories_venue_search_username:-}
+  App__AppConfig__wallet_available: ${App__AppConfig__wallet_available:-}
+  App__AppConfig__wallet_staking: ${App__AppConfig__wallet_staking:-}
+  App__AppConfig__wallet_transfer_min_nanos: ${App__AppConfig__wallet_transfer_min_nanos:-}
+  App__AppConfig__wallet_gasless_min_nanos: ${App__AppConfig__wallet_gasless_min_nanos:-}
+  App__AppConfig__wallet_gasless_daily_transfers: ${App__AppConfig__wallet_gasless_daily_transfers:-}
+  App__AppConfig__old_wallet_bot_username: ${App__AppConfig__old_wallet_bot_username:-}
+  App__AppConfig__ton_blockchain_explorer_url: ${App__AppConfig__ton_blockchain_explorer_url:-}
+  App__AppConfig__ton_proxy_address: ${App__AppConfig__ton_proxy_address:-}
+  App__AppConfig__widgets_disabled: ${App__AppConfig__widgets_disabled:-}
+  App__AppConfig__web_widgets_disabled: ${App__AppConfig__web_widgets_disabled:-}
+  App__AppConfig__widgets_processes: ${App__AppConfig__widgets_processes:-}
+  App__AppConfig__pkpass_preview_disabled: ${App__AppConfig__pkpass_preview_disabled:-}
+  App__AppConfig__youtube_pip: ${App__AppConfig__youtube_pip:-}
+  App__AppConfig__freeze_appeal_url: ${App__AppConfig__freeze_appeal_url:-}
+  App__AppConfig__whitelisted_domains: ${App__AppConfig__whitelisted_domains:-}
+  App__AppConfig__need_age_video_verification: ${App__AppConfig__need_age_video_verification:-}
+  App__AppConfig__whitelisted_bots: ${App__AppConfig__whitelisted_bots:-}
+
 services:
   ### Redis
   redis:
@@ -510,6 +636,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      <<: *app-config-env
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
       Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
@@ -719,6 +846,7 @@ services:
     networks:
       - tg-net
     environment:
+      <<: *app-config-env
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
       Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}

@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.Emoji;
 using MyTelegram.Messenger.Services.Profile;
 using MyTelegram.Messenger.Services.Transcription;
@@ -21,7 +23,9 @@ internal sealed class GetAppConfigHandler(
     IStarsSubscriptionSuggestionService starsSubscriptionSuggestionService,
     IUserAppService userAppService,
     IDismissedSuggestionAppService dismissedSuggestionAppService,
-    IFactCheckService factCheckService)
+    IFactCheckService factCheckService,
+    IQueryProcessor? queryProcessor = null,
+    IAiTextService? aiTextService = null)
     : RpcResultObjectHandler<Schema.Help.RequestGetAppConfig, Schema.Help.IAppConfig>
 {
     private const string PremiumPurchaseBlockedKey = "premium_purchase_blocked";
@@ -32,11 +36,17 @@ internal sealed class GetAppConfigHandler(
     private const string PendingSuggestionsKey = "pending_suggestions";
     private const string DismissedSuggestionsKey = "dismissed_suggestions";
     private const string CanEditFactcheckKey = "can_edit_factcheck";
+    private const string PhoneCountryIso2Key = "phone_country_iso2";
+    private const string CallRequestsDisabledKey = "call_requests_disabled";
+    private const string SummarizeEnabledKey = "summarize_enabled";
     private const int StarsSubscriptionLowBalanceHashSalt = 0x5353424c;
     private const int BirthdaySetupHashSalt = 0x42445354;
     private const int BirthdayContactsTodayHashSalt = 0x42444354;
     private const int DismissedSuggestionsHashSalt = 0x44534d53;
     private const int CanEditFactcheckHashSalt = 0x46434544;
+    private const int PhoneCountryIso2HashSalt = 0x50484343;
+    private const int CallRequestsDisabledHashSalt = 0x43524453;
+    private const int SummarizeEnabledHashSalt = 0x53554d45;
 
     protected override async Task<Schema.Help.IAppConfig> HandleCoreAsync(IRequestInput input,
         Schema.Help.RequestGetAppConfig obj)
@@ -106,11 +116,14 @@ internal sealed class GetAppConfigHandler(
             hash = unchecked(hash * 31 + StarsPurchaseBlockedHashSalt);
         }
 
-        // Per-account pending_suggestions:
+        // Per-account pending_suggestions & phone_country_iso2:
         // - STARS_SUBSCRIPTION_LOW_BALANCE when star balance cannot renew an expiring subscription
         // - BIRTHDAY_SETUP when the user has not set a birthday and has not dismissed the suggestion
         // - BIRTHDAY_CONTACTS_TODAY (inverted suggestion) when dismissed by the user or auto-dismissed
         //   after gifting Premium to a birthday contact. See https://corefork.telegram.org/api/profile#birthday
+        // - phone_country_iso2: two-letter ISO 3166-1 alpha-2 code derived from the user's phone number
+        //   for country-restricted polls. See https://corefork.telegram.org/api/poll#country-restricted-polls
+        IUserReadModel? selfUser = null;
         if (input.UserId != 0 && config is TJsonObject suggestionsObject)
         {
             var extraSuggestions = new List<string>();
@@ -121,7 +134,7 @@ internal sealed class GetAppConfigHandler(
             }
 
             var dismissed = await dismissedSuggestionAppService.GetDismissedAsync(input.UserId) ?? [];
-            var selfUser = await userAppService.GetAsync((long?)input.UserId);
+            selfUser = await userAppService.GetAsync((long?)input.UserId);
             if (selfUser != null && !selfUser.Bot && selfUser.Birthday == null &&
                 !dismissed.Contains(BirthdayHelper.BirthdaySetupSuggestion))
             {
@@ -208,6 +221,77 @@ internal sealed class GetAppConfigHandler(
             };
 
             hash = unchecked(hash * 31 + CanEditFactcheckHashSalt);
+        }
+
+        // Per-account phone_country_iso2: strictly ISO 3166-1 alpha-2 (omits anonymous Fragment "FT").
+        // Folded into the hash so a phone number change invalidates cached client configuration.
+        if (selfUser is { Bot: false } && config is TJsonObject phoneCountryObject)
+        {
+            var iso2 = PhoneCountryResolver.ResolveIso2(selfUser.PhoneNumber);
+            if (!string.IsNullOrEmpty(iso2) && !string.Equals(iso2, "FT", StringComparison.Ordinal))
+            {
+                config = new TJsonObject
+                {
+                    Value = new TVector<IJSONObjectValue>(phoneCountryObject.Value
+                        .Where(p => p is not TJsonObjectValue { Key: PhoneCountryIso2Key })
+                        .Append(new TJsonObjectValue { Key = PhoneCountryIso2Key, Value = new TJsonString { Value = iso2 } }))
+                };
+
+                hash = unchecked(hash * 31 + PhoneCountryIso2HashSalt);
+                foreach (var ch in iso2)
+                {
+                    hash = unchecked(hash * 31 + ch);
+                }
+            }
+        }
+
+        // Per-session call_requests_disabled: omitted when calls are allowed (so tdesktop falls back to
+        // its live authorizations->callsDisabledHere() setting), emitted as true when the caller's
+        // authorization has disabled incoming calls via account.changeAuthorizationSettings.
+        // See https://corefork.telegram.org/api/config#call-requests-disabled
+        if (input.UserId != 0 &&
+            input.PermAuthKeyId != 0 &&
+            queryProcessor != null &&
+            config is TJsonObject callDisabledObject)
+        {
+            var device = await queryProcessor.ProcessAsync(new GetDeviceByAuthKeyIdQuery(input.PermAuthKeyId));
+            if (device?.CallRequestsDisabled == true)
+            {
+                config = new TJsonObject
+                {
+                    Value = new TVector<IJSONObjectValue>(callDisabledObject.Value
+                        .Where(p => p is not TJsonObjectValue { Key: CallRequestsDisabledKey })
+                        .Append(new TJsonObjectValue { Key = CallRequestsDisabledKey, Value = new TJsonBool { Value = true } }))
+                };
+
+                hash = unchecked(hash * 31 + CallRequestsDisabledHashSalt);
+            }
+        }
+
+        // Server AI summarization capability (macOS LoomTelegramReadModels): AppConfigHelper
+        // auto-derives summarize_enabled from App:Ai (.env) when AiOptions is registered, and honors
+        // any explicit App__AppConfig__summarize_enabled override. Only fall back to aiTextService
+        // here when there is no explicit override and the base config differs from live state (e.g.
+        // unit tests constructing AppConfigHelper without AiOptions).
+        if (aiTextService != null &&
+            !appConfigHelper.HasExplicitOverride(SummarizeEnabledKey) &&
+            config is TJsonObject summarizeObject)
+        {
+            var currentSummarize = summarizeObject.Value
+                .OfType<TJsonObjectValue>()
+                .FirstOrDefault(p => p.Key == SummarizeEnabledKey)?.Value is TJsonBool { Value: true };
+            var liveSummarize = aiTextService.IsEnabled;
+            if (currentSummarize != liveSummarize)
+            {
+                config = new TJsonObject
+                {
+                    Value = new TVector<IJSONObjectValue>(summarizeObject.Value
+                        .Where(p => p is not TJsonObjectValue { Key: SummarizeEnabledKey })
+                        .Append(new TJsonObjectValue { Key = SummarizeEnabledKey, Value = new TJsonBool { Value = liveSummarize } }))
+                };
+
+                hash = unchecked(hash * 31 + SummarizeEnabledHashSalt);
+            }
         }
 
         if (obj.Hash == hash)

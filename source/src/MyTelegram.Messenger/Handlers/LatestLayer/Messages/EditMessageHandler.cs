@@ -81,9 +81,13 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditMessage obj)
     {
-        // The hard ceiling applies to every text; the tighter caption limit is applied further down,
-        // once the stored message is known to carry media.
-        MessageLengthHelper.ValidateMessage(obj.Message);
+        // The text ceiling applies to every text (4096 default, 8192 Premium); the tighter caption
+        // limit is applied further down, once the stored message is known to carry media.
+        if (obj.Message != null && obj.Message.Length > MessageLengthHelper.MessageLengthMax)
+        {
+            var sender = await userAppService.GetAsync((long?)input.UserId);
+            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false);
+        }
 
         // A bot's inputKeyboardButtonUrlAuth is input-only; clients get keyboardButtonUrlAuth.
         obj.ReplyMarkup = await urlAuthService.NormalizeAsync(input.UserId, obj.ReplyMarkup);

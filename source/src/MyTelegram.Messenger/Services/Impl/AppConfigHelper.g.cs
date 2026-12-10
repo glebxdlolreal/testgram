@@ -5,17 +5,9 @@ namespace MyTelegram.Messenger.Services.Impl;
 // https://corefork.telegram.org/api/config
 public partial class AppConfigHelper
 {
-    // Derived from the finished config in GetAppConfig, so every change to the table or to
-    // AddCustomConfig yields a new hash without a manual bump.
-    private static int _hash;
-    private static TJsonObject? _jsonValue;
-    public IJSONValue GetAppConfig()
+    private static TJsonObject BuildBaseAppConfig()
     {
-        if (_jsonValue != null)
-        {
-            return _jsonValue;
-        }
-        _jsonValue = new TJsonObject
+        return new TJsonObject
         {
             Value =
             [
@@ -24,6 +16,33 @@ public partial class AppConfigHelper
 
                 // The maximum UTF-8 length of bios of Premium users (integer)
                 new TJsonObjectValue { Key = "about_length_limit_premium", Value = new TJsonNumber { Value = 140 } },
+
+                // Bot user IDs rendered in compact/agent chat mode (array of int64, Android/iOS/macOS)
+                new TJsonObjectValue
+                {
+                    Key = "agent_bot_ids",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                        ]
+                    }
+                },
+
+                // Number of preview examples available for each custom AI composer tone, cycled via aicompose.getToneExample. (integer)
+                new TJsonObjectValue { Key = "aicompose_tone_examples_num", Value = new TJsonNumber { Value = 3 } },
+
+                // Maximum UTF-8 length of the prompt of a custom AI composer tone. (integer)
+                new TJsonObjectValue { Key = "aicompose_tone_prompt_length_max", Value = new TJsonNumber { Value = 1024 } },
+
+                // Maximum number of custom AI composer tones a non-Premium user may install. (integer)
+                new TJsonObjectValue { Key = "aicompose_tone_saved_limit_default", Value = new TJsonNumber { Value = 5 } },
+
+                // Maximum number of custom AI composer tones a Premium user may install. (integer)
+                new TJsonObjectValue { Key = "aicompose_tone_saved_limit_premium", Value = new TJsonNumber { Value = 20 } },
+
+                // Maximum UTF-8 length of the title of a custom AI composer tone. (integer)
+                new TJsonObjectValue { Key = "aicompose_tone_title_length_max", Value = new TJsonNumber { Value = 12 } },
 
                 // An unconfirmed session » will be autoconfirmed this many seconds after login. (integer)
                 new TJsonObjectValue { Key = "authorization_autoconfirm_period", Value = new TJsonNumber { Value = 604800 } },
@@ -60,6 +79,28 @@ public partial class AppConfigHelper
 
                 // The number of additional boost slots that the current user will receive when gifting a Telegram Premium subscription.
                 new TJsonObjectValue { Key = "boosts_per_sent_gift", Value = new TJsonNumber { Value = 3 } },
+
+                // Maximum number of additional (secondary) usernames that can be assigned to a bot. (integer, TDLib/Android)
+                new TJsonObjectValue { Key = "bot_additional_usernames_limit", Value = new TJsonNumber { Value = 2 } },
+
+                // Allowed username suffixes when creating a bot. (array of strings, TDLib/Android/WebA)
+                new TJsonObjectValue
+                {
+                    Key = "bot_allowed_suffixes",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                            new TJsonString { Value = "bot" },
+                        ]
+                    }
+                },
+
+                // Whether to disable background blur in fullscreen bot mini apps. (boolean, Android)
+                new TJsonObjectValue { Key = "bot_fullscreen_blur_disable", Value = new TJsonBool { Value = false } },
+
+                // Whether bot invite links feature is enabled. (boolean, TDLib)
+                new TJsonObjectValue { Key = "bot_invites_enabled", Value = new TJsonBool { Value = false } },
 
                 // Maximum number of main mini app previews » that can be added for a localization. (integer)
                 new TJsonObjectValue { Key = "bot_preview_medias_max", Value = new TJsonNumber { Value = 12 } },
@@ -116,17 +157,23 @@ public partial class AppConfigHelper
                 // feature when this is "disabled" (MessagesController.isTranslationsAutoEnabled).
                 new TJsonObjectValue { Key = "translations_auto_enabled", Value = new TJsonString { Value = "enabled" } },
 
-                // After reaching at least this boost level », channels gain the ability to change their message accent palette emoji ».  (integer)
+                // After reaching at least this boost level », channels gain the ability to change their message accent palette emoji ».  (integer)
                 new TJsonObjectValue { Key = "channel_bg_icon_level_min", Value = new TJsonNumber { Value = 4 } },
 
-                // After reaching at least this boost level », channels gain the ability to set any custom wallpaper, not just fill channel wallpapers, see here » for more info.  (integer)
+                // Minimum boost level for channels to change their name accent color. (integer, live/TDLib/macOS)
+                new TJsonObjectValue { Key = "channel_color_level_min", Value = new TJsonNumber { Value = 5 } },
+
+                // After reaching at least this boost level », channels gain the ability to set any custom wallpaper, not just fill channel wallpapers, see here » for more info.  (integer)
                 new TJsonObjectValue { Key = "channel_custom_wallpaper_level_min", Value = new TJsonNumber { Value = 10 } },
 
-                // After reaching at least this boost level », channels gain the ability to change their status emoji ».  (integer)
+                // After reaching at least this boost level », channels gain the ability to change their status emoji ».  (integer)
                 new TJsonObjectValue { Key = "channel_emoji_status_level_min", Value = new TJsonNumber { Value = 8 } },
 
-                // After reaching at least this boost level » and the boost level specified in the channel_min_level field of the help.peerColorOption constructor for the chosen palette, channels gain the ability to change the emoji and color used in the profile accent palette ».  (integer)
+                // After reaching at least this boost level » and the boost level specified in the channel_min_level field of the help.peerColorOption constructor for the chosen palette, channels gain the ability to change the emoji and color used in the profile accent palette ».  (integer)
                 new TJsonObjectValue { Key = "channel_profile_bg_icon_level_min", Value = new TJsonNumber { Value = 7 } },
+
+                // Minimum boost level for channels to change their profile accent color. (integer, macOS)
+                new TJsonObjectValue { Key = "channel_profile_color_level_min", Value = new TJsonNumber { Value = 5 } },
 
                 // After reaching at least this boost level, channel owners may disable ads on the channel for all users using channels.restrictSponsoredMessages.  (integer)
                 new TJsonObjectValue { Key = "channel_restrict_sponsored_level_min", Value = new TJsonNumber { Value = 50 } },
@@ -170,7 +217,16 @@ public partial class AppConfigHelper
                 // Maximum number of shareable folders Premium users may have. (integer)
                 new TJsonObjectValue { Key = "chatlists_joined_limit_premium", Value = new TJsonNumber { Value = 20 } },
 
-                //  
+                // Maximum number of bots that can be linked to a community. (integer, live/TDLib/Android/tweb/tdesktop)
+                new TJsonObjectValue { Key = "community_bot_peers_limit", Value = new TJsonNumber { Value = 100 } },
+
+                // Maximum number of chats/channels that can be linked to a community. (integer, live/TDLib/Android/iOS/macOS/tweb/tdesktop)
+                new TJsonObjectValue { Key = "community_peers_limit", Value = new TJsonNumber { Value = 100 } },
+
+                // Whether to prioritize VP8 in conference calls. (boolean, tdesktop)
+                new TJsonObjectValue { Key = "confcall_use_vp8", Value = new TJsonBool { Value = false } },
+
+                // Maximum number of participants in a conference call. (integer)
                 new TJsonObjectValue { Key = "conference_call_size_limit", Value = new TJsonNumber { Value = 200 } },
 
                 // Default emoji status stickerset ID. (integer)
@@ -334,6 +390,12 @@ public partial class AppConfigHelper
                 // Maximum UTF-8 length of fact-checks ».  (integer)
                 new TJsonObjectValue { Key = "factcheck_length_limit", Value = new TJsonNumber { Value = 1024 } },
 
+                // Whether to show the Gifts tab in profiles. (boolean, Android)
+                new TJsonObjectValue { Key = "enable_gifts_in_profile", Value = new TJsonBool { Value = true } },
+
+                // Maximum number of ephemeral welcome messages in a chat. (integer, live/TDLib/Android/macOS/tweb/tdesktop)
+                new TJsonObjectValue { Key = "ephemeral_welcome_messages_max", Value = new TJsonNumber { Value = 3 } },
+
                 // List of phone number prefixes for anonymous Fragment phone numbers. (array of strings).
                 new TJsonObjectValue
                 {
@@ -347,11 +409,17 @@ public partial class AppConfigHelper
                     }
                 },
 
-                //  
+                // URL a frozen account can open to submit an appeal. (string, docs/TDLib/all clients)
+                new TJsonObjectValue { Key = "freeze_appeal_url", Value = new TJsonString { Value = "https://t.me/spambot" } },
+
+                // Unix timestamp since when the account is frozen; 0 if not frozen. (integer)
                 new TJsonObjectValue { Key = "freeze_since_date", Value = new TJsonNumber { Value = 0 } },
 
-                //  
+                // Unix timestamp until when the account is frozen; 0 if not frozen. (integer)
                 new TJsonObjectValue { Key = "freeze_until_date", Value = new TJsonNumber { Value = 0 } },
+
+                // Whether clients should use experimental upload.getFile download parameters. (boolean, live/TDLib/Android/tweb)
+                new TJsonObjectValue { Key = "getfile_experimental_params", Value = new TJsonBool { Value = false } },
 
                 // Specifies the name of the service providing GIF search through gif_search_username (string)
                 new TJsonObjectValue { Key = "gif_search_branding", Value = new TJsonString { Value = "tenor" } },
@@ -411,6 +479,15 @@ public partial class AppConfigHelper
                 // After reaching at least this boost level », supergroups gain the ability to set a fill supergroup wallpaper, see here » for more info.  (integer)
                 new TJsonObjectValue { Key = "group_wallpaper_level_min", Value = new TJsonNumber { Value = 9 } },
 
+                // Opus DRED packet loss percentage for group call senders (0..100). (integer, Android/tweb)
+                new TJsonObjectValue { Key = "group_call_dred_loss", Value = new TJsonNumber { Value = 25 } },
+
+                // Maximum UTF-8 length of a text message sent during a group call or live video stream. (integer, docs/TDLib/Android/iOS/macOS/tdesktop)
+                new TJsonObjectValue { Key = "group_call_message_length_limit", Value = new TJsonNumber { Value = 128 } },
+
+                // Number of seconds a text message sent during a group call or live video stream stays displayed before disappearing. (integer, docs/TDLib/Android/iOS/macOS/tdesktop)
+                new TJsonObjectValue { Key = "group_call_message_ttl", Value = new TJsonNumber { Value = 10 } },
+
                 // Maximum number of participants in a group call (livestreams allow ∞ participants) (integer)
                 new TJsonObjectValue { Key = "groupcall_video_participants_max", Value = new TJsonNumber { Value = 1000 } },
 
@@ -438,6 +515,12 @@ public partial class AppConfigHelper
                 // Maximum UTF-8 length of the business introduction title ». (integer)
                 new TJsonObjectValue { Key = "intro_title_length_limit", Value = new TJsonNumber { Value = 32 } },
 
+                // iOS parallel channel state reset flag. (integer, live/tweb/TGX)
+                new TJsonObjectValue { Key = "ios_disable_parallel_channel_reset", Value = new TJsonNumber { Value = 1 } },
+
+                // Whether iOS displays Passkeys in Privacy & Security settings (PrivacyAndSecurityController checks key presence). (boolean, live/TDLib/iOS)
+                new TJsonObjectValue { Key = "ios_display_passkeys", Value = new TJsonBool { Value = true } },
+
                 // Whether app clients should start a keepalive service to keep the app running and fetch updates even when the app is closed (boolean)
                 new TJsonObjectValue { Key = "keep_alive_service", Value = new TJsonBool { Value = true } },
 
@@ -447,8 +530,32 @@ public partial class AppConfigHelper
                 // The maximum number of custom emojis that may be present in a message. (integer)
                 new TJsonObjectValue { Key = "message_animated_emoji_max", Value = new TJsonNumber { Value = 100 } },
 
+                // Maximum UTF-8 length of a text message sent by non-Premium users. (integer, live/TDLib/Android/tdesktop/WebA)
+                new TJsonObjectValue { Key = "message_length_limit_default", Value = new TJsonNumber { Value = 4096 } },
+
+                // Maximum UTF-8 length of a text message sent by Premium users. (integer, live/TDLib/Android/tdesktop/WebA)
+                new TJsonObjectValue { Key = "message_length_limit_premium", Value = new TJsonNumber { Value = 8192 } },
+
+                // If true, display the edit timestamp as the primary timestamp on edited messages. (boolean, TDLib/Android/iOS/macOS/tweb/WebA)
+                new TJsonObjectValue { Key = "message_primary_edited_date", Value = new TJsonBool { Value = false } },
+
+                // Live bot streaming draft messages should be deleted automatically by clients after this many seconds. (integer, docs/TDLib/Android/tweb/WebA)
+                new TJsonObjectValue { Key = "message_typing_draft_ttl", Value = new TJsonNumber { Value = 30 } },
+
+                // Username of the inline bot used to search for music. (string, live/docs/TDLib/all clients)
+                new TJsonObjectValue { Key = "music_search_username", Value = new TJsonString { Value = "ugcmusicbot" } },
+
                 // If true, the globalPrivacySettings.new_noncontact_peers_require_premium setting may be enabled even if we don't have a Premium account, see here » for more info.  (boolean)
                 new TJsonObjectValue { Key = "new_noncontact_peers_require_premium_without_ownpremium", Value = new TJsonBool { Value = false } },
+
+                // Availability of the News main tab ("enabled" | "premium" | "disabled"). Disabled here because feed.getFeed has no backing feed yet (tdesktop defaults absent to "enabled", Android to "premium"). (string, TDLib/Android/tdesktop/macOS)
+                new TJsonObjectValue { Key = "news_feed", Value = new TJsonString { Value = "disabled" } },
+
+                // Legacy TON wallet bot username. (string, tweb/WebA/tdesktop)
+                new TJsonObjectValue { Key = "old_wallet_bot_username", Value = new TJsonString { Value = "wallet" } },
+
+                // Whether on-chain collectible gift purchase offers (payments.sendStarGiftOnchainOffer) are enabled. Disabled here because on-chain offer RPCs are not implemented (tdesktop/WebA/TGX default absent to true). (boolean, TDLib/WebA/tdesktop/TGX)
+                new TJsonObjectValue { Key = "onchain_stargift_offers_enabled", Value = new TJsonBool { Value = false } },
 
                 // Contains a list of suggestions that should be actively shown as a tooltip to the user. (Array of strings, possible values shown in the suggestions section »).
                 new TJsonObjectValue
@@ -462,11 +569,35 @@ public partial class AppConfigHelper
                     }
                 },
 
+                // Kill switch for client-side .pkpass previews in chat. (boolean, Android)
+                new TJsonObjectValue { Key = "pkpass_preview_disabled", Value = new TJsonBool { Value = false } },
+
                 // To protect user privacy, read receipts for private chats are only stored for pm_read_date_expire_period seconds after the message was sent. (integer)
                 new TJsonObjectValue { Key = "pm_read_date_expire_period", Value = new TJsonNumber { Value = 604800 } },
 
-                //  
+                // Time window in seconds during which a user may delete an answer option they added to an open poll. (integer, live/docs/TDLib/all clients)
+                new TJsonObjectValue { Key = "poll_answer_delete_period", Value = new TJsonNumber { Value = 300 } },
+
+                // Maximum UTF-8 length of a poll answer option. (integer, Android; mirrors SendMediaHandler/AddPollAnswerHandler)
+                new TJsonObjectValue { Key = "poll_answer_length_max", Value = new TJsonNumber { Value = 100 } },
+
+                // Maximum number of answer options in a poll. (integer)
                 new TJsonObjectValue { Key = "poll_answers_max", Value = new TJsonNumber { Value = 12 } },
+
+                // Maximum UTF-8 length of a poll caption/description. (integer, Android)
+                new TJsonObjectValue { Key = "poll_caption_length_max", Value = new TJsonNumber { Value = 300 } },
+
+                // Maximum allowed value in seconds for the auto-close timer of a poll. (integer, live/docs/TDLib/Android/tweb/WebA)
+                new TJsonObjectValue { Key = "poll_close_period_max", Value = new TJsonNumber { Value = 2628000 } },
+
+                // Maximum number of countries that can be selected when restricting a poll by country. (integer, live/docs/TDLib/all clients)
+                new TJsonObjectValue { Key = "poll_countries_max", Value = new TJsonNumber { Value = 12 } },
+
+                // Maximum UTF-8 length of a poll question. (integer, Android; mirrors SendMediaHandler)
+                new TJsonObjectValue { Key = "poll_question_length_max", Value = new TJsonNumber { Value = 255 } },
+
+                // Maximum UTF-8 length of a quiz poll explanation/solution. (integer, Android)
+                new TJsonObjectValue { Key = "poll_solution_length_max", Value = new TJsonNumber { Value = 200 } },
 
                 // Contains the username of the official Telegram Premium bot that may be used to buy a Telegram Premium subscription, see here for detailed instructions » (string)
                 new TJsonObjectValue { Key = "premium_bot_username", Value = new TJsonString { Value = "PremiumBot" } },
@@ -482,6 +613,20 @@ public partial class AppConfigHelper
 
                 // URL/deep link that can be opened to manage the premium subscription. (string)
                 new TJsonObjectValue { Key = "premium_manage_subscription_url", Value = new TJsonString { Value = "https://t.me/premiumbot?start=status" } },
+
+                // Currencies for which Play Market Android builds offer direct Premium purchase flow. (array of strings, live/Android/tweb/TGX)
+                new TJsonObjectValue
+                {
+                    Key = "premium_playmarket_direct_currency_list",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                            new TJsonString { Value = "RUB" },
+                            new TJsonString { Value = "BYN" },
+                        ]
+                    }
+                },
 
                 // Array of string identifiers, indicating the order of Telegram Premium features in the Telegram Premium promotion popup, see here for the possible values »
                 new TJsonObjectValue
@@ -513,6 +658,8 @@ public partial class AppConfigHelper
                             new TJsonString { Value = "animated_userpics" },
                             new TJsonString { Value = "premium_stickers" },
                             new TJsonString { Value = "effects" },
+                            new TJsonString { Value = "ai_compose" },
+                            new TJsonString { Value = "rich_formatting" },
                             new TJsonString { Value = "todo" },
                         ]
                     }
@@ -566,6 +713,24 @@ public partial class AppConfigHelper
                     }
                 },
 
+                // Maximum UTF-8 length of rich messages. (integer, live/TDLib/Android/tweb/WebA/tdesktop)
+                new TJsonObjectValue { Key = "rich_message_length_limit", Value = new TJsonNumber { Value = 32768 } },
+
+                // Maximum number of blocks in a rich message. (integer, live/TDLib/Android/tweb/WebA/tdesktop)
+                new TJsonObjectValue { Key = "rich_message_max_blocks", Value = new TJsonNumber { Value = 500 } },
+
+                // Maximum nesting depth of blocks in a rich message. (integer, live/TDLib/Android/tweb/WebA)
+                new TJsonObjectValue { Key = "rich_message_max_depth", Value = new TJsonNumber { Value = 16 } },
+
+                // Maximum number of media items in a rich message. (integer, live/TDLib/Android/tweb/WebA)
+                new TJsonObjectValue { Key = "rich_message_max_media", Value = new TJsonNumber { Value = 50 } },
+
+                // Maximum number of table columns in a rich message. (integer, live/TDLib/Android/tweb/WebA)
+                new TJsonObjectValue { Key = "rich_message_max_table_cols", Value = new TJsonNumber { Value = 20 } },
+
+                // Who can post rich messages ("enabled" | "premium" | "disabled"). Disabled here because rich message handlers are not implemented yet. (string, live/Android/macOS/tweb/tdesktop/TGX)
+                new TJsonObjectValue { Key = "rich_message_posting", Value = new TJsonString { Value = "disabled" } },
+
                 // The maximum duration in seconds of uploadable notification sounds » (integer)
                 new TJsonObjectValue { Key = "ringtone_duration_max", Value = new TJsonNumber { Value = 5 } },
 
@@ -591,6 +756,12 @@ public partial class AppConfigHelper
                     },
                 },
 
+                // Whether clients may use the v2 round video recorder. (boolean, TDLib)
+                new TJsonObjectValue { Key = "round_video_recorder_2_allowed", Value = new TJsonBool { Value = true } },
+
+                // Whether GIFs with overlaid stickers are auto-saved to saved GIFs. (boolean, Android)
+                new TJsonObjectValue { Key = "save_gifs_with_stickers", Value = new TJsonBool { Value = false } },
+
                 // Maximum number of pinned dialogs in saved messages for non-Premium users.  (integer)
                 new TJsonObjectValue { Key = "saved_dialogs_pinned_limit_default", Value = new TJsonNumber { Value = 5 } },
 
@@ -603,8 +774,20 @@ public partial class AppConfigHelper
                 // The maximum number of GIFs a Premium user may save (integer)
                 new TJsonObjectValue { Key = "saved_gifs_limit_premium", Value = new TJsonNumber { Value = 400 } },
 
+                // Whether to display annual Premium pricing broken down per month. (boolean, Android)
+                new TJsonObjectValue { Key = "show_annual_per_month", Value = new TJsonBool { Value = false } },
+
+                // Whether clients should report SIM bind diagnostics via account.reportSimBindDiagnostics. (boolean, live/Android)
+                new TJsonObjectValue { Key = "sim_bind_diagnostics", Value = new TJsonBool { Value = false } },
+
                 // A soft limit, specifying the maximum number of files that should be downloaded in parallel from the same DC, for files smaller than 20MB. (integer)
                 new TJsonObjectValue { Key = "small_queue_max_active_operations_count", Value = new TJsonNumber { Value = 5 } },
+
+                // Whether SMS jobs use a sticky notification. (boolean, Android)
+                new TJsonObjectValue { Key = "smsjobs_sticky_notification_enabled", Value = new TJsonBool { Value = false } },
+
+                // On-device speech recognition (dictation, live transcript, live captions): "enabled" | "premium" | "disabled". (string, TDLib/Android/tdesktop)
+                new TJsonObjectValue { Key = "speech_to_text", Value = new TJsonString { Value = "enabled" } },
 
                 // If true, non-deep/TON links opened from sponsored messages must be opened in the in-app browser (if present); otherwise they must be opened in the standard, external browser. (boolean)
                 new TJsonObjectValue { Key = "sponsored_links_inapp_allow", Value = new TJsonBool { Value = false } },
@@ -621,11 +804,45 @@ public partial class AppConfigHelper
                 // A Gift » can be converted back into Telegram Stars only if it was received less than stargifts_convert_period_max seconds ago. (integer)
                 new TJsonObjectValue { Key = "stargifts_convert_period_max", Value = new TJsonNumber { Value = 604800 } },
 
+                // Attribute persistence probabilities (in permille) for collectible gift crafting UI (4 rows of length 1..4). (array of int arrays, live/docs/TDLib/all clients)
+                new TJsonObjectValue
+                {
+                    Key = "stargifts_craft_attribute_permilles",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                            new TJsonArray { Value = [new TJsonNumber { Value = 100 }] },
+                            new TJsonArray { Value = [new TJsonNumber { Value = 80 }, new TJsonNumber { Value = 400 }] },
+                            new TJsonArray { Value = [new TJsonNumber { Value = 70 }, new TJsonNumber { Value = 350 }, new TJsonNumber { Value = 700 }] },
+                            new TJsonArray { Value = [new TJsonNumber { Value = 60 }, new TJsonNumber { Value = 300 }, new TJsonNumber { Value = 600 }, new TJsonNumber { Value = 1000 }] },
+                        ]
+                    }
+                },
+
+                // Whether minted NFTs can be used as the first source gift in collectible crafting. (boolean, live/TDLib/Android/iOS/macOS/tdesktop)
+                new TJsonObjectValue { Key = "stargifts_craft_minted_first_source", Value = new TJsonBool { Value = true } },
+
+                // Whether standalone on-chain fixed-price gift sale contracts (payments.updateStarGiftOnchainPrice) are enabled. (boolean, TDLib/Android/WebA)
+                new TJsonObjectValue { Key = "stargifts_fixed_sale_enabled", Value = new TJsonBool { Value = false } },
+
+                // Whether Fragment on-chain gift resale listings are enabled. (boolean, TDLib/Android/macOS/WebA/tdesktop)
+                new TJsonObjectValue { Key = "stargifts_fragment_resale_enabled", Value = new TJsonBool { Value = false } },
+
+                // Maximum number of gift collections searched simultaneously in merged resale search. (integer, TDLib/Android)
+                new TJsonObjectValue { Key = "stargifts_merged_resale_collections_limit", Value = new TJsonNumber { Value = 5 } },
+
                 // The maximum length of gift messages, see here » for more info. (integer)
                 new TJsonObjectValue { Key = "stargifts_message_length_max", Value = new TJsonNumber { Value = 128 } },
 
-                //  
+                // Maximum number of collectible gifts pinned to the top of a profile. (integer)
                 new TJsonObjectValue { Key = "stargifts_pinned_to_top_limit", Value = new TJsonNumber { Value = 6 } },
+
+                // Gift resale marketplace "For Stars" filter mode: "default" | "visible" | "hidden". (string, TDLib/Android/WebA/tdesktop)
+                new TJsonObjectValue { Key = "stargifts_stars_resale", Value = new TJsonString { Value = "default" } },
+
+                // Gift resale marketplace "For TON" filter mode: "default" | "visible" | "hidden". (string, TDLib/Android/macOS/WebA/tdesktop)
+                new TJsonObjectValue { Key = "stargifts_ton_resale", Value = new TJsonString { Value = "default" } },
 
                 // If false, the current user cannot join referral programs, becoming an affiliate ». (boolean)
                 new TJsonObjectValue { Key = "starref_connect_allowed", Value = new TJsonBool { Value = false } },
@@ -655,6 +872,128 @@ public partial class AppConfigHelper
                 // Star gifting functionality should only be enabled if this flag is equal to true. (boolean)
                 new TJsonObjectValue { Key = "stars_gifts_enabled", Value = new TJsonBool { Value = true } },
 
+                // Maximum number of Telegram Stars that can be paid to send a single text message during a group call or live video stream. (integer, live/docs/TDLib/Android/tdesktop)
+                new TJsonObjectValue { Key = "stars_groupcall_message_amount_max", Value = new TJsonNumber { Value = 35000 } },
+
+                // Highlight tiers applied to paid messages/comments sent during a group call or live video stream. (array of objects, live/docs/TDLib/Android/tdesktop)
+                new TJsonObjectValue
+                {
+                    Key = "stars_groupcall_message_limits",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 10000 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 3600 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 400 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 20 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "5B6676" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "7B899D" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "252C36" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 2000 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 1800 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 280 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 10 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "E14741" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "E96139" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "8B0503" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 500 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 900 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 200 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 7 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "ED771E" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "ED771E" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "9B3100" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 250 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 600 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 150 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 4 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "E29A09" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "E29A09" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "9A3E00" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 100 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 300 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 110 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 3 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "40A920" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "40A920" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "176200" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 50 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 120 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 80 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 2 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "46A3EB" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "46A3EB" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "00508E" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 10 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 60 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 60 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 1 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "955CDB" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "955CDB" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "49079B" } },
+                                ]
+                            },
+                            new TJsonObject
+                            {
+                                Value =
+                                [
+                                    new TJsonObjectValue { Key = "stars", Value = new TJsonNumber { Value = 0 } },
+                                    new TJsonObjectValue { Key = "pin_period", Value = new TJsonNumber { Value = 0 } },
+                                    new TJsonObjectValue { Key = "text_length_max", Value = new TJsonNumber { Value = 30 } },
+                                    new TJsonObjectValue { Key = "emoji_max", Value = new TJsonNumber { Value = 0 } },
+                                    new TJsonObjectValue { Key = "color1", Value = new TJsonString { Value = "955CDB" } },
+                                    new TJsonObjectValue { Key = "color2", Value = new TJsonString { Value = "955CDB" } },
+                                    new TJsonObjectValue { Key = "color_bg", Value = new TJsonString { Value = "49079B" } },
+                                ]
+                            },
+                        ]
+                    }
+                },
+
+                // Maximum Stars amount for pinned livestream messages on iOS. (integer, iOS)
+                new TJsonObjectValue { Key = "stars_live_stream_pin_amount_max", Value = new TJsonNumber { Value = 35000 } },
+
                 // Specifies the maximum price of paid messages ». (integer)
                 new TJsonObjectValue { Key = "stars_paid_message_amount_max", Value = new TJsonNumber { Value = 10000 } },
 
@@ -678,8 +1017,14 @@ public partial class AppConfigHelper
                 // If false, indicates that Telegram Stars may be used in the current region; otherwise, all Star-related UI options should be hidden from the user. (boolean)
                 new TJsonObjectValue { Key = "stars_purchase_blocked", Value = new TJsonBool { Value = false } },
 
-                //  
+                // Live FAQ link for profile star rating. (string)
                 new TJsonObjectValue { Key = "stars_rating_learnmore_url", Value = new TJsonString { Value = "https://telegram.org/blog/telegram-stars" } },
+
+                // Whether Stars gift resale listings can be paid via on-chain TON top-up (payments.buyStarGiftOnchain). Disabled here because on-chain buy RPC is not implemented. (boolean, live/Android/iOS/tdesktop)
+                new TJsonObjectValue { Key = "stars_resale_ton_topup_enabled", Value = new TJsonBool { Value = false } },
+
+                // Whether direct Star top-up invoices when spending Stars are disabled. (boolean, TDLib/Android/macOS/tweb/tdesktop)
+                new TJsonObjectValue { Key = "stars_spend_topup_invoice_disabled", Value = new TJsonBool { Value = false } },
 
                 //  
                 new TJsonObjectValue { Key = "stars_revenue_withdrawal_max", Value = new TJsonNumber { Value = 25000000 } },
@@ -744,8 +1089,11 @@ public partial class AppConfigHelper
                 //  
                 new TJsonObjectValue { Key = "stories_album_stories_limit", Value = new TJsonNumber { Value = 1000 } },
 
-                //  
+                // Maximum number of stories albums. (integer)
                 new TJsonObjectValue { Key = "stories_albums_limit", Value = new TJsonNumber { Value = 100 } },
+
+                // Whether all stories are hidden/archived by default. (boolean, live/tweb/TGX)
+                new TJsonObjectValue { Key = "stories_all_hidden", Value = new TJsonBool { Value = false } },
 
                 // Maximum number of URL media areas » that can be added to a posted story. (integer)
                 new TJsonObjectValue { Key = "stories_area_url_max", Value = new TJsonNumber { Value = 3 } },
@@ -755,6 +1103,9 @@ public partial class AppConfigHelper
 
                 // Whether styled text entities and links in story text captions can be used by all users (enabled), only Premium users) (premium), or no one (disabled). (string)
                 new TJsonObjectValue { Key = "stories_entities", Value = new TJsonString { Value = "premium" } },
+
+                // Whether links can be exported for stories without a public username. (boolean, live/TDLib/Android/tweb)
+                new TJsonObjectValue { Key = "stories_export_nopublic_link", Value = new TJsonBool { Value = true } },
 
                 // The maximum number of stories that can be pinned on top of the profile ».  (integer)
                 new TJsonObjectValue { Key = "stories_pinned_to_top_count_max", Value = new TJsonNumber { Value = 3 } },
@@ -798,6 +1149,9 @@ public partial class AppConfigHelper
                 // The maximum UTF-8 length of story captions for Premium users. (integer)
                 new TJsonObjectValue { Key = "story_caption_length_limit_premium", Value = new TJsonNumber { Value = 2048 } },
 
+                // Default story expiration period in seconds. (integer, live/TDLib)
+                new TJsonObjectValue { Key = "story_expire_period", Value = new TJsonNumber { Value = 86400 } },
+
                 // The maximum number of active stories for non-Premium users (integer).
                 new TJsonObjectValue { Key = "story_expiring_limit_default", Value = new TJsonNumber { Value = 1 } },
 
@@ -810,12 +1164,18 @@ public partial class AppConfigHelper
                 // If true, clients should preload the current weather on startup (as opposed to only when creating a weather media area) by querying the bot specified in weather_search_username. (boolean)
                 new TJsonObjectValue { Key = "story_weather_preload", Value = new TJsonBool { Value = false } },
 
+                // Whether AI message summarization (messages.summarizeText) is enabled on this server; GetAppConfigHandler overrides to true when IAiTextService.IsEnabled is true. (boolean, macOS)
+                new TJsonObjectValue { Key = "summarize_enabled", Value = new TJsonBool { Value = false } },
+
                 // Minimum number of group members required to enable native antispam functionality. (integer)
                 new TJsonObjectValue { Key = "telegram_antispam_group_size_min", Value = new TJsonNumber { Value = 200 } },
 
                 // The ID of the official native antispam bot, that will automatically delete spam messages if enabled as specified in the native antispam documentation ».
                 // When fetching the admin list of a supergroup using channels.getParticipants, if native antispam functionality in the specified supergroup, the bot should be manually added to the admin list displayed to the user.  (numeric string that represents a Telegram user/bot ID, should be casted to an int64)
                 new TJsonObjectValue { Key = "telegram_antispam_user_id", Value = new TJsonString { Value = "5434988373" } },
+
+                // Standard test flag always served by Telegram's help.getAppConfig. (integer, live/TDLib/tweb)
+                new TJsonObjectValue { Key = "test", Value = new TJsonNumber { Value = 1 } },
 
                 //  
                 new TJsonObjectValue { Key = "todo_item_length_max", Value = new TJsonNumber { Value = 200 } },
@@ -831,6 +1191,30 @@ public partial class AppConfigHelper
 
                 // Specifies the domain name to be used to securely open TON sites ». (string)
                 new TJsonObjectValue { Key = "ton_proxy_address", Value = new TJsonString { Value = "magic.org" } },
+
+                // Maximum stake amount in nanotons for TON stake dice. (int64, TDLib/Android/iOS/macOS/tdesktop)
+                new TJsonObjectValue { Key = "ton_stakedice_stake_amount_max", Value = new TJsonNumber { Value = 50000000000 } },
+
+                // Minimum stake amount in nanotons for TON stake dice. (int64, TDLib/Android/iOS/macOS/tdesktop)
+                new TJsonObjectValue { Key = "ton_stakedice_stake_amount_min", Value = new TJsonNumber { Value = 100000000 } },
+
+                // Suggested stake amounts in nanotons for TON stake dice. (array of int64, TDLib/Android/iOS/macOS/tdesktop)
+                new TJsonObjectValue
+                {
+                    Key = "ton_stakedice_stake_suggested_amounts",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                            new TJsonNumber { Value = 100000000 },
+                            new TJsonNumber { Value = 1000000000 },
+                            new TJsonNumber { Value = 2000000000 },
+                            new TJsonNumber { Value = 5000000000 },
+                            new TJsonNumber { Value = 10000000000 },
+                            new TJsonNumber { Value = 20000000000 },
+                        ]
+                    }
+                },
 
                 //  
                 new TJsonObjectValue { Key = "ton_stargift_resale_amount_max", Value = new TJsonNumber { Value = 100000000000000 } },
@@ -867,6 +1251,9 @@ public partial class AppConfigHelper
                 // tdesktop (Transcribes::trialsSupport() needs weekly_number > 0 || cooldown_until > 0).
                 new TJsonObjectValue { Key = "transcribe_audio_trial_weekly_number", Value = new TJsonNumber { Value = 3 } },
 
+                // Whether clients may upload video media with markup overlays. (boolean, Android/iOS/tdesktop)
+                new TJsonObjectValue { Key = "upload_markup_video", Value = new TJsonBool { Value = true } },
+
                 // The maximum number of file parts uploadable by non-Premium users (integer, the maximum file size can be extrapolated by multiplying this value by 524288, the biggest possible chunk size)
                 new TJsonObjectValue { Key = "upload_max_fileparts_default", Value = new TJsonNumber { Value = 4000 } },
 
@@ -902,6 +1289,36 @@ public partial class AppConfigHelper
                 // If true, indicates that the messageMediaDocument.alt_documents field must be ignored. (boolean)
                 new TJsonObjectValue { Key = "video_ignore_alt_documents", Value = new TJsonBool { Value = false } },
 
+                // Whether the built-in TON wallet is available. Disabled here because wallet.* RPCs have no TON backend (tdesktop defaults absent to true). (boolean, TDLib/all clients)
+                new TJsonObjectValue { Key = "wallet_available", Value = new TJsonBool { Value = false } },
+
+                // Collectible gift collection names allowed as wallet card backgrounds. (array of strings, TDLib/Android/iOS/WebA)
+                new TJsonObjectValue
+                {
+                    Key = "wallet_card_bg_gifts",
+                    Value = new TJsonArray
+                    {
+                        Value =
+                        [
+                        ]
+                    }
+                },
+
+                // Daily quota of gasless TON wallet transfers. (integer, TDLib/iOS/tweb/WebA/tdesktop)
+                new TJsonObjectValue { Key = "wallet_gasless_daily_transfers", Value = new TJsonNumber { Value = 5 } },
+
+                // Minimum transfer amount in nanotons eligible for gasless TON wallet transfers. (int64, TDLib/Android/iOS/tweb/tdesktop)
+                new TJsonObjectValue { Key = "wallet_gasless_min_nanos", Value = new TJsonNumber { Value = 100000000 } },
+
+                // Whether Android checks paid message recipient amount in wallet flows. (boolean, Android)
+                new TJsonObjectValue { Key = "wallet_paid_message_recipient_message_amount_check", Value = new TJsonBool { Value = true } },
+
+                // Whether TON wallet staking is available. (boolean, TDLib/Android/iOS/tdesktop)
+                new TJsonObjectValue { Key = "wallet_staking", Value = new TJsonBool { Value = false } },
+
+                // Minimum transfer amount in nanotons for TON wallet transfers. (int64, TDLib/Android/iOS/tweb/WebA/tdesktop)
+                new TJsonObjectValue { Key = "wallet_transfer_min_nanos", Value = new TJsonNumber { Value = 100000000 } },
+
                 // Contains the username of the bot used to query the current weather, to use in weather media areas as specified here ». (string)
                 new TJsonObjectValue { Key = "weather_search_username", Value = new TJsonString { Value = "StoryWeatherBot" } },
 
@@ -919,6 +1336,9 @@ public partial class AppConfigHelper
                     }
                 },
 
+                // Kill switch for message widgets on Web clients (disabled while widget RPC handlers are not implemented). (boolean, tweb/WebA)
+                new TJsonObjectValue { Key = "web_widgets_disabled", Value = new TJsonBool { Value = true } },
+
                 // A list of Telegram domains that can always be opened without additional user confirmation, when clicking on in-app links where the URL is not fully displayed (i.e. messageEntityTextUrl entities). (array of strings)
                 new TJsonObjectValue
                 {
@@ -934,17 +1354,30 @@ public partial class AppConfigHelper
                             new TJsonString { Value = "telesco.pe" },
                             new TJsonString { Value = "fragment.com" },
                             new TJsonString { Value = "translations.telegram.org" },
+                            new TJsonString { Value = "instantview.telegram.org" },
+                            new TJsonString { Value = "contest.dev" },
+                            new TJsonString { Value = "contest.com" },
+                            new TJsonString { Value = "bugs.telegram.org" },
+                            new TJsonString { Value = "suggestions.telegram.org" },
+                            new TJsonString { Value = "themes.telegram.org" },
+                            new TJsonString { Value = "promote.telegram.org" },
+                            new TJsonString { Value = "ads.telegram.org" },
                         ]
                     }
                 },
+
+                // Kill switch for message widgets on Android (disabled while widget RPC handlers are not implemented). (boolean, Android)
+                new TJsonObjectValue { Key = "widgets_disabled", Value = new TJsonBool { Value = true } },
+
+                // Maximum isolated process count for Android message widgets (1..8). (integer, Android)
+                new TJsonObjectValue { Key = "widgets_processes", Value = new TJsonNumber { Value = 6 } },
+
+                // YouTube picture-in-picture mode ("inapp" | "external" | "disabled"). (string, live/Android/iOS/tweb/TGX)
+                new TJsonObjectValue { Key = "youtube_pip", Value = new TJsonString { Value = "inapp" } },
 
                 new TJsonObjectValue { Key = "forum_upgrade_participants_min", Value = new TJsonNumber { Value = 0 } },
 
             ]
         };
-        AddCustomConfig();
-        _hash = ComputeHash(_jsonValue);
-
-        return _jsonValue;
     }
 }

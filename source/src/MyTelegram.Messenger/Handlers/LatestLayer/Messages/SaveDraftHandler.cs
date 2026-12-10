@@ -24,7 +24,11 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSaveDraft obj)
     {
-        MessageLengthHelper.ValidateMessage(obj.Message);
+        if (obj.Message != null && obj.Message.Length > MessageLengthHelper.MessageLengthMax)
+        {
+            var sender = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
+            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false);
+        }
 
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         var dialogId = DialogId.Create(input.UserId, peer);

@@ -13,8 +13,11 @@ namespace MyTelegram.Messenger.Services.Entities;
 /// </summary>
 internal static class MessageLengthHelper
 {
-    /// <summary>Maximum length of a text message. Telegram has used 4096 since forever.</summary>
+    /// <summary>Maximum length of a plain text message for non-Premium users (<c>message_length_limit_default</c>).</summary>
     public const int MessageLengthMax = 4096;
+
+    /// <summary>Maximum length of a plain text message for Premium users (<c>message_length_limit_premium</c>).</summary>
+    public const int MessageLengthLimitPremium = 8192;
 
     /// <inheritdoc cref="MessageLengthMax"/>
     public const int CaptionLengthLimitDefault = 1024;
@@ -22,10 +25,16 @@ internal static class MessageLengthHelper
     /// <inheritdoc cref="MessageLengthMax"/>
     public const int CaptionLengthLimitPremium = 4096;
 
-    /// <summary>Throws <c>MESSAGE_TOO_LONG</c> when a plain text message is over the limit.</summary>
+    /// <summary>Throws <c>MESSAGE_TOO_LONG</c> when a plain text message is over the default limit.</summary>
     public static void ValidateMessage(string? message)
     {
         Validate(message, MessageLengthMax);
+    }
+
+    /// <summary>Throws <c>MESSAGE_TOO_LONG</c> when a plain text message is over the caller's limit.</summary>
+    public static void ValidateMessage(string? message, bool isPremium)
+    {
+        Validate(message, isPremium ? MessageLengthLimitPremium : MessageLengthMax);
     }
 
     /// <summary>Throws <c>MEDIA_CAPTION_TOO_LONG</c> when a media caption is over the limit.</summary>

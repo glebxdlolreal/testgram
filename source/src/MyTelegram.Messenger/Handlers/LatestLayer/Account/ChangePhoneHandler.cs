@@ -108,6 +108,22 @@ internal sealed class ChangePhoneHandler(
             phoneUpdate,
             excludeAuthKeyId: input.PermAuthKeyId);
 
+        // phone_country_iso2 in help.getAppConfig is derived from the user's phone number; when the
+        // country code changes, push updateConfig to all sessions so clients refresh appConfig.
+        if (!string.Equals(PhoneCountryResolver.ResolveIso2(oldPhone), PhoneCountryResolver.ResolveIso2(phoneNumber), StringComparison.Ordinal))
+        {
+            await objectMessageSender.PushMessageToPeerAsync(
+                new Peer(PeerType.User, input.UserId),
+                new TUpdates
+                {
+                    Updates = new TVector<IUpdate>(new TUpdateConfig()),
+                    Users = [],
+                    Chats = [],
+                    Date = CurrentDate,
+                    Seq = 0
+                });
+        }
+
         var contactOwnerIds = await queryProcessor.ProcessAsync(
             new GetContactSelfUserIdListByTargetUserIdQuery(input.UserId));
         foreach (var contactOwnerId in contactOwnerIds.Where(id => id != input.UserId).Distinct())

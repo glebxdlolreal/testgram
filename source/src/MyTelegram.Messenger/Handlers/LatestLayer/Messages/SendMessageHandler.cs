@@ -98,7 +98,11 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         if (string.IsNullOrWhiteSpace(obj.Message))
             RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
 
-        MessageLengthHelper.ValidateMessage(obj.Message);
+        if (obj.Message.Length > MessageLengthHelper.MessageLengthMax)
+        {
+            var sender = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
+            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false);
+        }
 
         var dedupKey = $"sendmsg:{input.UserId}:{obj.RandomId}";
         var isNewRandomId = await redis.GetDatabase().StringSetAsync(

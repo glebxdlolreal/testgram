@@ -139,6 +139,7 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<MyTelegramInvokeAfterMsgProcessorBackgroundService>();
     services.AddHostedService<QueuedCommandExecutorBackgroundService>();
     services.AddHostedService<AuctionRoundBackgroundService>();
+    services.AddHostedService<MyTelegram.Messenger.Services.AppConfig.AppConfigBroadcastBackgroundService>();
     services.AddHostedService<MyTelegramQueryServerHandlerBackgroundService>();
 
     services.Configure<HostOptions>(options =>
