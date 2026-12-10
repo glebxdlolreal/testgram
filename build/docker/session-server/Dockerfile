@@ -1,6 +1,6 @@
-# Vendor session-server with binary patches for UserOnlyHandlers (botCancelStarsSubscription,
-# toggleNoForwards) and legacy messages.toggleNoForwards#b11eafa2; see patch-user-only-handlers.py.
-ARG VENDOR_IMAGE=mytelegram/mytelegram-session-server:latest
+# Vendor session-server (1.49.237.1209) with binary patches for UserOnlyHandlers
+# (payments.botCancelStarsSubscription, payments.getUniqueStarGift); see patch-user-only-handlers.py.
+ARG VENDOR_IMAGE=mytelegram/mytelegram-session-server:1.49.237.1209
 FROM ${VENDOR_IMAGE} AS vendor
 
 FROM python:3-alpine AS patch

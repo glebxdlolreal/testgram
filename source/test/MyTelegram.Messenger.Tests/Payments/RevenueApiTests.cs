@@ -970,7 +970,12 @@ public class RevenueApiTests
         BotMethodPolicy.IsForbiddenForBot(BotId, new RequestGetStarsRevenueWithdrawalUrl()).ShouldBeTrue();
         BotMethodPolicy.IsForbiddenForBot(BotId, new RequestGetStarsRevenueAdsAccountUrl()).ShouldBeTrue();
         BotMethodPolicy.IsForbiddenForBot(BotId, new RequestGetPaidMessagesRevenue()).ShouldBeTrue();
-        BotMethodPolicy.IsForbiddenForBot(BotId, new RequestGetStarsStatus()).ShouldBeFalse();
+        BotMethodPolicy.IsForbiddenForBot(BotId, new RequestGetStarsStatus()).ShouldBeTrue();
+        BotMethodPolicy.IsForbiddenForBot(BotId, new MyTelegram.Schema.RequestInvokeWithBusinessConnection
+        {
+            ConnectionId = "conn-1",
+            Query = new RequestGetStarsStatus { Peer = new TInputPeerSelf() }
+        }).ShouldBeFalse();
         BotMethodPolicy.IsForbiddenForBot(BotId, new RequestGetStarsTransactions()).ShouldBeFalse();
     }
 

@@ -1,12 +1,10 @@
-# Local override: MyTelegram.SessionServer and MyTelegram.FileServer are not part of this
-# repository (built/published separately), so they cannot be rebuilt at the current app version.
-# Pin them to the last compatible published version while the in-repo services run the freshly
-# built 0.38.224.620 images. Safe because these services are pure storage backends (session/file)
-# and do not depend on the push-notification changes.
+# Local override: MyTelegram.SessionServer and MyTelegram.FileServer are external vendor images
+# (1.49.237.1209), while in-repo services track the freshly built :latest tags.
 services:
   # File-server and session-server are external services (built/published separately).
   session-server:
-    # Patched vendor session-server (UserOnlyHandlers overrides + legacy toggleNoForwards#b11eafa2);
+    # Patched vendor session-server 1.49.237.1209 (UserOnlyHandlers overrides for
+    # payments.botCancelStarsSubscription and payments.getUniqueStarGift);
     # built by build/docker/10.build-session-server-patched.sh.
     image: ${MyTelegramRegistry}/mytelegram-session-server-patched:latest
 

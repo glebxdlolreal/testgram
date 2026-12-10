@@ -420,6 +420,9 @@ services:
       RabbitMQ__Connections__Default__Password: ${RabbitMQ__Connections__Default__Password}
       #RabbitMQ__EventBus__ClientName: ${RabbitMQ__EventBus__ClientName}
       RabbitMQ__EventBus__ExchangeName: ${RabbitMQ__EventBus__ExchangeName}
+      # 1.49.237 vendor session-server reads EventBus:ExchangeName (default MyTelegramExchange),
+      # while in-repo services use mytelegram_exchange.
+      EventBus__ExchangeName: mytelegram_exchange
       Redis__Configuration: ${Redis__Configuration}
     volumes:
       - ./data/mytelegram/session/logs:/app/Logs
@@ -481,6 +484,9 @@ services:
       RabbitMQ__Connections__Default__Password: ${RabbitMQ__Connections__Default__Password}
       RabbitMQ__EventBus__ClientName: MyTelegramFileServerRaw
       RabbitMQ__EventBus__ExchangeName: ${RabbitMQ__EventBus__ExchangeName}
+      # 1.49.237 vendor file-server reads top-level EventBus:ClientName and EventBus:ExchangeName.
+      EventBus__ClientName: MyTelegramFileServerRaw
+      EventBus__ExchangeName: mytelegram_exchange
       Redis__Configuration: ${Redis__Configuration}
     depends_on:
       mongodb:
