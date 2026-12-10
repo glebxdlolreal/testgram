@@ -170,7 +170,10 @@ public sealed class StarGiftCollectionService(IMongoDatabase mongoDatabase, ISta
 
     public async Task<List<IStarGiftCollection>> ListAsync(StarGiftOwner owner)
     {
-        var docs = await Collections.Find(owner.CollectionFilter).SortBy(d => d.SortOrder).ThenBy(d => d.CollectionId).ToListAsync();
+        var docs = (await Collections.Find(owner.CollectionFilter).ToListAsync())
+            .OrderBy(d => d.SortOrder)
+            .ThenBy(d => d.CollectionId)
+            .ToList();
         var result = new List<IStarGiftCollection>();
         foreach (var doc in docs)
         {

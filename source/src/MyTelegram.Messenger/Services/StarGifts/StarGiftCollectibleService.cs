@@ -180,7 +180,7 @@ public sealed class StarGiftCollectibleService(
             NameHidden = gift.NameHidden,
             Saved = gift.Saved,
             PinnedToTop = gift.PinnedToTop,
-            PinnedOrder = gift.PinnedOrder,
+            PinnedOrder = gift.PinnedToTop ? gift.PinnedOrder : 0,
             Date = now,
             MessageText = gift.MessageText,
             MessageEntities = gift.MessageEntities,

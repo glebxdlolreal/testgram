@@ -40,7 +40,7 @@ internal sealed class ConvertStarGiftHandler(
         // Claim the gift atomically so two concurrent conversions cannot both pay out.
         var claimed = await mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts").FindOneAndUpdateAsync(
             Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Id, gift.Id) & Builders<SavedStarGiftDocument>.Filter.Ne(d => d.Converted, true),
-            Builders<SavedStarGiftDocument>.Update.Set(d => d.Converted, true).Set(d => d.Saved, false).Set(d => d.PinnedToTop, false));
+            Builders<SavedStarGiftDocument>.Update.Set(d => d.Converted, true).Set(d => d.Saved, false).Set(d => d.PinnedToTop, false).Set(d => d.PinnedOrder, 0));
         if (claimed == null)
         {
             RpcErrors.RpcErrors400.StargiftAlreadyConverted.ThrowRpcError();

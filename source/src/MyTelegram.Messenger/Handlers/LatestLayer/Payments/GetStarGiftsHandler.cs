@@ -18,10 +18,16 @@ internal sealed class GetStarGiftsHandler(
 {
     protected override async Task<IStarGifts> HandleCoreAsync(IRequestInput input, RequestGetStarGifts obj)
     {
-        var docs = await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts")
+        // Sort after deserialization so legacy documents missing SortOrder (which deserialize as 0)
+        // order consistently with explicit SortOrder = 0 and after negative SortOrder values; in
+        // MongoDB BSON order, missing/null sorts before every integer.
+        var docs = (await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts")
             .Find(Builders<StarGiftDocument>.Filter.Ne(d => d.Hidden, true))
-            .Sort(Builders<StarGiftDocument>.Sort.Ascending(d => d.SortOrder).Ascending(d => d.Stars).Ascending(d => d.GiftId))
-            .ToListAsync();
+            .ToListAsync())
+            .OrderBy(d => d.SortOrder)
+            .ThenBy(d => d.Stars)
+            .ThenBy(d => d.GiftId)
+            .ToList();
         var extras = await purchases.ExtrasAsync(input.UserId, docs);
         var gifts = docs.Select(d => (IStarGift)StarGiftTlBuilder.FromGift(d, extras[d.GiftId])).ToList();
 

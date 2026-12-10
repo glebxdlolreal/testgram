@@ -24,7 +24,7 @@ internal sealed class SaveStarGiftHandler(
         var update = Builders<SavedStarGiftDocument>.Update.Set(d => d.Saved, saved);
         if (!saved)
         {
-            update = update.Set(d => d.PinnedToTop, false);
+            update = update.Set(d => d.PinnedToTop, false).Set(d => d.PinnedOrder, 0);
         }
 
         await mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts")

@@ -70,12 +70,17 @@ internal sealed class GetSavedStarGiftsHandler(
                 .Select(item => all.FirstOrDefault(d => StarGiftCollectionHelper.Matches(item, d, d.MessageId > 0 ? d.MessageId : d.LocalMsgId)))
                 .Where(d => d != null).Select(d => d!).Distinct().Skip(skip).Take(limit).ToList();
         }
+        else if (obj.SortByValue)
+        {
+            var sort = Builders<SavedStarGiftDocument>.Sort
+                .Descending(d => d.Stars)
+                .Descending(d => d.Date)
+                .Descending(d => d.Id);
+            docs = await collection0.Find(filter).Sort(sort).Skip(skip).Limit(limit).ToListAsync();
+        }
         else
         {
-            var sort = obj.SortByValue
-                ? Builders<SavedStarGiftDocument>.Sort.Descending(d => d.Stars).Descending(d => d.Date)
-                : Builders<SavedStarGiftDocument>.Sort.Descending(d => d.PinnedToTop).Ascending(d => d.PinnedOrder).Descending(d => d.Date);
-            docs = await collection0.Find(filter).Sort(sort).Skip(skip).Limit(limit).ToListAsync();
+            docs = await FindSortedByPinAndDateAsync(collection0, filter, skip, limit);
         }
 
         var builder = await SavedStarGiftTlBuilder.CreateAsync(mongoDatabase, docs);
@@ -111,5 +116,42 @@ internal sealed class GetSavedStarGiftsHandler(
             Chats = new TVector<IChat>(chats.Cast<IChat>()),
             Users = new TVector<IUser>(users.Cast<IUser>()),
         };
+    }
+
+    internal static Task<List<SavedStarGiftDocument>> FindSortedByPinAndDateAsync(
+        IMongoCollection<SavedStarGiftDocument> collection,
+        FilterDefinition<SavedStarGiftDocument> filter,
+        int skip,
+        int limit)
+    {
+        // PinnedOrder is meaningful only when PinnedToTop is true. Sorting unpinned gifts by
+        // PinnedOrder directly causes legacy documents (missing PinnedOrder) to sort ahead of
+        // newer documents (PinnedOrder = 0) under MongoDB's BSON comparison order (missing < 0),
+        // and would also sink unpinned gifts carrying a stale non-zero PinnedOrder.
+        var isPinned = new BsonDocument("$eq", new BsonArray { "$PinnedToTop", true });
+        var addSortFields = new BsonDocument("$addFields", new BsonDocument
+        {
+            { "__sortPinned", new BsonDocument("$cond", new BsonArray { isPinned, 0, 1 }) },
+            { "__sortPinnedOrder", new BsonDocument("$cond", new BsonArray { isPinned, new BsonDocument("$ifNull", new BsonArray { "$PinnedOrder", 0 }), 0 }) },
+        });
+
+        return collection.Aggregate()
+            .Match(filter)
+            .AppendStage<BsonDocument>(addSortFields)
+            .Sort(new BsonDocument
+            {
+                { "__sortPinned", 1 },
+                { "__sortPinnedOrder", 1 },
+                { "Date", -1 },
+                { "_id", -1 },
+            })
+            .Skip(skip)
+            .Limit(limit)
+            .Project<SavedStarGiftDocument>(new BsonDocument
+            {
+                { "__sortPinned", 0 },
+                { "__sortPinnedOrder", 0 },
+            })
+            .ToListAsync();
     }
 }
