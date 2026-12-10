@@ -26,6 +26,7 @@ public sealed class GatewayAuthKeyAndLayerStore(
     private const string RedisLayerAkPrefix = "gateway:layer:ak:";
     private const string RedisLayerSidPrefix = "gateway:layer:sid:";
     private const long RecentAuthoritativeMissTtlMs = 5_000;
+    private const long UnknownLayerMissTtlMs = 60_000;
 
     private readonly ConcurrentDictionary<long, byte[]> _authKeys = new();
     private readonly ConcurrentDictionary<(long AuthKeyId, long SessionId), int> _sessionLayers = new();
@@ -34,6 +35,7 @@ public sealed class GatewayAuthKeyAndLayerStore(
     private readonly ConcurrentDictionary<long, byte> _knownCanonicalOnly = new();
     private readonly ConcurrentDictionary<(long AuthKeyId, long SessionId), byte> _mtProto1Sessions = new();
     private readonly ConcurrentDictionary<long, long> _recentMissMs = new();
+    private readonly ConcurrentDictionary<long, long> _unknownLayerMissMs = new();
     private readonly int _canonicalLayer = registry.CanonicalLayer;
     private readonly TimeSpan _tempAuthKeyTtl = TimeSpan.FromMinutes(Math.Max(60, options.Value.TempAuthKeyExpirationMinutes));
 
@@ -138,8 +140,16 @@ public sealed class GatewayAuthKeyAndLayerStore(
             return akLayer;
         }
 
+        // Media temporary auth keys never send invokeWithLayer and have no DeviceReadModel row;
+        // caching healthy misses avoids hitting Redis + MongoDB on every single media chunk.
+        if (_unknownLayerMissMs.TryGetValue(authKeyId, out var missedAt)
+            && Environment.TickCount64 - missedAt < UnknownLayerMissTtlMs)
+        {
+            return null;
+        }
+
         // L2: Redis
-        var fromRedis = await TryLoadLayerFromRedisAsync(authKeyId, sessionId).ConfigureAwait(false);
+        var (fromRedis, redisHealthy) = await TryLoadLayerFromRedisAsync(authKeyId, sessionId).ConfigureAwait(false);
         if (fromRedis.HasValue)
         {
             CacheLayerLocally(authKeyId, sessionId, fromRedis.Value);
@@ -147,11 +157,21 @@ public sealed class GatewayAuthKeyAndLayerStore(
         }
 
         // L3: MongoDB DeviceReadModel fallback for existing authorized sessions after a restart
-        var fromMongo = await TryLoadLayerFromMongoAsync(authKeyId, cancellationToken).ConfigureAwait(false);
+        var (fromMongo, mongoHealthy) = await TryLoadLayerFromMongoAsync(authKeyId, cancellationToken).ConfigureAwait(false);
         if (fromMongo.HasValue && registry.IsValidLayer(fromMongo.Value))
         {
             CacheLayerLocally(authKeyId, sessionId, fromMongo.Value);
             return fromMongo.Value;
+        }
+
+        if ((redis == null || redisHealthy) && (readModelDatabase == null || mongoHealthy))
+        {
+            if (_unknownLayerMissMs.Count > 100_000)
+            {
+                _unknownLayerMissMs.Clear();
+            }
+
+            _unknownLayerMissMs[authKeyId] = Environment.TickCount64;
         }
 
         return null;
@@ -187,6 +207,12 @@ public sealed class GatewayAuthKeyAndLayerStore(
             return false;
         }
 
+        if (_unknownLayerMissMs.TryGetValue(authKeyId, out var missedAt)
+            && Environment.TickCount64 - missedAt < UnknownLayerMissTtlMs)
+        {
+            return false;
+        }
+
         // Cold-start lookup (runs when authKeyId layer is not yet cached locally so unsolicited pushes
         // on persistent push connections never bypass transcoding for non-canonical clients).
         var layer = await GetLayerAsync(authKeyId, 0, cancellationToken).ConfigureAwait(false);
@@ -214,6 +240,7 @@ public sealed class GatewayAuthKeyAndLayerStore(
     {
         if (authKeyId != 0)
         {
+            _unknownLayerMissMs.TryRemove(authKeyId, out _);
             _knownCanonicalOnly.TryRemove(authKeyId, out _);
             _needsEgress[authKeyId] = 1;
         }
@@ -221,6 +248,7 @@ public sealed class GatewayAuthKeyAndLayerStore(
 
     private void CacheLayerLocally(long authKeyId, long sessionId, int layer, bool isMtProto1 = false)
     {
+        _unknownLayerMissMs.TryRemove(authKeyId, out _);
         // When an authKeyId switches layers (e.g. in-place APK upgrade L224 -> L237), evict stale
         // sibling session entries (such as reused Android push sessions) so they immediately inherit the new layer.
         if (_authKeyLayers.TryGetValue(authKeyId, out var prevLayer) && prevLayer != layer)
@@ -360,11 +388,11 @@ public sealed class GatewayAuthKeyAndLayerStore(
         }
     }
 
-    private async Task<int?> TryLoadLayerFromRedisAsync(long authKeyId, long sessionId)
+    private async Task<(int? Layer, bool Healthy)> TryLoadLayerFromRedisAsync(long authKeyId, long sessionId)
     {
         if (redis == null)
         {
-            return null;
+            return (null, false);
         }
 
         try
@@ -375,7 +403,7 @@ public sealed class GatewayAuthKeyAndLayerStore(
             var akVal = await db.StringGetAsync($"{RedisLayerAkPrefix}{authKeyId:x}").ConfigureAwait(false);
             if (akVal.HasValue && int.TryParse(akVal.ToString(), out var l1))
             {
-                return l1;
+                return (l1, true);
             }
 
             if (sessionId != 0)
@@ -383,16 +411,17 @@ public sealed class GatewayAuthKeyAndLayerStore(
                 var sidVal = await db.StringGetAsync($"{RedisLayerSidPrefix}{authKeyId:x}:{sessionId:x}").ConfigureAwait(false);
                 if (sidVal.HasValue && int.TryParse(sidVal.ToString(), out var l2))
                 {
-                    return l2;
+                    return (l2, true);
                 }
             }
+
+            return (null, true);
         }
         catch (Exception ex)
         {
             logger.LogDebug(ex, "Redis layer lookup failed for authKeyId={AuthKeyId:x}", authKeyId);
+            return (null, false);
         }
-
-        return null;
     }
 
     private async Task PersistLayerToRedisSafeAsync(long authKeyId, long sessionId, int layer)
@@ -415,11 +444,11 @@ public sealed class GatewayAuthKeyAndLayerStore(
         }
     }
 
-    private async Task<int?> TryLoadLayerFromMongoAsync(long authKeyId, CancellationToken cancellationToken)
+    private async Task<(int? Layer, bool Healthy)> TryLoadLayerFromMongoAsync(long authKeyId, CancellationToken cancellationToken)
     {
         if (readModelDatabase == null)
         {
-            return null;
+            return (null, false);
         }
 
         try
@@ -437,20 +466,22 @@ public sealed class GatewayAuthKeyAndLayerStore(
 
             if (doc != null && doc.TryGetValue("Layer", out var lv))
             {
-                return lv.BsonType switch
+                var parsed = lv.BsonType switch
                 {
                     BsonType.Int32 => lv.AsInt32,
                     BsonType.Int64 => (int)lv.AsInt64,
                     BsonType.Double => (int)lv.AsDouble,
-                    _ => null
+                    _ => (int?)null
                 };
+                return (parsed, true);
             }
+
+            return (null, true);
         }
         catch (Exception ex)
         {
             logger.LogDebug(ex, "Mongo device layer lookup failed for authKeyId={AuthKeyId:x}", authKeyId);
+            return (null, false);
         }
-
-        return null;
     }
 }

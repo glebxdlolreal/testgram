@@ -298,6 +298,11 @@ public sealed class MtProtoLayerProxy(
                 SyntheticErrorMessage: null,
                 CreatedAtMs: Environment.TickCount64));
 
+            if (res.CanonicalBytes!.AsSpan().SequenceEqual(payload))
+            {
+                return (false, payload, rpcLayer);
+            }
+
             return (true, res.CanonicalBytes!, rpcLayer);
         }
         catch (Exception ex)
@@ -567,6 +572,11 @@ public sealed class MtProtoLayerProxy(
                 pending?.ClientMethodName,
                 pending?.ClientReturnType,
                 pending?.CanonicalReturnType);
+
+            if (transcodedResult.AsSpan().SequenceEqual(innerResult))
+            {
+                return (false, rpcResultBytes);
+            }
 
             var finalResult = MaybeGzip(transcodedResult);
             var w = new TlBinaryWriter(12 + finalResult.Length);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using MyTelegram.Messenger.Services.Phone;
@@ -53,16 +54,34 @@ public sealed class FileDownloadLaneRouter(
 
     // What a getFile is charged when its limit cannot be read: the largest part clients ask for.
     private const int MaxGetFileLimit = 1024 * 1024;
+    private const int MaxPooledPublishChannels = 32;
+    private const ushort DirectConsumerPrefetchCount = 256;
+    private const ushort DirectConsumerDispatchConcurrency = 16;
+    private static readonly CreateChannelOptions FastPublishChannelOptions = new(
+        publisherConfirmationsEnabled: false,
+        publisherConfirmationTrackingEnabled: false);
+    private static readonly CreateChannelOptions DirectConsumerChannelOptions = new(
+        publisherConfirmationsEnabled: false,
+        publisherConfirmationTrackingEnabled: false,
+        consumerDispatchConcurrency: DirectConsumerDispatchConcurrency);
+    private static readonly BasicProperties TransientProperties = new()
+    {
+        DeliveryMode = DeliveryModes.Transient
+    };
     private static readonly string[] RoutedKeys =
     [
         nameof(DownloadDataReceivedEvent),
         nameof(UploadDataReceivedEvent)
     ];
 
-    private readonly SemaphoreSlim _publishLock = new(1, 1);
+    private readonly SemaphoreSlim _topologyLock = new(1, 1);
+    private readonly SemaphoreSlim _publishChannelPoolLimiter = new(MaxPooledPublishChannels, MaxPooledPublishChannels);
+    private readonly ConcurrentBag<IChannel> _publishChannels = new();
+    private readonly SemaphoreSlim _directAckLock = new(1, 1);
     private IConnection? _connection;
-    private IChannel? _channel;
+    private IChannel? _topologyChannel;
     private IChannel? _directConsumerChannel;
+    private int _topologyReady;
 
     public async Task ForwardAsync(DownloadDataReceivedEvent eventData)
     {
@@ -88,29 +107,125 @@ public sealed class FileDownloadLaneRouter(
 
     private async Task ForwardRawAsync(ReadOnlyMemory<byte> body, string routingKey)
     {
-        await _publishLock.WaitAsync();
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (Volatile.Read(ref _topologyReady) == 0 || _connection is not { IsOpen: true })
+            {
+                await EnsureTopologyIfNeededAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            var channel = await RentPublishChannelAsync(CancellationToken.None).ConfigureAwait(false);
+            var usable = false;
+            try
+            {
+                await channel.BasicPublishAsync(
+                    exchange: FileServerExchange,
+                    routingKey: routingKey,
+                    mandatory: false,
+                    basicProperties: TransientProperties,
+                    body: body).ConfigureAwait(false);
+                usable = true;
+                return;
+            }
+            catch (Exception) when (attempt == 0)
+            {
+                if (_connection is not { IsOpen: true })
+                {
+                    Volatile.Write(ref _topologyReady, 0);
+                }
+            }
+            finally
+            {
+                await ReturnPublishChannelAsync(channel, usable).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task<IChannel> RentPublishChannelAsync(CancellationToken cancellationToken)
+    {
+        await _publishChannelPoolLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EnsureTopologyCoreAsync(CancellationToken.None);
-            await _channel!.BasicPublishAsync(
-                exchange: FileServerExchange,
-                routingKey: routingKey,
-                mandatory: true,
-                basicProperties: new BasicProperties { DeliveryMode = DeliveryModes.Persistent },
-                body: body);
+            while (_publishChannels.TryTake(out var pooled))
+            {
+                if (pooled.IsOpen)
+                {
+                    return pooled;
+                }
+
+                await pooled.DisposeAsync().ConfigureAwait(false);
+            }
+
+            var conn = _connection;
+            if (conn is null || !conn.IsOpen)
+            {
+                await EnsureTopologyIfNeededAsync(cancellationToken).ConfigureAwait(false);
+                conn = _connection;
+            }
+
+            if (conn is null || !conn.IsOpen)
+            {
+                throw new InvalidOperationException("RabbitMQ connection is not open for file download lane forwarding");
+            }
+
+            return await conn.CreateChannelAsync(FastPublishChannelOptions, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            _publishChannelPoolLimiter.Release();
+            throw;
+        }
+    }
+
+    private async Task ReturnPublishChannelAsync(IChannel channel, bool usable)
+    {
+        try
+        {
+            if (usable && channel.IsOpen)
+            {
+                _publishChannels.Add(channel);
+                return;
+            }
+
+            await channel.DisposeAsync().ConfigureAwait(false);
         }
         finally
         {
-            _publishLock.Release();
+            _publishChannelPoolLimiter.Release();
+        }
+    }
+
+    private async Task EnsureTopologyIfNeededAsync(CancellationToken cancellationToken)
+    {
+        await _topologyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _topologyReady) == 1 && _connection is { IsOpen: true })
+            {
+                return;
+            }
+
+            await EnsureTopologyCoreAsync(cancellationToken).ConfigureAwait(false);
+            Volatile.Write(ref _topologyReady, 1);
+        }
+        finally
+        {
+            _topologyLock.Release();
         }
     }
 
     public override void Dispose()
     {
         _directConsumerChannel?.Dispose();
-        _channel?.Dispose();
+        _topologyChannel?.Dispose();
+        while (_publishChannels.TryTake(out var ch))
+        {
+            ch.Dispose();
+        }
         _connection?.Dispose();
-        _publishLock.Dispose();
+        _topologyLock.Dispose();
+        _publishChannelPoolLimiter.Dispose();
+        _directAckLock.Dispose();
         base.Dispose();
     }
 
@@ -149,7 +264,7 @@ public sealed class FileDownloadLaneRouter(
         }
 
         _directConsumerChannel?.Dispose();
-        _directConsumerChannel = await _connection.CreateChannelAsync(cancellationToken: cancellationToken);
+        _directConsumerChannel = await _connection.CreateChannelAsync(DirectConsumerChannelOptions, cancellationToken: cancellationToken);
         _directConsumerChannel.CallbackExceptionAsync += (_, ea) =>
         {
             logger.LogWarning(ea.Exception, "Error with direct file-server queue consumer channel");
@@ -163,7 +278,7 @@ public sealed class FileDownloadLaneRouter(
             autoDelete: false,
             arguments: null,
             cancellationToken: cancellationToken);
-        await _directConsumerChannel.BasicQosAsync(0, 32, false, cancellationToken);
+        await _directConsumerChannel.BasicQosAsync(0, DirectConsumerPrefetchCount, false, cancellationToken);
 
         var consumer = new AsyncEventingBasicConsumer(_directConsumerChannel);
         consumer.ReceivedAsync += OnDirectFileServerMessageReceived;
@@ -179,15 +294,38 @@ public sealed class FileDownloadLaneRouter(
 
     private async Task OnDirectFileServerMessageReceived(object sender, BasicDeliverEventArgs eventArgs)
     {
+        var acked = false;
         try
         {
-            await ProcessDirectFileServerMessageAsync(eventArgs.RoutingKey, eventArgs.Body);
-            await _directConsumerChannel!.BasicAckAsync(eventArgs.DeliveryTag, multiple: false);
+            await ProcessDirectFileServerMessageAsync(eventArgs.RoutingKey, eventArgs.Body).ConfigureAwait(false);
+            acked = true;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to process direct file-server queue message, routingKey: {RoutingKey}", eventArgs.RoutingKey);
-            await _directConsumerChannel!.BasicNackAsync(eventArgs.DeliveryTag, multiple: false, requeue: true);
+        }
+
+        await _directAckLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var ch = _directConsumerChannel;
+            if (ch is not { IsOpen: true })
+            {
+                return;
+            }
+
+            if (acked)
+            {
+                await ch.BasicAckAsync(eventArgs.DeliveryTag, multiple: false).ConfigureAwait(false);
+            }
+            else
+            {
+                await ch.BasicNackAsync(eventArgs.DeliveryTag, multiple: false, requeue: true).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _directAckLock.Release();
         }
     }
 
@@ -531,14 +669,15 @@ public sealed class FileDownloadLaneRouter(
 
     private async Task EnsureTopologyAsync(CancellationToken cancellationToken)
     {
-        await _publishLock.WaitAsync(cancellationToken);
+        await _topologyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await EnsureTopologyCoreAsync(cancellationToken);
+            await EnsureTopologyCoreAsync(cancellationToken).ConfigureAwait(false);
+            Volatile.Write(ref _topologyReady, 1);
         }
         finally
         {
-            _publishLock.Release();
+            _topologyLock.Release();
         }
     }
 
@@ -546,6 +685,7 @@ public sealed class FileDownloadLaneRouter(
     {
         if (_connection is null || !_connection.IsOpen)
         {
+            Volatile.Write(ref _topologyReady, 0);
             var options = rabbitMqOptions.CurrentValue;
             var factory = new ConnectionFactory
             {
@@ -556,81 +696,94 @@ public sealed class FileDownloadLaneRouter(
                 AutomaticRecoveryEnabled = true
             };
 
+            while (_publishChannels.TryTake(out var stale))
+            {
+                stale.Dispose();
+            }
+
+            _topologyChannel?.Dispose();
+            _topologyChannel = null;
             _connection?.Dispose();
-            _connection = await factory.CreateConnectionAsync(cancellationToken);
+            _connection = await factory.CreateConnectionAsync(cancellationToken).ConfigureAwait(false);
+            _connection.ConnectionShutdownAsync += (_, _) =>
+            {
+                Volatile.Write(ref _topologyReady, 0);
+                return Task.CompletedTask;
+            };
         }
 
-        if (_channel is null || !_channel.IsOpen)
+        if (_topologyChannel is null || !_topologyChannel.IsOpen)
         {
-            _channel?.Dispose();
-            _channel = await _connection.CreateChannelAsync(cancellationToken: cancellationToken);
+            _topologyChannel?.Dispose();
+            _topologyChannel = await _connection.CreateChannelAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        await _channel.ExchangeDeclareAsync(
+        var ch = _topologyChannel;
+        await ch.ExchangeDeclareAsync(
             exchange: SourceExchange,
             type: "direct",
-            cancellationToken: cancellationToken);
-        await _channel.ExchangeDeclareAsync(
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ch.ExchangeDeclareAsync(
             exchange: FileDownloadIngressExchange,
             type: "direct",
             durable: true,
-            cancellationToken: cancellationToken);
-        await _channel.ExchangeDeclareAsync(
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ch.ExchangeDeclareAsync(
             exchange: FileServerExchange,
             type: "direct",
             durable: true,
-            cancellationToken: cancellationToken);
-        await _channel.QueueDeclareAsync(
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ch.QueueDeclareAsync(
             queue: QueryServerQueue,
             durable: true,
             exclusive: false,
             autoDelete: false,
             arguments: null,
-            cancellationToken: cancellationToken);
-        await _channel.QueueDeclareAsync(
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ch.QueueDeclareAsync(
             queue: DirectFileServerQueue,
             durable: true,
             exclusive: false,
             autoDelete: false,
             arguments: null,
-            cancellationToken: cancellationToken);
-        await _channel.QueueDeclareAsync(
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+        await ch.QueueDeclareAsync(
             queue: FileServerQueue,
             durable: true,
             exclusive: false,
             autoDelete: false,
             arguments: null,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         foreach (var routingKey in RoutedKeys)
         {
-            await _channel.QueueBindAsync(
+            await ch.QueueBindAsync(
                 queue: QueryServerQueue,
                 exchange: FileDownloadIngressExchange,
                 routingKey: routingKey,
-                cancellationToken: cancellationToken);
-            await _channel.QueueBindAsync(
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ch.QueueBindAsync(
                 queue: FileServerQueue,
                 exchange: FileServerExchange,
                 routingKey: routingKey,
-                cancellationToken: cancellationToken);
-            await _channel.QueueUnbindAsync(
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ch.QueueUnbindAsync(
                 queue: DirectFileServerQueue,
                 exchange: FileServerExchange,
                 routingKey: routingKey,
                 arguments: null,
-                cancellationToken: cancellationToken);
-            await _channel.QueueUnbindAsync(
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ch.QueueUnbindAsync(
                 queue: FileServerQueue,
                 exchange: FileDownloadIngressExchange,
                 routingKey: routingKey,
                 arguments: null,
-                cancellationToken: cancellationToken);
-            await _channel.QueueUnbindAsync(
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            await ch.QueueUnbindAsync(
                 queue: FileServerQueue,
                 exchange: SourceExchange,
                 routingKey: routingKey,
                 arguments: null,
-                cancellationToken: cancellationToken);
+                cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
 }

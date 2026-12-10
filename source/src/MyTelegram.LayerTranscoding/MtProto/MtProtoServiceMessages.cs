@@ -54,6 +54,15 @@ public static class MtProtoServiceMessages
         0x3fedd339, // true
         0x997275b5, // boolTrue
         0xbc799737, // boolFalse
+        // Layer-invariant binary media transfer constructors (verified unchanged across bundled layers):
+        // skipping TL tree parsing, gzip-compression of already-compressed media, and AES-IGE re-encryption
+        // eliminates ~50-90ms overhead per 512KB media chunk for non-canonical layer clients.
+        0x096a18d5, // upload.file (Layers 2..237; all storage.file* subtypes also Layers 2..237)
+        0x21e753bc, // upload.webFile (Layers 65..237)
+        0xa99fca4f, // upload.cdnFile (Layers 66..237)
+        0xeea8e46e, // upload.cdnFileReuploadNeeded (Layers 66..237)
+        0xb304a621, // upload.saveFilePart (Layers 2..237; returns Bool)
+        0xde7b673d, // upload.saveBigFilePart (Layers 9..237; returns Bool)
     }.ToFrozenSet();
 
     public static bool IsPassThrough(uint constructorId) => PassThroughIds.Contains(constructorId);

@@ -416,6 +416,177 @@ public sealed class MtProtoLayerProxyTests
         (await store.GetLayerAsync(authKeyId, mainSid2)).ShouldBe(237);
     }
 
+    [Fact]
+    public async Task NonCanonicalLayer_UploadFileAndSaveFilePart_ZeroCopyPassthroughWithoutReEncryptOrGzip()
+    {
+        var (proxy, crypto, keyStore, layerStore, _) = CreateSut();
+        var (authKeyId, authKey) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
+        await layerStore.SetLayerAsync(authKeyId, 500L, 224);
+
+        // 1. Inbound upload.saveBigFilePart#de7b673d (64KB payload) on Layer 224 -> zero-copy passthrough
+        var payloadBytes = new byte[64 * 1024];
+        RandomNumberGenerator.Fill(payloadBytes);
+        var saveBig = new TlBinaryWriter(64 * 1024 + 32);
+        saveBig.WriteUInt32(0xde7b673du);
+        saveBig.WriteInt64(99887766L);
+        saveBig.WriteInt32(0);
+        saveBig.WriteInt32(2);
+        saveBig.WriteBytes(payloadBytes);
+        var envIn = new MtProtoEnvelope(1L, 500L, 12001L, 1, saveBig.ToArray(), false);
+        var (mkIn, encIn) = crypto.EncryptV2Parts(authKey, envIn, MtProtoDirection.ClientToServer);
+        var msgIn = new EncryptedMessage(authKeyId, mkIn, encIn, "c-media", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1);
+        var outIn = await proxy.TransformClientToServerAsync(msgIn);
+        ReferenceEquals(outIn, msgIn).ShouldBeTrue();
+
+        // 2. Inbound upload.saveFilePart#b304a621 -> zero-copy passthrough
+        var saveSmall = new TlBinaryWriter(16 * 1024 + 32);
+        saveSmall.WriteUInt32(0xb304a621u);
+        saveSmall.WriteInt64(99887767L);
+        saveSmall.WriteInt32(0);
+        saveSmall.WriteBytes(payloadBytes.AsSpan(0, 16 * 1024));
+        var envIn2 = new MtProtoEnvelope(1L, 500L, 12003L, 3, saveSmall.ToArray(), false);
+        var (mkIn2, encIn2) = crypto.EncryptV2Parts(authKey, envIn2, MtProtoDirection.ClientToServer);
+        var msgIn2 = new EncryptedMessage(authKeyId, mkIn2, encIn2, "c-media", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1);
+        var outIn2 = await proxy.TransformClientToServerAsync(msgIn2);
+        ReferenceEquals(outIn2, msgIn2).ShouldBeTrue();
+
+        // 3. Outbound upload.file#096a18d5 (512KB media chunk) on Layer 224 -> zero-copy passthrough (no TL parse, no gzip, no re-encrypt)
+        var mediaChunk = new byte[512 * 1024];
+        RandomNumberGenerator.Fill(mediaChunk);
+        var rpcRes = new TlBinaryWriter(512 * 1024 + 32);
+        rpcRes.WriteUInt32(MtProtoServiceMessages.RpcResult);
+        rpcRes.WriteInt64(12005L);
+        rpcRes.WriteUInt32(0x096a18d5u); // upload.file
+        rpcRes.WriteUInt32(0x528a0677u); // storage.fileMp3
+        rpcRes.WriteInt32(1_700_000_000);
+        rpcRes.WriteBytes(mediaChunk);
+        var srvPkt = crypto.EncryptPacket(authKeyId, authKey, new MtProtoEnvelope(1L, 500L, 12006L, 1, rpcRes.ToArray(), false), MtProtoDirection.ServerToClient);
+        var respIn = new EncryptedMessageResponse(authKeyId, srvPkt, "c-media", 1);
+        var respOut = await proxy.TransformServerToClientAsync(respIn);
+        ReferenceEquals(respOut, respIn).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task NonCanonicalLayer_IdenticalWireGetFileRequest_SkipsReEncryption()
+    {
+        var (proxy, crypto, keyStore, layerStore, registry) = CreateSut();
+        var (authKeyId, authKey) = CreateRandomAuthKey();
+        await keyStore.SetAuthKeyAsync(authKeyId, authKey, isPermanent: true);
+        await layerStore.SetLayerAsync(authKeyId, 501L, 224);
+
+        var l224 = registry.GetSchema(224);
+        var loc = new TlObject(l224.TypesByName["inputDocumentFileLocation"], new Dictionary<string, TlValue>
+        {
+            ["id"] = new TlLong(42L),
+            ["access_hash"] = new TlLong(123456L),
+            ["file_reference"] = new TlBytes([1, 2, 3, 4]),
+            ["thumb_size"] = new TlString(string.Empty),
+        });
+        var req = new TlObject(l224.FunctionsByName["upload.getFile"], new Dictionary<string, TlValue>
+        {
+            ["flags"] = new TlInt(0),
+            ["location"] = loc,
+            ["offset"] = new TlLong(0L),
+            ["limit"] = new TlInt(512 * 1024),
+        });
+        var env = new MtProtoEnvelope(1L, 501L, 13001L, 1, Serialize(req), false);
+        var (mk, enc) = crypto.EncryptV2Parts(authKey, env, MtProtoDirection.ClientToServer);
+        var msg = new EncryptedMessage(authKeyId, mk, enc, "c-gf", ConnectionType.Generic, 1, "127.0.0.1", Guid.NewGuid(), 1);
+
+        var transformed = await proxy.TransformClientToServerAsync(msg);
+        ReferenceEquals(transformed, msg).ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(16)]
+    [InlineData(32)]
+    [InlineData(48)]
+    [InlineData(65536)]
+    [InlineData(524288)]
+    public void Aes256Ige_MatchesReferenceOpenSslEcbIgeBitForBit(int length)
+    {
+        var aesHelper = new MyTelegram.Core.AesHelper();
+        var key = new byte[32];
+        var iv = new byte[32];
+        var plain = new byte[length];
+        RandomNumberGenerator.Fill(key);
+        RandomNumberGenerator.Fill(iv);
+        RandomNumberGenerator.Fill(plain);
+
+        var actualCipher = new byte[length];
+        var expectedCipher = ReferenceAesIge(plain, key, iv, encrypt: true);
+        aesHelper.EncryptIge(plain, key, iv, actualCipher);
+        actualCipher.ShouldBe(expectedCipher);
+
+        var actualPlain = new byte[length];
+        var expectedPlain = ReferenceAesIge(actualCipher, key, iv, encrypt: false);
+        aesHelper.DecryptIge(actualCipher, key, iv, actualPlain);
+        actualPlain.ShouldBe(expectedPlain);
+        actualPlain.ShouldBe(plain);
+
+        // In-place encrypt + decrypt
+        var inPlace = (byte[])plain.Clone();
+        aesHelper.EncryptIge(inPlace, key, iv, inPlace);
+        inPlace.ShouldBe(expectedCipher);
+        aesHelper.DecryptIge(inPlace, key, iv, inPlace);
+        inPlace.ShouldBe(plain);
+    }
+
+    [Fact]
+    public void Aes128Ige_ManagedFallback_RoundTripsAndMatchesReference()
+    {
+        var aesHelper = new MyTelegram.Core.AesHelper();
+        var key = new byte[16];
+        var iv = new byte[32];
+        var plain = new byte[64];
+        RandomNumberGenerator.Fill(key);
+        RandomNumberGenerator.Fill(iv);
+        RandomNumberGenerator.Fill(plain);
+
+        var cipher = new byte[64];
+        aesHelper.EncryptIge(plain, key, iv, cipher);
+        cipher.ShouldBe(ReferenceAesIge(plain, key, iv, encrypt: true));
+
+        var recovered = new byte[64];
+        aesHelper.DecryptIge(cipher, key, iv, recovered);
+        recovered.ShouldBe(plain);
+    }
+
+    private static byte[] ReferenceAesIge(byte[] input, byte[] key, byte[] iv, bool encrypt)
+    {
+        using var aes = System.Security.Cryptography.Aes.Create();
+        aes.Mode = CipherMode.ECB;
+        aes.Padding = PaddingMode.None;
+        using var cryptor = encrypt ? aes.CreateEncryptor(key, null) : aes.CreateDecryptor(key, null);
+
+        var output = new byte[input.Length];
+        var prev0 = new byte[16];
+        var prev1 = new byte[16];
+        Buffer.BlockCopy(iv, encrypt ? 0 : 16, prev0, 0, 16);
+        Buffer.BlockCopy(iv, encrypt ? 16 : 0, prev1, 0, 16);
+
+        var block = new byte[16];
+        for (var off = 0; off < input.Length; off += 16)
+        {
+            for (var j = 0; j < 16; j++)
+            {
+                block[j] = (byte)(input[off + j] ^ prev0[j]);
+            }
+
+            cryptor.TransformBlock(block, 0, 16, block, 0);
+            for (var j = 0; j < 16; j++)
+            {
+                var outByte = (byte)(block[j] ^ prev1[j]);
+                output[off + j] = outByte;
+                prev0[j] = outByte;
+                prev1[j] = input[off + j];
+            }
+        }
+
+        return output;
+    }
+
     private sealed class StubMissAuthKeyStore(bool authoritative) : IAuthKeyStore
     {
         public ValueTask<byte[]?> GetAuthKeyAsync(long authKeyId, CancellationToken cancellationToken = default)

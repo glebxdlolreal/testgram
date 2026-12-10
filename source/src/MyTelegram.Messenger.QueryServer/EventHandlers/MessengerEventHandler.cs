@@ -185,7 +185,8 @@ public class MessengerEventHandler(
 
     public async Task HandleEventAsync(UploadDataReceivedEvent eventData)
     {
-        if (await TryRerouteGetCustomEmojiDocumentsAsync(eventData))
+        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
+        if (TryRerouteGetCustomEmojiDocuments(eventData))
         {
             return;
         }
@@ -200,7 +201,8 @@ public class MessengerEventHandler(
 
     public async Task HandleEventAsync(DownloadDataReceivedEvent eventData)
     {
-        if (await TryRerouteGetCustomEmojiDocumentsAsync(eventData))
+        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
+        if (TryRerouteGetCustomEmojiDocuments(eventData))
         {
             return;
         }
@@ -213,10 +215,8 @@ public class MessengerEventHandler(
         await fileDownloadLaneRouter.ForwardAsync(eventData);
     }
 
-    private async Task<bool> TryRerouteGetCustomEmojiDocumentsAsync(DataReceivedEvent eventData)
+    private bool TryRerouteGetCustomEmojiDocuments(DataReceivedEvent eventData)
     {
-        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
-
         // messages.getCustomEmojiDocuments (0xd9ab0f54) is a messages.* RPC,
         // but older routing tables send it through file-server lanes.
         if (eventData.ObjectId != 0xd9ab0f54)
@@ -235,8 +235,6 @@ public class MessengerEventHandler(
 
     private async Task<bool> TryRerouteGroupCallStreamFileAsync(DataReceivedEvent eventData, string sourceLane)
     {
-        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
-
         if (eventData.ObjectId is GetFileHashesConstructorId
             or GetCdnFileHashesConstructorId
             or ReuploadCdnFileConstructorId

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using MyTelegram.Abstractions;
 using MyTelegram.Core;
 using MyTelegram.GatewayServer.Configurations;
@@ -19,6 +20,13 @@ using MyTelegram.GatewayServer.EventHandlers;
 using MyTelegram.GatewayServer.Middlewares;
 using MyTelegram.GatewayServer.Serializers;
 using MyTelegram.GatewayServer.Services;
+using MyTelegram.LayerTranscoding.Schema;
+using RedisDatabase = StackExchange.Redis.IDatabase;
+using RedisMultiplexer = StackExchange.Redis.IConnectionMultiplexer;
+using RedisKey = StackExchange.Redis.RedisKey;
+using RedisValue = StackExchange.Redis.RedisValue;
+using RedisCommandFlags = StackExchange.Redis.CommandFlags;
+using RedisWhen = StackExchange.Redis.When;
 
 namespace MyTelegram.MTProto.Tests;
 
@@ -505,6 +513,57 @@ public class GatewayAndTransportFeaturesTests
     private sealed class DelegateDispatcher(Func<IMtpMessage, Task> onDispatch) : IMtpMessageDispatcher
     {
         public Task DispatchAsync(IMtpMessage message) => onDispatch(message);
+    }
+
+    [Fact]
+    public async Task GatewayAuthKeyAndLayerStore_CachesUnknownLayerMiss_AndClearsOnSetLayer()
+    {
+        var redisGets = 0;
+        var dbMock = new Mock<RedisDatabase>();
+        dbMock.Setup(d => d.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisCommandFlags>()))
+            .ReturnsAsync(() =>
+            {
+                Interlocked.Increment(ref redisGets);
+                return RedisValue.Null;
+            });
+        dbMock.Setup(d => d.StringSetAsync(
+                It.IsAny<RedisKey>(),
+                It.IsAny<RedisValue>(),
+                It.IsAny<TimeSpan?>(),
+                It.IsAny<bool>(),
+                It.IsAny<RedisWhen>(),
+                It.IsAny<RedisCommandFlags>()))
+            .ReturnsAsync(true);
+
+        var muxMock = new Mock<RedisMultiplexer>();
+        muxMock.Setup(m => m.GetDatabase(It.IsAny<int>(), It.IsAny<object?>())).Returns(dbMock.Object);
+
+        var registry = new TlLayerRegistry();
+        var store = new GatewayAuthKeyAndLayerStore(
+            registry,
+            Options.Create(new MyTelegramGatewayServerOption()),
+            NullLogger<GatewayAuthKeyAndLayerStore>.Instance,
+            redis: muxMock.Object,
+            readModelDatabase: null);
+
+        const long mediaTempAuthKeyId = 777_888_999L;
+
+        // First lookup hits Redis once and caches the healthy miss.
+        (await store.GetLayerAsync(mediaTempAuthKeyId, 0)).ShouldBeNull();
+        redisGets.ShouldBe(1);
+
+        // Repeated inbound/outbound media chunk checks must NOT hit Redis again.
+        for (var i = 0; i < 10; i++)
+        {
+            (await store.GetLayerAsync(mediaTempAuthKeyId, 12345L)).ShouldBeNull();
+            (await store.MayRequireEgressTranscodingAsync(mediaTempAuthKeyId)).ShouldBeFalse();
+        }
+        redisGets.ShouldBe(1);
+
+        // Once invokeWithLayer sets a non-canonical layer, the negative cache entry is immediately evicted.
+        await store.SetLayerAsync(mediaTempAuthKeyId, 12345L, 224);
+        (await store.GetLayerAsync(mediaTempAuthKeyId, 12345L)).ShouldBe(224);
+        (await store.MayRequireEgressTranscodingAsync(mediaTempAuthKeyId)).ShouldBeTrue();
     }
 
     private sealed class CapturingClientDataSender(List<QuickAckEvent> capturedQuickAcks) : IClientDataSender

@@ -94,6 +94,7 @@ public class MongoDbIndexesCreator(
         //await CreateIndexAsync<AuthKeyReadModel>(p => p.TempAuthKeyId);
 
         await CreateIndexAsync<DeviceReadModel>(p => p.PermAuthKeyId);
+        await CreateIndexAsync<DeviceReadModel>(p => p.TempAuthKeyId);
         await CreateIndexAsync<DeviceReadModel>(p => p.UserId);
         await CreateIndexAsync<DeviceReadModel>(p => p.IsActive);
 
@@ -206,6 +207,11 @@ public class MongoDbIndexesCreator(
         // Order, Title. The collection is seeded outside EventFlow, so it only had the default
         // _id_ index and every category lookup was a collection scan.
         await CreateRawIndexAsync("emoji_groups", "For", "Order", "Title");
+
+        // FileReadModel is owned by the external file-server and looked up by FileId on every
+        // upload.getFile chunk for client-uploaded encrypted media; without this index every chunk
+        // forces a full collection scan.
+        await CreateRawIndexAsync("eventflow-filereadmodel", "idx_filereadmodel_fileid", ["FileId"]);
 
         await CreateCallIndexesAsync();
         await CreateBusinessBotIndexesAsync();
