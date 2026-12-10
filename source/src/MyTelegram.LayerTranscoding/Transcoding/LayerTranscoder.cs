@@ -428,6 +428,63 @@ public sealed class LayerTranscoder(
             }
         }
 
+        // int -> InputMessage (legacy channels.getMessages#93d7b347 / messages.getMessages#4222fa74 Vector<int> -> Vector<InputMessage>)
+        if (targetBaseType == "InputMessage" && value is TlInt msgId && dstSchema.TryGetType("inputMessageID", out var imDef))
+        {
+            return new TlObject(imDef, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+            {
+                ["id"] = msgId
+            });
+        }
+
+        // int -> PeerColor (legacy color:int -> peerColor)
+        if (targetBaseType == "PeerColor" && value is TlInt colorVal && dstSchema.TryGetType("peerColor", out var pcDef))
+        {
+            return new TlObject(pcDef, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+            {
+                ["color"] = colorVal
+            });
+        }
+
+        // string -> Reaction (legacy emoticon:string -> Reaction)
+        if (targetBaseType == "Reaction" && value is TlString reactionStr)
+        {
+            if (string.IsNullOrEmpty(reactionStr.Value) && dstSchema.TryGetType("reactionEmpty", out var reEmpty))
+            {
+                return new TlObject(reEmpty, new Dictionary<string, TlValue>());
+            }
+
+            if (dstSchema.TryGetType("reactionEmoji", out var reEmoji))
+            {
+                return new TlObject(reEmoji, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+                {
+                    ["emoticon"] = reactionStr
+                });
+            }
+        }
+
+        // Bool/true -> PaidReactionPrivacy (legacy anonymous:true -> paidReactionPrivacyAnonymous/Default)
+        if (targetBaseType == "PaidReactionPrivacy" && value is TlBool anonBool)
+        {
+            var ctorName = anonBool.Value ? "paidReactionPrivacyAnonymous" : "paidReactionPrivacyDefault";
+            if (dstSchema.TryGetType(ctorName, out var prpDef))
+            {
+                return new TlObject(prpDef, new Dictionary<string, TlValue>());
+            }
+        }
+
+        // int/long -> InputPeer (legacy user_id -> inputPeerUser)
+        if (targetBaseType == "InputPeer" && value is TlInt or TlLong && dstSchema.TryGetType("inputPeerUser", out var ipuDef))
+        {
+            var rawId = value is TlLong l ? l.Value : id32Mapper.ToInt64(((TlInt)value).Value);
+            var idParam = ipuDef.ParamsByName["user_id"];
+            return new TlObject(ipuDef, new Dictionary<string, TlValue>(StringComparer.Ordinal)
+            {
+                ["user_id"] = idParam.BaseType == "long" ? new TlLong(rawId) : new TlInt(id32Mapper.ToInt32(rawId)),
+                ["access_hash"] = new TlLong(0)
+            });
+        }
+
         // string -> Vector<RestrictionReason> handled in TranscodeVector; reverse Vector<RestrictionReason> -> string in CoerceToString!
 
         // --- Boxed object transcoding ---

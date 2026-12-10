@@ -51,12 +51,28 @@ internal sealed class MarkDialogUnreadHandler(
                         Chats = new TVector<IChat>(),
                         Date = DateTime.UtcNow.ToTimestamp()
                     };
-                    await objectMessageSender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates, input.AuthKeyId);
+                    await objectMessageSender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates, excludeAuthKeyId: input.PermAuthKeyId);
                     break;
                 }
 
                 var command = new MarkDialogAsUnreadCommand(DialogId.Create(input.UserId, peer), obj.Unread);
                 await commandBus.PublishAsync(command, CancellationToken.None);
+
+                var unreadUpdates = new TUpdates
+                {
+                    Updates = new TVector<IUpdate>(new TUpdateDialogUnreadMark
+                    {
+                        Peer = new TDialogPeer { Peer = peer.ToPeer() },
+                        Unread = obj.Unread
+                    }),
+                    Users = new TVector<IUser>(),
+                    Chats = new TVector<IChat>(),
+                    Date = DateTime.UtcNow.ToTimestamp()
+                };
+                await objectMessageSender.PushMessageToPeerAsync(
+                    input.UserId.ToUserPeer(),
+                    unreadUpdates,
+                    excludeAuthKeyId: input.PermAuthKeyId);
                 break;
             case TInputDialogPeerFolder inputDialogPeerFolder:
                 break;

@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.SecretChat;
 using MyTelegram.Schema.Updates;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -25,7 +27,9 @@ internal sealed class GetPeerDialogsHandler(
     IDialogConverterService dialogConverterService,
     IChannelAppService channelAppService,
     IChatConverterService chatConverterService,
-    ILayeredService<IPeerNotifySettingsConverter>? peerNotifySettingsLayeredService = null) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
+    ILayeredService<IPeerNotifySettingsConverter>? peerNotifySettingsLayeredService = null,
+    ISecretChatMessageStore? secretChatMessageStore = null,
+    IBotQtsCounter? botQtsCounter = null) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
 {
     protected override async Task<IPeerDialogs> HandleCoreAsync(IRequestInput input, RequestGetPeerDialogs obj)
     {
@@ -82,20 +86,13 @@ internal sealed class GetPeerDialogsHandler(
 
         if (activePeerList.Count == 0 && deletedChannelChats.Count > 0)
         {
-            var ptsCacheItemEarly = await ptsHelper.GetPtsForUserAsync(input.UserId);
             return new TPeerDialogs
             {
                 Dialogs = new TVector<IDialog>(),
                 Messages = new TVector<IMessage>(),
                 Chats = [.. deletedChannelChats],
                 Users = new TVector<IUser>(),
-                State = new TState
-                {
-                    Pts = ptsCacheItemEarly.Pts,
-                    Qts = ptsCacheItemEarly.Qts,
-                    UnreadCount = ptsCacheItemEarly.UnreadCount,
-                    Date = ptsCacheItemEarly.Date
-                }
+                State = await BuildCurrentStateAsync(input)
             };
         }
 
@@ -182,14 +179,31 @@ internal sealed class GetPeerDialogsHandler(
             }
         }
 
-        var ptsCacheItem = await ptsHelper.GetPtsForUserAsync(input.UserId);
-        peerDialogs.State = new TState
-        {
-            Pts = ptsCacheItem.Pts,
-            Qts = ptsCacheItem.Qts,
-            UnreadCount = ptsCacheItem.UnreadCount,
-            Date = ptsCacheItem.Date
-        };
+        peerDialogs.State = await BuildCurrentStateAsync(input);
         return peerDialogs;
+    }
+
+    private async Task<TState> BuildCurrentStateAsync(IRequestInput input)
+    {
+        var ptsCacheItem = await ptsHelper.GetPtsForUserAsync(input.UserId);
+        var qts = ptsCacheItem.Qts;
+        if (secretChatMessageStore != null)
+        {
+            qts = Math.Max(qts, await secretChatMessageStore.GetHighestQtsAsync(input.UserId, input.PermAuthKeyId));
+        }
+
+        if (botQtsCounter != null)
+        {
+            qts = Math.Max(qts, await botQtsCounter.GetAsync(input.UserId));
+        }
+
+        return new TState
+        {
+            Pts = Math.Max(ptsCacheItem.Pts, MyTelegramConsts.PtsInitId),
+            Qts = qts,
+            Seq = Math.Max(ptsCacheItem.Seq, 1),
+            UnreadCount = Math.Max(0, ptsCacheItem.UnreadCount),
+            Date = CurrentDate
+        };
     }
 }

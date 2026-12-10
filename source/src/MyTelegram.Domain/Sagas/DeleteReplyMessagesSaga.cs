@@ -96,30 +96,33 @@ public class DeleteReplyMessagesSaga : MyInMemoryAggregateSaga<DeleteReplyMessag
         var messageId = domainEvent.AggregateEvent.MessageId;
         if (!_state.MessageIds.Contains(messageId) || _state.AcknowledgedMessageIds.Contains(messageId))
             return;
-        await IncrementPtsAsync(domainEvent.AggregateEvent.ChannelId);
         Emit(new DeleteReplyMessageAcknowledgedSagaEvent(messageId, true));
-        HandleDeleteCompleted();
+        await HandleDeleteCompletedAsync(cancellationToken);
     }
 
-    public Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, ChannelMessageDeletionAcknowledgedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
+    public async Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, ChannelMessageDeletionAcknowledgedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
         var messageId = domainEvent.AggregateEvent.MessageId;
         if (_state.MessageIds.Contains(messageId) && !_state.AcknowledgedMessageIds.Contains(messageId))
         {
             Emit(new DeleteReplyMessageAcknowledgedSagaEvent(messageId, false));
-            HandleDeleteCompleted();
+            await HandleDeleteCompletedAsync(cancellationToken);
         }
-        return Task.CompletedTask;
     }
 
-    private void HandleDeleteCompleted()
+    private async Task HandleDeleteCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.TotalCount == _state.AcknowledgedMessageIds.Count)
         {
             if (_state.ActuallyDeletedMessageIds.Count > 0)
-                Emit(new DeleteReplyMessagesCompletedSagaEvent(_state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId));
+            {
+                var ptsCount = _state.ActuallyDeletedMessageIds.Count;
+                var pts = await _idGenerator.NextIdAsync(IdType.Pts, _state.ChannelId, step: ptsCount, cancellationToken: cancellationToken);
+                Emit(new DeleteReplyMessagePtsIncrementedSagaEvent(_state.ChannelId, pts));
+                Emit(new DeleteReplyMessagesCompletedSagaEvent(_state.ChannelId, pts, ptsCount, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId));
+            }
 
-            CompleteAsync();
+            await CompleteAsync(cancellationToken);
         }
     }
 
@@ -307,7 +310,6 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
         var messageId = domainEvent.AggregateEvent.MessageId;
         if (!_state.MessageIds.Contains(messageId) || _state.AcknowledgedMessageIds.Contains(messageId))
             return;
-        await IncrementPtsAsync(domainEvent.AggregateEvent.ChannelId);
         Emit(new DeleteChannelMessageAcknowledgedSagaEvent(messageId, true));
         if (domainEvent.AggregateEvent.IsForwardFromChannelPost &&
             domainEvent.AggregateEvent.PostChannelId.HasValue &&
@@ -322,18 +324,17 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
                 domainEvent.AggregateEvent.ThreadRootMessageId!.Value);
         }
 
-        HandleDeleteCompleted();
+        await HandleDeleteCompletedAsync(cancellationToken);
     }
 
-    public Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, ChannelMessageDeletionAcknowledgedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
+    public async Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, ChannelMessageDeletionAcknowledgedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
         var messageId = domainEvent.AggregateEvent.MessageId;
         if (_state.MessageIds.Contains(messageId) && !_state.AcknowledgedMessageIds.Contains(messageId))
         {
             Emit(new DeleteChannelMessageAcknowledgedSagaEvent(messageId, false));
-            HandleDeleteCompleted();
+            await HandleDeleteCompletedAsync(cancellationToken);
         }
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -354,7 +355,7 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
         Publish(command);
     }
 
-    private void HandleDeleteCompleted()
+    private async Task HandleDeleteCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.TotalCount == _state.AcknowledgedMessageIds.Count)
         {
@@ -362,18 +363,24 @@ public class DeleteChannelMessagesSaga : MyInMemoryAggregateSaga<DeleteChannelMe
             {
                 Emit(new DeleteChannelMessagesAlreadyDeletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.IsDeleteHistory, _state.IsDeleteHistoryForEveryone));
             }
-            else if (_state.IsDeleteHistory)
-            {
-                Emit(new DeleteChannelHistoryCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId, _state.IsLastBatch, _state.IsDeleteHistoryForEveryone));
-            }
             else
             {
-                Emit(new DeleteChannelMessagesCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, _state.Pts, _state.ActuallyDeletedMessageIds.Count, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId));
-                if (_state.ActuallyDeletedMessageIds.Count > 0)
+                var ptsCount = _state.ActuallyDeletedMessageIds.Count;
+                var pts = await _idGenerator.NextIdAsync(IdType.Pts, _state.ChannelId, step: ptsCount, cancellationToken: cancellationToken);
+                Emit(new DeleteChannelMessagePtsIncrementedSagaEvent(_state.ChannelId, pts));
+
+                if (_state.IsDeleteHistory)
+                {
+                    Emit(new DeleteChannelHistoryCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, pts, ptsCount, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId, _state.IsLastBatch, _state.IsDeleteHistoryForEveryone));
+                }
+                else
+                {
+                    Emit(new DeleteChannelMessagesCompletedSagaEvent(_state.RequestInfo, _state.ChannelId, pts, ptsCount, _state.ActuallyDeletedMessageIds, _state.NewTopMessageId));
                     HandleDeleteReplyMessages();
+                }
             }
 
-            CompleteAsync();
+            await CompleteAsync(cancellationToken);
         }
     }
 

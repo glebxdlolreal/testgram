@@ -54,7 +54,10 @@ public class
         }
 
         item.MessageIds.Add(aggregateEvent.MessageId);
-        item.Pts = aggregateEvent.Pts;
+        if (aggregateEvent.Pts > item.Pts)
+        {
+            item.Pts = aggregateEvent.Pts;
+        }
 
         UnPinnedCount++;
     }
@@ -124,13 +127,12 @@ public class UnpinAllMessagesSaga : MyInMemoryAggregateSaga<UnpinAllMessagesSaga
 
     public async Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, MessageUnpinnedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        var pts = await _idGenerator.NextIdAsync(IdType.Pts, domainEvent.AggregateEvent.OwnerPeerId, cancellationToken: cancellationToken);
-        Emit(new MessageUnpinnedSagaEvent(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.MessageId, pts));
+        Emit(new MessageUnpinnedSagaEvent(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.MessageId, 0));
 
-        await HandleUnpinnedMessagesCompletedAsync();
+        await HandleUnpinnedMessagesCompletedAsync(cancellationToken);
     }
 
-    private Task HandleUnpinnedMessagesCompletedAsync()
+    private async Task HandleUnpinnedMessagesCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.UnPinnedCount == _state.TotalCount)
         {
@@ -142,6 +144,8 @@ public class UnpinAllMessagesSaga : MyInMemoryAggregateSaga<UnpinAllMessagesSaga
             foreach (var kv in _state.UnPinnedItems)
             {
                 var item = kv.Value;
+                var ptsCount = item.MessageIds.Count;
+                var pts = await _idGenerator.NextIdAsync(IdType.Pts, item.UserId, step: ptsCount, cancellationToken: cancellationToken);
                 if (_state.ToPeer.PeerType == PeerType.Channel || item.UserId == _state.RequestInfo.UserId)
                 {
                     // A non-zero offset tells the client to call the method again for the next page;
@@ -150,18 +154,16 @@ public class UnpinAllMessagesSaga : MyInMemoryAggregateSaga<UnpinAllMessagesSaga
                     var offset = PinPagingHelper.CalculateOffset(_state.LastBatch,
                         _state.MessageItems.Select(p => p.MessageId));
 
-                    Emit(new UnpinAllMessagesCompletedSagaEvent(_state.RequestInfo, _state.ToPeer, item.Pts, item.MessageIds.Count, offset, item.MessageIds));
+                    Emit(new UnpinAllMessagesCompletedSagaEvent(_state.RequestInfo, _state.ToPeer, pts, ptsCount, offset, item.MessageIds));
                 }
                 else
                 {
-                    Emit(new UnpinAllParticipantMessagesCompletedSagaEvent(item.UserId, toPeer, item.Pts, item.MessageIds.Count, item.MessageIds));
+                    Emit(new UnpinAllParticipantMessagesCompletedSagaEvent(item.UserId, toPeer, pts, ptsCount, item.MessageIds));
                 }
             }
 
-            return CompleteAsync();
+            await CompleteAsync(cancellationToken);
         }
-
-        return Task.CompletedTask;
     }
 }
 

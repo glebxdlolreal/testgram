@@ -38,7 +38,7 @@ internal sealed class UnpinAllMessagesHandler(ICommandBus commandBus, IPeerHelpe
         {
             return new TAffectedHistory
             {
-                Pts = ptsHelper.GetCachedPts(ownerPeerId),
+                Pts = (await ptsHelper.GetPtsForUserAsync(ownerPeerId))?.Pts ?? ptsHelper.GetCachedPts(ownerPeerId),
                 PtsCount = 0,
                 Offset = 0
             };

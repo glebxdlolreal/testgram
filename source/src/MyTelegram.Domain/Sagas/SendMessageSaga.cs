@@ -67,9 +67,9 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
                 messageId = await _idGenerator.NextIdAsync(idType, messageItem.OwnerPeer.PeerId);
             }
 
-            // A quick reply message is stored outside every dialog: it never enters the update sequence
-            // of its owner, so it takes no pts. See https://corefork.telegram.org/api/business#quick-reply-shortcuts
-            if (messageItem.Pts == 0 && messageItem.QuickReplyItem == null)
+            // Quick reply and scheduled messages are stored outside the live dialog PTS sequence
+            // (updateNewQuickReplyMessage / updateNewScheduledMessage carry no pts).
+            if (messageItem.Pts == 0 && messageItem.QuickReplyItem == null && messageItem.ScheduleDate == null)
             {
                 var pts = await _idGenerator.NextIdAsync(IdType.Pts, messageItem.OwnerPeer.PeerId);
 

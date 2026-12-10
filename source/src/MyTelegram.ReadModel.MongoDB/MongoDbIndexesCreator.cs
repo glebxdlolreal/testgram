@@ -143,11 +143,19 @@ public class MongoDbIndexesCreator(
         // Field order matters - the two equality fields must precede the range/sort field.
         await CreateCompoundIndexAsync<UpdatesReadModel>("idx_updates_owner_type_seq",
             p => p.OwnerPeerId, p => p.UpdatesType, p => p.GlobalSeqNo);
+        // Compound indexes backing ordered GetUpdatesQuery (OwnerPeerId + Pts ASC) and
+        // GetChannelUpdatesByGlobalSeqNoQuery (OwnerPeerId + GlobalSeqNo ASC).
+        await CreateCompoundIndexAsync<UpdatesReadModel>("idx_updates_owner_pts",
+            p => p.OwnerPeerId, p => p.Pts);
+        await CreateCompoundIndexAsync<UpdatesReadModel>("idx_updates_owner_seq",
+            p => p.OwnerPeerId, p => p.GlobalSeqNo);
 
         await CreateIndexAsync<PtsForAuthKeyIdReadModel>(p => p.PeerId);
         await CreateIndexAsync<PtsForAuthKeyIdReadModel>(p => p.PermAuthKeyId);
         await CreateIndexAsync<PtsForAuthKeyIdReadModel>(p => p.GlobalSeqNo);
         await CreateIndexAsync<PtsForAuthKeyIdReadModel>(p => p.Pts);
+        await CreateCompoundIndexAsync<PtsForAuthKeyIdReadModel>("idx_pts_authkey_peer_perm",
+            p => p.PeerId, p => p.PermAuthKeyId);
 
         await CreateIndexAsync<RpcResultReadModel>(p => p.ReqMsgId);
         await CreateIndexAsync<RpcResultReadModel>(p => p.UserId);

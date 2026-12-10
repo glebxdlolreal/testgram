@@ -41,11 +41,26 @@ public sealed class MtProtoHttpSessionStore : IMtProtoHttpSessionStore, ISinglet
 
         if (DateTime.UtcNow - queue.LastActiveUtc > SessionIdleTtl)
         {
-            _sessions.TryRemove(authKeyId, out _);
+            if (_sessions.TryRemove(authKeyId, out var expired))
+            {
+                DrainAndDispose(expired);
+            }
+
             return false;
         }
 
         queue.Touch();
+        if (queue.Channel.Writer.TryWrite(response))
+        {
+            return true;
+        }
+
+        // Queue is full: evict oldest entry and explicitly dispose its MemoryOwner so pooled buffers never leak.
+        if (queue.Channel.Reader.TryRead(out var evicted))
+        {
+            evicted.MemoryOwner?.Dispose();
+        }
+
         return queue.Channel.Writer.TryWrite(response);
     }
 
@@ -96,10 +111,19 @@ public sealed class MtProtoHttpSessionStore : IMtProtoHttpSessionStore, ISinglet
         var cutoff = DateTime.UtcNow - SessionIdleTtl;
         foreach (var kv in _sessions)
         {
-            if (kv.Value.LastActiveUtc < cutoff)
+            if (kv.Value.LastActiveUtc < cutoff && _sessions.TryRemove(kv.Key, out var removed))
             {
-                _sessions.TryRemove(kv.Key, out _);
+                DrainAndDispose(removed);
             }
+        }
+    }
+
+    private static void DrainAndDispose(HttpSessionQueue queue)
+    {
+        queue.Channel.Writer.TryComplete();
+        while (queue.Channel.Reader.TryRead(out var item))
+        {
+            item.MemoryOwner?.Dispose();
         }
     }
 
@@ -111,7 +135,7 @@ public sealed class MtProtoHttpSessionStore : IMtProtoHttpSessionStore, ISinglet
             System.Threading.Channels.Channel.CreateBounded<EncryptedMessageResponse>(
                 new BoundedChannelOptions(MaxBufferedPerSession)
                 {
-                    FullMode = BoundedChannelFullMode.DropOldest,
+                    FullMode = BoundedChannelFullMode.DropWrite,
                     SingleReader = false,
                     SingleWriter = false
                 });

@@ -31,33 +31,38 @@ public sealed class FactCheckUpdatePublisher(
         // edit_date must remain untouched.
         callerTMessage.Factcheck = factCheck;
 
+        // Validate broadcast message conversion BEFORE allocating channel PTS so an invalid message
+        // never burns a channel PTS without persisting an update.
+        var broadcastMessage = messageConverterService.ToMessage(0, messageReadModel);
+        if (broadcastMessage is not TMessage broadcastTMessage)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            return new TUpdates { Updates = [], Users = [], Chats = [], Date = date, Seq = 0 };
+        }
+
+        broadcastTMessage.Factcheck = factCheck;
+
         var channelId = channel.ChannelId;
         var pts = await idGenerator.NextIdAsync(IdType.Pts, channelId, cancellationToken: cancellationToken);
         var globalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo, cancellationToken: cancellationToken);
         await ptsHelper.IncrementPtsAsync(channelId, pts);
 
-        var broadcastMessage = messageConverterService.ToMessage(0, messageReadModel);
-        if (broadcastMessage is TMessage broadcastTMessage)
+        var broadcastUpdate = new TUpdateEditChannelMessage
         {
-            broadcastTMessage.Factcheck = factCheck;
+            Message = broadcastTMessage,
+            Pts = pts,
+            PtsCount = 1,
+        };
 
-            var broadcastUpdate = new TUpdateEditChannelMessage
-            {
-                Message = broadcastTMessage,
-                Pts = pts,
-                PtsCount = 1,
-            };
-
-            await PersistAndPushChannelUpdateAsync(
-                channelId,
-                messageReadModel.MessageId,
-                broadcastUpdate,
-                pts,
-                globalSeqNo,
-                date,
-                excludeAuthKeyId: input.PermAuthKeyId,
-                cancellationToken);
-        }
+        await PersistAndPushChannelUpdateAsync(
+            channelId,
+            messageReadModel.MessageId,
+            broadcastUpdate,
+            pts,
+            globalSeqNo,
+            date,
+            excludeAuthKeyId: input.PermAuthKeyId,
+            cancellationToken);
 
         if (channel.LinkedChatId is > 0)
         {

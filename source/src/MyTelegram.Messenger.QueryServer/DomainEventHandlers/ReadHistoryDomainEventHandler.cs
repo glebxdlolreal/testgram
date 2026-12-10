@@ -162,8 +162,8 @@ public class ReadHistoryDomainEventHandler(
             await PushUpdatesToPeerAsync(
                 toPeer,
                 readHistoryUpdates,
-                domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
-                pts: domainEvent.AggregateEvent.ReaderPts);
+                excludeAuthKeyId: null,
+                pts: domainEvent.AggregateEvent.SenderPts);
         }
     }
 
@@ -175,8 +175,9 @@ public class ReadHistoryDomainEventHandler(
         var ownerUserId = aggregateEvent.OwnerUserId ?? aggregateEvent.RequestInfo.UserId;
         if (aggregateEvent.AlreadyRead)
         {
+            var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerUserId)).Pts;
             await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
-                new TAffectedMessages { Pts = ptsHelper.GetCachedPts(ownerUserId), PtsCount = 0 },
+                new TAffectedMessages { Pts = currentPts, PtsCount = 0 },
                 ownerUserId);
             return;
         }

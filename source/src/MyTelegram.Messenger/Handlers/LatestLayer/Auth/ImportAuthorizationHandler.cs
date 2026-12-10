@@ -44,8 +44,13 @@ internal sealed class ImportAuthorizationHandler(
         }
 
         // Verify DC binding when exported with an explicit target DcId.
-        var thisDcId = options?.CurrentValue.ThisDcId ?? 0;
-        if (cachedAuthItem!.DcId > 0 && thisDcId > 0 && cachedAuthItem.DcId != thisDcId)
+        // In single-server multi-DC deployments (where DC 1..5 are advertised in DcOptions on the same
+        // host IP), accept imports for any co-located enabled DC sharing this DC's IP address while
+        // still rejecting genuinely foreign or unconfigured DCs.
+        var serverOptions = options?.CurrentValue;
+        var thisDcId = serverOptions?.ThisDcId ?? 0;
+        if (cachedAuthItem!.DcId > 0 && thisDcId > 0 && cachedAuthItem.DcId != thisDcId &&
+            !IsCoLocatedVirtualDc(serverOptions, thisDcId, cachedAuthItem.DcId))
         {
             logger.LogWarning("Rejected cross-DC authorization import: expected DC {ExpectedDcId}, current DC {ThisDcId}",
                 cachedAuthItem.DcId, thisDcId);
@@ -83,5 +88,29 @@ internal sealed class ImportAuthorizationHandler(
         TUser user = userConverterService.ToUser(input, userReadModel, photos);
         user.Self = true;
         return layeredService.GetConverter(input.Layer).CreateAuthorization(user);
+    }
+
+    private static bool IsCoLocatedVirtualDc(MyTelegramMessengerServerOptions? serverOptions, int thisDcId, int targetDcId)
+    {
+        var dcOptions = serverOptions?.DcOptions;
+        if (dcOptions is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        var thisDcIps = dcOptions
+            .Where(d => d.Enabled && d.Id == thisDcId && !string.IsNullOrWhiteSpace(d.IpAddress))
+            .Select(d => d.IpAddress.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (thisDcIps.Count == 0)
+        {
+            return false;
+        }
+
+        return dcOptions.Any(d =>
+            d.Enabled &&
+            d.Id == targetDcId &&
+            !string.IsNullOrWhiteSpace(d.IpAddress) &&
+            thisDcIps.Contains(d.IpAddress.Trim()));
     }
 }

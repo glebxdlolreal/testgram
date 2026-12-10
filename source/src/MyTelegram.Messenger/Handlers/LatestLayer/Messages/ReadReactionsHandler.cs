@@ -60,15 +60,15 @@ internal sealed class ReadReactionsHandler(
             // No dialog aggregate (for example a legacy chat): nothing to clear.
         }
 
-        // Advance pts so the client's difference loop notices the read state on other sessions.
+        // Return the current authoritative pts with pts_count = 0 (matches official TDLib/server:
+        // per-user reaction read state must never inflate a shared channel pts or fabricate user pts).
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
-        var currentPts = ptsHelper.GetCachedPts(ownerPeerId);
-        var pts = await ptsHelper.IncrementPtsAsync(ownerPeerId, currentPts, 1, input.PermAuthKeyId);
+        var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerPeerId)).Pts;
 
         return new TAffectedHistory
         {
-            Pts = pts,
-            PtsCount = 1
+            Pts = currentPts,
+            PtsCount = 0
         };
     }
 }

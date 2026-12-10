@@ -1,4 +1,5 @@
-﻿using MyTelegram.Domain.Aggregates.Device;
+﻿using System.Collections.Concurrent;
+using MyTelegram.Domain.Aggregates.Device;
 using MyTelegram.Messenger.Services.Phone;
 using StackExchange.Redis;
 
@@ -20,7 +21,9 @@ public class MessengerEventHandler(
         IEventHandler<UserIsOnlineEvent>, ITransientDependency
 {
     private const int PushOnlineTtlSeconds = 90;
+    private const long PushOnlineRefreshIntervalMs = 30_000;
     private const string PushOnlineKeyPrefix = "push:online:";
+    private static readonly ConcurrentDictionary<long, long> LastOnlineMarkTicks = new();
 
     public Task HandleEventAsync(AuthKeyUnRegisteredIntegrationEvent eventData)
     {
@@ -38,15 +41,19 @@ public class MessengerEventHandler(
         return commandBus.PublishAsync(command);
     }
 
-    public async Task HandleEventAsync(MessengerCommandDataReceivedEvent eventData)
+    public Task HandleEventAsync(MessengerCommandDataReceivedEvent eventData)
     {
-        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
+        // Enqueue synchronously first so per-session FIFO ordering matches broker delivery order
+        // without blocking on Redis round-trips.
+        processor.Enqueue(eventData, eventData.PermAuthKeyId);
+
+        _ = RememberAccessHashKeySafeAsync(eventData.UserId, eventData.AccessHashKeyId);
         if (eventData.PermAuthKeyId != 0 && eventData.UserId != 0)
         {
-            await MarkPushOnlineSafeAsync(eventData.PermAuthKeyId);
+            RefreshPushOnlineThrottled(eventData.PermAuthKeyId);
         }
 
-        processor.Enqueue(eventData, eventData.PermAuthKeyId);
+        return Task.CompletedTask;
     }
 
     public Task HandleEventAsync(NewDeviceCreatedEvent eventData)
@@ -59,26 +66,53 @@ public class MessengerEventHandler(
     {
         if (eventData.PermAuthKeyId != 0 && eventData.UserId != 0)
         {
-            await MarkPushOnlineSafeAsync(eventData.PermAuthKeyId);
+            RefreshPushOnlineThrottled(eventData.PermAuthKeyId, force: true);
         }
 
         var updatesTooLong = new TUpdatesTooLong();
         await objectMessageSender.PushSessionMessageToAuthKeyIdAsync(eventData.TempAuthKeyId, updatesTooLong);
     }
 
-    private async Task MarkPushOnlineSafeAsync(long permAuthKeyId)
+    private async Task RememberAccessHashKeySafeAsync(long userId, long accessHashKeyId)
+    {
+        try
+        {
+            await userAccessHashKeyCache.RememberAsync(userId, accessHashKeyId).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            logger?.LogDebug(ex, "Failed to cache accessHashKeyId for userId={UserId}", userId);
+        }
+    }
+
+    private void RefreshPushOnlineThrottled(long permAuthKeyId, bool force = false)
     {
         if (redis == null)
         {
             return;
         }
 
+        var now = Environment.TickCount64;
+        if (!force &&
+            LastOnlineMarkTicks.TryGetValue(permAuthKeyId, out var prev) &&
+            now - prev < PushOnlineRefreshIntervalMs)
+        {
+            return;
+        }
+
+        LastOnlineMarkTicks[permAuthKeyId] = now;
+        if (LastOnlineMarkTicks.Count > 50_000)
+        {
+            LastOnlineMarkTicks.Clear();
+        }
+
         try
         {
-            await redis.GetDatabase().StringSetAsync(
+            _ = redis.GetDatabase().StringSetAsync(
                 PushOnlineKeyPrefix + permAuthKeyId.ToString("x"),
                 "1",
-                TimeSpan.FromSeconds(PushOnlineTtlSeconds));
+                TimeSpan.FromSeconds(PushOnlineTtlSeconds),
+                flags: CommandFlags.FireAndForget);
         }
         catch (Exception ex)
         {

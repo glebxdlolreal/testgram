@@ -48,5 +48,13 @@ public class PollAnswerChangedDomainEventHandler(
             includePoll: true);
 
         await PushMessageToPeerAsync(toPeer, updates);
+
+        // In a 1:1 chat toPeer is the recipient; also notify the poll creator so both participants update.
+        if (toPeer.PeerType == PeerType.User &&
+            pollReadModel.CreatorUserId is > 0 &&
+            pollReadModel.CreatorUserId.Value != toPeer.PeerId)
+        {
+            await PushMessageToPeerAsync(new Peer(PeerType.User, pollReadModel.CreatorUserId.Value), updates);
+        }
     }
 }

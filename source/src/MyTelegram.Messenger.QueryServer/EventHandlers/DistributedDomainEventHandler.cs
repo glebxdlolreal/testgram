@@ -19,8 +19,7 @@ public class DistributedDomainEventHandler(
         var aggregateEvent = domainEvent.GetAggregateEvent();
         if (aggregateEvent is IHasRequestInfo hasRequestInfo)
         {
-            var totalMilliseconds =
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - hasRequestInfo.RequestInfo.Date;
+            var totalMilliseconds = RequestTimingHelper.GetElapsedMilliseconds(hasRequestInfo.RequestInfo.Date);
 
             if (totalMilliseconds > maxMillSeconds)
             {

@@ -60,7 +60,7 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
             {
                 return new TAffectedMessages
                 {
-                    Pts = ptsHelper.GetCachedPts(input.UserId),
+                    Pts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId),
                     PtsCount = 0
                 };
             }
@@ -147,7 +147,7 @@ internal sealed class DeleteMessagesHandler(ICommandBus commandBus, IPtsHelper p
 
 
 
-        var pts = ptsHelper.GetCachedPts(input.UserId);
+        var pts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId);
 
         return new TAffectedMessages
 

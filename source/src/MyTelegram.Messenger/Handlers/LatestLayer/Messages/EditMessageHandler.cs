@@ -620,7 +620,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         foreach (var userId in audience)
         {
             await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), updates,
-                excludeAuthKeyId: userId == input.UserId ? input.AuthKeyId : null);
+                excludeAuthKeyId: userId == input.UserId ? input.PermAuthKeyId : null);
         }
 
         return updates;

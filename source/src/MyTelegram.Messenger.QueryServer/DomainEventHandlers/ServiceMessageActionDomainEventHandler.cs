@@ -35,6 +35,9 @@ public class ServiceMessageActionDomainEventHandler(
         var ptsOwnerId = isChannel ? toPeer.PeerId : ownerPeer.PeerId;
         var pts = await idGenerator.NextIdAsync(IdType.Pts, ptsOwnerId, cancellationToken: cancellationToken);
         await ptsHelper.IncrementPtsAsync(ptsOwnerId, pts);
+        await commandBus.PublishAsync(
+            new UpdatePtsCommand(PtsId.Create(ptsOwnerId), ptsOwnerId, 0, pts, 0, 0, e.MessageItem.MessageId),
+            cancellationToken);
         var item = e.MessageItem with { MessageAction = e.MessageAction, Pts = pts };
 
         IUpdate update = isChannel

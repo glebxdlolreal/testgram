@@ -15,7 +15,14 @@ public class DuplicateOperationExceptionHandler(
         if (rpcResultReadModel != null)
         {
             var rpcResult = rpcResultReadModel.RpcData.ToTObject<IObject>();
-            await messageSender.PushMessageToPeerAsync(eventData.UserId.ToUserPeer(), rpcResult,
+            IObject payload = rpcResult is TRpcResult
+                ? rpcResult
+                : new TRpcResult
+                {
+                    ReqMsgId = eventData.ReqMsgId,
+                    Result = rpcResult
+                };
+            await messageSender.PushMessageToPeerAsync(eventData.UserId.ToUserPeer(), payload,
                 onlySendToThisAuthKeyId: eventData.PermAuthKeyId);
         }
         else

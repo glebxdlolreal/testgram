@@ -123,9 +123,12 @@ builder.ConfigureServices((ctx,
         StackExchange.Redis.ConnectionMultiplexer.Connect(
             ctx.Configuration.GetValue<string>("Redis:Configuration")!));
 
-    services.AddHostedService<MessageQueueDataProcessorBackgroundService<IDomainEvent>>();
+    services.AddSingleton<PushNotificationBackgroundService>();
+    services.AddSingleton<IPushNotificationBackgroundQueue>(sp => sp.GetRequiredService<PushNotificationBackgroundService>());
+    services.AddHostedService(sp => sp.GetRequiredService<PushNotificationBackgroundService>());
     services.AddHostedService<MyTelegramQueryServerBackgroundService>();
     services.AddHostedService<MyTelegram.Messenger.Services.AdminLog.AdminLogIndexInitializer>();
+    services.AddHostedService<MyTelegram.Messenger.Services.Impl.UpdatesIndexInitializer>();
     services.AddHostedService<MyTelegram.Messenger.Services.ApiApps.ApiAppBootstrapHostedService>();
     services.AddHostedService<DataProcessorBackgroundService>();
     services.AddSingleton<FileDownloadLaneRouter>();

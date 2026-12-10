@@ -1,7 +1,8 @@
 ﻿namespace MyTelegram.ReadModel.Impl;
 
 public class PtsForAuthKeyIdReadModel : IPtsForAuthKeyIdReadModel,
-    IAmReadModelFor<PtsAggregate, PtsId, PtsForAuthKeyIdUpdatedEvent>
+    IAmReadModelFor<PtsAggregate, PtsId, PtsForAuthKeyIdUpdatedEvent>,
+    IAmReadModelFor<PtsAggregate, PtsId, QtsForAuthKeyIdUpdatedEvent>
 {
     public virtual long GlobalSeqNo { get; private set; }
     public virtual string Id { get; private set; } = null!;
@@ -28,6 +29,26 @@ public class PtsForAuthKeyIdReadModel : IPtsForAuthKeyIdReadModel,
         if (domainEvent.AggregateEvent.Pts > Pts)
         {
             Pts = domainEvent.AggregateEvent.Pts;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<PtsAggregate, PtsId, QtsForAuthKeyIdUpdatedEvent> domainEvent, CancellationToken cancellationToken)
+    {
+        Id = domainEvent.AggregateIdentity.Value;
+        PeerId = domainEvent.AggregateEvent.PeerId;
+        PermAuthKeyId = domainEvent.AggregateEvent.PermAuthKeyId;
+
+        if (domainEvent.AggregateEvent.GlobalSeqNo > GlobalSeqNo)
+        {
+            GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
+        }
+
+        if (domainEvent.AggregateEvent.Qts > Qts)
+        {
+            Qts = domainEvent.AggregateEvent.Qts;
         }
 
         return Task.CompletedTask;

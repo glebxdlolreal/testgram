@@ -208,6 +208,11 @@ internal sealed class SendMessageConverterService(
                 };
 
             case PeerType.Chat:
+                if (ShouldCreateFullMessageUpdates(aggregateEvent))
+                {
+                    return CreateFullMessageUpdates(aggregateEvent);
+                }
+
                 return new TUpdateShortChatMessage
                 {
                     Out = true,

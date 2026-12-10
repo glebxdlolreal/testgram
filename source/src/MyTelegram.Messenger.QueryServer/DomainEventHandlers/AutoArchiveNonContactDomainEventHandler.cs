@@ -78,14 +78,22 @@ public class AutoArchiveNonContactDomainEventHandler(
             return;
         }
 
+        // Use a detached RequestInfo (ReqMsgId = 0) owned by the recipient so side-effect commands
+        // never hijack the original sender's messages.sendMessage RPC response with TBoolTrue.
+        var detachedRequestInfo = RequestInfo.Empty with
+        {
+            UserId = ownerUserId,
+            RequestId = Guid.NewGuid()
+        };
+
         await commandBus.PublishAsync(new UpdateDialogFolderCommand(
             DialogId.Create(ownerUserId, toPeer),
-            aggregateEvent.RequestInfo,
+            detachedRequestInfo,
             ArchiveFolderId), cancellationToken);
 
         await commandBus.PublishAsync(new UpdatePeerNotifySettingsCommand(
             PeerNotifySettingsId.Create(ownerUserId, toPeer.PeerType, toPeer.PeerId),
-            aggregateEvent.RequestInfo,
+            detachedRequestInfo,
             ownerUserId,
             toPeer.PeerType,
             toPeer.PeerId,
@@ -131,9 +139,9 @@ public class AutoArchiveNonContactDomainEventHandler(
             return;
         }
 
-        var detachedInfo = aggregateEvent.RequestInfo with
+        var detachedInfo = RequestInfo.Empty with
         {
-            ReqMsgId = DateTime.UtcNow.Ticks,
+            UserId = ownerUserId,
             RequestId = Guid.NewGuid()
         };
         await commandBus.PublishAsync(new UpdateDialogFolderCommand(dialogId, detachedInfo, folderId: 0), cancellationToken);

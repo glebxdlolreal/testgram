@@ -29,6 +29,10 @@ public static class MyTelegramMessengerServerExtensions
         services.AddMyTelegramConverters();
         services.AddSingleton<MyTelegram.Messenger.Services.Pts.IChannelPtsAllocator,
             MyTelegram.Messenger.Services.Pts.DurableChannelPtsAllocator>();
+        services.AddSingleton<MyTelegram.Messenger.Services.Impl.IUserPtsAllocator,
+            MyTelegram.Messenger.Services.Impl.MongoUserPtsAllocator>();
+        services.AddSingleton<MyTelegram.Messenger.Services.Impl.IGlobalSeqNoAllocator,
+            MyTelegram.Messenger.Services.Impl.MongoGlobalSeqNoAllocator>();
 
         services.AddTransient<IChatInviteLinkHelper, ChatInviteLinkHelper>();
         services.AddSingleton(typeof(IDomainEventCacheHelper<>), typeof(DomainEventCacheHelper<>));

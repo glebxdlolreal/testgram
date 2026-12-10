@@ -125,8 +125,19 @@ public class WebSocketMiddleware(
 
         try
         {
-            // The receive side ends when the client disconnects or sends invalid data.
-            await Task.WhenAll(writeTask, readTask);
+            // Stop the whole connection if either the receive side finishes or the outbound send loop faults.
+            var receiveTask = Task.WhenAll(writeTask, readTask);
+            var completed = await Task.WhenAny(receiveTask, processOutboundTask);
+            if (completed == processOutboundTask)
+            {
+                webSocket.Abort();
+                await localCts.CancelAsync();
+            }
+
+            await receiveTask;
+        }
+        catch (OperationCanceledException) when (localCts.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
@@ -287,7 +298,7 @@ public class WebSocketMiddleware(
                             {
                                 await ProcessDataAsync(mtpMessage, clientData, cancellationToken);
                             }
-                            catch (OperationCanceledException)
+                            catch
                             {
                                 mtpMessage.MemoryOwner?.Dispose();
                                 throw;

@@ -1,3 +1,5 @@
+using MyTelegram.Domain.Aggregates.Updates;
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
@@ -9,7 +11,9 @@ public class VoteDomainEventHandler(
     IAckCacheService ackCacheService,
     IQueryProcessor queryProcessor,
     ISendVoteConverterService sendVoteConverterService,
-    IPtsHelper ptsHelper
+    IPtsHelper ptsHelper,
+    IBotQtsCounter? botQtsCounter = null,
+    IUserConverterService? userConverterService = null
     )
     :
         DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
@@ -157,9 +161,12 @@ public class VoteDomainEventHandler(
             return;
         }
 
-        // qts sequenced so the recipient can recover missed votes via updates.getDifference.
-        var currentQts = (await ptsHelper.GetPtsForUserAsync(creatorUserId)).Qts;
-        var qts = await ptsHelper.IncrementQtsAsync(creatorUserId, currentQts);
+        // qts sequenced via atomic Mongo counter and persisted so offline recipients recover missed
+        // poll votes via updates.getDifference without qts gaps.
+        var qts = botQtsCounter != null
+            ? await botQtsCounter.NextAsync(creatorUserId)
+            : (await ptsHelper.GetPtsForUserAsync(creatorUserId)).Qts + 1;
+        await ptsHelper.IncrementQtsAsync(creatorUserId, qts);
 
         var voteUpdates = sendVoteConverterService.ToPollVoteUpdates(
             pollReadModel,
@@ -167,8 +174,55 @@ public class VoteDomainEventHandler(
             aggregateEvent.ChosenOptions,
             qts);
 
+        if (userConverterService != null && voteUpdates is TUpdates tVoteUpdates)
+        {
+            try
+            {
+                var voterUser = await userConverterService.GetUserAsync(
+                    RequestInfo.Empty,
+                    aggregateEvent.VoterPeerId,
+                    skipSetContactProperties: false,
+                    skipPrivacy: false);
+                tVoteUpdates.Users.Add(voterUser);
+            }
+            catch
+            {
+            }
+        }
+
+        var globalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo, cancellationToken: cancellationToken);
+        var now = DateTime.UtcNow.ToTimestamp();
+        if (voteUpdates is TUpdates persistedUpdates)
+        {
+            await commandBus.PublishAsync(new CreateUpdatesCommand(
+                UpdatesId.New,
+                creatorUserId,
+                null,
+                null,
+                null,
+                null,
+                UpdatesType.BotQtsUpdates,
+                0,
+                qts,
+                now,
+                globalSeqNo,
+                persistedUpdates.Updates.ToArray(),
+                [aggregateEvent.VoterPeerId],
+                null), cancellationToken);
+        }
+
+        await commandBus.PublishAsync(new UpdateQtsCommand(
+            PtsId.Create(creatorUserId),
+            creatorUserId,
+            0,
+            qts,
+            globalSeqNo), cancellationToken);
+
         await objectMessageSender.PushMessageToPeerAsync(
-            new Peer(PeerType.User, creatorUserId), voteUpdates, qts: qts);
+            new Peer(PeerType.User, creatorUserId),
+            voteUpdates,
+            qts: qts,
+            globalSeqNo: globalSeqNo);
     }
 
     private async Task<IReadOnlyCollection<long>?> GetRecentVoterPeerIdsAsync(

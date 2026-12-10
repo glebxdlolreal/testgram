@@ -48,7 +48,7 @@ internal sealed class DeleteParticipantHistoryHandler(
 
         return new TAffectedHistory
         {
-            Pts = ptsHelper.GetCachedPts(channelId),
+            Pts = (await ptsHelper.GetPtsForUserAsync(channelId))?.Pts ?? ptsHelper.GetCachedPts(channelId),
             PtsCount = 0,
             Offset = 0
         };

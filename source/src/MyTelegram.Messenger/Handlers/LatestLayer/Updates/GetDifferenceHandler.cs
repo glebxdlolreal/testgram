@@ -265,7 +265,9 @@ internal sealed class GetDifferenceHandler(
             encryptedMessages,
             secretChatQts,
             encryptedMessagesTruncated,
-            updatesTruncated: ptsTruncated || channelTruncated || userTruncated);
+            updatesTruncated: ptsTruncated || channelTruncated || userTruncated,
+            clientPts: clientPts,
+            clientQts: obj.Qts);
 
         // When pts_limit sliced the user pts stream, report the highest pts actually delivered in
         // IntermediateState so the client resumes from there rather than skipping past undelivered rows.

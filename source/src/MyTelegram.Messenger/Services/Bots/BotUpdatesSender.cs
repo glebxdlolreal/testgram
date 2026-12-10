@@ -73,7 +73,7 @@ public class BotUpdatesSender(
     /// </summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
-    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
+    private static readonly int[] AdaptivePollIntervalsMs = [25, 50, 100, 200];
 
     public async Task<int> NextQtsAsync(long botId)
     {
@@ -87,6 +87,7 @@ public class BotUpdatesSender(
         IList<IChat>? chats = null)
     {
         var qts = await NextQtsAsync(botId);
+        StampQtsIfZero(update, qts);
         await PushAsync(botId, update, qts, users, chats);
     }
 
@@ -94,7 +95,33 @@ public class BotUpdatesSender(
         IList<IChat>? chats = null)
     {
         var qts = await NextQtsAsync(botId);
-        await PushAsync(botId, updateFactory(qts), qts, users, chats);
+        var update = updateFactory(qts);
+        StampQtsIfZero(update, qts);
+        await PushAsync(botId, update, qts, users, chats);
+    }
+
+    private static void StampQtsIfZero(IUpdate update, int qts)
+    {
+        switch (update)
+        {
+            case TUpdateBotNewBusinessMessage u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotEditBusinessMessage u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotDeleteBusinessMessage u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotBusinessConnect u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotChatInviteRequester u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotMessageReactions u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotMessageReaction u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotStopped u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotChatBoost u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotStarsSubscription u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotPurchasedPaidMedia u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateBotGuestChatQuery u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateManagedBot u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateChatParticipant u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateChannelParticipant u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateMessagePollVote u when u.Qts == 0: u.Qts = qts; break;
+            case TUpdateNewEncryptedMessage u when u.Qts == 0: u.Qts = qts; break;
+        }
     }
 
     private async Task PushAsync(long botId, IUpdate update, int qts, IList<IUser>? users, IList<IChat>? chats)
@@ -184,9 +211,12 @@ public class BotUpdatesSender(
         }
 
         var deadline = DateTime.UtcNow.Add(timeout ?? DefaultTimeout);
+        var pollIndex = 0;
         while (DateTime.UtcNow < deadline)
         {
-            await Task.Delay(PollInterval);
+            var delayMs = AdaptivePollIntervalsMs[Math.Min(pollIndex, AdaptivePollIntervalsMs.Length - 1)];
+            pollIndex++;
+            await Task.Delay(delayMs);
 
             var doc = await collection.Find(filter).FirstOrDefaultAsync();
             if (doc == null)

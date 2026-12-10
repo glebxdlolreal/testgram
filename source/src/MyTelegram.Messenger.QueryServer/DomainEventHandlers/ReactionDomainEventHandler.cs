@@ -96,7 +96,8 @@ public class ReactionDomainEventHandler(
         var messageReactions = BuildMessageReactions(e.RequestInfo.UserId);
 
         var ownerPeer = messageItem.OwnerPeer;
-        var pts = await ptsHelper.IncrementPtsAsync(ownerPeer.PeerId, 1);
+        // TUpdateMessageReactions carries no pts in MTProto; never fabricate or advance PTS here.
+        const int pts = 0;
 
         Peer responsePeer;
         if (reactionsAsTags)

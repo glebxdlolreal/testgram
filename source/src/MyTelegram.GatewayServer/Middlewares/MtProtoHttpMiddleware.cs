@@ -36,7 +36,7 @@ public sealed class MtProtoHttpMiddleware(
     public async Task InvokeAsync(HttpContext context, RequestDelegate next)
     {
         var path = context.Request.Path.Value ?? string.Empty;
-        if (context.WebSockets.IsWebSocketRequest || !AllowedPaths.Contains(path))
+        if (context.WebSockets.IsWebSocketRequest || !options.Value.HttpTransport.Enabled || !AllowedPaths.Contains(path))
         {
             await next(context);
             return;
@@ -111,7 +111,7 @@ public sealed class MtProtoHttpMiddleware(
         mtpMessage.DcId = dcId;
         mtpMessage.ConnectionType = connectionType;
 
-        var waitMs = Math.Clamp(options.Value.HttpWaitTimeoutMs, 1_000, 60_000);
+        var waitMs = Math.Clamp(options.Value.ResolveHttpWaitTimeoutMs(), 1_000, 60_000);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         timeoutCts.CancelAfter(waitMs);
 

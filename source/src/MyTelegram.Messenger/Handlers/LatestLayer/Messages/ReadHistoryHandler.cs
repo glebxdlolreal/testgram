@@ -24,7 +24,7 @@ internal sealed class ReadHistoryHandler(ICommandBus commandBus, IPeerHelper pee
 
         if (obj.MaxId < 0)
         {
-            return NotAffected(userId);
+            return await NotAffectedAsync(userId);
         }
 
         // Channels and supergroups are read with channels.readHistory; Telegram refuses a channel peer here.
@@ -42,14 +42,14 @@ internal sealed class ReadHistoryHandler(ICommandBus commandBus, IPeerHelper pee
                 await EnsureMessageExistsAsync(userId, obj.MaxId);
             }
 
-            return NotAffected(userId);
+            return await NotAffectedAsync(userId);
         }
 
         // max_id == 0 reads the whole dialog history.
         var maxId = obj.MaxId == 0 ? dialogReadModel.TopMessage : obj.MaxId;
         if (maxId <= dialogReadModel.ReadInboxMaxId)
         {
-            return NotAffected(userId);
+            return await NotAffectedAsync(userId);
         }
 
         var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(userId, maxId).Value));
@@ -57,7 +57,7 @@ internal sealed class ReadHistoryHandler(ICommandBus commandBus, IPeerHelper pee
         {
             if (obj.MaxId == 0)
             {
-                return NotAffected(userId);
+                return await NotAffectedAsync(userId);
             }
 
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
@@ -73,7 +73,7 @@ internal sealed class ReadHistoryHandler(ICommandBus commandBus, IPeerHelper pee
             : messageReadModel;
         if (incomingMessageReadModel == null)
         {
-            return NotAffected(userId);
+            return await NotAffectedAsync(userId);
         }
 
         var unreadCount = await queryProcessor.ProcessAsync(new GetUnreadCountQuery(userId, peer.PeerId, maxId));
@@ -97,9 +97,9 @@ internal sealed class ReadHistoryHandler(ICommandBus commandBus, IPeerHelper pee
         }
     }
 
-    private TAffectedMessages NotAffected(long userId) => new()
+    private async Task<TAffectedMessages> NotAffectedAsync(long userId) => new()
     {
-        Pts = ptsHelper.GetCachedPts(userId),
+        Pts = (await ptsHelper.GetPtsForUserAsync(userId))?.Pts ?? ptsHelper.GetCachedPts(userId),
         PtsCount = 0
     };
 }

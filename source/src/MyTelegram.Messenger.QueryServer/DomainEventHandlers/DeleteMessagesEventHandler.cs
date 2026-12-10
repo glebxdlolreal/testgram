@@ -97,7 +97,11 @@ public class DeleteMessagesEventHandler(
             DateTime.UtcNow.ToTimestamp());
 
         var globalSeqNo = await SavePushUpdatesAsync(channelId, updates, domainEvent.AggregateEvent.Pts,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId, chats: new List<long> { channelId });
+            excludeAuthKeyId: null, excludeUserId: null, chats: new List<long> { channelId });
+        await UpdateSelfGlobalSeqNoAfterSendChannelMessageAsync(
+            domainEvent.AggregateEvent.RequestInfo.UserId,
+            globalSeqNo,
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
         await AddRpcGlobalSeqNoForAuthKeyIdAsync(domainEvent.AggregateEvent.RequestInfo.ReqMsgId,
             domainEvent.AggregateEvent.RequestInfo.UserId, globalSeqNo);
 

@@ -1,3 +1,4 @@
+using MyTelegram.Domain.Aggregates.Updates;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Mentions;
 
@@ -13,6 +14,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class ReadMessageContentsHandler(
     IQueryProcessor queryProcessor,
     IPtsHelper ptsHelper,
+    IIdGenerator idGenerator,
+    ICommandBus commandBus,
     IObjectMessageSender objectMessageSender,
     MentionReadIntentService mentionReadIntentService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadMessageContents, MyTelegram.Schema.Messages.IAffectedMessages>
@@ -22,13 +25,20 @@ internal sealed class ReadMessageContentsHandler(
         var messageIds = obj.Id?.Distinct().Where(p => p > 0).ToList() ?? [];
         if (messageIds.Count == 0)
         {
-            return new TAffectedMessages { Pts = ptsHelper.GetCachedPts(input.UserId), PtsCount = 0 };
+            var currentPts = (await ptsHelper.GetPtsForUserAsync(input.UserId)).Pts;
+            return new TAffectedMessages { Pts = currentPts, PtsCount = 0 };
         }
 
         // Scoped to the caller's own box: this method takes bare message ids, so another user's
         // messages must not be reachable with a guessed id.
         var messages = await queryProcessor.ProcessAsync(
             new GetMessagesByOwnerAndMessageIdListQuery(input.UserId, messageIds));
+
+        if (messages.Count == 0)
+        {
+            var currentPts = (await ptsHelper.GetPtsForUserAsync(input.UserId)).Pts;
+            return new TAffectedMessages { Pts = currentPts, PtsCount = 0 };
+        }
 
         await NotifyGeoLiveViewedAsync(input, messages);
 
@@ -42,9 +52,59 @@ internal sealed class ReadMessageContentsHandler(
             await mentionReadIntentService.ReadAsync(input.UserId, group.Key, ids);
         }
 
-        // Advance pts so the other sessions of this user notice the read state.
-        var currentPts = ptsHelper.GetCachedPts(input.UserId);
-        var pts = await ptsHelper.IncrementPtsAsync(input.UserId, currentPts, 1, input.PermAuthKeyId);
+        // Allocate a real user PTS, persist it, and push updateReadMessagesContents to other sessions
+        // so clients stay strictly contiguous with the authoritative PTS sequence.
+        var readIds = messages.Select(p => p.MessageId).Distinct().ToList();
+        var pts = await idGenerator.NextIdAsync(IdType.Pts, input.UserId);
+        var globalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo);
+        await ptsHelper.IncrementPtsAsync(input.UserId, pts, 1, input.PermAuthKeyId);
+
+        var update = new TUpdateReadMessagesContents
+        {
+            Messages = new TVector<int>(readIds),
+            Pts = pts,
+            PtsCount = 1
+        };
+        var updates = new TUpdates
+        {
+            Updates = new TVector<IUpdate>(update),
+            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(),
+            Date = CurrentDate,
+            Seq = 0
+        };
+
+        await commandBus.PublishAsync(new CreateUpdatesCommand(
+            UpdatesId.New,
+            input.UserId,
+            excludeAuthKeyId: input.PermAuthKeyId,
+            excludeUserId: null,
+            onlySendToUserId: null,
+            onlySendToThisAuthKeyId: null,
+            UpdatesType.Updates,
+            pts,
+            null,
+            CurrentDate,
+            globalSeqNo,
+            [update],
+            [input.UserId],
+            null));
+
+        await commandBus.PublishAsync(new UpdatePtsCommand(
+            PtsId.Create(input.UserId),
+            input.UserId,
+            input.PermAuthKeyId,
+            pts,
+            globalSeqNo,
+            0,
+            null));
+
+        await objectMessageSender.PushMessageToPeerAsync(
+            input.UserId.ToUserPeer(),
+            updates,
+            excludeAuthKeyId: input.PermAuthKeyId,
+            pts: pts,
+            globalSeqNo: globalSeqNo);
 
         return new TAffectedMessages { Pts = pts, PtsCount = 1 };
     }

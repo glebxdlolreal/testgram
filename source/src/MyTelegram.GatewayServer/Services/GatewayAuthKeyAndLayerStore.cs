@@ -187,10 +187,16 @@ public sealed class GatewayAuthKeyAndLayerStore(
             return false;
         }
 
-        // Cold-start lookup (runs at most once per authKeyId after gateway restart so unsolicited pushes
+        // Cold-start lookup (runs when authKeyId layer is not yet cached locally so unsolicited pushes
         // on persistent push connections never bypass transcoding for non-canonical clients).
         var layer = await GetLayerAsync(authKeyId, 0, cancellationToken).ConfigureAwait(false);
-        if (layer.HasValue && layer.Value != _canonicalLayer)
+        if (!layer.HasValue)
+        {
+            // Unknown cold-start temp key before invokeWithLayer arrives: do NOT permanently latch as canonical.
+            return false;
+        }
+
+        if (layer.Value != _canonicalLayer)
         {
             _needsEgress[authKeyId] = 1;
             _knownCanonicalOnly.TryRemove(authKeyId, out _);

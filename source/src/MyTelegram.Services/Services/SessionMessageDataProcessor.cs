@@ -36,11 +36,18 @@ public class SessionMessageDataProcessor(
                         }
                     }
 
-                    await eventBus.PublishAsync(dataResultResponseWithUserIdReceivedEvent).ConfigureAwait(false);
+                    await eventBus.PublishAsync(
+                        dataResultResponseWithUserIdReceivedEvent,
+                        dataResultResponseWithUserIdReceivedEvent.AuthKeyId).ConfigureAwait(false);
                     break;
 
                 case FileDataResultResponseReceivedEvent fileDataResultResponseReceivedEvent:
-                    await eventBus.PublishAsync(fileDataResultResponseReceivedEvent).ConfigureAwait(false);
+                    var filePartitionKey = fileDataResultResponseReceivedEvent.TempAuthKeyId != 0
+                        ? fileDataResultResponseReceivedEvent.TempAuthKeyId
+                        : fileDataResultResponseReceivedEvent.PermAuthKeyId;
+                    await eventBus.PublishAsync(
+                        fileDataResultResponseReceivedEvent,
+                        filePartitionKey).ConfigureAwait(false);
                     break;
 
                 case LayeredAuthKeyIdMessageCreatedIntegrationEvent layeredAuthKeyIdMessageCreatedIntegrationEvent:
@@ -52,7 +59,7 @@ public class SessionMessageDataProcessor(
                     await eventBus.PublishAsync(layeredAuthKeyIdMessageCreatedIntegrationEvent with
                     {
                         Data = CompressIfLargePush(layeredAuthKeyIdMessageCreatedIntegrationEvent.Data)
-                    }).ConfigureAwait(false);
+                    }, layeredAuthKeyIdMessageCreatedIntegrationEvent.AuthKeyId).ConfigureAwait(false);
                     break;
 
                 case LayeredPushMessageCreatedIntegrationEvent layeredPushMessageCreatedIntegrationEvent:
@@ -82,7 +89,7 @@ public class SessionMessageDataProcessor(
                     await eventBus.PublishAsync(layeredPushMessageCreatedIntegrationEvent with
                     {
                         Data = CompressIfLargePush(layeredPushMessageCreatedIntegrationEvent.Data)
-                    }).ConfigureAwait(false);
+                    }, layeredPushMessageCreatedIntegrationEvent.PeerId).ConfigureAwait(false);
                     break;
 
                 case PushMessageToPeerEvent pushMessageToPeerEvent:
@@ -106,7 +113,7 @@ public class SessionMessageDataProcessor(
                     await eventBus.PublishAsync(pushMessageToPeerEvent with
                     {
                         Data = CompressIfLargePush(pushMessageToPeerEvent.Data)
-                    }).ConfigureAwait(false);
+                    }, pushMessageToPeerEvent.PeerId).ConfigureAwait(false);
                     break;
 
                 default:
@@ -121,34 +128,43 @@ public class SessionMessageDataProcessor(
 
     private async Task ProcessDataResultAsync(DataResultResponseReceivedEvent evt)
     {
+        var partitionKey = evt.TempAuthKeyId != 0 ? evt.TempAuthKeyId : evt.PermAuthKeyId;
+
         if (evt.DataObject is TRpcResult rpcResult)
         {
-            using var writer = new ArrayPoolBufferWriter<byte>();
-            if (!TrySerializeRpcResult(rpcResult, writer))
+            // Serialize the inner Result once: wrap in gzip_packed only when it exceeds threshold,
+            // otherwise write the 12-byte TRpcResult header + already-serialized Result directly.
+            using var innerWriter = new ArrayPoolBufferWriter<byte>();
+            if (!TrySerializeInnerResult(rpcResult, innerWriter))
             {
-                await PublishInternalErrorAsync(evt, rpcResult.ReqMsgId).ConfigureAwait(false);
+                await PublishInternalErrorAsync(evt, rpcResult.ReqMsgId, partitionKey).ConfigureAwait(false);
                 return;
             }
 
             ReadOnlyMemory<byte> payloadBytes;
 
-            if (writer.WrittenCount > RpcResultGzipThresholdBytes)
+            if (innerWriter.WrittenCount + 12 > RpcResultGzipThresholdBytes)
             {
-                using var writer2 = new ArrayPoolBufferWriter<byte>();
-                rpcResult.Result.Serialize(writer2);
-                using var writer3 = new ArrayPoolBufferWriter<byte>();
-                gZipHelper.Compress(writer2.WrittenSpan, writer3);
-                rpcResult.Result = new TGzipPacked
+                using var compressedWriter = new ArrayPoolBufferWriter<byte>();
+                gZipHelper.Compress(innerWriter.WrittenSpan, compressedWriter);
+                if (compressedWriter.WrittenCount + 16 < innerWriter.WrittenCount)
                 {
-                    PackedData = writer3.WrittenMemory
-                };
-                using var writer4 = new ArrayPoolBufferWriter<byte>();
-                rpcResult.Serialize(writer4);
-                payloadBytes = writer4.WrittenMemory.ToArray();
+                    rpcResult.Result = new TGzipPacked
+                    {
+                        PackedData = compressedWriter.WrittenMemory
+                    };
+                    using var packedWriter = new ArrayPoolBufferWriter<byte>();
+                    rpcResult.Serialize(packedWriter);
+                    payloadBytes = packedWriter.WrittenMemory.ToArray();
+                }
+                else
+                {
+                    payloadBytes = BuildRpcResultFrame(rpcResult.ConstructorId, rpcResult.ReqMsgId, innerWriter.WrittenSpan);
+                }
             }
             else
             {
-                payloadBytes = writer.WrittenMemory.ToArray();
+                payloadBytes = BuildRpcResultFrame(rpcResult.ConstructorId, rpcResult.ReqMsgId, innerWriter.WrittenSpan);
             }
 
             if (rpcAnswerStore != null && evt.ReqMsgId != 0)
@@ -169,7 +185,7 @@ public class SessionMessageDataProcessor(
             {
                 DataObject = null,
                 Data = payloadBytes
-            }).ConfigureAwait(false);
+            }, partitionKey).ConfigureAwait(false);
             return;
         }
 
@@ -182,22 +198,36 @@ public class SessionMessageDataProcessor(
             {
                 DataObject = null,
                 Data = payloadBytes
-            }).ConfigureAwait(false);
+            }, partitionKey).ConfigureAwait(false);
             return;
         }
 
         // Pre-serialized payload (e.g. re-sent cached response from msg_resend_req).
         if (!evt.Data.IsEmpty)
         {
-            await eventBus.PublishAsync(evt).ConfigureAwait(false);
+            await eventBus.PublishAsync(evt, partitionKey).ConfigureAwait(false);
         }
     }
 
-    private bool TrySerializeRpcResult(TRpcResult rpcResult, ArrayPoolBufferWriter<byte> writer)
+    private static byte[] BuildRpcResultFrame(uint constructorId, long reqMsgId, ReadOnlySpan<byte> innerResult)
+    {
+        var result = new byte[12 + innerResult.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(0, 4), constructorId);
+        BinaryPrimitives.WriteInt64LittleEndian(result.AsSpan(4, 8), reqMsgId);
+        innerResult.CopyTo(result.AsSpan(12));
+        return result;
+    }
+
+    private bool TrySerializeInnerResult(TRpcResult rpcResult, ArrayPoolBufferWriter<byte> writer)
     {
         try
         {
-            rpcResult.Serialize(writer);
+            if (rpcResult.Result == null)
+            {
+                throw new InvalidOperationException("TRpcResult.Result is null.");
+            }
+
+            rpcResult.Result.Serialize(writer);
             return true;
         }
         catch (Exception ex)
@@ -213,7 +243,7 @@ public class SessionMessageDataProcessor(
         }
     }
 
-    private async Task PublishInternalErrorAsync(DataResultResponseReceivedEvent response, long reqMsgId)
+    private async Task PublishInternalErrorAsync(DataResultResponseReceivedEvent response, long reqMsgId, long partitionKey)
     {
         using var writer = new ArrayPoolBufferWriter<byte>();
         new TRpcResult
@@ -246,7 +276,7 @@ public class SessionMessageDataProcessor(
         {
             DataObject = null,
             Data = payloadBytes
-        }).ConfigureAwait(false);
+        }, partitionKey).ConfigureAwait(false);
     }
 
     internal ReadOnlyMemory<byte> CompressIfLargePush(ReadOnlyMemory<byte> data)

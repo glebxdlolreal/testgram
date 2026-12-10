@@ -1,3 +1,5 @@
+using EventFlow.Aggregates.ExecutionResults;
+using EventFlow.Commands;
 using EventFlow.Exceptions;
 using MyTelegram.Domain.Aggregates.RpcResult;
 using MyTelegram.Domain.Aggregates.Updates;
@@ -208,25 +210,31 @@ public abstract class DomainEventHandlerBase(
                     chatIds.AddRange(updates1.Chats.Select(p => p.Id));
                 }
 
+                var newMessageCount = 0;
                 foreach (var update in updates1.Updates)
                 {
                     if (update is TUpdateMessageID updateMessageId)
                     {
-                        messageId = updateMessageId.Id;
-                        break;
+                        messageId ??= updateMessageId.Id;
                     }
-
-                    if (update is TUpdateNewMessage updateNewMessage)
+                    else if (update is TUpdateNewMessage updateNewMessage)
                     {
-                        messageId = updateNewMessage.Message.Id;
-                        break;
+                        messageId ??= updateNewMessage.Message.Id;
+                        newMessageCount++;
                     }
-
-                    if (update is TUpdateNewChannelMessage updateNewChannelMessage)
+                    else if (update is TUpdateNewChannelMessage updateNewChannelMessage)
                     {
-                        messageId = updateNewChannelMessage.Message.Id;
-                        break;
+                        messageId ??= updateNewChannelMessage.Message.Id;
+                        newMessageCount++;
                     }
+                }
+
+                // Grouped albums carry multiple TUpdateNew*Message entries inside a single TUpdates.
+                // Persist them as UpdatesType.Updates so getDifference/getChannelDifference replays
+                // every message in the album rather than only the first MessageId.
+                if (newMessageCount > 1 && updatesType == UpdatesType.NewMessages)
+                {
+                    updatesType = UpdatesType.Updates;
                 }
 
                 break;
@@ -256,26 +264,41 @@ public abstract class DomainEventHandlerBase(
 
         var globalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo);
 
-        _ = Task.Run(() =>
+        var command = new CreateUpdatesCommand(
+            UpdatesId.New,
+            ownerPeerId,
+            excludeAuthKeyId,
+            excludeUserId,
+            onlySendToUserId,
+            onlySendToThisAuthKeyId,
+            updatesType,
+            pts,
+            messageId,
+            date,
+            globalSeqNo,
+            allUpdates,
+            userIds,
+            chatIds
+        );
+
+        try
         {
-            var command = new CreateUpdatesCommand(
-                UpdatesId.New,
+            await commandBus.PublishAsync(command);
+        }
+        catch (DuplicateOperationException)
+        {
+            // Safe to ignore duplicate replay
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning(
+                "SavePushUpdatesAsync failed for ownerPeerId={0}, pts={1}, globalSeqNo={2}: {3}",
                 ownerPeerId,
-                excludeAuthKeyId,
-                excludeUserId,
-                onlySendToUserId,
-                onlySendToThisAuthKeyId,
-                updatesType,
                 pts,
-                messageId,
-                date,
                 globalSeqNo,
-                allUpdates,
-                userIds,
-                chatIds
-            );
-            commandBus.PublishAsync(command);
-        });
+                ex.Message);
+        }
+
         return globalSeqNo;
     }
 
@@ -297,14 +320,28 @@ public abstract class DomainEventHandlerBase(
         var globalSeqNo = 0L;
         if (data is IUpdates updates)
         {
+            List<long>? users = null;
+            List<long>? chats = null;
+            if (toPeer.PeerType == PeerType.User)
+            {
+                users = [toPeer.PeerId];
+            }
+            else if (toPeer.PeerType == PeerType.Channel || toPeer.PeerType == PeerType.Chat)
+            {
+                chats = [toPeer.PeerId];
+            }
+
             globalSeqNo = await SavePushUpdatesAsync(
                 toPeer.PeerId,
                 updates,
                 pts,
                 excludeAuthKeyId,
                 excludeUserId,
-                onlySendToThisAuthKeyId: onlySendToThisAuthKeyId,
-                updatesType: updatesType
+                onlySendToUserId,
+                onlySendToThisAuthKeyId,
+                users,
+                chats,
+                updatesType
             );
         }
         await objectMessageSender.PushMessageToPeerAsync(
@@ -387,48 +424,111 @@ public abstract class DomainEventHandlerBase(
         }
 
         await objectMessageSender.SendRpcMessageToClientAsync(requestInfo, data);
-        await SaveRpcResultAsync(requestInfo, data);
+        if (!requestInfo.IsSubRequest)
+        {
+            var serialized = data.ToBytes();
+            _ = SaveRpcResultBackgroundAsync(requestInfo, serialized);
+        }
     }
 
-    protected Task UpdateSelfGlobalSeqNoAfterSendChannelMessageAsync(long userId, long globalSeqNo)
+    protected Task UpdateSelfGlobalSeqNoAfterSendChannelMessageAsync(
+        long userId,
+        long globalSeqNo,
+        long permAuthKeyId = 0)
     {
-        Task.Run(() =>
+        if (userId == 0 || globalSeqNo == 0)
         {
-            var updateGlobalSeqNoCommand = new UpdateGlobalSeqNoCommand(
-                PtsId.Create(userId),
+            return Task.CompletedTask;
+        }
+
+        var updateGlobalSeqNoCommand = new UpdateGlobalSeqNoCommand(
+            PtsId.Create(userId),
+            userId,
+            0,
+            globalSeqNo
+        );
+        _ = PublishBackgroundCommandWithRetryAsync(updateGlobalSeqNoCommand);
+
+        if (permAuthKeyId != 0)
+        {
+            // session-server:1.49.237+ no longer sends ACK callbacks back to Messenger, so advance
+            // the sending device's PtsForAuthKeyId GlobalSeqNo directly while leaving other devices'
+            // cursors untouched so offline devices still receive the channel update via getDifference.
+            var updateAuthKeySeqNoCommand = new UpdatePtsForAuthKeyIdCommand(
+                PtsId.Create(userId, permAuthKeyId),
                 userId,
-                0,
-                globalSeqNo
-            );
-            commandBus.PublishAsync(updateGlobalSeqNoCommand);
-        });
+                permAuthKeyId,
+                pts: 0,
+                changedUnreadCount: 0,
+                globalSeqNo: globalSeqNo);
+            _ = PublishBackgroundCommandWithRetryAsync(updateAuthKeySeqNoCommand);
+        }
 
         return Task.CompletedTask;
     }
 
-    private async Task SaveRpcResultAsync<TData>(
+    private async Task SaveRpcResultBackgroundAsync(
         RequestInfo requestInfo,
-        TData data
+        byte[] serializedData
     )
-        where TData : IObject
     {
-        if (requestInfo.IsSubRequest)
-        {
-            return;
-        }
-
         var command = new CreateRpcResultCommand(
             RpcResultId.Create(requestInfo.UserId, requestInfo.ReqMsgId),
             requestInfo,
-            data.ToBytes());
+            serializedData);
 
+        await PublishBackgroundCommandAsync(command).ConfigureAwait(false);
+    }
+
+    private async Task PublishBackgroundCommandWithRetryAsync<TAggregate, TIdentity, TExecutionResult>(
+        ICommand<TAggregate, TIdentity, TExecutionResult> command)
+        where TAggregate : IAggregateRoot<TIdentity>
+        where TIdentity : IIdentity
+        where TExecutionResult : IExecutionResult
+    {
+        for (var attempt = 1; attempt <= 4; attempt++)
+        {
+            try
+            {
+                await commandBus.PublishAsync(command).ConfigureAwait(false);
+                return;
+            }
+            catch (OptimisticConcurrencyException) when (attempt < 4)
+            {
+                await Task.Delay(15 * attempt).ConfigureAwait(false);
+            }
+            catch (DuplicateOperationException)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[DomainEventHandlerBase] Background command {typeof(ICommand<TAggregate, TIdentity, TExecutionResult>).Name} failed: {ex.Message}");
+                return;
+            }
+        }
+    }
+
+    private async Task PublishBackgroundCommandAsync<TAggregate, TIdentity, TExecutionResult>(
+        ICommand<TAggregate, TIdentity, TExecutionResult> command)
+        where TAggregate : IAggregateRoot<TIdentity>
+        where TIdentity : IIdentity
+        where TExecutionResult : IExecutionResult
+    {
         try
         {
-            await commandBus.PublishAsync(command);
+            await commandBus.PublishAsync(command).ConfigureAwait(false);
         }
         catch (DuplicateOperationException)
         {
             // Event delivered more than once (retry), safe to ignore
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning(
+                "Background command {0} failed: {1}",
+                command.GetType().Name,
+                ex.Message);
         }
     }
 }

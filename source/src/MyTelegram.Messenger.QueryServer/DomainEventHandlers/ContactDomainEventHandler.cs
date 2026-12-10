@@ -68,10 +68,24 @@ public class ContactDomainEventHandler(
         await SendRpcMessageToClientAsync(req, r);
         await PushMessageToPeerAsync(req.UserId.ToUserPeer(), r, excludeAuthKeyId: req.PermAuthKeyId);
         await peerSettingsService.PushUpdateAsync(targetUserId, new Peer(PeerType.User, req.UserId));
+        var targetUsers = new TVector<IUser>();
+        try
+        {
+            var adderUser = await userConverterService.GetUserAsync(
+                RequestInfo.Empty,
+                req.UserId,
+                skipSetContactProperties: false,
+                skipPrivacy: false);
+            targetUsers.Add(adderUser);
+        }
+        catch
+        {
+        }
+
         await PushMessageToPeerAsync(targetPeer, new TUpdates
         {
             Updates = new TVector<IUpdate>(new TUpdateUser { UserId = req.UserId }),
-            Users = new TVector<IUser>(),
+            Users = targetUsers,
             Chats = new TVector<IChat>(),
             Date = DateTime.UtcNow.ToTimestamp(),
             Seq = 0

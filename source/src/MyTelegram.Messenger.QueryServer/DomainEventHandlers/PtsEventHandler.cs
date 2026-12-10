@@ -21,8 +21,16 @@ public class PtsEventHandler(
         ISubscribeSynchronousTo<DeleteReplyMessagesSaga, DeleteReplyMessagesSagaId,
             DeleteReplyMessagePtsIncrementedSagaEvent>,
         ISubscribeSynchronousTo<UnpinAllMessagesSaga, UnpinAllMessagesSagaId, MessageUnpinnedSagaEvent>,
+        ISubscribeSynchronousTo<UnpinAllMessagesSaga, UnpinAllMessagesSagaId, UnpinAllMessagesCompletedSagaEvent>,
+        ISubscribeSynchronousTo<UnpinAllMessagesSaga, UnpinAllMessagesSagaId, UnpinAllParticipantMessagesCompletedSagaEvent>,
         ISubscribeSynchronousTo<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, MessagePinnedUpdatedSagaEvent>,
-        ISubscribeSynchronousTo<SendMessageSaga, SendMessageSagaId, ReceiveInboxMessageCompletedSagaEvent>
+        ISubscribeSynchronousTo<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, UpdateMessagePinnedCompletedSagaEvent>,
+        ISubscribeSynchronousTo<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, UpdateParticipantMessagePinnedCompletedSagaEvent>,
+        ISubscribeSynchronousTo<SendMessageSaga, SendMessageSagaId, SendOutboxMessageCompletedSagaEvent>,
+        ISubscribeSynchronousTo<SendMessageSaga, SendMessageSagaId, ReceiveInboxMessageCompletedSagaEvent>,
+        ISubscribeSynchronousTo<EditPeerFoldersSaga, EditPeerFoldersSagaId, EditPeerFoldersCompletedSagaEvent>,
+        ISubscribeSynchronousTo<PtsAggregate, PtsId, PtsUpdatedEvent>,
+        ISubscribeSynchronousTo<PtsAggregate, PtsId, QtsUpdatedEvent>
 {
     public async Task HandleAsync(
         IDomainEvent<ClearHistorySaga, ClearHistorySagaId, ClearSingleUserHistoryCompletedSagaEvent> domainEvent,
@@ -104,13 +112,72 @@ public class PtsEventHandler(
     }
 
     public async Task HandleAsync(
+        IDomainEvent<SendMessageSaga, SendMessageSagaId, SendOutboxMessageCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        foreach (var item in domainEvent.AggregateEvent.MessageItems)
+        {
+            if (item.QuickReplyItem != null || item.ScheduleDate != null || item.Pts <= 0)
+            {
+                continue;
+            }
+
+            await ptsHelper.IncrementPtsAsync(item.OwnerPeer.PeerId, item.Pts);
+        }
+    }
+
+    public async Task HandleAsync(
         IDomainEvent<SendMessageSaga, SendMessageSagaId, ReceiveInboxMessageCompletedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
         foreach (var item in domainEvent.AggregateEvent.MessageItems)
         {
+            if (item.Pts <= 0)
+            {
+                continue;
+            }
+
             await ptsHelper.IncrementPtsAsync(item.OwnerPeer.PeerId, item.Pts);
         }
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<EditPeerFoldersSaga, EditPeerFoldersSagaId, EditPeerFoldersCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        return domainEvent.AggregateEvent.Pts > 0
+            ? ptsHelper.IncrementPtsAsync(
+                domainEvent.AggregateEvent.RequestInfo.UserId,
+                domainEvent.AggregateEvent.Pts,
+                domainEvent.AggregateEvent.PtsCount)
+            : Task.CompletedTask;
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<PtsAggregate, PtsId, PtsUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        return domainEvent.AggregateEvent.NewPts > 0
+            ? ptsHelper.IncrementPtsAsync(
+                domainEvent.AggregateEvent.PeerId,
+                domainEvent.AggregateEvent.NewPts,
+                1,
+                domainEvent.AggregateEvent.PermAuthKeyId,
+                domainEvent.AggregateEvent.ChangedUnreadCount)
+            : Task.CompletedTask;
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<PtsAggregate, PtsId, QtsUpdatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        return domainEvent.AggregateEvent.NewQts > 0
+            ? ptsHelper.IncrementQtsAsync(
+                domainEvent.AggregateEvent.PeerId,
+                domainEvent.AggregateEvent.NewQts,
+                1,
+                domainEvent.AggregateEvent.PermAuthKeyId)
+            : Task.CompletedTask;
     }
 
     public Task HandleAsync(
@@ -123,11 +190,59 @@ public class PtsEventHandler(
     }
 
     public Task HandleAsync(
+        IDomainEvent<UnpinAllMessagesSaga, UnpinAllMessagesSagaId, UnpinAllMessagesCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (domainEvent.AggregateEvent.Pts <= 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var ownerPeerId = domainEvent.AggregateEvent.ToPeer.PeerType == PeerType.Channel
+            ? domainEvent.AggregateEvent.ToPeer.PeerId
+            : domainEvent.AggregateEvent.RequestInfo.UserId;
+        return ptsHelper.IncrementPtsAsync(ownerPeerId, domainEvent.AggregateEvent.Pts, domainEvent.AggregateEvent.PtsCount);
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<UnpinAllMessagesSaga, UnpinAllMessagesSagaId, UnpinAllParticipantMessagesCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        return domainEvent.AggregateEvent.Pts > 0
+            ? ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts, domainEvent.AggregateEvent.PtsCount)
+            : Task.CompletedTask;
+    }
+
+    public Task HandleAsync(
         IDomainEvent<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, MessagePinnedUpdatedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
         return domainEvent.AggregateEvent.Pts > 0
             ? ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts)
+            : Task.CompletedTask;
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, UpdateMessagePinnedCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (domainEvent.AggregateEvent.Pts <= 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var ownerPeerId = domainEvent.AggregateEvent.ToPeer.PeerType == PeerType.Channel
+            ? domainEvent.AggregateEvent.ToPeer.PeerId
+            : domainEvent.AggregateEvent.RequestInfo.UserId;
+        return ptsHelper.IncrementPtsAsync(ownerPeerId, domainEvent.AggregateEvent.Pts, domainEvent.AggregateEvent.PtsCount);
+    }
+
+    public Task HandleAsync(
+        IDomainEvent<UpdateMessagePinnedSaga, UpdateMessagePinnedSagaId, UpdateParticipantMessagePinnedCompletedSagaEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        return domainEvent.AggregateEvent.Pts > 0
+            ? ptsHelper.IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId, domainEvent.AggregateEvent.Pts, domainEvent.AggregateEvent.PtsCount)
             : Task.CompletedTask;
     }
 

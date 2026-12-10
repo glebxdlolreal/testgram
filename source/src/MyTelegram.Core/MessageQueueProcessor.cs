@@ -7,7 +7,7 @@ namespace MyTelegram.Core;
 
 public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisposable
 {
-    private const int DefaultMaxInFlightItems = 1024;
+    private const int DefaultMaxInFlightItems = 4096;
     private static readonly TimeSpan IdleTimeSpan = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan IdleCheckInterval = TimeSpan.FromMinutes(1);
 
@@ -17,6 +17,8 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
     private readonly SemaphoreSlim _inFlightLimiter;
     private readonly CancellationTokenSource _stoppingCts = new();
     private volatile bool _isStopping;
+    private long _lastDropWarnTicks;
+    private long _droppedSinceLastWarn;
 
     private CancellationToken _cancellationToken = CancellationToken.None;
 
@@ -52,6 +54,19 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
         if (!_inFlightLimiter.Wait(0))
         {
             DisposeDataIfNeeded(data);
+            var dropped = Interlocked.Increment(ref _droppedSinceLastWarn);
+            var now = Environment.TickCount64;
+            var prev = Volatile.Read(ref _lastDropWarnTicks);
+            if (now - prev >= 1000 && Interlocked.CompareExchange(ref _lastDropWarnTicks, now, prev) == prev)
+            {
+                var count = Interlocked.Exchange(ref _droppedSinceLastWarn, 0);
+                _logger.LogWarning(
+                    "MessageQueueProcessor<{DataType}> in-flight limit reached; dropped {DroppedCount} item(s) (latest key: {QueueKey})",
+                    typeof(TData).Name,
+                    Math.Max(count, dropped),
+                    key);
+            }
+
             return;
         }
 
@@ -129,13 +144,17 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
 
             if (Interlocked.CompareExchange(ref queue.Started, 1, 0) == 0)
             {
-                queue.RunnerTask = ProcessAsync(queue.Channel, key);
+                queue.RunnerTask = ProcessAsync(queue, key);
             }
 
+            Interlocked.Increment(ref queue.PendingCount);
             if (queue.Channel.Writer.TryWrite(item))
             {
+                queue.LastActivityTimestamp = Environment.TickCount64;
                 return true;
             }
+
+            Interlocked.Decrement(ref queue.PendingCount);
 
             if (_isStopping)
             {
@@ -186,7 +205,8 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
                     var idleMilliseconds = (long)IdleTimeSpan.TotalMilliseconds;
                     foreach (var kv in _queues)
                     {
-                        if (now - kv.Value.LastActivityTimestamp > idleMilliseconds &&
+                        if (Volatile.Read(ref kv.Value.PendingCount) == 0 &&
+                            now - kv.Value.LastActivityTimestamp > idleMilliseconds &&
                             _queues.TryRemove(kv))
                         {
                             // Items written before completion are still processed by the reader
@@ -214,8 +234,9 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
         _inFlightLimiter.Dispose();
     }
 
-    private async Task ProcessAsync(Channel<QueuedItem> channel, long queueKey)
+    private async Task ProcessAsync(QueueItem queueItem, long queueKey)
     {
+        var channel = queueItem.Channel;
         try
         {
             await foreach (var item in channel.Reader.ReadAllAsync(_cancellationToken))
@@ -237,6 +258,8 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
                 }
                 finally
                 {
+                    queueItem.LastActivityTimestamp = Environment.TickCount64;
+                    Interlocked.Decrement(ref queueItem.PendingCount);
                     if (item.HasPermit)
                     {
                         _inFlightLimiter.Release();
@@ -255,6 +278,7 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
             {
                 while (channel.Reader.TryRead(out var remaining))
                 {
+                    Interlocked.Decrement(ref queueItem.PendingCount);
                     DisposeDataIfNeeded(remaining.Data);
                     if (remaining.HasPermit)
                     {
@@ -270,6 +294,7 @@ public class MessageQueueProcessor<TData> : IMessageQueueProcessor<TData>, IDisp
     public sealed class QueueItem(Channel<QueuedItem> channel)
     {
         public int Started;
+        public int PendingCount;
 
         public Channel<QueuedItem> Channel { get; } = channel;
 

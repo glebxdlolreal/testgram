@@ -242,12 +242,12 @@ internal sealed class SetCustomVerificationHandler(
         // The verified user learns about their own badge, and the verifier's other sessions refresh
         // the peer they just changed. The calling session already has the rpc result.
         await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, targetUserId), updates,
-            excludeAuthKeyId: targetUserId == input.UserId ? input.AuthKeyId : null);
+            excludeAuthKeyId: targetUserId == input.UserId ? input.PermAuthKeyId : null);
 
         if (targetUserId != input.UserId)
         {
             await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, input.UserId), updates,
-                excludeAuthKeyId: input.AuthKeyId);
+                excludeAuthKeyId: input.PermAuthKeyId);
         }
     }
 }

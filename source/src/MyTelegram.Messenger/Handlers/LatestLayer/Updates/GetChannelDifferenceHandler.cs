@@ -132,7 +132,12 @@ internal sealed class GetChannelDifferenceHandler(
             // Honor obj.Force: when Force is false and the caller's pts is far behind the channel's
             // current pts (or pts <= 0), return channelDifferenceTooLong with the latest messages and
             // dialog snapshot so the client can reset its local channel pts cleanly.
-            var currentChannelPts = Math.Max(membershipCheckChannel!.Pts, ptsHelper?.GetCachedPts(channelId) ?? 0);
+            var currentChannelPts = membershipCheckChannel!.Pts;
+            if (ptsHelper != null)
+            {
+                var channelPtsItem = await ptsHelper.GetPtsForUserAsync(channelId);
+                currentChannelPts = Math.Max(currentChannelPts, channelPtsItem?.Pts ?? ptsHelper.GetCachedPts(channelId));
+            }
             if (!obj.Force &&
                 messagesFilter == null &&
                 currentChannelPts > 0 &&
@@ -213,18 +218,20 @@ internal sealed class GetChannelDifferenceHandler(
                 };
             }
 
+            var isFinal = updatesReadModels.Count < limit;
             if (dto.MessageList.Count == 0 && allUpdateList.Count == 0)
             {
-                var emptyPts = (channelReadModel?.IsMonoforum == true || messagesFilter != null) && maxPts > obj.Pts
+                var emptyPts = updatesReadModels.Count > 0 && maxPts > obj.Pts
                     ? maxPts
                     : obj.Pts;
                 return new MyTelegram.Schema.Updates.TChannelDifferenceEmpty
                 {
-                    Pts = emptyPts, Final = true, Timeout = 30
+                    Pts = emptyPts, Final = isFinal, Timeout = 30
                 };
             }
 
-            var r = differenceConverterService.ToChannelDifference(input, dto, isChannelMember, allUpdateList, maxPts);
+            var r = differenceConverterService.ToChannelDifference(
+                input, dto, isChannelMember, allUpdateList, maxPts, isFinal: isFinal);
             if (updatesReadModels.Count > 0)
             {
                 var channelMaxGlobalSeqNo = updatesReadModels.Max(p => p.GlobalSeqNo);

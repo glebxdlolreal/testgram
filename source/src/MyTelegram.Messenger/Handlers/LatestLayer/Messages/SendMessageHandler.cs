@@ -106,7 +106,10 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             1,
             TimeSpan.FromMinutes(15),
             When.NotExists);
-        if (!isNewRandomId) return null!;
+        if (!isNewRandomId)
+        {
+            RpcErrors.RpcErrors500.RandomIdDuplicate.ThrowRpcError();
+        }
 
         try
         {
@@ -229,7 +232,10 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         {
             try
             {
-                var webPage = await webPageScraperService.GetWebPageAsync(previewUrl, hash: 0, userId: input.UserId);
+                // Cap synchronous link-preview scraping so slow/unreachable external URLs never stall message delivery.
+                var webPage = await webPageScraperService
+                    .GetWebPageAsync(previewUrl, hash: 0, userId: input.UserId)
+                    .WaitAsync(TimeSpan.FromMilliseconds(1500));
                 if (webPage is Schema.TWebPage)
                 {
                     media = new TMessageMediaWebPage
@@ -237,6 +243,10 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
                         Webpage = webPage
                     };
                 }
+            }
+            catch (TimeoutException)
+            {
+                logger.LogDebug("Webpage preview fetch timed out for URL {Url}; sending message without preview", previewUrl);
             }
             catch (Exception ex)
             {

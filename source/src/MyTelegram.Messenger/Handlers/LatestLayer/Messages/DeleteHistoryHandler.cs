@@ -52,7 +52,7 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
         var messageItemsToBeDeleted = await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery2(input.UserId, peer.PeerId, maxId, pageSize, obj.Revoke));
         if (messageItemsToBeDeleted.Count == 0)
         {
-            var cachedPts = ptsHelper.GetCachedPts(input.UserId);
+            var cachedPts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId);
             return new TAffectedHistory
             {
                 Offset = 0,

@@ -11,7 +11,8 @@ public interface IDifferenceConverterService
         IList<IUpdate> updatesList,
         int updatesMaxPts = 0,
         bool resetLeftToFalse = false,
-        int timeoutSeconds = 30
+        int timeoutSeconds = 30,
+        bool isFinal = true
     );
 
     IDifference ToDifference(
@@ -25,5 +26,7 @@ public interface IDifferenceConverterService
         IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels,
         int secretChatQts = 0,
         bool encryptedMessagesTruncated = false,
-        bool updatesTruncated = false);
+        bool updatesTruncated = false,
+        int clientPts = -1,
+        int clientQts = -1);
 }

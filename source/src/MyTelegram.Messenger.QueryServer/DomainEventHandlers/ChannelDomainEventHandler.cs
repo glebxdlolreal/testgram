@@ -82,7 +82,8 @@ public class ChannelDomainEventHandler(
         await NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo,
                 domainEvent.AggregateEvent.ChannelId);
 
-        var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
+        var channel = await chatConverterService.GetChannelAsync(
+            RequestInfo.Empty with { UserId = domainEvent.AggregateEvent.UserId },
             domainEvent.AggregateEvent.ChannelId,
             false,
             false
@@ -440,7 +441,8 @@ public class ChannelDomainEventHandler(
                 ChannelId = domainEvent.AggregateEvent.ChannelId
             }],
             Users = [],
-            Chats = [channel]
+            Chats = [channel],
+            Date = DateTime.UtcNow.ToTimestamp()
         };
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, updates);
         await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
@@ -507,7 +509,6 @@ public class ChannelDomainEventHandler(
                 await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, invitedUsers);
             }
 
-            var inviteToChannelDefaultPts = 1;
             foreach (var userId in domainEvent.AggregateEvent.MemberUserIds)
             {
                 await NotifyUpdateChannelAsync(
@@ -516,7 +517,7 @@ public class ChannelDomainEventHandler(
                     userId,
                     item.Item1,
                     item.Item2,
-                    inviteToChannelDefaultPts
+                    pts: 0
                 );
             }
 
@@ -709,6 +710,15 @@ public class ChannelDomainEventHandler(
         }
         else
         {
+            if (requestInfo.UserId != 0 && requestInfo.ReqMsgId != 0)
+            {
+                await PushUpdatesToPeerAsync(
+                    new Peer(PeerType.User, requestInfo.UserId),
+                    updates,
+                    excludeAuthKeyId: requestInfo.PermAuthKeyId,
+                    skipSaveUpdates: true);
+            }
+
             await PushUpdatesToPeerAsync(new Peer(PeerType.Channel, channelId),
                 updatesForMember,
                 excludeUserId: requestInfo.UserId
@@ -854,7 +864,8 @@ public class ChannelDomainEventHandler(
         // After joining a channel, no service message will be sent, so it is necessary to notify the current joiner.
         if (domainEvent.AggregateEvent.Approved && domainEvent.AggregateEvent.Broadcast)
         {
-            var channelForJoinedMember = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
+            var channelForJoinedMember = await chatConverterService.GetChannelAsync(
+                RequestInfo.Empty with { UserId = domainEvent.AggregateEvent.UserId },
                 domainEvent.AggregateEvent.ChannelId, false, false);
             var updatesForJoinedMember = new TUpdates
             {
@@ -1010,8 +1021,16 @@ public class ChannelDomainEventHandler(
         channelAppService.InvalidateCache(e.ChannelId);
         if (e.RequestInfo.ReqMsgId != 0 && e.RequestInfo.AuthKeyId != 0)
         {
+            var item = await GetChannelAndPhotoAsync(e.ChannelId);
+            var channel = chatConverterService.ToChannel(e.RequestInfo, item.Item1, item.Item2, null, false);
             var updateChannel = new TUpdateChannel { ChannelId = e.ChannelId };
-            var updates = new TUpdates { Updates = new TVector<IUpdate>(updateChannel), Users = [], Chats = [], Date = DateTime.UtcNow.ToTimestamp() };
+            var updates = new TUpdates
+            {
+                Updates = new TVector<IUpdate>(updateChannel),
+                Users = [],
+                Chats = [channel],
+                Date = DateTime.UtcNow.ToTimestamp()
+            };
             await SendRpcMessageToClientAsync(e.RequestInfo, updates);
         }
 

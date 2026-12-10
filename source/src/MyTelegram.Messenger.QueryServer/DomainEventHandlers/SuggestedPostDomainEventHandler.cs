@@ -36,14 +36,19 @@ public class SuggestedPostDomainEventHandler(
             return;
         }
 
-        var pts = await idGenerator.NextIdAsync(IdType.Pts, toPeer.PeerId, cancellationToken: cancellationToken);
-        await ptsHelper.IncrementPtsAsync(toPeer.PeerId, pts);
-        var item = e.MessageItem with { SuggestedPost = e.SuggestedPost, Pts = pts };
+        // Validate channel existence BEFORE allocating a channel PTS so missing channels never burn PTS.
         var monoforum = await channelAppService.GetAsync((long?)toPeer.PeerId);
         if (monoforum == null)
         {
             return;
         }
+
+        var pts = await idGenerator.NextIdAsync(IdType.Pts, toPeer.PeerId, cancellationToken: cancellationToken);
+        await ptsHelper.IncrementPtsAsync(toPeer.PeerId, pts);
+        await commandBus.PublishAsync(
+            new UpdatePtsCommand(PtsId.Create(toPeer.PeerId), toPeer.PeerId, 0, pts, 0, 0, e.MessageItem.MessageId),
+            cancellationToken);
+        var item = e.MessageItem with { SuggestedPost = e.SuggestedPost, Pts = pts };
 
         if (monoforum.IsMonoforum)
         {

@@ -87,14 +87,14 @@ internal sealed class ReadMentionsHandler(
                 input.UserId, peer, newest.Count > 0 ? newest.First() : readState?.ReadMaxId ?? 0);
         }
 
-        // Advance pts so the client's difference loop notices the read state on other sessions.
-        var currentPts = ptsHelper.GetCachedPts(ownerPeerId);
-        var pts = await ptsHelper.IncrementPtsAsync(ownerPeerId, currentPts, 1, input.PermAuthKeyId);
+        // Return the current authoritative pts with pts_count = 0 (matches official TDLib/server:
+        // per-user mention read state must never inflate a shared channel pts or fabricate user pts).
+        var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerPeerId)).Pts;
 
         return new TAffectedHistory
         {
-            Pts = pts,
-            PtsCount = 1,
+            Pts = currentPts,
+            PtsCount = 0,
             Offset = 0
         };
     }

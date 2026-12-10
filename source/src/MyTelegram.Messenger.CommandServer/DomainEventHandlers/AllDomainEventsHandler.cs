@@ -1,4 +1,5 @@
 ﻿namespace MyTelegram.Messenger.CommandServer.DomainEventHandlers;
+
 public class AllDomainEventsHandler(
     IEventBus eventBus,
     IDomainEventMessageFactory domainEventMessageFactory,
@@ -11,30 +12,54 @@ public class AllDomainEventsHandler(
         foreach (var domainEvent in domainEvents)
         {
             var aggregateEvent = domainEvent.GetAggregateEvent();
-            long queueKey = 0;
             if (aggregateEvent is IHasRequestInfo requestInfo)
             {
-                queueKey = requestInfo.RequestInfo.PermAuthKeyId != 0
-                    ? requestInfo.RequestInfo.PermAuthKeyId
-                    : requestInfo.RequestInfo.UserId;
-                var totalMilliseconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - requestInfo.RequestInfo.Date;
+                var totalMilliseconds = RequestTimingHelper.GetElapsedMilliseconds(requestInfo.RequestInfo.Date);
                 if (totalMilliseconds > 500)
                 {
                     logger.LogDebug("Process domain event '{DomainEvent}' is too slow, timespan: {Timespan}ms, reqMsgId: {ReqMsgId}",
-                        domainEvent.GetAggregateEvent().GetType().Name,
+                        aggregateEvent.GetType().Name,
                         totalMilliseconds,
                         requestInfo.RequestInfo.ReqMsgId);
                 }
             }
 
-            if (queueKey == 0)
-            {
-                queueKey = ((uint)StringComparer.Ordinal.GetHashCode(domainEvent.GetIdentity().Value) % 128) + 1;
-            }
+            var partitionKey = ResolvePartitionKey(domainEvent, aggregateEvent);
+            var queueKey = partitionKey != 0
+                ? partitionKey
+                : ((uint)StringComparer.Ordinal.GetHashCode(domainEvent.GetIdentity().Value) % 128) + 1;
 
             domainEventMessageQueueProcessor.Enqueue(domainEvent, queueKey);
             var message = domainEventMessageFactory.CreateDomainEventMessage(domainEvent);
-            await eventBus.PublishAsync(message);
+            await eventBus.PublishAsync(message, partitionKey);
         }
+    }
+
+    private static long ResolvePartitionKey(IDomainEvent domainEvent, IAggregateEvent aggregateEvent)
+    {
+        var key = aggregateEvent switch
+        {
+            SendOutboxMessageCompletedSagaEvent e when e.MessageItems.Count > 0 => e.MessageItem.OwnerPeer.PeerId,
+            ReceiveInboxMessageCompletedSagaEvent e when e.MessageItems.Count > 0 => e.MessageItem.OwnerPeer.PeerId,
+            OutboxMessageEditCompletedSagaEvent e => e.NewMessageItem.OwnerPeer.PeerId,
+            InboxMessageEditCompletedSagaEvent e => e.NewMessageItem.OwnerPeer.PeerId,
+            DeleteChannelMessagesCompletedSagaEvent e => e.ChannelId,
+            MessagePinnedUpdatedSagaEvent e => e.OwnerPeerId,
+            MessageUnpinnedSagaEvent e => e.OwnerPeerId,
+            PtsUpdatedEvent e => e.PeerId,
+            QtsUpdatedEvent e => e.PeerId,
+            PtsGlobalSeqNoUpdatedEvent e => e.PeerId,
+            PtsForAuthKeyIdUpdatedEvent e => e.PeerId,
+            QtsForAuthKeyIdUpdatedEvent e => e.PeerId,
+            IHasRequestInfo r => r.RequestInfo.UserId != 0 ? r.RequestInfo.UserId : r.RequestInfo.PermAuthKeyId,
+            _ => 0L
+        };
+
+        if (key != 0)
+        {
+            return key;
+        }
+
+        return StringComparer.Ordinal.GetHashCode(domainEvent.GetIdentity().Value);
     }
 }

@@ -11,6 +11,9 @@ public class GetChannelUpdatesByGlobalSeqNoQueryHandler(IQueryOnlyReadModelStore
             p.GlobalSeqNo > query.MinGlobalSeqNo &&
             (p.OnlySendToUserId == null || p.OnlySendToUserId == query.SelfUserId) &&
             (p.ExcludeUserId == null || p.ExcludeUserId != query.SelfUserId),
-            0, query.Limit, cancellationToken: cancellationToken);
+            0,
+            query.Limit,
+            sort: new SortOptions<UpdatesReadModel>(p => p.GlobalSeqNo, SortType.Ascending),
+            cancellationToken: cancellationToken);
     }
 }

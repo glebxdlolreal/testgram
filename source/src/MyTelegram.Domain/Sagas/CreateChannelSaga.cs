@@ -81,7 +81,6 @@ public class CreateChannelSaga :
             domainEvent.AggregateEvent.MissingInviteeUserIds
             ));
         var ownerPeerId = domainEvent.AggregateEvent.ChannelId;
-        await _idGenerator.NextIdAsync(IdType.Pts, ownerPeerId, cancellationToken: cancellationToken);
 
         //// Create dialog for creator
         //var createDialogCommand = new CreateDialogCommand(

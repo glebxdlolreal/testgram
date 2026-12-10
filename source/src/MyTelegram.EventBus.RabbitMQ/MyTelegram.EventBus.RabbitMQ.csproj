@@ -19,6 +19,7 @@
     <ItemGroup>
         <ProjectReference Include="..\MyTelegram.Abstractions\MyTelegram.Abstractions.csproj" />
         <ProjectReference Include="..\MyTelegram.EventBus\MyTelegram.EventBus.csproj" />
+        <InternalsVisibleTo Include="MyTelegram.Services.Tests" />
     </ItemGroup>
 
     <ItemGroup>

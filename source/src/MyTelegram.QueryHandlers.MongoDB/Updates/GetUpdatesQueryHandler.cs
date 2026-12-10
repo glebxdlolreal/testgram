@@ -20,6 +20,7 @@ public class GetUpdatesQueryHandler(IQueryOnlyReadModelStore<UpdatesReadModel> s
         return await store.FindAsync(predicate,
             0,
             query.Limit,
+            sort: new SortOptions<UpdatesReadModel>(p => p.Pts, SortType.Ascending),
             cancellationToken: cancellationToken);
     }
 }

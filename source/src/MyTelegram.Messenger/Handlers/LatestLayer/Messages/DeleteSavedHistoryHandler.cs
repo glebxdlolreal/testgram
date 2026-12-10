@@ -148,7 +148,7 @@ internal sealed class DeleteSavedHistoryHandler(
         {
             return new TAffectedHistory
             {
-                Pts = ptsHelper.GetCachedPts(input.UserId),
+                Pts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId),
                 PtsCount = 0,
                 Offset = 0
             };

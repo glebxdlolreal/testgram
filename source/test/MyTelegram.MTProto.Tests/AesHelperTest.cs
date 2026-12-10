@@ -57,4 +57,39 @@ AE 58 32 96 D6 2C 57 B6 E7 AE 60 93 0E F4 72 1A
 
         expectedBytes.ShouldBeEquivalentTo(outputSpan);
     }
+
+    [Fact]
+    public void CtrEncrypt_WithOffsetCrossing64BitCarryBoundary_MatchesSequentialStream()
+    {
+        var key = Enumerable.Range(0, 32).Select(i => (byte)(i * 7 + 3)).ToArray();
+        // Lower 64 bits all 0xFF so adding 1 block carries from byte 8 into byte 7.
+        var iv = new byte[]
+        {
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0xFE,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF
+        };
+
+        var plain = Enumerable.Range(0, 64).Select(i => (byte)(i ^ 0xA5)).ToArray();
+
+        // Encrypt whole stream from offset 0 (uses IncrementCounter across all 16 bytes)
+        var fullEncrypted = new byte[plain.Length];
+        Sut.CtrEncrypt(plain, fullEncrypted, key, iv, offset: 0);
+
+        // Encrypt blocks 1..3 starting at offset 16 (uses AddToCounter(counter, 1))
+        var tailEncrypted = new byte[plain.Length - 16];
+        Sut.CtrEncrypt(plain.AsSpan(16), tailEncrypted, key, iv, offset: 16);
+
+        tailEncrypted.ShouldBe(fullEncrypted.AsSpan(16).ToArray());
+
+        // Encrypt blocks 2..3 starting at offset 32 (uses AddToCounter(counter, 2))
+        var tail2Encrypted = new byte[plain.Length - 32];
+        Sut.CtrEncrypt(plain.AsSpan(32), tail2Encrypted, key, iv, offset: 32);
+
+        tail2Encrypted.ShouldBe(fullEncrypted.AsSpan(32).ToArray());
+
+        // Decrypt round-trip at offset 16
+        var tailDecrypted = new byte[tailEncrypted.Length];
+        Sut.CtrEncrypt(tailEncrypted, tailDecrypted, key, iv, offset: 16);
+        tailDecrypted.ShouldBe(plain.AsSpan(16).ToArray());
+    }
 }

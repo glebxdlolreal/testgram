@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using MyTelegram.Core;
 using MyTelegram.Domain.Aggregates.PushDevice;
 using MyTelegram.Messenger;
+using MyTelegram.Messenger.QueryServer.BackgroundServices;
 using MyTelegram.Messenger.QueryServer.Services;
 using MyTelegram.Messenger.Services.Notifications;
 using MyTelegram.Messenger.Services.Push;
@@ -47,7 +48,8 @@ public class PushNotificationEventHandler(
     IAuthKeyIdHelper authKeyIdHelper,
     IOptions<MyTelegramMessengerServerOptions> options,
     ILogger<PushNotificationEventHandler> logger,
-    IReactionsNotifySettingsStore? reactionsNotifySettingsStore = null)
+    IReactionsNotifySettingsStore? reactionsNotifySettingsStore = null,
+    IPushNotificationBackgroundQueue? backgroundQueue = null)
     : IEventHandler<LayeredPushMessageCreatedIntegrationEvent>, ITransientDependency
 {
     /// <summary>
@@ -56,7 +58,24 @@ public class PushNotificationEventHandler(
     /// </summary>
     private static readonly string[] NewMessageLocKeyPrefixes = ["MESSAGE_", "CHAT_MESSAGE_", "CHANNEL_MESSAGE_"];
 
-    public async Task HandleEventAsync(LayeredPushMessageCreatedIntegrationEvent eventData)
+    public Task HandleEventAsync(LayeredPushMessageCreatedIntegrationEvent eventData)
+    {
+        var cfg = options.Value.Push;
+        if (!cfg.Enabled || eventData.PushData is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (backgroundQueue != null)
+        {
+            backgroundQueue.TryEnqueue(eventData);
+            return Task.CompletedTask;
+        }
+
+        return DeliverAsync(eventData);
+    }
+
+    public async Task DeliverAsync(LayeredPushMessageCreatedIntegrationEvent eventData)
     {
         var cfg = options.Value.Push;
         if (!cfg.Enabled || eventData.PushData is null)

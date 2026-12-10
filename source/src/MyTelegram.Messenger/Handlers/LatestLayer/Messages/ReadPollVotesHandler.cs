@@ -42,9 +42,12 @@ internal sealed class ReadPollVotesHandler(
             await commandBus.PublishAsync(new ReadPollVotesCommand(DialogId.Create(input.UserId, peer)));
         }
 
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+        var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerPeerId)).Pts;
+
         return new TAffectedHistory
         {
-            Pts = ptsHelper.GetCachedPts(peer.PeerId),
+            Pts = currentPts,
             PtsCount = 0
         };
     }

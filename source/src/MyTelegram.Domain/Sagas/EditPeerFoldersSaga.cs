@@ -62,20 +62,19 @@ public class EditPeerFoldersSaga : MyInMemoryAggregateSaga<EditPeerFoldersSaga, 
 
     public async Task HandleAsync(IDomainEvent<DialogAggregate, DialogId, DialogFolderUpdatedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        var pts = await _idGenerator.NextIdAsync(IdType.Pts, domainEvent.AggregateEvent.OwnerUserId, cancellationToken: cancellationToken);
-        Emit(new EditPeerFoldersPtsIncrementedSagaEvent(pts));
-        await HandleEditPeerFoldersCompletedAsync();
+        Emit(new EditPeerFoldersPtsIncrementedSagaEvent(0));
+        await HandleEditPeerFoldersCompletedAsync(cancellationToken);
     }
 
-    private Task HandleEditPeerFoldersCompletedAsync()
+    private async Task HandleEditPeerFoldersCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.PtsCount == _state.TotalCount)
         {
-            Emit(new EditPeerFoldersCompletedSagaEvent(_state.RequestInfo, _state.Pts, _state.PtsCount, _state.FolderPeers));
-            return CompleteAsync();
+            var ptsCount = Math.Max(1, _state.PtsCount);
+            var pts = await _idGenerator.NextIdAsync(IdType.Pts, _state.RequestInfo.UserId, step: ptsCount, cancellationToken: cancellationToken);
+            Emit(new EditPeerFoldersCompletedSagaEvent(_state.RequestInfo, pts, ptsCount, _state.FolderPeers));
+            await CompleteAsync(cancellationToken);
         }
-
-        return Task.CompletedTask;
     }
 }
 

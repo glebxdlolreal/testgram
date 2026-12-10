@@ -14,11 +14,12 @@ public class SecretChatUpdateDispatcher(
     {
         var updateShort = Wrap(update);
 
-        await SaveForDifferenceAsync(userId, updateShort, excludeAuthKeyId, onlySendToThisAuthKeyId: null);
+        var globalSeqNo = await SaveForDifferenceAsync(userId, updateShort, excludeAuthKeyId, onlySendToThisAuthKeyId: null);
 
         await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId),
             updateShort,
             excludeAuthKeyId: excludeAuthKeyId,
+            globalSeqNo: globalSeqNo,
             pushData: pushData);
     }
 
@@ -32,9 +33,10 @@ public class SecretChatUpdateDispatcher(
 
         // updateNewEncryptedMessage is recovered from the qts box (encrypted_messages), so it must NOT
         // also go into the generic updates box — it would be delivered twice after a gap.
+        long globalSeqNo = 0;
         if (qts == null)
         {
-            await SaveForDifferenceAsync(userId, updateShort, excludeAuthKeyId: null,
+            globalSeqNo = await SaveForDifferenceAsync(userId, updateShort, excludeAuthKeyId: null,
                 onlySendToThisAuthKeyId: permAuthKeyId);
         }
 
@@ -42,6 +44,7 @@ public class SecretChatUpdateDispatcher(
             updateShort,
             onlySendToThisAuthKeyId: permAuthKeyId,
             qts: qts,
+            globalSeqNo: globalSeqNo,
             pushData: pushData);
     }
 
@@ -57,7 +60,7 @@ public class SecretChatUpdateDispatcher(
     /// <c>pts = 0</c> row and whose readers cannot honour <c>OnlySendToThisAuthKeyId</c>.
     /// </para>
     /// </summary>
-    private async Task SaveForDifferenceAsync(long ownerPeerId,
+    private async Task<long> SaveForDifferenceAsync(long ownerPeerId,
         TUpdateShort updateShort,
         long? excludeAuthKeyId,
         long? onlySendToThisAuthKeyId)
@@ -80,6 +83,8 @@ public class SecretChatUpdateDispatcher(
                 null,
                 null),
             default);
+
+        return globalSeqNo;
     }
 
     private static TUpdateShort Wrap(IUpdate update)

@@ -34,7 +34,7 @@ builder.Services.AddSingleton<IMessageQueueProcessor<EncryptedMessage>>(sp =>
     new MessageQueueProcessor<EncryptedMessage>(
         sp.GetRequiredService<IDataProcessor<EncryptedMessage>>(),
         sp.GetRequiredService<ILogger<MessageQueueProcessor<EncryptedMessage>>>(),
-        maxInFlightItems: 128));
+        maxInFlightItems: 2048));
 
 builder.Services.Configure<EventBusRabbitMqOptions>(builder.Configuration.GetRequiredSection("RabbitMQ:EventBus"));
 builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetRequiredSection("RabbitMQ:Connections:Default"));

@@ -9,7 +9,9 @@ public class IdGenerator(
     IHiLoStateBlockSizeHelper stateBlockSizeHelper,
     ILogger<IdGenerator> logger,
     MyTelegram.Messenger.Services.Pts.IChannelPtsAllocator? channelPtsAllocator = null,
-    IMessageIdAllocator? messageIdAllocator = null)
+    IMessageIdAllocator? messageIdAllocator = null,
+    IUserPtsAllocator? userPtsAllocator = null,
+    IGlobalSeqNoAllocator? globalSeqNoAllocator = null)
     : IIdGenerator, ITransientDependency
 {
     public async Task<int> NextIdAsync(IdType idType,
@@ -30,6 +32,23 @@ public class IdGenerator(
             if (channelPtsAllocator == null)
                 throw new InvalidOperationException("The durable channel Pts authority is not registered.");
             return await channelPtsAllocator.ReserveAsync(id, Guid.NewGuid().ToString("N"), step, cancellationToken);
+        }
+
+        // User PTS boxes use a shared atomic MongoDB counter to eliminate +1000 restart jumps
+        // and cross-process PTS collisions between CommandServer and QueryServer.
+        if (idType == IdType.Pts && userPtsAllocator != null)
+        {
+            return await userPtsAllocator.NextAsync(
+                id,
+                step,
+                async () => (await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(id), cancellationToken))?.Pts ?? MyTelegramConsts.PtsInitId,
+                cancellationToken);
+        }
+
+        // GlobalSeqNo uses a single shared atomic MongoDB counter across CommandServer and QueryServer.
+        if (idType == IdType.GlobalSeqNo && globalSeqNoAllocator != null)
+        {
+            return await globalSeqNoAllocator.NextAsync(step, cancellationToken);
         }
 
         // Message ids come from a counter every process shares; see IMessageIdAllocator.

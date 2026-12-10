@@ -116,7 +116,7 @@ internal sealed class DeleteMessagesHandler(
         }
 
         // Channel messages use the channel pts
-        var pts = ptsHelper.GetCachedPts(channelId);
+        var pts = (await ptsHelper.GetPtsForUserAsync(channelId))?.Pts ?? ptsHelper.GetCachedPts(channelId);
         return new TAffectedMessages
         {
             Pts = pts,

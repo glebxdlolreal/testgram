@@ -121,6 +121,9 @@ internal sealed class ReadDiscussionHandler(
             Date = DateTime.UtcNow.ToTimestamp()
         };
 
-        return objectMessageSender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates, input.AuthKeyId);
+        return objectMessageSender.PushMessageToPeerAsync(
+            input.UserId.ToUserPeer(),
+            updates,
+            excludeAuthKeyId: input.PermAuthKeyId);
     }
 }

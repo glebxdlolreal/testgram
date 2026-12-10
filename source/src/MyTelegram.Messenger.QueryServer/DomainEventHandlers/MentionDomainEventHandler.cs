@@ -22,21 +22,28 @@ public class MentionDomainEventHandler(
         var ownerUserId = aggregateEvent.OwnerUserId;
         var toPeer = aggregateEvent.ToPeer;
 
-        IUpdate update = toPeer.PeerType == PeerType.Channel
-            ? new TUpdateChannelReadMessagesContents
+        IUpdate update;
+        if (toPeer.PeerType == PeerType.Channel)
+        {
+            update = new TUpdateChannelReadMessagesContents
             {
                 ChannelId = toPeer.PeerId,
                 Messages = new TVector<int>(aggregateEvent.MessageId)
-            }
-            : new TUpdateReadMessagesContents
+            };
+        }
+        else
+        {
+            var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerUserId)).Pts;
+            update = new TUpdateReadMessagesContents
             {
                 Messages = new TVector<int>(aggregateEvent.MessageId),
                 // The mention counter is not part of the pts sequence: report the current value with
                 // an empty count so the client applies the update without a difference gap.
-                Pts = ptsHelper.GetCachedPts(ownerUserId),
+                Pts = currentPts,
                 PtsCount = 0,
                 Date = DateTime.UtcNow.ToTimestamp()
             };
+        }
 
         var updates = new TUpdateShort
         {

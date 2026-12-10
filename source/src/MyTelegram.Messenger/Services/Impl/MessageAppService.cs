@@ -160,6 +160,39 @@ public class MessageAppService(
 
     public async Task<GetMessageOutput> GetChannelDifferenceAsync(GetDifferenceInput input)
     {
+        // Both GetDifferenceHandler and GetChannelDifferenceHandler already queried UpdatesReadModel
+        // for Pts > clientPts and extracted the exact NewMessages IDs to hydrate.
+        // When no new message IDs were found, never issue an unfiltered GetMessagesQuery (whose
+        // MessageIdList predicate is skipped when empty, which would return the entire message history).
+        if (input.MessageIds is not { Count: > 0 })
+        {
+            if (input.Users is not { Count: > 0 } && input.Chats is not { Count: > 0 })
+            {
+                return new GetMessageOutput(
+                    [], [], [], [], [], [], [], [], [], [], [], [],
+                    hasMoreData: false,
+                    isSearchGlobal: false,
+                    pts: input.Pts,
+                    selfUserId: input.SelfUserId,
+                    limit: input.Limit,
+                    offsetInfo: null);
+            }
+
+            return await BuildMessageOutputInternalAsync(
+                input.SelfUserId,
+                [],
+                input.Limit,
+                isSearchGlobal: false,
+                pts: input.Pts,
+                offsetInfo: null,
+                users: input.Users,
+                chats: input.Chats,
+                hasMoreData: false);
+        }
+
+        // Hydrate the exact message IDs from UpdatesReadModel, passing pts: 0 so
+        // BuildMessageOutputInternalAsync resolves the authoritative latest PTS (max of message PTS
+        // and channel PtsReadModel) instead of echoing back the caller's old request pts.
         return await GetMessagesInternalAsync(new GetMessagesQuery(input.OwnerPeerId,
             MessageType.Unknown,
             null,
@@ -169,7 +202,7 @@ public class MessageAppService(
             null,
             null,
             input.SelfUserId,
-            input.Pts), input.Users, input.Chats);
+            0), input.Users, input.Chats);
     }
 
     public Task<GetMessageOutput> GetDifferenceAsync(GetDifferenceInput input)

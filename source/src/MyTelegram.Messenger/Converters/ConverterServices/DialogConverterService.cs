@@ -84,11 +84,21 @@ public class DialogConverterService(
     public IPeerDialogs ToPeerDialogs(IRequestWithAccessHashKeyId request, GetDialogOutput output)
     {
         var dialogs = ToDialogs(request, output);
-        var pts = output.PtsReadModel?.Pts ?? 0;
+        var pts = Math.Max(output.PtsReadModel?.Pts ?? MyTelegramConsts.PtsInitId, MyTelegramConsts.PtsInitId);
         if (output.CachedPts > pts)
         {
             pts = output.CachedPts;
         }
+
+        var state = new TState
+        {
+            Pts = pts,
+            Date = DateTime.UtcNow.ToTimestamp(),
+            Qts = output.PtsReadModel?.Qts ?? 0,
+            Seq = Math.Max(output.PtsReadModel?.Seq ?? 1, 1),
+            UnreadCount = Math.Max(0, output.PtsReadModel?.UnreadCount ?? 0)
+        };
+
         return dialogs switch
         {
             TDialogs dialogs1 => new TPeerDialogs
@@ -97,13 +107,7 @@ public class DialogConverterService(
                 Dialogs = dialogs1.Dialogs,
                 Messages = dialogs1.Messages,
                 Users = dialogs1.Users,
-                State = new TState
-                {
-                    Pts = pts,
-                    Date = DateTime.UtcNow.ToTimestamp(),
-                    Qts = output.PtsReadModel?.Qts ?? 0,
-                    UnreadCount = output.PtsReadModel?.UnreadCount ?? 0
-                }
+                State = state
             },
             TDialogsSlice dialogsSlice => new TPeerDialogs
             {
@@ -111,13 +115,7 @@ public class DialogConverterService(
                 Dialogs = dialogsSlice.Dialogs,
                 Messages = dialogsSlice.Messages,
                 Users = dialogsSlice.Users,
-                State = new TState
-                {
-                    Pts = pts,
-                    Date = DateTime.UtcNow.ToTimestamp(),
-                    Qts = output.PtsReadModel?.Qts ?? 0,
-                    UnreadCount = output.PtsReadModel?.UnreadCount ?? 0
-                }
+                State = state
             },
             _ => throw new ArgumentOutOfRangeException(nameof(output))
         };

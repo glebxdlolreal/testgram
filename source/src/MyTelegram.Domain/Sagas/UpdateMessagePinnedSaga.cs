@@ -47,7 +47,10 @@ public class
         }
 
         item.MessageIds.Add(aggregateEvent.MessageId);
-        item.Pts = aggregateEvent.Pts;
+        if (aggregateEvent.Pts > item.Pts)
+        {
+            item.Pts = aggregateEvent.Pts;
+        }
 
         UpdatedCount++;
     }
@@ -125,12 +128,10 @@ public class UpdateMessagePinnedSaga : MyInMemoryAggregateSaga<UpdateMessagePinn
     public async Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, MessagePinnedUpdatedEvent> domainEvent,
         ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        var pts = await _idGenerator.NextIdAsync(IdType.Pts, domainEvent.AggregateEvent.OwnerPeerId,
-            cancellationToken: cancellationToken);
         Emit(new MessagePinnedUpdatedSagaEvent(domainEvent.AggregateEvent.OwnerPeerId,
-            domainEvent.AggregateEvent.MessageId, pts));
+            domainEvent.AggregateEvent.MessageId, 0));
 
-        await HandleUpdateMessagePinnedCompletedAsync(domainEvent.AggregateEvent.Post);
+        await HandleUpdateMessagePinnedCompletedAsync(domainEvent.AggregateEvent.Post, cancellationToken);
     }
 
     public Task HandleAsync(IDomainEvent<TempAggregate, TempId, UpdateMessagePinnedStartedEvent> domainEvent,
@@ -153,7 +154,7 @@ public class UpdateMessagePinnedSaga : MyInMemoryAggregateSaga<UpdateMessagePinn
         return Task.CompletedTask;
     }
 
-    private async Task HandleUpdateMessagePinnedCompletedAsync(bool post)
+    private async Task HandleUpdateMessagePinnedCompletedAsync(bool post, CancellationToken cancellationToken)
     {
         if (_state.UpdatedCount == _state.TotalCount)
         {
@@ -168,17 +169,19 @@ public class UpdateMessagePinnedSaga : MyInMemoryAggregateSaga<UpdateMessagePinn
             foreach (var kv in _state.UpdatedItems)
             {
                 var item = kv.Value;
+                var ptsCount = item.MessageIds.Count;
+                var pts = await _idGenerator.NextIdAsync(IdType.Pts, item.UserId, step: ptsCount, cancellationToken: cancellationToken);
                 if (_state.ToPeer.PeerType == PeerType.Channel || item.UserId == _state.RequestInfo.UserId)
                 {
                     var offset = _state.MessageItems.Min(p => p.MessageId);
 
-                    Emit(new UpdateMessagePinnedCompletedSagaEvent(_state.RequestInfo, _state.ToPeer, item.Pts,
-                        item.MessageIds.Count, offset, item.MessageIds, _state.Pinned));
+                    Emit(new UpdateMessagePinnedCompletedSagaEvent(_state.RequestInfo, _state.ToPeer, pts,
+                        ptsCount, offset, item.MessageIds, _state.Pinned));
                 }
                 else
                 {
-                    Emit(new UpdateParticipantMessagePinnedCompletedSagaEvent(item.UserId, toPeer, item.Pts,
-                        item.MessageIds.Count, item.MessageIds, _state.Pinned));
+                    Emit(new UpdateParticipantMessagePinnedCompletedSagaEvent(item.UserId, toPeer, pts,
+                        ptsCount, item.MessageIds, _state.Pinned));
                 }
 
                 //if (!serviceMessageHasSent&& _state is { Pinned: true, PmOneSide: false })
@@ -256,8 +259,11 @@ public class UpdateMessagePinnedSaga : MyInMemoryAggregateSaga<UpdateMessagePinn
         }
 
         var outMessageId = await _idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId);
+        var ownerPeer = _state.ToPeer.PeerType == PeerType.Channel
+            ? _state.ToPeer
+            : new Peer(PeerType.User, ownerPeerId);
 
-        var messageItem = new MessageItem(_state.ToPeer with { PeerId = ownerPeerId },
+        var messageItem = new MessageItem(ownerPeer,
             _state.ToPeer,
             new Peer(PeerType.User, _state.RequestInfo.UserId),
             _state.RequestInfo.UserId,

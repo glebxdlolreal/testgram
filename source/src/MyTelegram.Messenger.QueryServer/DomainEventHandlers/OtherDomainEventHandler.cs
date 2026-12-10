@@ -50,7 +50,9 @@ public class OtherDomainEventHandler(
                 Offset = domainEvent.AggregateEvent.NextMaxId
             };
             await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
-                r
+                r,
+                domainEvent.AggregateEvent.RequestInfo.UserId,
+                domainEvent.AggregateEvent.DeletedBoxItem.Pts
             );
         }
 
@@ -62,6 +64,7 @@ public class OtherDomainEventHandler(
         await PushUpdatesToPeerAsync(
             new Peer(PeerType.User, domainEvent.AggregateEvent.DeletedBoxItem.OwnerPeerId),
             updates,
+            excludeAuthKeyId: domainEvent.AggregateEvent.IsSelf ? domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId : null,
             pts: domainEvent.AggregateEvent.DeletedBoxItem.Pts);
     }
 
@@ -81,7 +84,8 @@ public class OtherDomainEventHandler(
                 domainEvent.AggregateEvent.PtsCount, domainEvent.AggregateEvent.MessageIds),
             DateTime.UtcNow.ToTimestamp());
         await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), selfOtherDeviceUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId);
+            excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
+            pts: domainEvent.AggregateEvent.Pts);
     }
 
     public Task HandleAsync(IDomainEvent<DeleteMessagesSaga4, DeleteMessagesSaga4Id, DeleteOtherParticipantMessagesCompletedSagaEvent> domainEvent, CancellationToken cancellationToken)
@@ -240,14 +244,19 @@ public class OtherDomainEventHandler(
             PtsCount = domainEvent.AggregateEvent.PtsCount,
             Offset = domainEvent.AggregateEvent.Offset
         };
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, r);
+        await SendRpcMessageToClientAsync(
+            domainEvent.AggregateEvent.RequestInfo,
+            r,
+            domainEvent.AggregateEvent.RequestInfo.UserId,
+            domainEvent.AggregateEvent.Pts);
         var selfOtherDeviceUpdates = updatesConverterService.ToDeleteMessagesUpdates(PeerType.User,
             new DeletedBoxItem(domainEvent.AggregateEvent.RequestInfo.UserId, domainEvent.AggregateEvent.Pts,
                 domainEvent.AggregateEvent.PtsCount, domainEvent.AggregateEvent.MessageIds),
             DateTime.UtcNow.ToTimestamp());
 
         await PushUpdatesToPeerAsync(domainEvent.AggregateEvent.RequestInfo.UserId.ToUserPeer(), selfOtherDeviceUpdates,
-            domainEvent.AggregateEvent.RequestInfo.AuthKeyId);
+            excludeAuthKeyId: domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
+            pts: domainEvent.AggregateEvent.Pts);
     }
 
     public Task HandleAsync(IDomainEvent<DeleteMessagesSaga4, DeleteMessagesSaga4Id, DeleteOtherParticipantHistoryCompletedSagaEvent> domainEvent, CancellationToken cancellationToken)
@@ -275,7 +284,10 @@ public class OtherDomainEventHandler(
             Date = DateTime.UtcNow.ToTimestamp(),
         };
 
-        return PushMessageToPeerAsync(domainEvent.AggregateEvent.ChannelId.ToChannelPeer(), updateShort);
+        return PushMessageToPeerAsync(
+            domainEvent.AggregateEvent.ChannelId.ToChannelPeer(),
+            updateShort,
+            pts: domainEvent.AggregateEvent.Pts);
     }
 
     //public async Task HandleAsync(IDomainEvent<UpdatePinnedMessageSaga, UpdatePinnedMessageSagaId, UpdateSavedMessagesPinnedCompletedSagaEvent> domainEvent, CancellationToken cancellationToken)

@@ -17,7 +17,8 @@ public class DifferenceConverterService(
         GetMessageOutput output, bool isChannelMember, IList<IUpdate> updatesList,
         int updatesMaxPts = 0,
         bool resetLeftToFalse = false,
-        int timeoutSeconds = 30)
+        int timeoutSeconds = 30,
+        bool isFinal = true)
     {
         var timeout = timeoutSeconds;
         if (output.MessageList.Count == 0 && updatesList.Count == 0)
@@ -50,7 +51,7 @@ public class DifferenceConverterService(
 
         return new TChannelDifference
         {
-            Final = output.Pts == maxPts,
+            Final = isFinal && output.Pts <= maxPts,
             Pts = maxPts,
             Users = new TVector<IUser>(userList ?? []),
             OtherUpdates = new TVector<IUpdate>(layeredUpdates?.Where(u => u != null) ?? []),
@@ -63,7 +64,9 @@ public class DifferenceConverterService(
     public IDifference ToDifference(
         IRequestWithAccessHashKeyId request,
         GetMessageOutput output, IPtsReadModel? pts, int cachedPts, int limit, IList<IUpdate> updateList,
-        IList<IChat> chatListFromUpdates, IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels, int secretChatQts = 0, bool encryptedMessagesTruncated = false, bool updatesTruncated = false)
+        IList<IChat> chatListFromUpdates, IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels,
+        int secretChatQts = 0, bool encryptedMessagesTruncated = false, bool updatesTruncated = false,
+        int clientPts = -1, int clientQts = -1)
     {
         var messageList = messageConverterService.ToMessageList(output.SelfUserId, output.MessageList, output.PollList,
             output.ChosenPollOptions, output.UserReactionList);
@@ -88,10 +91,12 @@ public class DifferenceConverterService(
             unreadCount = 0;
         }
 
-        var layeredUpdates = updateList.Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, Layers.LayerLatest));
+        var filteredUpdates = updateList
+            .Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, Layers.LayerLatest))
+            .Where(u => u != null && !IsInvalidUpdate(u))
+            .ToList();
 
-        // Filter out updates with null messages or TMessageService with null Action
-        layeredUpdates = layeredUpdates.Where(u => u != null && !IsInvalidUpdate(u));
+        var now = DateTime.UtcNow.ToTimestamp();
 
         // The slice form tells the client "there is more, ask again". Encrypted messages can be cut off
         // by the same limit independently of the other updates, so they must be able to force it too —
@@ -100,78 +105,111 @@ public class DifferenceConverterService(
         // caller passes an explicit flag for it.
         if (updateList.Count == limit || encryptedMessagesTruncated || updatesTruncated)
         {
-            var differenceSlice = new TDifferenceSlice
+            var sliceState = BuildState(pts, cachedPts, qts, unreadCount, now, secretChatQts,
+                clampQtsToSecretChat: encryptedMessagesTruncated);
+
+            return new TDifferenceSlice
             {
                 Chats = new TVector<IChat>(channelList ?? []),
                 NewEncryptedMessages = new TVector<IEncryptedMessage>(newEncryptedMessageList),
                 NewMessages = new TVector<IMessage>(messageList ?? []),
-                OtherUpdates = new TVector<IUpdate>(layeredUpdates?.Where(u => u != null) ?? []),
+                OtherUpdates = new TVector<IUpdate>(filteredUpdates!),
                 Users = new TVector<IUser>(userList ?? []),
-                IntermediateState = pts == null
-                    ? new TState
-                    {
-                        Date = DateTime.UtcNow.ToTimestamp(),
-                        Qts = qts,
-                        Pts = pts?.Pts ?? 1,
-                        UnreadCount = unreadCount,
-                        Seq = 1
-                    }
-                    : objectMapper.Map<IPtsReadModel, TState>(pts) ?? new TState
-                    {
-                        Date = DateTime.UtcNow.ToTimestamp(),
-                        Qts = qts,
-                        Pts = pts?.Pts ?? 1,
-                        UnreadCount = unreadCount,
-                        Seq = 1
-                    }
+                IntermediateState = sliceState
             };
-
-            // Only updateNewEncryptedMessage carries qts; reflect the per-Authorization_Key sequence.
-            if (secretChatQts > 0 && differenceSlice.IntermediateState is TState sliceState)
-            {
-                sliceState.Qts = secretChatQts;
-            }
-
-            return differenceSlice;
         }
 
-        var difference = new TDifference
+        var finalState = BuildState(pts, cachedPts, qts, unreadCount, now, secretChatQts,
+            clampQtsToSecretChat: false);
+
+        // Return updates.differenceEmpty when there is nothing to deliver AND the client's pts/qts
+        // are already caught up (updates.differenceEmpty carries only date/seq and cannot advance pts/qts).
+        if (messageList.Count == 0 &&
+            filteredUpdates.Count == 0 &&
+            newEncryptedMessageList.Count == 0 &&
+            clientPts >= 0 &&
+            clientQts >= 0 &&
+            clientPts >= finalState.Pts &&
+            clientQts >= finalState.Qts)
+        {
+            return new TDifferenceEmpty
+            {
+                Date = finalState.Date,
+                Seq = finalState.Seq
+            };
+        }
+
+        return new TDifference
         {
             Chats = new TVector<IChat>(channelList ?? []),
             NewEncryptedMessages = new TVector<IEncryptedMessage>(newEncryptedMessageList),
             NewMessages = new TVector<IMessage>(messageList ?? []),
-            OtherUpdates = new TVector<IUpdate>(layeredUpdates?.Where(u => u != null) ?? []),
+            OtherUpdates = new TVector<IUpdate>(filteredUpdates!),
             Users = new TVector<IUser>(userList ?? []),
-            State = pts == null
-                ? new TState
-                {
-                    Date = DateTime.UtcNow.ToTimestamp(),
-                    Qts = qts,
-                    Pts = pts?.Pts ?? 1,
-                    UnreadCount = unreadCount,
-                    Seq = 1
-                }
-                : objectMapper.Map<IPtsReadModel, TState>(pts) ?? new TState
-                {
-                    Date = DateTime.UtcNow.ToTimestamp(),
-                    Qts = qts,
-                    Pts = pts?.Pts ?? 1,
-                    UnreadCount = unreadCount,
-                    Seq = 1
-                }
+            State = finalState
         };
-        if (cachedPts > pts?.Pts)
+    }
+
+    private TState BuildState(
+        IPtsReadModel? pts,
+        int cachedPts,
+        int qts,
+        int unreadCount,
+        int now,
+        int secretChatQts,
+        bool clampQtsToSecretChat)
+    {
+        var state = pts == null
+            ? new TState
+            {
+                Date = now,
+                Qts = qts,
+                Pts = MyTelegramConsts.PtsInitId,
+                UnreadCount = unreadCount,
+                Seq = 1
+            }
+            : objectMapper.Map<IPtsReadModel, TState>(pts) ?? new TState
+            {
+                Date = now,
+                Qts = qts,
+                Pts = Math.Max(pts.Pts, MyTelegramConsts.PtsInitId),
+                UnreadCount = unreadCount,
+                Seq = Math.Max(pts.Seq, 1)
+            };
+
+        if (cachedPts > (pts?.Pts ?? 0) && cachedPts > state.Pts)
         {
-            difference.State.Pts = cachedPts;
+            state.Pts = cachedPts;
         }
 
-        // Only updateNewEncryptedMessage carries qts; reflect the per-Authorization_Key sequence.
-        if (secretChatQts > 0 && difference.State is TState state)
+        if (state.Pts < MyTelegramConsts.PtsInitId)
         {
-            state.Qts = secretChatQts;
+            state.Pts = MyTelegramConsts.PtsInitId;
         }
 
-        return difference;
+        if (state.Seq < 1)
+        {
+            state.Seq = 1;
+        }
+
+        if (state.Date < now)
+        {
+            state.Date = now;
+        }
+
+        if (state.UnreadCount < 0)
+        {
+            state.UnreadCount = 0;
+        }
+
+        if (secretChatQts > 0)
+        {
+            state.Qts = clampQtsToSecretChat
+                ? secretChatQts
+                : Math.Max(state.Qts, secretChatQts);
+        }
+
+        return state;
     }
 
     private IReadOnlyList<IEncryptedMessage> ToEncryptedMessageList(

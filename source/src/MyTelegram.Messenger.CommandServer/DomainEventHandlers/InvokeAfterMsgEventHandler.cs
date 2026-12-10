@@ -23,7 +23,7 @@ public class InvokeAfterMsgEventHandler(
                         reqMsgId = requestInfo.RequestInfo.ReqMsgId;
                     }
 
-                    var timespan = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - requestInfo.RequestInfo.Date;
+                    var timespan = RequestTimingHelper.GetElapsedMilliseconds(requestInfo.RequestInfo.Date);
                     if (timespan > 500)
                     {
                         logger.LogDebug("Process domain event '{DomainEvent}' is too slow, timespan: {Timespan}ms, reqMsgId: {ReqMsgId}",

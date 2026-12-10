@@ -24,15 +24,20 @@ public class PtsHelper(IQueryProcessor queryProcessor) : IPtsHelper, ISingletonD
             var ptsReadModel = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(userId));
             if (ptsReadModel != null)
             {
-                ptsCacheItem = new PtsCacheItem(ptsReadModel.PeerId, ptsReadModel.Pts, ptsReadModel.Qts,
-                    ptsReadModel.Date, ptsReadModel.Seq);
+                ptsCacheItem = new PtsCacheItem(
+                    ptsReadModel.PeerId,
+                    Math.Max(ptsReadModel.Pts, MyTelegramConsts.PtsInitId),
+                    ptsReadModel.Qts,
+                    ptsReadModel.Date,
+                    ptsReadModel.Seq,
+                    ptsReadModel.UnreadCount);
             }
             else
             {
                 ptsCacheItem = new PtsCacheItem(userId, date: DateTime.UtcNow.ToTimestamp());
             }
 
-            _ownerToPtsDict.TryAdd(userId, ptsCacheItem);
+            ptsCacheItem = _ownerToPtsDict.GetOrAdd(userId, ptsCacheItem);
         }
 
         return ptsCacheItem;
@@ -95,28 +100,22 @@ public class PtsHelper(IQueryProcessor queryProcessor) : IPtsHelper, ISingletonD
         return false;
     }
 
-    public Task<int> IncrementPtsAsync(long ownerId, int currentPts, int ptsCount = 1, long permAuthKeyId = 0, int newUnreadCount = 0)
+    public async Task<int> IncrementPtsAsync(long ownerId, int currentPts, int ptsCount = 1, long permAuthKeyId = 0, int newUnreadCount = 0)
     {
-        if (_ownerToPtsDict.TryGetValue(ownerId, out var cacheItem))
+        if (!_ownerToPtsDict.TryGetValue(ownerId, out var cacheItem))
         {
-            if (ptsCount == 1)
-            {
-                cacheItem.IncrementPts();
-            }
-            else
-            {
-                cacheItem.AddPts(ptsCount);
-            }
-
-            if (cacheItem.Pts < currentPts)
-            {
-                cacheItem.AddPts(currentPts - cacheItem.Pts);
-            }
+            cacheItem = await GetPtsForUserAsync(ownerId).ConfigureAwait(false);
         }
-        else
+
+        if (currentPts > 0)
         {
-            cacheItem = new PtsCacheItem(ownerId, currentPts);
-            _ownerToPtsDict.TryAdd(ownerId, cacheItem);
+            // Monotonic watermark update: never over-increment past the authoritative allocated PTS
+            // on duplicate deliveries or out-of-order replays.
+            cacheItem.TryAdvancePts(currentPts);
+        }
+        else if (ptsCount > 0)
+        {
+            cacheItem.AddPts(ptsCount);
         }
 
         if (newUnreadCount != 0)
@@ -124,34 +123,26 @@ public class PtsHelper(IQueryProcessor queryProcessor) : IPtsHelper, ISingletonD
             cacheItem.AddUnreadCount(newUnreadCount);
         }
 
-        return Task.FromResult(cacheItem.Pts);
+        return cacheItem.Pts;
     }
 
-    public Task<int> IncrementQtsAsync(long ownerId, int currentQts, int qtsCount = 1, long permAuthKeyId = 0)
+    public async Task<int> IncrementQtsAsync(long ownerId, int currentQts, int qtsCount = 1, long permAuthKeyId = 0)
     {
-        if (_ownerToPtsDict.TryGetValue(ownerId, out var cacheItem))
+        if (!_ownerToPtsDict.TryGetValue(ownerId, out var cacheItem))
         {
-            if (qtsCount == 1)
-            {
-                cacheItem.IncrementQts();
-            }
-            else
-            {
-                cacheItem.AddQts(qtsCount);
-            }
-
-            if (cacheItem.Qts < currentQts)
-            {
-                cacheItem.AddQts(currentQts - cacheItem.Qts);
-            }
-        }
-        else
-        {
-            cacheItem = new PtsCacheItem(ownerId, currentQts);
-            _ownerToPtsDict.TryAdd(ownerId, cacheItem);
+            cacheItem = await GetPtsForUserAsync(ownerId).ConfigureAwait(false);
         }
 
-        return Task.FromResult(cacheItem.Qts);
+        if (currentQts > 0)
+        {
+            cacheItem.TryAdvanceQts(currentQts);
+        }
+        else if (qtsCount > 0)
+        {
+            cacheItem.AddQts(qtsCount);
+        }
+
+        return cacheItem.Qts;
     }
 
     public Task SyncCachedPtsToReadModelAsync(long ownerId)

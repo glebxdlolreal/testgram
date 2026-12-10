@@ -53,7 +53,8 @@ internal sealed class InviteConferenceCallParticipantHandler(
 
         var userId = peerHelper.GetPeer(obj.UserId, input.UserId).PeerId;
         var date = GroupCallStateHelper.CurrentDate();
-        var messageId = await idGenerator.NextIdAsync(IdType.MessageId, userId);
+        // The service message is sent from input.UserId to userId, so allocate the outbox message id from input.UserId.
+        var messageId = await idGenerator.NextIdAsync(IdType.MessageId, input.UserId);
         if (!groupCall.InvitedUserIds.Contains(userId))
         {
             groupCall.InvitedUserIds.Add(userId);
@@ -101,12 +102,17 @@ internal sealed class InviteConferenceCallParticipantHandler(
             await messageAppService.SendMessageAsync([sendInput]);
         }
 
-        var targetPts = ptsHelper != null
-            ? await ptsHelper.IncrementPtsAsync(userId, ptsHelper.GetCachedPts(userId))
-            : 0;
-        var selfPts = ptsHelper != null
-            ? await ptsHelper.IncrementPtsAsync(input.UserId, ptsHelper.GetCachedPts(input.UserId))
-            : 0;
+        // Allocate real atomic PTS & GlobalSeqNo values so clients stay strictly contiguous with
+        // the authoritative user PTS sequence and updates.getDifference cursors.
+        var targetPts = await idGenerator.NextIdAsync(IdType.Pts, userId);
+        var selfPts = await idGenerator.NextIdAsync(IdType.Pts, input.UserId);
+        var targetGlobalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo);
+        var selfGlobalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo);
+        if (ptsHelper != null)
+        {
+            await ptsHelper.IncrementPtsAsync(userId, targetPts);
+            await ptsHelper.IncrementPtsAsync(input.UserId, selfPts);
+        }
 
         var targetUpdate = new MyTelegram.Schema.TUpdateNewMessage
         {
@@ -140,12 +146,12 @@ internal sealed class InviteConferenceCallParticipantHandler(
 
         if (commandBus != null)
         {
-            await PersistUpdateAsync(commandBus, userId, (int)messageId, targetPts, date, targetUpdate, [input.UserId, userId]);
-            await PersistUpdateAsync(commandBus, input.UserId, (int)messageId, selfPts, date, selfUpdate, [input.UserId, userId]);
+            await PersistUpdateAsync(commandBus, userId, (int)messageId, targetPts, targetGlobalSeqNo, date, targetUpdate, [input.UserId, userId]);
+            await PersistUpdateAsync(commandBus, input.UserId, (int)messageId, selfPts, selfGlobalSeqNo, date, selfUpdate, [input.UserId, userId]);
         }
 
         var targetUpdates = GroupCallStateHelper.Updates(targetUpdate);
-        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), targetUpdates);
+        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), targetUpdates, pts: targetPts, globalSeqNo: targetGlobalSeqNo);
 
         return GroupCallStateHelper.Updates(selfUpdate);
     }
@@ -155,6 +161,7 @@ internal sealed class InviteConferenceCallParticipantHandler(
         long ownerPeerId,
         int messageId,
         int pts,
+        long globalSeqNo,
         int date,
         MyTelegram.Schema.IUpdate update,
         List<long> users)
@@ -170,7 +177,7 @@ internal sealed class InviteConferenceCallParticipantHandler(
             pts,
             messageId,
             date,
-            0,
+            globalSeqNo,
             [update],
             users: users,
             chats: null));
@@ -182,7 +189,7 @@ internal sealed class InviteConferenceCallParticipantHandler(
                 ownerPeerId,
                 0,
                 pts,
-                0,
+                globalSeqNo,
                 0,
                 messageId));
         }

@@ -4,6 +4,7 @@ using MongoDB.Bson.Serialization.Serializers;
 using MyTelegram.Domain.Aggregates.AppCode;
 using MyTelegram.Domain.Aggregates.Updates;
 using MyTelegram.EventBus.Extensions;
+using MyTelegram.EventBus.RabbitMQ;
 using MyTelegram.EventFlow.MongoDB.Extensions;
 using MyTelegram.EventFlow.MongoDB.ReadStores;
 using MyTelegram.EventFlow.ReadStores;
@@ -38,8 +39,8 @@ public static class MyTelegramMessengerQueryServerExtensions
         // DomainEventHandlerBase already publishes with a PushData payload, and dispatch it to
         // FCM/APNS/Web-Push/HMS/WNS/Internal. See https://corefork.telegram.org/api/push-updates
         services.AddSubscription<LayeredPushMessageCreatedIntegrationEvent, PushNotificationEventHandler>();
-        // Refresh the Redis online marker on incoming QueryServer traffic & online presence events.
-        services.AddSubscription<MessengerQueryDataReceivedEvent, PushSessionActivityHandler>();
+        // MessengerEventHandler already refreshes the Redis online marker on MessengerQueryDataReceivedEvent
+        // asynchronously; only UserIsOnlineEvent needs PushSessionActivityHandler here.
         services.AddSubscription<UserIsOnlineEvent, PushSessionActivityHandler>();
     }
 
@@ -74,6 +75,7 @@ public static class MyTelegramMessengerQueryServerExtensions
 
         services.AddReadModelMongoDbContext();
         services.AddEventStoreMongoDbContext<DefaultReadModelMongoDbContext>();
+        services.AddSingleton<IRabbitMqPartitionKeyResolver, MessengerRabbitMqPartitionKeyResolver>();
         services.AddEventHandlers();
     }
 }

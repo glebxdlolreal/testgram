@@ -13,6 +13,11 @@ public sealed class RpcAnswerStore : IRpcAnswerStore, ISingletonDependency
     private const string KeyPrefix = "mytelegram:rpc_ans:";
     private const int MaxStoredPayloadBytes = 1024 * 1024; // 1 MiB cap per cached RPC answer
     private static readonly TimeSpan DefaultTtl = TimeSpan.FromMinutes(15);
+    private const string SaveIfNotDroppedLua =
+        "local cur = redis.call('GET', KEYS[1]) " +
+        "if cur and string.byte(cur, 1) == tonumber(ARGV[1]) then return 0 end " +
+        "redis.call('SET', KEYS[1], ARGV[2], 'PX', tonumber(ARGV[3])) " +
+        "return 1";
 
     private readonly IConnectionMultiplexer? _redis;
     private readonly ILogger<RpcAnswerStore> _logger;
@@ -50,12 +55,16 @@ public sealed class RpcAnswerStore : IRpcAnswerStore, ISingletonDependency
         try
         {
             var db = _redis.GetDatabase();
-            await db.StringSetAsync(key, Serialize(entry), _ttl, When.NotExists).ConfigureAwait(false);
+            // Fire-and-forget avoids adding a blocking Redis RTT ahead of every RPC execution while
+            // still propagating Running state across CommandServer/QueryServer over the multiplexed pipeline.
+            _ = db.StringSetAsync(key, Serialize(entry), _ttl, When.NotExists, CommandFlags.FireAndForget);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Redis MarkRunningAsync failed for reqMsgId={ReqMsgId}; using local fallback", reqMsgId);
         }
+
+        await Task.CompletedTask;
     }
 
     public async Task<bool> SaveAnswerAsync(
@@ -71,10 +80,19 @@ public sealed class RpcAnswerStore : IRpcAnswerStore, ISingletonDependency
         }
 
         var key = BuildKey(authKeyId, reqMsgId);
-        var existing = await TryGetAsync(authKeyId, reqMsgId).ConfigureAwait(false);
-        if (existing?.State == RpcAnswerState.Dropped)
+        if (_local.TryGetValue(key, out var localExisting))
         {
-            return false;
+            if (localExisting.ExpiresAtUtc > DateTime.UtcNow)
+            {
+                if (localExisting.Entry.State == RpcAnswerState.Dropped)
+                {
+                    return false;
+                }
+            }
+            else
+            {
+                _local.TryRemove(key, out _);
+            }
         }
 
         byte[]? payloadToStore = serializedPayload.Length <= MaxStoredPayloadBytes
@@ -86,14 +104,20 @@ public sealed class RpcAnswerStore : IRpcAnswerStore, ISingletonDependency
             seqNo,
             payloadToStore);
 
-        SaveLocal(key, entry);
-
         if (_redis != null)
         {
             try
             {
                 var db = _redis.GetDatabase();
-                await db.StringSetAsync(key, Serialize(entry), _ttl).ConfigureAwait(false);
+                var res = await db.ScriptEvaluateAsync(
+                    SaveIfNotDroppedLua,
+                    [(RedisKey)key],
+                    [(int)RpcAnswerState.Dropped, (RedisValue)Serialize(entry), Math.Max(1L, (long)_ttl.TotalMilliseconds)]).ConfigureAwait(false);
+                if (!res.IsNull && (int)res == 0)
+                {
+                    SaveLocal(key, new RpcAnswerEntry(RpcAnswerState.Dropped, entry.ResponseMsgId, seqNo, null));
+                    return false;
+                }
             }
             catch (Exception ex)
             {
@@ -101,6 +125,7 @@ public sealed class RpcAnswerStore : IRpcAnswerStore, ISingletonDependency
             }
         }
 
+        SaveLocal(key, entry);
         return true;
     }
 

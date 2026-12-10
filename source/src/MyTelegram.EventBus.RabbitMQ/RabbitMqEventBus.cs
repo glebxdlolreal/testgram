@@ -4,6 +4,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Channels;
 using CommunityToolkit.HighPerformance.Buffers;
@@ -19,14 +20,19 @@ public sealed class RabbitMqEventBus(
     IOptions<EventBusRabbitMqOptions> options,
     IOptionsMonitor<RabbitMqOptions> rabbitmqOptions,
     IRabbitMqSerializer rabbitMqSerializer,
-    IOptions<EventBusSubscriptionInfo> subscriptionOptions) : IEventBus,
+    IOptions<EventBusSubscriptionInfo> subscriptionOptions,
+    IRabbitMqPartitionKeyResolver? partitionKeyResolver = null) : IEventBus,
     IDisposable, IHostedService
 {
+    public const string PartitionKeyHeaderName = "x-partition-key";
     private const string ExchangeName = "mytelegram_exchange";
     private const int MaxPooledPublishChannels = 32;
-    private static readonly CreateChannelOptions PublishChannelOptions = new(
+    private static readonly CreateChannelOptions ConfirmPublishChannelOptions = new(
         publisherConfirmationsEnabled: true,
         publisherConfirmationTrackingEnabled: true);
+    private static readonly CreateChannelOptions FastPublishChannelOptions = new(
+        publisherConfirmationsEnabled: false,
+        publisherConfirmationTrackingEnabled: false);
     private static readonly BasicProperties PersistentProperties = new()
     {
         DeliveryMode = DeliveryModes.Persistent
@@ -35,7 +41,7 @@ public sealed class RabbitMqEventBus(
     {
         DeliveryMode = DeliveryModes.Transient
     };
-    private static readonly FrozenSet<string> TransientRoutingKeys = FrozenSet.ToFrozenSet(
+    internal static readonly FrozenSet<string> TransientRoutingKeys = FrozenSet.ToFrozenSet(
     [
         "EncryptedMessage",
         "EncryptedMessageResponse",
@@ -49,11 +55,27 @@ public sealed class RabbitMqEventBus(
         "TransportErrorEvent",
         "AuthKeyNotFoundEvent",
         "DownloadDataReceivedEvent",
-        "UploadDataReceivedEvent"
+        "UploadDataReceivedEvent",
+        // Hot-path real-time MTProto RPC, domain-event fanout, and update push routing keys:
+        // EventFlow domain events and UpdatesReadModel are already durably written to MongoDB;
+        // skipping RabbitMQ disk fsync + confirm RTT eliminates tens of ms per hop.
+        "DomainEventMessage",
+        "LayeredPushMessageCreatedIntegrationEvent",
+        "LayeredAuthKeyIdMessageCreatedIntegrationEvent",
+        "PushMessageToPeerEvent",
+        "MessengerCommandDataReceivedEvent",
+        "MessengerQueryDataReceivedEvent",
+        "StickerDataReceivedEvent",
+        "ClientDisconnectedEvent",
+        "UserIsOnlineEvent",
+        "BindUserIdToSessionEvent",
+        "NewDeviceCreatedEvent"
     ], StringComparer.Ordinal);
 
-    private readonly ConcurrentBag<IChannel> _publishChannels = new();
-    private readonly SemaphoreSlim _publishChannelPoolLimiter = new(MaxPooledPublishChannels, MaxPooledPublishChannels);
+    private readonly ConcurrentBag<IChannel> _confirmPublishChannels = new();
+    private readonly SemaphoreSlim _confirmChannelPoolLimiter = new(MaxPooledPublishChannels, MaxPooledPublishChannels);
+    private readonly ConcurrentBag<IChannel> _fastPublishChannels = new();
+    private readonly SemaphoreSlim _fastChannelPoolLimiter = new(MaxPooledPublishChannels, MaxPooledPublishChannels);
     private readonly SemaphoreSlim _consumerAckLock = new(1, 1);
 
     private readonly ResiliencePipeline _pipeline = CreateResiliencePipeline(Math.Max(options.Value.RetryCount, 3));
@@ -62,13 +84,19 @@ public sealed class RabbitMqEventBus(
     private IConnection? _rabbitMQConnection;
     private IChannel? _consumerChannel;
     private string? _consumerTag;
-    private Channel<DeliveryWorkItem>? _deliveryChannel;
+    private Channel<DeliveryWorkItem>[] _shardChannels = [];
     private Task[] _workerTasks = [];
     private CancellationTokenSource? _startupCts;
     private long _channelGeneration;
+    private long _roundRobinCounter;
+    private int _recreatingConsumer;
     private Task? _connectTask;
 
-    public async Task PublishAsync<TEventData>(TEventData eventData, string? eventType = null)
+    public Task PublishAsync<TEventData>(TEventData eventData, string? eventType = null)
+        where TEventData : class
+        => PublishAsync(eventData, partitionKey: null, eventType: eventType);
+
+    public async Task PublishAsync<TEventData>(TEventData eventData, long? partitionKey, string? eventType = null)
         where TEventData : class
     {
         var routingKey = eventType ?? eventData.GetType().Name;
@@ -77,13 +105,27 @@ public sealed class RabbitMqEventBus(
         rabbitMqSerializer.Serialize(writer, eventData);
         var body = writer.WrittenMemory;
 
-        var properties = TransientRoutingKeys.Contains(routingKey)
-            ? TransientProperties
-            : PersistentProperties;
+        var isTransient = TransientRoutingKeys.Contains(routingKey);
+        BasicProperties properties;
+        if (partitionKey.HasValue)
+        {
+            properties = new BasicProperties
+            {
+                DeliveryMode = isTransient ? DeliveryModes.Transient : DeliveryModes.Persistent,
+                Headers = new Dictionary<string, object?>
+                {
+                    [PartitionKeyHeaderName] = partitionKey.Value
+                }
+            };
+        }
+        else
+        {
+            properties = isTransient ? TransientProperties : PersistentProperties;
+        }
 
         await _pipeline.ExecuteAsync(async ct =>
         {
-            var channel = await RentPublishChannelAsync(ct).ConfigureAwait(false);
+            var channel = await RentPublishChannelAsync(isTransient, ct).ConfigureAwait(false);
             var channelUsable = false;
             try
             {
@@ -104,17 +146,21 @@ public sealed class RabbitMqEventBus(
             }
             finally
             {
-                await ReturnPublishChannelAsync(channel, channelUsable).ConfigureAwait(false);
+                await ReturnPublishChannelAsync(channel, isTransient, channelUsable).ConfigureAwait(false);
             }
         }).ConfigureAwait(false);
     }
 
-    private async Task<IChannel> RentPublishChannelAsync(CancellationToken cancellationToken)
+    private async Task<IChannel> RentPublishChannelAsync(bool isTransient, CancellationToken cancellationToken)
     {
-        await _publishChannelPoolLimiter.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var limiter = isTransient ? _fastChannelPoolLimiter : _confirmChannelPoolLimiter;
+        var pool = isTransient ? _fastPublishChannels : _confirmPublishChannels;
+        var channelOptions = isTransient ? FastPublishChannelOptions : ConfirmPublishChannelOptions;
+
+        await limiter.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            while (_publishChannels.TryTake(out var pooledChannel))
+            while (pool.TryTake(out var pooledChannel))
             {
                 if (pooledChannel.IsOpen)
                 {
@@ -130,7 +176,7 @@ public sealed class RabbitMqEventBus(
                 throw new BrokerUnreachableException(new InvalidOperationException("RabbitMQ connection is not open"));
             }
 
-            var channel = await connection.CreateChannelAsync(PublishChannelOptions, cancellationToken).ConfigureAwait(false);
+            var channel = await connection.CreateChannelAsync(channelOptions, cancellationToken).ConfigureAwait(false);
             await channel.ExchangeDeclareAsync(
                 exchange: ExchangeName,
                 type: "direct",
@@ -141,19 +187,21 @@ public sealed class RabbitMqEventBus(
         }
         catch
         {
-            _publishChannelPoolLimiter.Release();
+            limiter.Release();
             throw;
         }
     }
 
-    private async Task ReturnPublishChannelAsync(IChannel channel, bool usable)
+    private async Task ReturnPublishChannelAsync(IChannel channel, bool isTransient, bool usable)
     {
+        var limiter = isTransient ? _fastChannelPoolLimiter : _confirmChannelPoolLimiter;
+        var pool = isTransient ? _fastPublishChannels : _confirmPublishChannels;
         try
         {
             // A channel is not thread safe; it is used by one publish at a time and returned afterwards.
             if (usable && channel.IsOpen)
             {
-                _publishChannels.Add(channel);
+                pool.Add(channel);
                 return;
             }
 
@@ -161,7 +209,7 @@ public sealed class RabbitMqEventBus(
         }
         finally
         {
-            _publishChannelPoolLimiter.Release();
+            limiter.Release();
         }
     }
 
@@ -170,19 +218,66 @@ public sealed class RabbitMqEventBus(
         _startupCts?.Cancel();
         _startupCts?.Dispose();
         _consumerChannel?.Dispose();
-        while (_publishChannels.TryTake(out var ch))
+        while (_confirmPublishChannels.TryTake(out var ch))
+        {
+            ch.Dispose();
+        }
+        while (_fastPublishChannels.TryTake(out var ch))
         {
             ch.Dispose();
         }
         _rabbitMQConnection?.Dispose();
-        _publishChannelPoolLimiter.Dispose();
+        _confirmChannelPoolLimiter.Dispose();
+        _fastChannelPoolLimiter.Dispose();
         _consumerAckLock.Dispose();
+    }
+
+    internal static int ComputeShardIndex(long? partitionKey, int shardCount, ref long roundRobinCounter)
+    {
+        if (shardCount <= 1)
+        {
+            return 0;
+        }
+
+        if (partitionKey.HasValue)
+        {
+            // Mix bits (SplitMix64 finalizer) so sequential or aligned keys distribute evenly across shards.
+            var x = (ulong)partitionKey.Value;
+            x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9UL;
+            x = (x ^ (x >> 27)) * 0x94d049bb133111ebUL;
+            x ^= x >> 31;
+            return (int)(x % (ulong)shardCount);
+        }
+
+        var next = (ulong)Interlocked.Increment(ref roundRobinCounter);
+        return (int)(next % (ulong)shardCount);
+    }
+
+    internal static long? TryReadPartitionKeyHeader(IReadOnlyBasicProperties? properties)
+    {
+        if (properties?.Headers == null || !properties.Headers.TryGetValue(PartitionKeyHeaderName, out var raw) || raw == null)
+        {
+            return null;
+        }
+
+        return raw switch
+        {
+            long l => l,
+            int i => i,
+            ulong ul => unchecked((long)ul),
+            uint ui => ui,
+            short s => s,
+            byte b => b,
+            byte[] bytes when long.TryParse(Encoding.UTF8.GetString(bytes), out var parsed) => parsed,
+            string str when long.TryParse(str, out var parsed) => parsed,
+            _ => null
+        };
     }
 
     private async Task OnMessageReceived(object sender, BasicDeliverEventArgs eventArgs)
     {
-        var deliveryChannel = _deliveryChannel;
-        if (deliveryChannel == null)
+        var shards = _shardChannels;
+        if (shards.Length == 0)
         {
             return;
         }
@@ -196,10 +291,25 @@ public sealed class RabbitMqEventBus(
             bodySpan.CopyTo(buffer);
         }
 
+        var bodyMemory = length > 0 ? buffer.AsMemory(0, length) : ReadOnlyMemory<byte>.Empty;
+        long? partitionKey = TryReadPartitionKeyHeader(eventArgs.BasicProperties);
+        if (!partitionKey.HasValue && partitionKeyResolver != null)
+        {
+            try
+            {
+                partitionKey = partitionKeyResolver.ResolvePartitionKey(eventArgs.RoutingKey, bodyMemory);
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Partition key resolver failed for routingKey={RoutingKey}", eventArgs.RoutingKey);
+            }
+        }
+
+        var shardIndex = ComputeShardIndex(partitionKey, shards.Length, ref _roundRobinCounter);
         var item = new DeliveryWorkItem(eventArgs.DeliveryTag, Volatile.Read(ref _channelGeneration), eventArgs.RoutingKey, buffer, length);
         try
         {
-            await deliveryChannel.Writer.WriteAsync(item).ConfigureAwait(false);
+            await shards[shardIndex].Writer.WriteAsync(item).ConfigureAwait(false);
         }
         catch
         {
@@ -359,19 +469,19 @@ public sealed class RabbitMqEventBus(
                     continue;
                 }
 
-                _rabbitMQConnection.RecoverySucceededAsync += (_, _) =>
+                _rabbitMQConnection.ConnectionShutdownAsync += (_, ea) =>
                 {
+                    // Bump generation immediately on connection drop (strictly BEFORE AutomaticRecovery
+                    // can deliver tag 1 on the recovered channel; bumping in RecoverySucceededAsync
+                    // raced with already-delivered post-recovery tags and caused them to skip ACK!).
                     Interlocked.Increment(ref _channelGeneration);
+                    logger.LogWarning("RabbitMQ connection shut down: {ReplyText}", ea.ReplyText);
                     return Task.CompletedTask;
                 };
 
                 _consumerChannel = await _rabbitMQConnection.CreateChannelAsync(cancellationToken: ct).ConfigureAwait(false);
                 Interlocked.Increment(ref _channelGeneration);
-                _consumerChannel.CallbackExceptionAsync += (_, ea) =>
-                {
-                    logger.LogWarning(ea.Exception, "Error with RabbitMQ consumer channel");
-                    return Task.CompletedTask;
-                };
+                AttachConsumerChannelHandlers(_consumerChannel, ct);
 
                 await _consumerChannel.ExchangeDeclareAsync(
                     exchange: ExchangeName,
@@ -431,15 +541,20 @@ public sealed class RabbitMqEventBus(
                     .ConfigureAwait(false);
 
                 var concurrency = Math.Clamp(opts.ConsumerConcurrency, 1, 64);
-                _deliveryChannel = Channel.CreateBounded<DeliveryWorkItem>(new BoundedChannelOptions(prefetchCount)
+                var shardCapacity = Math.Max((int)prefetchCount, 64);
+                _shardChannels = new Channel<DeliveryWorkItem>[concurrency];
+                _workerTasks = new Task[concurrency];
+                for (var i = 0; i < concurrency; i++)
                 {
-                    FullMode = BoundedChannelFullMode.Wait,
-                    SingleWriter = false,
-                    SingleReader = concurrency == 1
-                });
-                _workerTasks = Enumerable.Range(0, concurrency)
-                    .Select(_ => Task.Run(() => RunDeliveryWorkerAsync(_deliveryChannel.Reader)))
-                    .ToArray();
+                    var shardChannel = Channel.CreateBounded<DeliveryWorkItem>(new BoundedChannelOptions(shardCapacity)
+                    {
+                        FullMode = BoundedChannelFullMode.Wait,
+                        SingleWriter = false,
+                        SingleReader = true
+                    });
+                    _shardChannels[i] = shardChannel;
+                    _workerTasks[i] = Task.Run(() => RunDeliveryWorkerAsync(shardChannel.Reader));
+                }
 
                 var consumer = new AsyncEventingBasicConsumer(_consumerChannel);
                 consumer.ReceivedAsync += OnMessageReceived;
@@ -451,7 +566,7 @@ public sealed class RabbitMqEventBus(
                     cancellationToken: ct).ConfigureAwait(false);
 
                 logger.LogInformation(
-                    "RabbitMQ connection created, queue: {QueueName}, subscriptions: {SubscriptionCount}, prefetch: {PrefetchCount}, concurrency: {Concurrency}",
+                    "RabbitMQ connection created, queue: {QueueName}, subscriptions: {SubscriptionCount}, prefetch: {PrefetchCount}, shardedConcurrency: {Concurrency}",
                     _queueName,
                     _subscriptionInfo.EventTypes.Count,
                     prefetchCount,
@@ -467,6 +582,105 @@ public sealed class RabbitMqEventBus(
                 logger.LogError(ex, "Error starting RabbitMQ connection");
                 await Task.Delay(2000, ct).ConfigureAwait(false);
             }
+        }
+    }
+
+    private void AttachConsumerChannelHandlers(IChannel channel, CancellationToken ct)
+    {
+        channel.CallbackExceptionAsync += (_, ea) =>
+        {
+            logger.LogWarning(ea.Exception, "Error with RabbitMQ consumer channel");
+            return Task.CompletedTask;
+        };
+        channel.ChannelShutdownAsync += (_, ea) =>
+        {
+            if (!ReferenceEquals(channel, _consumerChannel))
+            {
+                return Task.CompletedTask;
+            }
+
+            Interlocked.Increment(ref _channelGeneration);
+            if (!ct.IsCancellationRequested && ea.Initiator != ShutdownInitiator.Application)
+            {
+                logger.LogWarning(
+                    "RabbitMQ consumer channel shut down unexpectedly ({ReplyCode}: {ReplyText}); verifying recovery for queue {QueueName}",
+                    ea.ReplyCode,
+                    ea.ReplyText,
+                    _queueName);
+                if (Interlocked.CompareExchange(ref _recreatingConsumer, 1, 0) == 0)
+                {
+                    _ = Task.Run(() => EnsureConsumerChannelRecoveredAsync(ct), CancellationToken.None);
+                }
+            }
+
+            return Task.CompletedTask;
+        };
+    }
+
+    private async Task EnsureConsumerChannelRecoveredAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                // Give RabbitMQ.Client AutomaticRecovery a moment to reopen the channel on connection-level recovery.
+                await Task.Delay(1500, ct).ConfigureAwait(false);
+
+                var conn = _rabbitMQConnection;
+                if (conn == null || !conn.IsOpen)
+                {
+                    continue;
+                }
+
+                if (_consumerChannel is { IsOpen: true })
+                {
+                    return;
+                }
+
+                try
+                {
+                    var opts = rabbitmqOptions.CurrentValue;
+                    var newChannel = await conn.CreateChannelAsync(cancellationToken: ct).ConfigureAwait(false);
+                    var prefetchCount = opts.PrefetchCount > 0 ? opts.PrefetchCount : (ushort)256;
+                    await newChannel.BasicQosAsync(0, prefetchCount, global: false, cancellationToken: ct)
+                        .ConfigureAwait(false);
+
+                    var consumer = new AsyncEventingBasicConsumer(newChannel);
+                    consumer.ReceivedAsync += OnMessageReceived;
+
+                    AttachConsumerChannelHandlers(newChannel, ct);
+                    _consumerChannel = newChannel;
+                    Interlocked.Increment(ref _channelGeneration);
+
+                    _consumerTag = await newChannel.BasicConsumeAsync(
+                        queue: _queueName,
+                        autoAck: false,
+                        consumer: consumer,
+                        cancellationToken: ct).ConfigureAwait(false);
+
+                    logger.LogInformation(
+                        "Recreated RabbitMQ consumer channel for queue {QueueName} (prefetch: {PrefetchCount})",
+                        _queueName,
+                        prefetchCount);
+                    return;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex, "Failed to recreate RabbitMQ consumer channel for queue {QueueName}; retrying", _queueName);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Normal shutdown.
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _recreatingConsumer, 0);
         }
     }
 
@@ -487,7 +701,10 @@ public sealed class RabbitMqEventBus(
             }
         }
 
-        _deliveryChannel?.Writer.TryComplete();
+        foreach (var shard in _shardChannels)
+        {
+            shard.Writer.TryComplete();
+        }
 
         if (_workerTasks.Length > 0)
         {

@@ -22,7 +22,7 @@ internal sealed class DeletePhoneCallHistoryHandler(
             return new TAffectedFoundMessages
             {
                 Offset = 0,
-                Pts = ptsHelper.GetCachedPts(input.UserId),
+                Pts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId),
                 PtsCount = 0,
                 Messages = new TVector<int>()
             };

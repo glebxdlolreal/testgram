@@ -127,8 +127,9 @@ public partial class MessageDomainEventHandler(
                         privilegedUserId.ToUserPeer(),
                         revealedUpdates,
                         excludeAuthKeyId: excludeAuthKey,
-                        pts: editedItem.Pts,
-                        updatesType: UpdatesType.Updates);
+                        pts: 0,
+                        updatesType: UpdatesType.Updates,
+                        skipSaveUpdates: true);
                 }
 
                 var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent);
@@ -160,7 +161,7 @@ public partial class MessageDomainEventHandler(
                             recipientUserId.ToUserPeer(),
                             recipientEditUpdates,
                             excludeAuthKeyId: excludeAuthKey,
-                            pts: editedItem.Pts,
+                            pts: 0,
                             updatesType: UpdatesType.Updates,
                             skipSaveUpdates: true);
                     }
@@ -172,15 +173,24 @@ public partial class MessageDomainEventHandler(
                         requestInfo.UserId.ToUserPeer(),
                         selfOtherDeviceUpdates,
                         excludeAuthKeyId: requestInfo.PermAuthKeyId,
-                        pts: editedItem.Pts,
-                        updatesType: UpdatesType.Updates);
+                        pts: 0,
+                        updatesType: UpdatesType.Updates,
+                        skipSaveUpdates: true);
 
                     var channelEditUpdates = editMessageConverterService.ToEditMessageUpdates(-1, domainEvent.AggregateEvent);
+                    var editGlobalSeqNo = await SavePushUpdatesAsync(
+                        editedItem.ToPeer.PeerId,
+                        channelEditUpdates,
+                        editedItem.Pts,
+                        excludeAuthKeyId: null,
+                        excludeUserId: null);
+                    await UpdateSelfGlobalSeqNoAfterSendChannelMessageAsync(requestInfo.UserId, editGlobalSeqNo, requestInfo.PermAuthKeyId);
                     await PushUpdatesToPeerAsync(
                         editedItem.ToPeer,
                         channelEditUpdates,
                         excludeUserId: requestInfo.UserId,
-                        pts: editedItem.Pts);
+                        pts: editedItem.Pts,
+                        skipSaveUpdates: true);
                 }
             }
         }
@@ -229,11 +239,21 @@ public partial class MessageDomainEventHandler(
                 Pts = domainEvent.AggregateEvent.Pts,
                 PtsCount = 1
             };
+            var chats = new TVector<IChat>();
+            try
+            {
+                chats.Add(await chatConverterService.GetChannelAsync(
+                    RequestInfo.Empty, domainEvent.AggregateEvent.OwnerChannelId, false, false));
+            }
+            catch
+            {
+            }
+
             var updates = new TUpdates
             {
                 Updates = new TVector<IUpdate>(update),
                 Users = [],
-                Chats = [],
+                Chats = chats,
                 Date = DateTime.UtcNow.ToTimestamp()
             };
 
@@ -538,7 +558,7 @@ public partial class MessageDomainEventHandler(
             {
                 Pts = p.Pts,
                 PtsCount = 1,
-                Message = messageConverterService.ToMessage(0, p)
+                Message = messageConverterService.ToMessage(p.OwnerPeer.PeerId, p)
             }))
         };
 
@@ -866,10 +886,11 @@ public partial class MessageDomainEventHandler(
         var globalSeqNo = await SavePushUpdatesAsync(item.ToPeer.PeerId,
             channelMemberUpdates,
             item.Pts,
-            aggregateEvent.RequestInfo.AuthKeyId,
-            aggregateEvent.RequestInfo.UserId,
+            excludeAuthKeyId: null,
+            excludeUserId: null,
             messageId: item.MessageId
         );
+        await UpdateSelfGlobalSeqNoAfterSendChannelMessageAsync(aggregateEvent.RequestInfo.UserId, globalSeqNo, aggregateEvent.RequestInfo.PermAuthKeyId);
         await AddRpcGlobalSeqNoForAuthKeyIdAsync(aggregateEvent.RequestInfo.ReqMsgId, item.SenderPeer.PeerId,
                 globalSeqNo)
             ;
@@ -878,14 +899,15 @@ public partial class MessageDomainEventHandler(
         {
             await PushUpdatesToPeerAsync(new Peer(PeerType.User, aggregateEvent.RequestInfo.UserId),
                 selfOtherDeviceUpdates,
-                pts: item.Pts,
-                updatesType: updatesType
+                pts: 0,
+                updatesType: updatesType,
+                skipSaveUpdates: true
             );
         }
         else
         {
             await ReplyRpcResultToSenderAsync(aggregateEvent.RequestInfo,
-                item.SenderUserId.ToUserPeer(),
+                item.ToPeer,
                 selfUpdates,
                 aggregateEvent.RequestInfo.UserId,
                 item.Pts
@@ -894,8 +916,9 @@ public partial class MessageDomainEventHandler(
             await PushUpdatesToPeerAsync(item.SenderUserId.ToUserPeer(),
                 selfOtherDeviceUpdates,
                 aggregateEvent.RequestInfo.PermAuthKeyId,
-                pts: item.Pts,
-                updatesType: updatesType
+                pts: 0,
+                updatesType: updatesType,
+                skipSaveUpdates: true
             );
         }
 
@@ -923,7 +946,11 @@ public partial class MessageDomainEventHandler(
 
                 // Stamp the push with the actual recipient so the dispatcher targets the right devices.
                 var targetedPush = mentionPush is null ? null : mentionPush with { UserId = mentionedUserId };
-                await PushUpdatesToPeerAsync(mentionedUserId.ToUserPeer(), mentionedUpdates, pushData: targetedPush);
+                await PushUpdatesToPeerAsync(
+                    mentionedUserId.ToUserPeer(),
+                    mentionedUpdates,
+                    skipSaveUpdates: true,
+                    pushData: targetedPush);
             }
         }
 
@@ -1032,6 +1059,7 @@ public partial class MessageDomainEventHandler(
         await PushUpdatesToPeerAsync(item.ToPeer,
                 channelMemberUpdates,
                 excludeUserId:aggregateEvent.RequestInfo.UserId,
+                pts: item.Pts,
                 updatesType: updatesType,
                 skipSaveUpdates: true,
                 excludeUserIds: excludedMemberIds.Count > 0 ? excludedMemberIds : null
@@ -1056,6 +1084,7 @@ public partial class MessageDomainEventHandler(
             MessageSubType.UpdatePinnedMessage => HandleUpdatePinnedMessageAsync(aggregateEvent),
             MessageSubType.ChatJoinByLink => HandleJoinChannelAsync(aggregateEvent),
             MessageSubType.ChatJoinBySelf => HandleJoinChannelAsync(aggregateEvent),
+            MessageSubType.ChatJoinByRequest => HandleJoinChannelAsync(aggregateEvent),
             _ => HandleSendMessageAsync(aggregateEvent)
         };
     }
@@ -1074,25 +1103,33 @@ public partial class MessageDomainEventHandler(
         var item = aggregateEvent.MessageItem;
         var updates = updatesConverterService.ToUpdatePinnedMessageUpdates(aggregateEvent);
 
-        await PushUpdatesToPeerAsync(item.SenderPeer,
-            updates,
-            pts: item.Pts);
-
         if (item.ToPeer.PeerType == PeerType.Channel)
         {
+            // Never save channel PTS into the sender's user UpdatesReadModel box.
+            await PushUpdatesToPeerAsync(item.SenderPeer,
+                updates,
+                pts: 0,
+                skipSaveUpdates: true);
+
             var channelUpdates = updatesConverterService.ToUpdatePinnedMessageServiceUpdates(0, aggregateEvent);
             if (channelUpdates is TUpdates tUpdates)
             {
-                var user = await GetUserAsync(aggregateEvent.RequestInfo, aggregateEvent.RequestInfo.UserId);
+                // Use RequestInfo.Empty so the embedded user does not carry Self = true for other channel members.
+                var user = await GetUserAsync(RequestInfo.Empty, aggregateEvent.RequestInfo.UserId);
                 tUpdates.Users.Add(user);
             }
 
             await PushUpdatesToPeerAsync(item.ToPeer,
                 channelUpdates,
-                aggregateEvent.RequestInfo.AuthKeyId,
+                excludeUserId: aggregateEvent.RequestInfo.UserId,
                 pts: item.Pts
             );
+            return;
         }
+
+        await PushUpdatesToPeerAsync(item.SenderPeer,
+            updates,
+            pts: item.Pts);
     }
 
     public Task HandleAsync(

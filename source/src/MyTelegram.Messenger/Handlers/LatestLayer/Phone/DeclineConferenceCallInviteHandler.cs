@@ -21,7 +21,8 @@ internal sealed class DeclineConferenceCallInviteHandler(
     IPtsHelper ptsHelper,
     IObjectMessageSender objectMessageSender,
     IMessageAppService? messageAppService = null,
-    ICommandBus? commandBus = null)
+    ICommandBus? commandBus = null,
+    IIdGenerator? idGenerator = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Phone.RequestDeclineConferenceCallInvite, MyTelegram.Schema.IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -81,8 +82,19 @@ internal sealed class DeclineConferenceCallInviteHandler(
         }
 
         var now = GroupCallStateHelper.CurrentDate();
-        var selfPts = await ptsHelper.IncrementPtsAsync(input.UserId, ptsHelper.GetCachedPts(input.UserId));
-        var inviterPts = await ptsHelper.IncrementPtsAsync(invite.FromUserId, ptsHelper.GetCachedPts(invite.FromUserId));
+        var selfPts = idGenerator != null
+            ? await idGenerator.NextIdAsync(IdType.Pts, input.UserId)
+            : await ptsHelper.IncrementPtsAsync(input.UserId, ptsHelper.GetCachedPts(input.UserId));
+        var inviterPts = idGenerator != null
+            ? await idGenerator.NextIdAsync(IdType.Pts, invite.FromUserId)
+            : await ptsHelper.IncrementPtsAsync(invite.FromUserId, ptsHelper.GetCachedPts(invite.FromUserId));
+        var selfGlobalSeqNo = idGenerator != null ? await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo) : 0;
+        var inviterGlobalSeqNo = idGenerator != null ? await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo) : 0;
+        if (idGenerator != null)
+        {
+            await ptsHelper.IncrementPtsAsync(input.UserId, selfPts);
+            await ptsHelper.IncrementPtsAsync(invite.FromUserId, inviterPts);
+        }
 
         var selfEdit = new MyTelegram.Schema.TUpdateEditMessage
         {
@@ -116,13 +128,13 @@ internal sealed class DeclineConferenceCallInviteHandler(
         // Persist both edits into UpdatesReadModel so offline clients see the missed state via getDifference.
         if (commandBus != null)
         {
-            await PersistEditUpdateAsync(commandBus, input.UserId, obj.MsgId, selfPts, now, selfEdit, [input.UserId, invite.FromUserId]);
-            await PersistEditUpdateAsync(commandBus, invite.FromUserId, obj.MsgId, inviterPts, now, inviterEdit, [input.UserId, invite.FromUserId]);
+            await PersistEditUpdateAsync(commandBus, input.UserId, obj.MsgId, selfPts, selfGlobalSeqNo, now, selfEdit, [input.UserId, invite.FromUserId]);
+            await PersistEditUpdateAsync(commandBus, invite.FromUserId, obj.MsgId, inviterPts, inviterGlobalSeqNo, now, inviterEdit, [input.UserId, invite.FromUserId]);
         }
 
         var selfUpdates = GroupCallStateHelper.Updates(selfEdit);
         var inviterUpdates = GroupCallStateHelper.Updates(inviterEdit);
-        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, invite.FromUserId), inviterUpdates);
+        await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, invite.FromUserId), inviterUpdates, pts: inviterPts, globalSeqNo: inviterGlobalSeqNo);
 
         return selfUpdates;
     }
@@ -132,6 +144,7 @@ internal sealed class DeclineConferenceCallInviteHandler(
         long ownerPeerId,
         int messageId,
         int pts,
+        long globalSeqNo,
         int date,
         MyTelegram.Schema.IUpdate update,
         List<long> users)
@@ -147,7 +160,7 @@ internal sealed class DeclineConferenceCallInviteHandler(
             pts,
             messageId,
             date,
-            0,
+            globalSeqNo,
             [update],
             users: users,
             chats: null));
@@ -159,7 +172,7 @@ internal sealed class DeclineConferenceCallInviteHandler(
                 ownerPeerId,
                 0,
                 pts,
-                0,
+                globalSeqNo,
                 0,
                 messageId));
         }

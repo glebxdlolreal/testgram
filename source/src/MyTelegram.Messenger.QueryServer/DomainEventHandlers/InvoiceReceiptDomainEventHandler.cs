@@ -49,8 +49,15 @@ public class InvoiceReceiptDomainEventHandler(
         }
 
         var ownerPeer = oldMessageItem.OwnerPeer;
-        var pts = await idGenerator.NextIdAsync(IdType.Pts, ownerPeer.PeerId, cancellationToken: cancellationToken);
-        await ptsHelper.IncrementPtsAsync(ownerPeer.PeerId, pts);
+        var toPeer = oldMessageItem.ToPeer;
+        var isChannel = toPeer.PeerType == PeerType.Channel;
+        var ptsOwnerId = isChannel ? toPeer.PeerId : ownerPeer.PeerId;
+
+        var pts = await idGenerator.NextIdAsync(IdType.Pts, ptsOwnerId, cancellationToken: cancellationToken);
+        await ptsHelper.IncrementPtsAsync(ptsOwnerId, pts);
+        await commandBus.PublishAsync(
+            new UpdatePtsCommand(PtsId.Create(ptsOwnerId), ptsOwnerId, 0, pts, 0, 0, oldMessageItem.MessageId),
+            cancellationToken);
         var newMessageItem = oldMessageItem with
         {
             Media = updatedMedia,
@@ -64,10 +71,9 @@ public class InvoiceReceiptDomainEventHandler(
             pts,
             newMessageItem.ToPeer.PeerType);
 
-        var toPeer = newMessageItem.ToPeer;
-        if (toPeer.PeerType is PeerType.Channel or PeerType.Chat)
+        if (isChannel)
         {
-            // Channels and groups share a single message, so one push to the peer covers everyone.
+            // Channels share a single message and PTS stream, so one push to the channel covers everyone.
             await PushUpdatesToPeerAsync(
                 toPeer,
                 ToEditUpdates(0, newMessageItem, pts),
@@ -76,6 +82,7 @@ public class InvoiceReceiptDomainEventHandler(
             return;
         }
 
+        // Private chats and basic groups maintain one copy per user box with its own PTS.
         await PushUpdatesToPeerAsync(
             ownerPeer,
             ToEditUpdates(ownerPeer.PeerId, newMessageItem, pts),

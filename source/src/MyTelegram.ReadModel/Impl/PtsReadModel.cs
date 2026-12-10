@@ -27,13 +27,27 @@ public class PtsReadModel : IPtsReadModel,
         CancellationToken cancellationToken)
     {
         Id = PtsId.Create(domainEvent.AggregateEvent.PeerId).Value;
-        GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
+        PeerId = domainEvent.AggregateEvent.PeerId;
+        if (domainEvent.AggregateEvent.GlobalSeqNo > GlobalSeqNo)
+        {
+            GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
+        }
 
         return Task.CompletedTask;
     }
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<PtsAggregate, PtsId, PtsUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
+        if (domainEvent.AggregateEvent.GlobalSeqNo > GlobalSeqNo)
+        {
+            GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
+        }
+
+        if (domainEvent.AggregateEvent.MessageId.HasValue && domainEvent.AggregateEvent.MessageId > MaxMessageId)
+        {
+            MaxMessageId = domainEvent.AggregateEvent.MessageId.Value;
+        }
+
         if (Pts >= domainEvent.AggregateEvent.NewPts)
         {
             return Task.CompletedTask;
@@ -45,17 +59,18 @@ public class PtsReadModel : IPtsReadModel,
         Date = domainEvent.AggregateEvent.Date;
         Seq++;
 
-        UnreadCount += domainEvent.AggregateEvent.ChangedUnreadCount;
-        if (domainEvent.AggregateEvent.MessageId.HasValue && domainEvent.AggregateEvent.MessageId > MaxMessageId)
-        {
-            MaxMessageId = domainEvent.AggregateEvent.MessageId.Value;
-        }
+        UnreadCount = Math.Max(0, UnreadCount + domainEvent.AggregateEvent.ChangedUnreadCount);
 
         return Task.CompletedTask;
     }
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<PtsAggregate, PtsId, QtsUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
+        if (domainEvent.AggregateEvent.GlobalSeqNo > GlobalSeqNo)
+        {
+            GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
+        }
+
         if (Qts >= domainEvent.AggregateEvent.NewQts)
         {
             return Task.CompletedTask;
@@ -66,7 +81,6 @@ public class PtsReadModel : IPtsReadModel,
         Qts = domainEvent.AggregateEvent.NewQts;
         Date = domainEvent.AggregateEvent.Date;
         Seq++;
-
 
         return Task.CompletedTask;
     }

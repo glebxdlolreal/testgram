@@ -539,7 +539,9 @@ internal sealed class RecordingDifferenceConverterService : IDifferenceConverter
         IReadOnlyCollection<IEncryptedMessageReadModel>? encryptedMessageReadModels,
         int secretChatQts = 0,
         bool encryptedMessagesTruncated = false,
-        bool updatesTruncated = false)
+        bool updatesTruncated = false,
+        int clientPts = -1,
+        int clientQts = -1)
     {
         UpdateList = updateList;
         UpdatesTruncated = updatesTruncated;
@@ -555,7 +557,8 @@ internal sealed class RecordingDifferenceConverterService : IDifferenceConverter
         IList<IUpdate> updatesList,
         int updatesMaxPts = 0,
         bool resetLeftToFalse = false,
-        int timeoutSeconds = 30) => throw new NotSupportedException();
+        int timeoutSeconds = 30,
+        bool isFinal = true) => throw new NotSupportedException();
 }
 
 /// <summary>

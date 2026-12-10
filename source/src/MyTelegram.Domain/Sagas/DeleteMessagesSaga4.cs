@@ -127,12 +127,11 @@ public class
 
     public async Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, MessageDeleted4Event> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
     {
-        var pts = await IncrementPtsAsync(domainEvent.AggregateEvent.OwnerPeerId);
         Emit(new MessageDeletedSagaEvent(new MessageItemToBeDeleted(domainEvent.AggregateEvent.OwnerPeerId,
             domainEvent.AggregateEvent.MessageId,
             domainEvent.AggregateEvent.ToPeer.PeerType,
-            domainEvent.AggregateEvent.ToPeer.PeerId), pts));
-        HandleDeleteMessagesCompleted();
+            domainEvent.AggregateEvent.ToPeer.PeerId), 0));
+        await HandleDeleteMessagesCompletedAsync(cancellationToken);
     }
 
     //public async Task HandleAsync(IDomainEvent<MessageAggregate, MessageId, OutboxMessageDeletedEvent> domainEvent, ISagaContext sagaContext, CancellationToken cancellationToken)
@@ -161,7 +160,7 @@ public class
         }
     }
 
-    private void HandleDeleteMessagesCompleted()
+    private async Task HandleDeleteMessagesCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.DeletedCount == _state.TotalCount)
         {
@@ -184,7 +183,12 @@ public class
             {
                 var userId = kv.Key;
                 var item = kv.Value;
-                var pts = item.Pts;
+                var ptsCount = item.MessageIds.Count;
+                // Allocate one contiguous PTS range [pts - ptsCount + 1 .. pts] per peer at batch completion
+                // so concurrent sends/edits never interleave inside the batch range.
+                var pts = await _idGenerator.NextIdAsync(IdType.Pts, userId, step: ptsCount, cancellationToken: cancellationToken);
+                Emit(new DeleteMessagePtsIncrementedSagaEvent(userId, pts));
+
                 if (userId == _state.RequestInfo.UserId)
                 {
                     if (_state.IsDeleteHistory)
@@ -192,7 +196,7 @@ public class
                         var offset = _state.IsLastBatch ? 0 : item.MessageIds.Min();
                         Emit(new DeleteSelfHistoryCompletedSagaEvent(_state.RequestInfo,
                             pts,
-                            item.MessageIds.Count,
+                            ptsCount,
                             offset,
                             item.MessageIds,
                             _state.IsDeletePhoneCallHistory,
@@ -202,18 +206,18 @@ public class
                     }
                     else
                     {
-                        Emit(new DeleteSelfMessagesCompletedSagaEvent(_state.RequestInfo, pts, item.MessageIds.Count, item.MessageIds, _state.IsSavedMessages, _state.HasSavedReactionTags));
+                        Emit(new DeleteSelfMessagesCompletedSagaEvent(_state.RequestInfo, pts, ptsCount, item.MessageIds, _state.IsSavedMessages, _state.HasSavedReactionTags));
                     }
                 }
                 else
                 {
                     if (_state.IsDeleteHistory)
                     {
-                        Emit(new DeleteOtherParticipantHistoryCompletedSagaEvent(userId, pts, item.MessageIds.Count, item.MessageIds));
+                        Emit(new DeleteOtherParticipantHistoryCompletedSagaEvent(userId, pts, ptsCount, item.MessageIds));
                     }
                     else
                     {
-                        Emit(new DeleteOtherParticipantMessagesCompletedSagaEvent(userId, pts, item.MessageIds.Count, item.MessageIds));
+                        Emit(new DeleteOtherParticipantMessagesCompletedSagaEvent(userId, pts, ptsCount, item.MessageIds));
                     }
                 }
             }
@@ -352,7 +356,10 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
             DeletedMessageIds.TryAdd(aggregateEvent.MessageItem.OwnerUserId, item);
         }
         item.MessageIds.Add(aggregateEvent.MessageItem.MessageId);
-        item.Pts = aggregateEvent.Pts;
+        if (aggregateEvent.Pts > item.Pts)
+        {
+            item.Pts = aggregateEvent.Pts;
+        }
 
         DeletedCount++;
     }

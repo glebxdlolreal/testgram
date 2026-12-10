@@ -40,9 +40,15 @@ public partial class MessageDomainEventHandler
             Updates = updates
         };
 
-        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo, joinResult, pts: aggregateEvent.MessageItem.Pts);
+        await SendRpcMessageToClientAsync(
+            aggregateEvent.RequestInfo,
+            joinResult,
+            aggregateEvent.RequestInfo.UserId,
+            aggregateEvent.MessageItem.Pts,
+            PeerType.Channel);
         await PushUpdatesToPeerAsync(aggregateEvent.RequestInfo.UserId.ToUserPeer(), updates,
-            excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId);
+            excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId,
+            skipSaveUpdates: true);
 
         if (channel is TChannel tChannel)
         {
@@ -60,7 +66,8 @@ public partial class MessageDomainEventHandler
         }
 
         await PushUpdatesToPeerAsync(aggregateEvent.MessageItem.ToPeer, updatesForMember,
-            excludeUserId: aggregateEvent.RequestInfo.UserId);
+            excludeUserId: aggregateEvent.RequestInfo.UserId,
+            pts: aggregateEvent.MessageItem.Pts);
     }
 
     private async Task HandleJoinByLinkAsync(SendOutboxMessageCompletedSagaEvent aggregateEvent)
@@ -80,8 +87,11 @@ public partial class MessageDomainEventHandler
 
         var selfOtherDeviceUpdates =
             joinChannelConverterService.ToJoinChannelUpdates(aggregateEvent.RequestInfo.UserId, aggregateEvent);
+        await UpdateChannelAndUserAsync(aggregateEvent.RequestInfo, selfOtherDeviceUpdates,
+            aggregateEvent.MessageItem.ToPeer.PeerId, [aggregateEvent.RequestInfo.UserId]);
         await PushUpdatesToPeerAsync(aggregateEvent.RequestInfo.UserId.ToUserPeer(), selfOtherDeviceUpdates,
-            aggregateEvent.RequestInfo.PermAuthKeyId);
+            aggregateEvent.RequestInfo.PermAuthKeyId,
+            skipSaveUpdates: true);
 
         var updatesForChannelMember = joinChannelConverterService.ToJoinChannelUpdates(0, aggregateEvent);
         await UpdateChannelAndUserAsync(RequestInfo.Empty, updatesForChannelMember, aggregateEvent.MessageItem.ToPeer.PeerId,

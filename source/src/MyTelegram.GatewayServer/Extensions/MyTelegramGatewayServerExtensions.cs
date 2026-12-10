@@ -1,4 +1,5 @@
 ﻿using MyTelegram.EventBus.Extensions;
+using MyTelegram.EventBus.RabbitMQ;
 using MyTelegram.LayerTranscoding.Extensions;
 using MyTelegram.LayerTranscoding.MtProto;
 using MyTelegram.MTProto.Extensions;
@@ -12,6 +13,7 @@ public static class MyTelegramGatewayServerExtensions
         services.RegisterServices(typeof(MyTelegramGatewayServerExtensions).Assembly);
         services.AddMyTelegramMtProto();
         services.AddMyTelegramCoreServices();
+        services.AddSingleton<IRabbitMqPartitionKeyResolver, GatewayRabbitMqPartitionKeyResolver>();
         services.AddSingleton<GatewayAuthKeyAndLayerStore>();
         services.AddSingleton<IAuthKeyStore>(sp => sp.GetRequiredService<GatewayAuthKeyAndLayerStore>());
         services.AddSingleton<ISessionLayerStore>(sp => sp.GetRequiredService<GatewayAuthKeyAndLayerStore>());

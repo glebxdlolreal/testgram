@@ -12,7 +12,10 @@ public class DialogDomainEventHandler(
     IResponseCacheAppService responseCacheAppService,
     ILayeredService<IDialogFilterConverter> dialogFilterLayeredService,
     IPeerSettingsStateStore peerSettingsStateStore,
-    IPeerSettingsService peerSettingsService)
+    IPeerSettingsService peerSettingsService,
+    IQueryProcessor? queryProcessor = null,
+    IUserConverterService? userConverterService = null,
+    IChatConverterService? chatConverterService = null)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<DialogAggregate, DialogId, ChannelHistoryClearedEvent>,
         ISubscribeSynchronousTo<DialogAggregate, DialogId, DialogPinChangedEvent>,
@@ -36,10 +39,42 @@ public class DialogDomainEventHandler(
     public async Task HandleAsync(IDomainEvent<DialogAggregate, DialogId, DialogPinChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
-                new TBoolTrue(),
-                domainEvent.AggregateEvent.OwnerPeerId)
-     ;
+        var aggregateEvent = domainEvent.AggregateEvent;
+        await SendRpcMessageToClientAsync(aggregateEvent.RequestInfo,
+            new TBoolTrue(),
+            aggregateEvent.OwnerPeerId);
+
+        if (queryProcessor == null)
+        {
+            return;
+        }
+
+        var dialog = await queryProcessor.ProcessAsync(
+            new GetDialogByIdQuery(domainEvent.AggregateIdentity.Value),
+            cancellationToken);
+        if (dialog == null)
+        {
+            return;
+        }
+
+        var updates = new TUpdateShort
+        {
+            Update = new TUpdateDialogPinned
+            {
+                Pinned = aggregateEvent.Pinned,
+                FolderId = dialog.FolderId == 0 ? null : dialog.FolderId,
+                Peer = new TDialogPeer
+                {
+                    Peer = new Peer(dialog.ToPeerType, dialog.ToPeerId).ToPeer()
+                }
+            },
+            Date = DateTime.UtcNow.ToTimestamp()
+        };
+
+        await PushMessageToPeerAsync(
+            new Peer(PeerType.User, aggregateEvent.OwnerPeerId),
+            updates,
+            excludeAuthKeyId: aggregateEvent.RequestInfo.PermAuthKeyId);
     }
 
     public async Task HandleAsync(IDomainEvent<DialogFilterAggregate, DialogFilterId, DialogFilterUpdatedEvent> domainEvent,
@@ -192,11 +227,49 @@ public class DialogDomainEventHandler(
             PtsCount = aggregateEvent.PtsCount
         };
 
+        var users = new TVector<IUser>();
+        var chats = new TVector<IChat>();
+        if (userConverterService != null)
+        {
+            var userIds = aggregateEvent.FolderPeers
+                .Where(p => p.Peer.PeerType is PeerType.User or PeerType.Self)
+                .Select(p => p.Peer.PeerId)
+                .Distinct()
+                .ToList();
+            if (userIds.Count > 0)
+            {
+                var resolvedUsers = await userConverterService.GetUserListAsync(aggregateEvent.RequestInfo, userIds);
+                foreach (var u in resolvedUsers)
+                {
+                    users.Add(u);
+                }
+            }
+        }
+
+        if (chatConverterService != null)
+        {
+            var channelIds = aggregateEvent.FolderPeers
+                .Where(p => p.Peer.PeerType == PeerType.Channel)
+                .Select(p => p.Peer.PeerId)
+                .Distinct()
+                .ToList();
+            foreach (var channelId in channelIds)
+            {
+                try
+                {
+                    chats.Add(await chatConverterService.GetChannelAsync(aggregateEvent.RequestInfo, channelId, false, false));
+                }
+                catch
+                {
+                }
+            }
+        }
+
         var updates = new TUpdates
         {
             Updates = new TVector<IUpdate>(updateFolderPeers),
-            Users = [],
-            Chats = [],
+            Users = users,
+            Chats = chats,
             Date = DateTime.UtcNow.ToTimestamp(),
         };
 

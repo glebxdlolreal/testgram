@@ -1,6 +1,7 @@
 ﻿using EventFlow.Core.Caching;
 using EventFlow.MongoDB.Extensions;
 using MyTelegram.EventBus.Extensions;
+using MyTelegram.EventBus.RabbitMQ;
 using MyTelegram.EventFlow.MongoDB.Extensions;
 using MyTelegram.Messenger.CommandServer.EventHandlers;
 using MyTelegram.Messenger.NativeAot;
@@ -76,8 +77,9 @@ public static class MyTelegramMessengerCommandServerExtensions
             });
             configure?.Invoke(options);
         });
-		services.AddEventStoreMongoDbContext();
+        services.AddEventStoreMongoDbContext();
         services.AddReadModelMongoDbContext();
+        services.AddSingleton<IRabbitMqPartitionKeyResolver, MessengerRabbitMqPartitionKeyResolver>();
         services.AddEventHandlers();
     }
 }

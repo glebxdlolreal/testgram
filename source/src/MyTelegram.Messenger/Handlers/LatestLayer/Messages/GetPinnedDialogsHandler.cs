@@ -1,3 +1,5 @@
+using MyTelegram.Schema.Updates;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Get pinned dialogs
@@ -24,9 +26,21 @@ internal sealed class GetPinnedDialogsHandler(
     {
         var userId = input.UserId;
         var getDialogOutput = await dialogAppService.GetDialogsAsync(new GetDialogInput { Pinned = true, OwnerId = userId, Limit = DefaultPageSize, FolderId = obj.FolderId });
-        var cachedPts = ptsHelper.GetCachedPts(input.UserId);
+        var ptsCacheItem = await ptsHelper.GetPtsForUserAsync(input.UserId);
+        var cachedPts = ptsCacheItem?.Pts ?? ptsHelper.GetCachedPts(input.UserId);
         getDialogOutput.CachedPts = cachedPts;
         var peerDialogs = dialogConverterService.ToPeerDialogs(input, getDialogOutput);
+        if (ptsCacheItem != null)
+        {
+            peerDialogs.State = new TState
+            {
+                Pts = Math.Max(ptsCacheItem.Pts, MyTelegramConsts.PtsInitId),
+                Qts = ptsCacheItem.Qts,
+                Seq = Math.Max(ptsCacheItem.Seq, 1),
+                UnreadCount = Math.Max(0, ptsCacheItem.UnreadCount),
+                Date = CurrentDate
+            };
+        }
 
         if (obj.FolderId == 0)
         {

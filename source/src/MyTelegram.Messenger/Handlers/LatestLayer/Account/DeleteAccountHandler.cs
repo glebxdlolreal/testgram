@@ -199,6 +199,6 @@ internal sealed class DeleteAccountHandler(
         // Everybody but the session that asked for the deletion: that one is, by construction,
         // somebody who could not produce the password.
         await objectMessageSender.PushMessageToPeerAsync(user.UserId.ToUserPeer(), updates,
-            excludeAuthKeyId: input.AuthKeyId);
+            excludeAuthKeyId: input.PermAuthKeyId);
     }
 }

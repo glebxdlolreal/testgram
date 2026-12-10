@@ -79,8 +79,18 @@ internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSen
                 };
                 break;
             case PeerType.Channel:
-                var channelReadModel = await channelAppService.GetAsync(peer.PeerId);
-                var admin = channelReadModel.AdminList.FirstOrDefault(p => p.UserId == input.UserId);
+                var channelReadModel = await channelAppService.GetAsync((long?)peer.PeerId);
+                if (channelReadModel == null)
+                {
+                    RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                }
+
+                if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel!))
+                {
+                    return null!;
+                }
+
+                var admin = channelReadModel!.AdminList.FirstOrDefault(p => p.UserId == input.UserId);
                 if (admin?.AdminRights.Anonymous ?? false)
                 {
                     return new TBoolTrue();
@@ -112,7 +122,7 @@ internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSen
             Date = CurrentDate,
             Update = update
         };
-        await messageSender.PushMessageToPeerAsync(peer, updateShort, excludeAuthKeyId: input.AuthKeyId);
+        await messageSender.PushMessageToPeerAsync(peer, updateShort, excludeAuthKeyId: input.PermAuthKeyId);
         return new TBoolTrue();
     }
 }

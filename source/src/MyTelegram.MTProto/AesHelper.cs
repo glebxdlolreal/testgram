@@ -109,11 +109,10 @@ public class AesHelper : IAesHelper, ITransientDependency
 
     private static void AddToCounter(Span<byte> counter, ulong value)
     {
-        for (var i = 0; i < 8; i++)
+        for (var i = counter.Length - 1; i >= 0 && value > 0; i--)
         {
-            var index = counter.Length - 1 - i;
-            value += counter[index];
-            counter[index] = (byte)value;
+            value += counter[i];
+            counter[i] = (byte)value;
             value >>= 8;
         }
     }
