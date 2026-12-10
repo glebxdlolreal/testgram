@@ -21,10 +21,20 @@ public interface IStarsPurchaseGate
 }
 
 /// <inheritdoc cref="IStarsPurchaseGate" />
-public sealed class StarsPurchaseGate(IMongoDatabase mongoDatabase)
+public sealed class StarsPurchaseGate(IMongoDatabase mongoDatabase, IAppConfigHelper? appConfigHelper = null)
     : PurchaseBlockList(mongoDatabase, CollectionName), IStarsPurchaseGate, ISingletonDependency
 {
     public const string CollectionName = "stars-purchase-blocks";
+
+    public override Task<bool> IsBlockedAsync(long userId)
+    {
+        if (appConfigHelper?.GetBoolValue("stars_purchase_blocked", false) == true)
+        {
+            return Task.FromResult(true);
+        }
+
+        return base.IsBlockedAsync(userId);
+    }
 
     protected override void ThrowBlocked() => RpcErrors.RpcErrors406.PaymentUnsupported.ThrowRpcError();
 }

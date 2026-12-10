@@ -27,7 +27,8 @@ internal sealed class AddContactHandler(
     IPrivacyService privacyService,
     IPeerSettingsStateStore peerSettingsStateStore,
     IPeerSettingsService peerSettingsService,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestAddContact, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestAddContact obj)
@@ -141,7 +142,7 @@ internal sealed class AddContactHandler(
         }
 
         var updateNote = obj.Note != null;
-        var (noteText, noteEntities) = updateNote ? ContactNoteHelper.Normalize(obj.Note) : (null, null);
+        var (noteText, noteEntities) = updateNote ? ContactNoteHelper.Normalize(obj.Note, appConfigHelper) : (null, null);
 
         var command = new AddContactCommand(
             ContactId.Create(input.UserId, peer.PeerId),

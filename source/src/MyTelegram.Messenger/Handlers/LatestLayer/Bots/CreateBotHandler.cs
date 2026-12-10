@@ -2,6 +2,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
@@ -25,7 +26,9 @@ internal sealed partial class CreateBotHandler(
     IBotWriteAccessService botWriteAccessService,
     IBotFatherBotService botFatherBotService,
     IUserConverterService userConverterService,
-    IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCreateBot, MyTelegram.Schema.IUser>
+    IEventBus eventBus,
+    IPremiumLimitResolver? premiumLimitResolver = null,
+    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCreateBot, MyTelegram.Schema.IUser>
 {
     private const int DefaultBotLimit = 20;
     private const int PremiumBotLimit = 40;
@@ -45,8 +48,13 @@ internal sealed partial class CreateBotHandler(
         }
 
         var username = (obj.Username ?? string.Empty).Trim().TrimStart('@');
+        var allowedSuffixes = appConfigHelper?.GetStringListValue("bot_allowed_suffixes");
+        if (allowedSuffixes == null || allowedSuffixes.Count == 0)
+        {
+            allowedSuffixes = ["bot"];
+        }
         if (!ValidUsernameRegex().IsMatch(username) ||
-            !username.EndsWith("bot", StringComparison.OrdinalIgnoreCase))
+            !allowedSuffixes.Any(s => username.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
         {
             RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
@@ -57,7 +65,11 @@ internal sealed partial class CreateBotHandler(
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        var limit = owner!.Premium ? PremiumBotLimit : DefaultBotLimit;
+        var limit = premiumLimitResolver != null
+            ? await premiumLimitResolver.GetLimitAsync(input.UserId, PremiumLimit.BotsCreate)
+            : (owner!.Premium
+                ? (appConfigHelper?.GetInt32Value("bots_create_limit_premium", PremiumBotLimit) ?? PremiumBotLimit)
+                : (appConfigHelper?.GetInt32Value("bots_create_limit_default", DefaultBotLimit) ?? DefaultBotLimit));
         var ownedCount = await mongoDatabase.GetCollection<BsonDocument>("bot-owners")
             .CountDocumentsAsync(Builders<BsonDocument>.Filter.Eq("OwnerId", input.UserId));
         if (ownedCount >= limit)

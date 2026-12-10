@@ -77,16 +77,18 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     IMessageEncryptionHelper messageEncryptionHelper, IPremiumLimitGuard premiumLimitGuard,
     MyTelegram.Messenger.Services.Bots.IUrlAuthService urlAuthService,
     IPaidMediaService paidMediaService,
-    IChannelAppService? channelAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
+    IChannelAppService? channelAppService = null,
+    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditMessage obj)
     {
-        // The text ceiling applies to every text (4096 default, 8192 Premium); the tighter caption
-        // limit is applied further down, once the stored message is known to carry media.
-        if (obj.Message != null && obj.Message.Length > MessageLengthHelper.MessageLengthMax)
+        // The text ceiling applies to every text (message_length_limit_default / _premium);
+        // the tighter caption limit is applied further down, once the stored message is known to carry media.
+        var fastMsgLimit = MessageLengthHelper.GetFastPathMessageLimit(appConfigHelper);
+        if (obj.Message != null && obj.Message.Length > fastMsgLimit)
         {
             var sender = await userAppService.GetAsync((long?)input.UserId);
-            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false);
+            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false, appConfigHelper);
         }
 
         // A bot's inputKeyboardButtonUrlAuth is input-only; clients get keyboardButtonUrlAuth.
@@ -262,7 +264,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
                 return null!;
             }
 
-            TodoListHelper.ValidateTodoList(editTodo.Todo);
+            TodoListHelper.ValidateTodoList(editTodo.Todo, appConfigHelper);
 
             var remainingIds = editTodo.Todo.List.Select(p => p.Id).ToHashSet();
             var keptCompletions = TodoMediaFactory.ToCompletionItems(oldTodoMedia.Completions)
@@ -445,13 +447,14 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     /// </summary>
     private async Task ValidateEditedCaptionLengthAsync(long userId, string? message)
     {
-        if (message == null || message.Length <= MessageLengthHelper.CaptionLengthLimitDefault)
+        var fastCaptionLimit = MessageLengthHelper.GetFastPathCaptionLimit(appConfigHelper);
+        if (message == null || message.Length <= fastCaptionLimit)
         {
             return;
         }
 
         var sender = await userAppService.GetAsync(userId);
-        MessageLengthHelper.ValidateCaption(message, sender?.Premium ?? false);
+        MessageLengthHelper.ValidateCaption(message, sender?.Premium ?? false, appConfigHelper);
     }
 
     /// <summary>

@@ -12,13 +12,37 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 internal sealed class SetGlobalPrivacySettingsHandler(
     ICommandBus commandBus,
     IUserAppService? userAppService = null,
-    IEventBus? eventBus = null)
+    IEventBus? eventBus = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestSetGlobalPrivacySettings, MyTelegram.Schema.IGlobalPrivacySettings>
 {
     protected override async Task<IGlobalPrivacySettings> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Account.RequestSetGlobalPrivacySettings obj)
     {
+        if (obj.Settings.NoncontactPeersPaidStars.HasValue)
+        {
+            var paidStars = obj.Settings.NoncontactPeersPaidStars.Value;
+            if (paidStars < 0)
+            {
+                RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+            }
+
+            if (paidStars > 0)
+            {
+                if (appConfigHelper != null && !appConfigHelper.GetBoolValue("stars_paid_messages_available", true))
+                {
+                    RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+                }
+
+                var maxPaidStars = appConfigHelper?.GetInt64Value("stars_paid_message_amount_max", 10000) ?? 10000;
+                if (paidStars > maxPaidStars)
+                {
+                    RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+                }
+            }
+        }
+
         var d = obj.Settings.DisallowedGifts as TDisallowedGiftsSettings;
         var command = new UpdateGlobalPrivacySettingsCommand(
             UserId.Create(input.UserId),

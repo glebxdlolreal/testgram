@@ -7,7 +7,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// Set the gifts pinned on top of a profile, in the given order, up to <c>stargifts_pinned_to_top_limit</c>.
 /// <para><c>See <a href="https://corefork.telegram.org/method/payments.toggleStarGiftsPinnedToTop"/> </c></para>
 /// </summary>
-internal sealed class ToggleStarGiftsPinnedToTopHandler(IMongoDatabase mongoDatabase, IStarGiftAccessService access)
+internal sealed class ToggleStarGiftsPinnedToTopHandler(IMongoDatabase mongoDatabase, IStarGiftAccessService access, IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestToggleStarGiftsPinnedToTop obj)
@@ -18,7 +18,7 @@ internal sealed class ToggleStarGiftsPinnedToTopHandler(IMongoDatabase mongoData
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        if (obj.Stargift.Count > StarGiftLimits.PinnedToTopLimit)
+        if (obj.Stargift.Count > StarGiftLimits.GetPinnedToTopLimit(appConfigHelper))
         {
             StarGiftErrors.Throw("STARGIFT_PINNED_TOO_MANY");
         }

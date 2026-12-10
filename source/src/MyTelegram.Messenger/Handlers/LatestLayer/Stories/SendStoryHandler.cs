@@ -58,6 +58,19 @@ internal sealed class SendStoryHandler(
         var userReadModel = await userAppService.GetAsync((long?)input.UserId);
         var isPremium = userReadModel?.Premium ?? false;
 
+        if (!storyConfigProvider.IsPostingAllowed(isPremium))
+        {
+            var mode = storyConfigProvider.GetString("stories_posting", "enabled");
+            if (string.Equals(mode, "premium", StringComparison.OrdinalIgnoreCase))
+            {
+                RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
+            }
+            else
+            {
+                new RpcError(400, "STORIES_DISABLED").ThrowRpcError();
+            }
+        }
+
         var period = ValidatePeriod(obj.Period, isPremium);
         ValidateCaption(obj.Caption, isPremium);
 
@@ -194,19 +207,20 @@ internal sealed class SendStoryHandler(
 
     private int ValidatePeriod(int? requestedPeriod, bool isPremium)
     {
+        var defaultPeriod = storyConfigProvider.GetExpirePeriod();
         if (!requestedPeriod.HasValue)
         {
-            return DefaultPeriod;
+            return defaultPeriod;
         }
 
         var period = requestedPeriod.Value;
 
-        if (!AllowedPeriods.Contains(period))
+        if (!AllowedPeriods.Contains(period) && period != defaultPeriod)
         {
             RpcErrors.RpcErrors400.StoryPeriodInvalid.ThrowRpcError();
         }
 
-        if (!isPremium && period != DefaultPeriod)
+        if (!isPremium && period != defaultPeriod)
         {
             RpcErrors.RpcErrors400.PremiumAccountRequired.ThrowRpcError();
         }

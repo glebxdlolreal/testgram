@@ -27,7 +27,8 @@ public sealed class StarGiftOfferService(
     IObjectMessageSender objectMessageSender,
     IStarGiftCollectibleService collectibles,
     IStarGiftMessageService messages,
-    ILogger<StarGiftOfferService> logger) : IStarGiftOfferService, ITransientDependency
+    ILogger<StarGiftOfferService> logger,
+    IAppConfigHelper? appConfigHelper = null) : IStarGiftOfferService, ITransientDependency
 {
     /// <summary><c>ton_usd_rate</c> from the client configuration.</summary>
     private const double TonUsdRate = 3.5293105384415675;
@@ -73,8 +74,12 @@ public sealed class StarGiftOfferService(
             StarGiftErrors.Throw(ton ? "INPUT_STARS_NANOS_INVALID" : "INPUT_STARS_AMOUNT_INVALID");
         }
 
-        var min = ton ? (long)(unique.OfferMinStars * (UniqueStarGiftHelper.StarsUsdSellRateX1000 / 1000.0) / 100.0 / TonUsdRate * 1_000_000_000) : unique.OfferMinStars;
-        var max = ton ? StarGiftLimits.ResaleTonMax : StarGiftLimits.ResaleStarsMax;
+        var starsSellRate = appConfigHelper?.GetInt64Value("stars_usd_sell_rate_x1000", UniqueStarGiftHelper.StarsUsdSellRateX1000)
+                            ?? UniqueStarGiftHelper.StarsUsdSellRateX1000;
+        var tonUsdRate = appConfigHelper?.GetDoubleValue("ton_usd_rate", TonUsdRate) ?? TonUsdRate;
+        if (tonUsdRate <= 0) tonUsdRate = TonUsdRate;
+        var min = ton ? (long)(unique.OfferMinStars * (starsSellRate / 1000.0) / 100.0 / tonUsdRate * 1_000_000_000) : unique.OfferMinStars;
+        var max = ton ? StarGiftLimits.GetResaleTonMax(appConfigHelper) : StarGiftLimits.GetResaleStarsMax(appConfigHelper);
         if (amount < min) StarGiftErrors.Throw("RESELL_STARS_TOO_FEW");
         if (amount > max) StarGiftErrors.Throw("RESELL_STARS_TOO_MUCH");
 
@@ -190,7 +195,7 @@ public sealed class StarGiftOfferService(
         }
 
         var randomId = await collectibles.MoveToBuyerAsync(unique!, offer.SenderUserId, offer.Ton ? 0 : offer.PriceAmount);
-        var share = StarGiftLimits.SellerShare(offer.PriceAmount, offer.Ton);
+        var share = StarGiftLimits.SellerShare(offer.PriceAmount, offer.Ton, appConfigHelper);
         if (offer.Ton)
         {
             await TonBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, share);

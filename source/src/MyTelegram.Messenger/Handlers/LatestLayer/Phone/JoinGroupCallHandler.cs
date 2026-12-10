@@ -19,7 +19,8 @@ internal sealed class JoinGroupCallHandler(
     IUserConverterService userConverterService,
     IChatConverterService chatConverterService,
     IGroupCallMediaServer mediaServer,
-    ILogger<JoinGroupCallHandler> logger)
+    ILogger<JoinGroupCallHandler> logger,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<RequestJoinGroupCall, IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -83,6 +84,14 @@ internal sealed class JoinGroupCallHandler(
         // Nobody speaks in an RTMP stream, and in a channel's video chat even its admins join muted (they may
         // unmute themselves); both captured from Telegram 2026-11-01.
         var previous = GroupCallStateHelper.FindParticipantByUser(groupCall, input.UserId);
+        if (previous == null && groupCall.Conference)
+        {
+            var sizeLimit = appConfigHelper?.GetInt32Value("conference_call_size_limit", 200) ?? 200;
+            if (sizeLimit > 0 && groupCall.Participants.Count >= sizeLimit)
+            {
+                new RpcError(400, "GROUPCALL_PARTICIPANTS_TOO_MANY").ThrowRpcError();
+            }
+        }
         var canManage = await GroupCallStateHelper.CanManageCallAsync(groupCall, input.UserId, channelAdminRightsChecker);
         var mutedByAdmin = previous?.MutedByAdmin == true ||
                            groupCall.RtmpStream ||

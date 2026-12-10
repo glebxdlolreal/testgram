@@ -27,7 +27,7 @@ internal static class TodoListHelper
     /// <summary>
     /// Validates a whole checklist as passed to <c>inputMediaTodo</c>.
     /// </summary>
-    public static void ValidateTodoList(ITodoList? todoList)
+    public static void ValidateTodoList(ITodoList? todoList, IAppConfigHelper? appConfigHelper = null)
     {
         if (todoList?.Title?.Text == null || todoList.List == null)
         {
@@ -35,7 +35,11 @@ internal static class TodoListHelper
             return;
         }
 
-        if (GetLength(todoList.Title.Text) > TitleLengthMax)
+        var titleMax = appConfigHelper?.GetInt32Value("todo_title_length_max", TitleLengthMax) ?? TitleLengthMax;
+        var itemMax = appConfigHelper?.GetInt32Value("todo_item_length_max", ItemLengthMax) ?? ItemLengthMax;
+        var itemsMax = appConfigHelper?.GetInt32Value("todo_items_max", ItemsMax) ?? ItemsMax;
+
+        if (GetLength(todoList.Title.Text) > titleMax)
         {
             RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
         }
@@ -47,7 +51,7 @@ internal static class TodoListHelper
             RpcErrors.RpcErrors400.TodoItemsEmpty.ThrowRpcError();
         }
 
-        if (todoList.List.Count > ItemsMax)
+        if (todoList.List.Count > itemsMax)
         {
             TodoExtraRpcErrors.TodoItemsTooMuch.ThrowRpcError();
         }
@@ -55,7 +59,7 @@ internal static class TodoListHelper
         var ids = new HashSet<int>();
         foreach (var item in todoList.List)
         {
-            ValidateItem(item);
+            ValidateItem(item, itemMax);
 
             if (!ids.Add(item.Id))
             {
@@ -67,9 +71,12 @@ internal static class TodoListHelper
     /// <summary>
     /// Validates items appended to an existing checklist via <c>messages.appendTodoList</c>.
     /// </summary>
-    public static void ValidateAppendedItems(ITodoList existingList, ICollection<ITodoItem> newItems)
+    public static void ValidateAppendedItems(ITodoList existingList, ICollection<ITodoItem> newItems, IAppConfigHelper? appConfigHelper = null)
     {
-        if (existingList.List.Count + newItems.Count > ItemsMax)
+        var itemMax = appConfigHelper?.GetInt32Value("todo_item_length_max", ItemLengthMax) ?? ItemLengthMax;
+        var itemsMax = appConfigHelper?.GetInt32Value("todo_items_max", ItemsMax) ?? ItemsMax;
+
+        if (existingList.List.Count + newItems.Count > itemsMax)
         {
             TodoExtraRpcErrors.TodoItemsTooMuch.ThrowRpcError();
         }
@@ -77,7 +84,7 @@ internal static class TodoListHelper
         var ids = existingList.List.Select(x => x.Id).ToHashSet();
         foreach (var item in newItems)
         {
-            ValidateItem(item);
+            ValidateItem(item, itemMax);
 
             if (!ids.Add(item.Id))
             {
@@ -86,7 +93,7 @@ internal static class TodoListHelper
         }
     }
 
-    private static void ValidateItem(ITodoItem? item)
+    private static void ValidateItem(ITodoItem? item, int itemMax)
     {
         if (item?.Title?.Text == null)
         {
@@ -101,7 +108,7 @@ internal static class TodoListHelper
             TodoExtraRpcErrors.TodoItemInvalid.ThrowRpcError();
         }
 
-        if (GetLength(item.Title.Text) > ItemLengthMax)
+        if (GetLength(item.Title.Text) > itemMax)
         {
             RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
         }

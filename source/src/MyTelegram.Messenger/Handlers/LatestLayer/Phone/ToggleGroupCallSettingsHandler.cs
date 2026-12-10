@@ -20,7 +20,8 @@ internal sealed class ToggleGroupCallSettingsHandler(
     IAccessHashHelper2 accessHashHelper2,
     IPeerHelper peerHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Phone.RequestToggleGroupCallSettings, MyTelegram.Schema.IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -52,6 +53,16 @@ internal sealed class ToggleGroupCallSettingsHandler(
             groupCall.MessagesEnabled = obj.MessagesEnabled.Value;
             modified = true;
         }
+        if (obj.SendPaidMessagesStars.HasValue)
+        {
+            var maxPaidStars = appConfigHelper?.GetInt64Value("stars_groupcall_message_amount_max", 35000) ?? 35000;
+            if (obj.SendPaidMessagesStars.Value < 0 || obj.SendPaidMessagesStars.Value > maxPaidStars)
+            {
+                RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+                return null!;
+            }
+        }
+
         if (obj.SendPaidMessagesStars.HasValue && groupCall.SendPaidMessagesStars != obj.SendPaidMessagesStars)
         {
             groupCall.SendPaidMessagesStars = obj.SendPaidMessagesStars;

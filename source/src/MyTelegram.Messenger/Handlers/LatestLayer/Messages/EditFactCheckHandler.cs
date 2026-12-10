@@ -26,7 +26,8 @@ internal sealed class EditFactCheckHandler(
     IQueryProcessor queryProcessor,
     IFactCheckService factCheckService,
     IFactCheckUpdatePublisher factCheckUpdatePublisher,
-    IMongoDatabase mongoDatabase)
+    IMongoDatabase mongoDatabase,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditFactCheck, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
@@ -44,7 +45,7 @@ internal sealed class EditFactCheckHandler(
             RpcErrors.RpcErrors403.ChatActionForbidden.ThrowRpcError();
         }
 
-        var sanitizedText = FactCheckHelper.PrepareFactCheckText(obj.Text);
+        var sanitizedText = FactCheckHelper.PrepareFactCheckText(obj.Text, appConfigHelper);
 
         await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);

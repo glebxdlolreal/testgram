@@ -129,7 +129,7 @@ internal static class FactCheckHelper
     /// Validates and normalizes the text and entities of a fact-check per
     /// <a href="https://corefork.telegram.org/api/factcheck">factcheck »</a> and TDLib.
     /// </summary>
-    public static TTextWithEntities PrepareFactCheckText(ITextWithEntities? input)
+    public static TTextWithEntities PrepareFactCheckText(ITextWithEntities? input, IAppConfigHelper? appConfigHelper = null)
     {
         if (input is not TTextWithEntities textWithEntities || string.IsNullOrWhiteSpace(textWithEntities.Text))
         {
@@ -138,7 +138,8 @@ internal static class FactCheckHelper
         }
 
         var plainText = textWithEntities.Text;
-        if (plainText.Length > FactCheckLengthLimit)
+        var limit = appConfigHelper?.GetInt32Value("factcheck_length_limit", FactCheckLengthLimit) ?? FactCheckLengthLimit;
+        if (plainText.Length > limit)
         {
             RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
         }

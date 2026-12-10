@@ -125,11 +125,14 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
         bool openAnswers = false,
         bool revotingDisabled = false,
         bool shuffleAnswers = false,
-        bool hideResultsUntilClose = false
+        bool hideResultsUntilClose = false,
+        int maxVoteOptions = MyTelegramConsts.MaxVoteOptions,
+        int maxClosePeriod = MyTelegramConsts.MaxPollClosePeriod
         )
     {
         Specs.AggregateIsNew.ThrowDomainErrorIfNotSatisfied(this);
-        if (answers.Count > MyTelegramConsts.MaxVoteOptions)
+        var effectiveMaxVoteOptions = maxVoteOptions > 0 ? maxVoteOptions : MyTelegramConsts.MaxVoteOptions;
+        if (answers.Count > effectiveMaxVoteOptions)
         {
             RpcErrors.RpcErrors400.OptionsTooMuch.ThrowRpcError();
         }
@@ -163,7 +166,10 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
             }
         }
 
-        if (closePeriod is < MyTelegramConsts.MinPollClosePeriod or > MyTelegramConsts.MaxPollClosePeriod)
+        var effectiveMaxClosePeriod = maxClosePeriod >= MyTelegramConsts.MinPollClosePeriod
+            ? maxClosePeriod
+            : MyTelegramConsts.MaxPollClosePeriod;
+        if (closePeriod.HasValue && (closePeriod.Value < MyTelegramConsts.MinPollClosePeriod || closePeriod.Value > effectiveMaxClosePeriod))
         {
             RpcErrors.RpcErrors400.PollOptionInvalid.ThrowRpcError();
         }
@@ -210,7 +216,7 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
     /// <summary>
     /// Appends a new answer to an open poll (<c>open_answers</c>), on behalf of a member.
     /// </summary>
-    public void AddAnswer(RequestInfo requestInfo, long addedByPeerId, PollAnswer answer, int date)
+    public void AddAnswer(RequestInfo requestInfo, long addedByPeerId, PollAnswer answer, int date, int maxVoteOptions = MyTelegramConsts.MaxVoteOptions)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
@@ -229,7 +235,8 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
             RpcErrors.RpcErrors400.PollAnswerInvalid.ThrowRpcError();
         }
 
-        if (_state.Answers.Count >= MyTelegramConsts.MaxVoteOptions)
+        var effectiveMaxVoteOptions = maxVoteOptions > 0 ? maxVoteOptions : MyTelegramConsts.MaxVoteOptions;
+        if (_state.Answers.Count >= effectiveMaxVoteOptions)
         {
             RpcErrors.RpcErrors400.OptionsTooMuch.ThrowRpcError();
         }
@@ -249,7 +256,7 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
     /// <summary>
     /// Removes an answer from an open poll (<c>open_answers</c>).
     /// </summary>
-    public void DeleteAnswer(RequestInfo requestInfo, long requestedByPeerId, string option)
+    public void DeleteAnswer(RequestInfo requestInfo, long requestedByPeerId, string option, int deletePeriod = MyTelegramConsts.PollAnswerDeletePeriod)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
@@ -285,7 +292,8 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
                 RpcErrors.RpcErrors400.PollAnswerInvalid.ThrowRpcError();
             }
 
-            if ((answer.Date ?? 0) + MyTelegramConsts.PollAnswerDeletePeriod < DateTime.UtcNow.ToTimestamp())
+            var effectiveDeletePeriod = deletePeriod > 0 ? deletePeriod : MyTelegramConsts.PollAnswerDeletePeriod;
+            if ((answer.Date ?? 0) + effectiveDeletePeriod < DateTime.UtcNow.ToTimestamp())
             {
                 RpcErrors.RpcErrors400.MessageEditTimeExpired.ThrowRpcError();
             }

@@ -127,6 +127,47 @@ x-app-config-env: &app-config-env
   App__AppConfig__whitelisted_domains: ${App__AppConfig__whitelisted_domains:-}
   App__AppConfig__need_age_video_verification: ${App__AppConfig__need_age_video_verification:-}
   App__AppConfig__whitelisted_bots: ${App__AppConfig__whitelisted_bots:-}
+  App__AppConfig__factcheck_length_limit: ${App__AppConfig__factcheck_length_limit:-}
+  App__AppConfig__contact_note_length_limit: ${App__AppConfig__contact_note_length_limit:-}
+  App__AppConfig__no_forwards_request_expire_period: ${App__AppConfig__no_forwards_request_expire_period:-}
+  App__AppConfig__chat_read_mark_size_threshold: ${App__AppConfig__chat_read_mark_size_threshold:-}
+  App__AppConfig__chat_read_mark_expire_period: ${App__AppConfig__chat_read_mark_expire_period:-}
+  App__AppConfig__pm_read_date_expire_period: ${App__AppConfig__pm_read_date_expire_period:-}
+  App__AppConfig__business_chat_links_limit: ${App__AppConfig__business_chat_links_limit:-}
+  App__AppConfig__intro_title_length_limit: ${App__AppConfig__intro_title_length_limit:-}
+  App__AppConfig__intro_description_length_limit: ${App__AppConfig__intro_description_length_limit:-}
+  App__AppConfig__quick_replies_limit: ${App__AppConfig__quick_replies_limit:-}
+  App__AppConfig__quick_reply_messages_limit: ${App__AppConfig__quick_reply_messages_limit:-}
+  App__AppConfig__bot_preview_medias_max: ${App__AppConfig__bot_preview_medias_max:-}
+  App__AppConfig__bot_verification_description_length_limit: ${App__AppConfig__bot_verification_description_length_limit:-}
+  App__AppConfig__topics_pinned_limit: ${App__AppConfig__topics_pinned_limit:-}
+  App__AppConfig__channel_revenue_withdrawal_enabled: ${App__AppConfig__channel_revenue_withdrawal_enabled:-}
+  App__AppConfig__channel_profile_bg_icon_level_min: ${App__AppConfig__channel_profile_bg_icon_level_min:-}
+  App__AppConfig__group_profile_bg_icon_level_min: ${App__AppConfig__group_profile_bg_icon_level_min:-}
+  App__AppConfig__stars_subscription_amount_max: ${App__AppConfig__stars_subscription_amount_max:-}
+  App__AppConfig__stars_suggested_post_amount_min: ${App__AppConfig__stars_suggested_post_amount_min:-}
+  App__AppConfig__stars_suggested_post_amount_max: ${App__AppConfig__stars_suggested_post_amount_max:-}
+  App__AppConfig__stars_suggested_post_commission_permille: ${App__AppConfig__stars_suggested_post_commission_permille:-}
+  App__AppConfig__stars_suggested_post_future_min: ${App__AppConfig__stars_suggested_post_future_min:-}
+  App__AppConfig__stars_suggested_post_future_max: ${App__AppConfig__stars_suggested_post_future_max:-}
+  App__AppConfig__stars_suggested_post_age_min: ${App__AppConfig__stars_suggested_post_age_min:-}
+  App__AppConfig__ton_suggested_post_amount_min: ${App__AppConfig__ton_suggested_post_amount_min:-}
+  App__AppConfig__ton_suggested_post_amount_max: ${App__AppConfig__ton_suggested_post_amount_max:-}
+  App__AppConfig__ton_suggested_post_commission_permille: ${App__AppConfig__ton_suggested_post_commission_permille:-}
+  App__AppConfig__stargifts_message_length_max: ${App__AppConfig__stargifts_message_length_max:-}
+  App__AppConfig__stargifts_convert_period_max: ${App__AppConfig__stargifts_convert_period_max:-}
+  App__AppConfig__stargifts_pinned_to_top_limit: ${App__AppConfig__stargifts_pinned_to_top_limit:-}
+  App__AppConfig__stargifts_collections_limit: ${App__AppConfig__stargifts_collections_limit:-}
+  App__AppConfig__stargifts_collection_gifts_limit: ${App__AppConfig__stargifts_collection_gifts_limit:-}
+  App__AppConfig__stars_stargift_resale_amount_min: ${App__AppConfig__stars_stargift_resale_amount_min:-}
+  App__AppConfig__stars_stargift_resale_amount_max: ${App__AppConfig__stars_stargift_resale_amount_max:-}
+  App__AppConfig__stars_stargift_resale_commission_permille: ${App__AppConfig__stars_stargift_resale_commission_permille:-}
+  App__AppConfig__ton_stargift_resale_amount_min: ${App__AppConfig__ton_stargift_resale_amount_min:-}
+  App__AppConfig__ton_stargift_resale_amount_max: ${App__AppConfig__ton_stargift_resale_amount_max:-}
+  App__AppConfig__ton_stargift_resale_commission_permille: ${App__AppConfig__ton_stargift_resale_commission_permille:-}
+  App__AppConfig__stories_albums_limit: ${App__AppConfig__stories_albums_limit:-}
+  App__AppConfig__stories_album_stories_limit: ${App__AppConfig__stories_album_stories_limit:-}
+  App__AppConfig__giveaway_add_peers_max: ${App__AppConfig__giveaway_add_peers_max:-}
 
 services:
   ### Redis

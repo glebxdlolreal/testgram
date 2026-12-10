@@ -48,7 +48,8 @@ public sealed class StarGiftCollectibleService(
     IStarGiftAccessService access,
     IStarGiftMessageService messages,
     IChatThemeService chatThemeService,
-    ILogger<StarGiftCollectibleService> logger) : IStarGiftCollectibleService, ITransientDependency
+    ILogger<StarGiftCollectibleService> logger,
+    IAppConfigHelper? appConfigHelper = null) : IStarGiftCollectibleService, ITransientDependency
 {
     private IMongoCollection<SavedStarGiftDocument> Saved => mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
     private IMongoCollection<UniqueStarGiftDocument> Uniques => mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts");
@@ -159,7 +160,7 @@ public sealed class StarGiftCollectibleService(
             DcId = type.DcId,
             TransferLockedUntil = now + StarGiftLimits.TransferCooldownSeconds,
             CraftChancePermille = UniqueStarGiftHelper.DefaultCraftChancePermille,
-            OfferMinStars = (int)Math.Min(int.MaxValue, Math.Max(StarGiftLimits.ResaleStarsMin, type.Stars)),
+            OfferMinStars = (int)Math.Min(int.MaxValue, Math.Max(StarGiftLimits.GetResaleStarsMin(appConfigHelper), type.Stars)),
             ThemeAvailable = theme.ThemeAvailable,
             ThemeSettings = theme.ThemeSettings,
         };
@@ -622,7 +623,7 @@ public sealed class StarGiftCollectibleService(
             : Builders<UniqueStarGiftDocument>.Update.Set(d => d.LastResaleStars, price));
         if (!useTon) unique.LastResaleStars = price;
 
-        var sellerShare = StarGiftLimits.SellerShare(price, useTon);
+        var sellerShare = StarGiftLimits.SellerShare(price, useTon, appConfigHelper);
         var title = $"{unique.Title} #{unique.Num}";
         if (useTon)
         {

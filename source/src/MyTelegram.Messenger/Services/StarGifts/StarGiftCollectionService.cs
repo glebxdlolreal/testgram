@@ -17,7 +17,7 @@ public interface IStarGiftCollectionService
 /// Gift collections of a user or channel profile.
 /// See https://corefork.telegram.org/api/gifts#gift-collections
 /// </summary>
-public sealed class StarGiftCollectionService(IMongoDatabase mongoDatabase, IStarGiftAccessService access)
+public sealed class StarGiftCollectionService(IMongoDatabase mongoDatabase, IStarGiftAccessService access, IAppConfigHelper? appConfigHelper = null)
     : IStarGiftCollectionService, ITransientDependency
 {
     private IMongoCollection<StarGiftCollectionDocument> Collections =>
@@ -64,13 +64,13 @@ public sealed class StarGiftCollectionService(IMongoDatabase mongoDatabase, ISta
         title = ValidateTitle(title);
 
         var existing = await Collections.Find(owner.CollectionFilter).ToListAsync();
-        if (existing.Count >= StarGiftLimits.CollectionsLimit)
+        if (existing.Count >= StarGiftLimits.GetCollectionsLimit(appConfigHelper))
         {
             StarGiftErrors.Throw("COLLECTIONS_TOO_MANY");
         }
 
         var items = await ResolveItemsAsync(input, owner, gifts ?? []);
-        if (items.Count > StarGiftLimits.CollectionGiftsLimit)
+        if (items.Count > StarGiftLimits.GetCollectionGiftsLimit(appConfigHelper))
         {
             StarGiftErrors.Throw("COLLECTION_GIFTS_TOO_MANY");
         }
@@ -129,7 +129,7 @@ public sealed class StarGiftCollectionService(IMongoDatabase mongoDatabase, ISta
             doc.Items = kept.Concat(rest).ToList();
         }
 
-        if (doc!.Items.Count > StarGiftLimits.CollectionGiftsLimit)
+        if (doc!.Items.Count > StarGiftLimits.GetCollectionGiftsLimit(appConfigHelper))
         {
             StarGiftErrors.Throw("COLLECTION_GIFTS_TOO_MANY");
         }

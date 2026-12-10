@@ -19,7 +19,8 @@ internal sealed class UpdatePaidMessagesPriceHandler(
     IChatConverterService chatConverterService,
     IMongoDatabase mongoDatabase,
     IEventBus eventBus,
-    IChannelInputResolver channelInputResolver)
+    IChannelInputResolver channelInputResolver,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestUpdatePaidMessagesPrice, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
@@ -40,7 +41,15 @@ internal sealed class UpdatePaidMessagesPriceHandler(
             RpcErrors.RpcErrors400.ChannelMonoforumUnsupported.ThrowRpcError();
         }
 
-        if (obj.SendPaidMessagesStars < 0)
+        var maxPaidStars = appConfigHelper?.GetInt64Value("stars_paid_message_amount_max", 10000) ?? 10000;
+        if (obj.SendPaidMessagesStars < 0 || obj.SendPaidMessagesStars > maxPaidStars)
+        {
+            RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+        }
+
+        if (obj.SendPaidMessagesStars > 0 &&
+            appConfigHelper != null &&
+            !appConfigHelper.GetBoolValue("stars_paid_messages_available", true))
         {
             RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
         }

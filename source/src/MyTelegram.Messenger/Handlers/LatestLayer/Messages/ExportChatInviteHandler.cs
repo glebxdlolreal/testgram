@@ -21,7 +21,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class ExportChatInviteHandler(ICommandBus commandBus, IIdGenerator idGenerator, IChannelAppService channelAppService, IQueryProcessor queryProcessor, IChatInviteLinkHelper chatInviteLinkHelper, IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestExportChatInvite, MyTelegram.Schema.IExportedChatInvite>
+internal sealed class ExportChatInviteHandler(ICommandBus commandBus, IIdGenerator idGenerator, IChannelAppService channelAppService, IQueryProcessor queryProcessor, IChatInviteLinkHelper chatInviteLinkHelper, IChannelAdminRightsChecker channelAdminRightsChecker, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestExportChatInvite, MyTelegram.Schema.IExportedChatInvite>
 {
     protected override async Task<MyTelegram.Schema.IExportedChatInvite> HandleCoreAsync(IRequestInput input, RequestExportChatInvite obj)
     {
@@ -51,7 +51,8 @@ internal sealed class ExportChatInviteHandler(ICommandBus commandBus, IIdGenerat
             var subscriptionPricing = ChatInviteSubscriptionPricing.Validate(obj.SubscriptionPricing,
                 channelReadModel.Broadcast,
                 obj.RequestNeeded,
-                obj.UsageLimit);
+                obj.UsageLimit,
+                appConfigHelper);
 
             if (obj.LegacyRevokePermanent)
             {

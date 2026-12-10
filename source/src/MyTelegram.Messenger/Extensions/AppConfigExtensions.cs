@@ -42,6 +42,71 @@ public static class AppConfigExtensions
     }
 
     /// <summary>
+    /// Reads a 64-bit numeric app config value with a fallback default.
+    /// </summary>
+    public static long GetInt64Value(this IAppConfigHelper appConfigHelper, string key, long defaultValue)
+    {
+        return appConfigHelper.GetInt64Value(key) ?? defaultValue;
+    }
+
+    /// <summary>
+    /// Reads a boolean app config value with a fallback default.
+    /// </summary>
+    public static bool GetBoolValue(this IAppConfigHelper appConfigHelper, string key, bool defaultValue)
+    {
+        if (appConfigHelper.GetAppConfig() is not TJsonObject jsonObject)
+        {
+            return defaultValue;
+        }
+
+        var item = jsonObject.Value.FirstOrDefault(p => p is TJsonObjectValue value && value.Key == key);
+        if (item is TJsonObjectValue { Value: TJsonBool flag })
+        {
+            return flag.Value;
+        }
+
+        return defaultValue;
+    }
+
+    /// <summary>
+    /// Reads a string app config value with a fallback default.
+    /// </summary>
+    public static string GetStringValue(this IAppConfigHelper appConfigHelper, string key, string defaultValue)
+    {
+        if (appConfigHelper.GetAppConfig() is not TJsonObject jsonObject)
+        {
+            return defaultValue;
+        }
+
+        var item = jsonObject.Value.FirstOrDefault(p => p is TJsonObjectValue value && value.Key == key);
+        if (item is TJsonObjectValue { Value: TJsonString str })
+        {
+            return str.Value;
+        }
+
+        return defaultValue;
+    }
+
+    /// <summary>
+    /// Reads a floating-point app config value with a fallback default.
+    /// </summary>
+    public static double GetDoubleValue(this IAppConfigHelper appConfigHelper, string key, double defaultValue)
+    {
+        if (appConfigHelper.GetAppConfig() is not TJsonObject jsonObject)
+        {
+            return defaultValue;
+        }
+
+        var item = jsonObject.Value.FirstOrDefault(p => p is TJsonObjectValue value && value.Key == key);
+        if (item is TJsonObjectValue { Value: TJsonNumber number } && double.IsFinite(number.Value))
+        {
+            return number.Value;
+        }
+
+        return defaultValue;
+    }
+
+    /// <summary>
     /// Reads an app config value that holds a 64-bit ID. Such IDs are advertised as strings, since
     /// JSON numbers cannot carry them losslessly.
     /// </summary>

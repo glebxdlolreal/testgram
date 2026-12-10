@@ -128,11 +128,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
+internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
 {
-    /// <summary>Official poll text limits: 255 chars for the question, 100 per option.</summary>
+    /// <summary>Official poll text fallbacks when AppConfig is unavailable.</summary>
     private const int PollQuestionMaxLength = 255;
     private const int PollAnswerMaxLength = 100;
+    private const int PollSolutionMaxLength = 200;
+    private const int PollCaptionMaxLength = 300;
 
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendMedia obj)
     {
@@ -145,7 +147,18 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         // See https://corefork.telegram.org/api/premium#doubled-limits
         await premiumLimitGuard.EnsureUploadPartsAsync(input.UserId, obj.Media);
 
-        await ValidateCaptionLengthAsync(input.UserId, obj.Message);
+        if (obj.Media is TInputMediaPoll)
+        {
+            var pollCaptionMax = appConfigHelper?.GetInt32Value("poll_caption_length_max", PollCaptionMaxLength) ?? PollCaptionMaxLength;
+            if (obj.Message != null && obj.Message.Length > pollCaptionMax)
+            {
+                RpcErrors.RpcErrors400.MediaCaptionTooLong.ThrowRpcError();
+            }
+        }
+        else
+        {
+            await ValidateCaptionLengthAsync(input.UserId, obj.Message);
+        }
 
         // Only voice notes are covered by privacyKeyVoiceMessages. This used to match any
         // TDocumentAttributeAudio, which also blocked ordinary music uploads.
@@ -195,7 +208,8 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             linkedBroadcastChannel,
             obj.ScheduleDate,
             CurrentDate,
-            obj.QuickReplyShortcut != null);
+            obj.QuickReplyShortcut != null,
+            appConfigHelper);
         if (sanitizedSuggestedPost != null)
         {
             SuggestedPostHelper.ValidateInputMediaOrThrow(obj.Media);
@@ -260,7 +274,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
                 RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
             }
 
-            TodoListHelper.ValidateTodoList(inputMediaTodo.Todo);
+            TodoListHelper.ValidateTodoList(inputMediaTodo.Todo, appConfigHelper);
         }
 
         if (obj.Media is TInputMediaInvoice inputMediaInvoice)
@@ -484,30 +498,44 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
     /// </summary>
     private async Task ValidateCaptionLengthAsync(long userId, string? caption)
     {
-        if (caption == null || caption.Length <= MessageLengthHelper.CaptionLengthLimitDefault)
+        var fastCaptionLimit = MessageLengthHelper.GetFastPathCaptionLimit(appConfigHelper);
+        if (caption == null || caption.Length <= fastCaptionLimit)
         {
             return;
         }
 
         var sender = await userAppService.GetAsync(userId);
-        MessageLengthHelper.ValidateCaption(caption, sender?.Premium ?? false);
+        MessageLengthHelper.ValidateCaption(caption, sender?.Premium ?? false, appConfigHelper);
     }
 
     private async Task CreatePollAsync(long creatorUserId, Peer toPeer, TInputMediaPoll inputMediaPoll)
     {
         var poll = inputMediaPoll.Poll;
+        var questionMax = appConfigHelper?.GetInt32Value("poll_question_length_max", PollQuestionMaxLength) ?? PollQuestionMaxLength;
+        var answerMax = appConfigHelper?.GetInt32Value("poll_answer_length_max", PollAnswerMaxLength) ?? PollAnswerMaxLength;
+        var solutionMax = appConfigHelper?.GetInt32Value("poll_solution_length_max", PollSolutionMaxLength) ?? PollSolutionMaxLength;
+        var answersMax = appConfigHelper?.GetInt32Value("poll_answers_max", MyTelegramConsts.MaxVoteOptions) ?? MyTelegramConsts.MaxVoteOptions;
+        var closePeriodMax = appConfigHelper?.GetInt32Value("poll_close_period_max", MyTelegramConsts.MaxPollClosePeriod) ?? MyTelegramConsts.MaxPollClosePeriod;
 
-        // Official limits: 255 chars for the question, 100 per option. Without a cap, oversized text
-        // is persisted in the poll aggregate and embedded in every updateMessagePoll pushed to members.
-        if (poll.Question?.Text == null || poll.Question.Text.Length > PollQuestionMaxLength)
+        if (poll.Question?.Text == null || poll.Question.Text.Length > questionMax)
         {
             RpcErrors.RpcErrors400.PollQuestionInvalid.ThrowRpcError();
         }
 
         if (poll.Answers == null || poll.Answers.Count == 0 ||
-            poll.Answers.Any(p => p.Text?.Text == null || p.Text.Text.Length > PollAnswerMaxLength))
+            poll.Answers.Any(p => p.Text?.Text == null || p.Text.Text.Length > answerMax))
         {
             RpcErrors.RpcErrors400.PollAnswersInvalid.ThrowRpcError();
+        }
+
+        if (answersMax > 0 && poll.Answers.Count > answersMax)
+        {
+            RpcErrors.RpcErrors400.OptionsTooMuch.ThrowRpcError();
+        }
+
+        if (inputMediaPoll.Solution != null && inputMediaPoll.Solution.Length > solutionMax)
+        {
+            RpcErrors.RpcErrors400.PollOptionInvalid.ThrowRpcError();
         }
 
         // Poll texts are never autolinked by the server, but they do carry styled entities, so they
@@ -535,6 +563,14 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         {
             closeDate = CurrentDate + poll.ClosePeriod.Value;
         }
+        else if (closeDate.HasValue && !poll.ClosePeriod.HasValue)
+        {
+            var delta = closeDate.Value - CurrentDate;
+            if (delta < MyTelegramConsts.MinPollClosePeriod || delta > closePeriodMax)
+            {
+                RpcErrors.RpcErrors400.PollOptionInvalid.ThrowRpcError();
+            }
+        }
 
         var tPoll = poll as TPoll;
         var command = new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, inputMediaPoll.Poll.PublicVoters, poll.Question.Text, poll.Answers.Select((p, index) => new PollAnswer(p.Text.Text, index.ToString(), p.Text.Entities.ToBytes())).ToList(), inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(), inputMediaPoll.Solution, solutionEntities, questionEntities, creatorUserId,
@@ -543,7 +579,9 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             tPoll?.OpenAnswers ?? false,
             tPoll?.RevotingDisabled ?? false,
             tPoll?.ShuffleAnswers ?? false,
-            tPoll?.HideResultsUntilClose ?? false);
+            tPoll?.HideResultsUntilClose ?? false,
+            answersMax,
+            closePeriodMax);
         await commandBus.PublishAsync(command);
     }
 }

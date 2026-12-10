@@ -20,7 +20,8 @@ internal sealed class GetMessageReadParticipantsHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
     IChannelAppService channelAppService,
-    IAccessHashHelper2 accessHashHelper2)
+    IAccessHashHelper2 accessHashHelper2,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetMessageReadParticipants, TVector<MyTelegram.Schema.IReadParticipantDate>>
 {
     /// <summary>Matches <c>appConfig.chat_read_mark_size_threshold</c> in <c>AppConfigHelper.g.cs</c>.</summary>
@@ -58,7 +59,9 @@ internal sealed class GetMessageReadParticipantsHandler(
                 return null!;
             }
 
-            if ((channelReadModel!.ParticipantsCount ?? 0) > ChatReadMarkSizeThreshold)
+            var sizeThreshold = appConfigHelper?.GetInt32Value("chat_read_mark_size_threshold", ChatReadMarkSizeThreshold)
+                                ?? ChatReadMarkSizeThreshold;
+            if ((channelReadModel!.ParticipantsCount ?? 0) > sizeThreshold)
             {
                 RpcErrors.RpcErrors400.ChatTooBig.ThrowRpcError();
             }
@@ -77,7 +80,9 @@ internal sealed class GetMessageReadParticipantsHandler(
             RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
         }
 
-        if (CurrentDate - messageReadModel!.Date > MyTelegramConsts.ChatReadMarkExpirePeriod)
+        var expirePeriod = appConfigHelper?.GetInt32Value("chat_read_mark_expire_period", MyTelegramConsts.ChatReadMarkExpirePeriod)
+                           ?? MyTelegramConsts.ChatReadMarkExpirePeriod;
+        if (CurrentDate - messageReadModel!.Date > expirePeriod)
         {
             RpcErrors.RpcErrors400.MsgTooOld.ThrowRpcError();
         }

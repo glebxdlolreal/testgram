@@ -3,7 +3,7 @@ namespace MyTelegram.Messenger.Services.Impl;
 /// <summary>
 /// See https://core.telegram.org/api/colors
 /// </summary>
-public class PeerColorPaletteProvider : IPeerColorPaletteProvider, ISingletonDependency
+public class PeerColorPaletteProvider(IAppConfigHelper? appConfigHelper = null) : IPeerColorPaletteProvider, ISingletonDependency
 {
     /// <summary>
     /// Palette ids 0-6 are the base colors (red, orange, violet, green, cyan, blue, pink) that
@@ -62,11 +62,37 @@ public class PeerColorPaletteProvider : IPeerColorPaletteProvider, ISingletonDep
 
     public IReadOnlyList<IPeerColorOption> GetMessageColorOptions() => MessageColors;
 
-    public IReadOnlyList<IPeerColorOption> GetProfileColorOptions() => ProfileColors;
+    public IReadOnlyList<IPeerColorOption> GetProfileColorOptions()
+    {
+        if (appConfigHelper == null)
+        {
+            return ProfileColors;
+        }
+
+        var channelMin = appConfigHelper.GetInt32Value("channel_profile_bg_icon_level_min", ProfileColorChannelMinLevel);
+        var groupMin = appConfigHelper.GetInt32Value("group_profile_bg_icon_level_min", ProfileColorGroupMinLevel);
+        if (channelMin == ProfileColorChannelMinLevel && groupMin == ProfileColorGroupMinLevel)
+        {
+            return ProfileColors;
+        }
+
+        return ProfileColors
+            .OfType<TPeerColorOption>()
+            .Select(p => (IPeerColorOption)new TPeerColorOption
+            {
+                Hidden = p.Hidden,
+                ColorId = p.ColorId,
+                Colors = p.Colors,
+                DarkColors = p.DarkColors,
+                ChannelMinLevel = channelMin,
+                GroupMinLevel = groupMin
+            })
+            .ToList();
+    }
 
     public IPeerColorOption? GetOption(int colorId, bool forProfile)
     {
-        var options = forProfile ? ProfileColors : MessageColors;
+        var options = forProfile ? GetProfileColorOptions() : GetMessageColorOptions();
 
         return options.FirstOrDefault(p => p.ColorId == colorId);
     }

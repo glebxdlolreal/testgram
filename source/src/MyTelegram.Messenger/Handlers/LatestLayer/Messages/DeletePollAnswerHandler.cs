@@ -23,7 +23,8 @@ internal sealed class DeletePollAnswerHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
-    IMessageAppService messageAppService)
+    IMessageAppService messageAppService,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeletePollAnswer, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
@@ -65,11 +66,15 @@ internal sealed class DeletePollAnswerHandler(
             requestedByPeerId = pollReadModel.CreatorUserId ?? input.UserId;
         }
 
+        var deletePeriod = appConfigHelper?.GetInt32Value("poll_answer_delete_period", MyTelegramConsts.PollAnswerDeletePeriod)
+                           ?? MyTelegramConsts.PollAnswerDeletePeriod;
+
         await commandBus.PublishAsync(new DeleteAnswerCommand(
             PollId.Create(pollReadModel.PollId),
             input.ToRequestInfo(),
             requestedByPeerId,
-            option));
+            option,
+            deletePeriod));
 
         var action = new TMessageActionPollDeleteAnswer
         {

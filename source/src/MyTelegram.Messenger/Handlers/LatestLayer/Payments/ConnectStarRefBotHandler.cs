@@ -20,13 +20,20 @@ internal sealed class ConnectStarRefBotHandler(
     IUserConverterService userConverterService,
     IChannelAppService? channelAppService = null,
     IBotOwnershipChecker? botOwnershipChecker = null,
-    IAccessHashHelper2? accessHashHelper = null)
+    IAccessHashHelper2? accessHashHelper = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConnectStarRefBot, MyTelegram.Schema.Payments.IConnectedStarRefBots>
 {
     protected override async Task<MyTelegram.Schema.Payments.IConnectedStarRefBots> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Payments.RequestConnectStarRefBot obj)
     {
+        if (appConfigHelper != null && !appConfigHelper.GetBoolValue("starref_connect_allowed", true))
+        {
+            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+            return null!;
+        }
+
         if (obj.Bot is not TInputUser botInput)
         {
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
@@ -71,8 +78,10 @@ internal sealed class ConnectStarRefBotHandler(
             return null!;
         }
 
+        var prefixes = appConfigHelper?.GetStringListValue("starref_start_param_prefixes");
+        var prefix = prefixes is { Count: > 0 } ? prefixes[0] : "_tgr_";
         var linkId = Guid.NewGuid().ToString("N")[..16];
-        var url = $"https://t.me/{botUser.UserName}?start=_tgr_{linkId}";
+        var url = $"https://t.me/{botUser.UserName}?start={prefix}{linkId}";
 
         var normalizedPeerType = peer.PeerType == PeerType.Channel ? PeerType.Channel : PeerType.User;
         var commissionPermille = (int)StarRefAffiliateHelper.ReadInt64(program, "commission_permille");

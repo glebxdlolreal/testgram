@@ -51,7 +51,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService, IMediaHelper mediaHelper, //IRequestCacheAppService requestCacheAppService,
- IPeerHelper peerHelper, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, IUserAppService userAppService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMultiMedia, MyTelegram.Schema.IUpdates>
+ IPeerHelper peerHelper, IRandomHelper randomHelper, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, IUserAppService userAppService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMultiMedia, MyTelegram.Schema.IUpdates>
 {
     //private readonly IRequestCacheAppService _requestCacheAppService;
     //_requestCacheAppService = requestCacheAppService;
@@ -181,12 +181,13 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         var sendAs = peerHelper.GetPeer(obj.SendAs, input.UserId);
         var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeerForPaid.PeerType);
 
-        if (obj.MultiMedia.Any(p => p.Message?.Length > MessageLengthHelper.CaptionLengthLimitDefault))
+        var fastCaptionLimit = MessageLengthHelper.GetFastPathCaptionLimit(appConfigHelper);
+        if (obj.MultiMedia.Any(p => p.Message?.Length > fastCaptionLimit))
         {
             var sender = await userAppService.GetAsync(input.UserId);
             foreach (var item in obj.MultiMedia)
             {
-                MessageLengthHelper.ValidateCaption(item.Message, sender?.Premium ?? false);
+                MessageLengthHelper.ValidateCaption(item.Message, sender?.Premium ?? false, appConfigHelper);
             }
         }
 

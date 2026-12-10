@@ -16,7 +16,8 @@ internal sealed class EditBusinessChatLinkHandler(
     IUserAppService userAppService,
     IMessageAppService messageAppService,
     IBusinessChatLinkStore chatLinkStore,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<RequestEditBusinessChatLink, IBusinessChatLink>
 {
     protected override async Task<IBusinessChatLink> HandleCoreAsync(IRequestInput input,
@@ -29,7 +30,7 @@ internal sealed class EditBusinessChatLinkHandler(
             RpcErrors.RpcErrors400.ChatlinkSlugEmpty.ThrowRpcError();
         }
 
-        var (title, message, entities) = await BusinessChatLinkHelper.ReadAsync(input, obj.Link, messageAppService);
+        var (title, message, entities) = await BusinessChatLinkHelper.ReadAsync(input, obj.Link, messageAppService, appConfigHelper);
         var link = await chatLinkStore.UpdateAsync(input.UserId, slug, title, message, entities);
         if (link == null)
         {

@@ -37,6 +37,9 @@ internal sealed class SendPaidReactionHandler(
         if (peer.PeerType != PeerType.Channel)
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
 
+        if (!appConfigHelper.GetBoolValue("stars_paid_reactions_available", true))
+            RpcErrors.RpcErrors400.ReactionsCountInvalid.ThrowRpcError();
+
         if (obj.Count <= 0)
             RpcErrors.RpcErrors400.ReactionsCountInvalid.ThrowRpcError();
 

@@ -27,7 +27,8 @@ internal sealed class ToggleForumHandler(
     IEventBus eventBus,
     IMongoDatabase mongoDatabase,
     IChatConverterService chatConverterService,
-    IChannelUpdateNotifier channelUpdateNotifier)
+    IChannelUpdateNotifier channelUpdateNotifier,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestToggleForum, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
@@ -58,6 +59,15 @@ internal sealed class ToggleForumHandler(
         if (channelReadModel.Forum == obj.Enabled && channelReadModel.ForumTabs == newTabs)
         {
             RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
+        }
+
+        if (obj.Enabled && !channelReadModel.Forum)
+        {
+            var minParticipants = appConfigHelper?.GetInt32Value("forum_upgrade_participants_min", 0) ?? 0;
+            if (minParticipants > 0 && (channelReadModel.ParticipantsCount ?? 0) < minParticipants)
+            {
+                RpcErrors.RpcErrors400.ParticipantsTooFew.ThrowRpcError();
+            }
         }
 
         await commandBus.PublishAsync(new ToggleForumCommand(

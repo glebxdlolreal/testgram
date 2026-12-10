@@ -18,7 +18,8 @@ internal sealed class ImportContactsHandler(
     IPrivacyAppService privacyAppService,
     IUserConverterService userConverterService,
     IPeerSettingsService peerSettingsService,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestImportContacts, MyTelegram.Schema.Contacts.IImportedContacts>
 {
     public const int MaxContactsPerBatch = 1000;
@@ -112,7 +113,7 @@ internal sealed class ImportContactsHandler(
 
             var inputNote = item.Note;
             var updateNote = inputNote != null;
-            var (noteText, noteEntities) = updateNote ? ContactNoteHelper.Normalize(inputNote) : (null, null);
+            var (noteText, noteEntities) = updateNote ? ContactNoteHelper.Normalize(inputNote, appConfigHelper) : (null, null);
 
             if (savedPhonesInBatch.Add(phone))
             {

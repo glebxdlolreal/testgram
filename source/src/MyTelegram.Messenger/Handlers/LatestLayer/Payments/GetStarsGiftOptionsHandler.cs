@@ -15,10 +15,19 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetStarsGiftOptionsHandler(IPurchasePricing purchasePricing, IPeerHelper peerHelper, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsGiftOptions, TVector<MyTelegram.Schema.IStarsGiftOption>>
+internal sealed class GetStarsGiftOptionsHandler(
+    IPurchasePricing purchasePricing,
+    IPeerHelper peerHelper,
+    IQueryProcessor queryProcessor,
+    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsGiftOptions, TVector<MyTelegram.Schema.IStarsGiftOption>>
 {
     protected override async Task<TVector<MyTelegram.Schema.IStarsGiftOption>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsGiftOptions obj)
     {
+        if (appConfigHelper != null && !appConfigHelper.GetBoolValue("stars_gifts_enabled", true))
+        {
+            RpcErrors.RpcErrors400.UserGiftUnavailable.ThrowRpcError();
+        }
+
         if (obj.UserId != null)
         {
             await StarsPurchaseHelper.ResolveGiftRecipientAsync(input, obj.UserId, peerHelper, queryProcessor);

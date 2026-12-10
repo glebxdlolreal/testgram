@@ -42,7 +42,8 @@ public sealed class StarGiftPurchaseService(
     IPrivacyAppService privacyAppService,
     IMessageAppService messageAppService,
     IObjectMessageSender objectMessageSender,
-    ILogger<StarGiftPurchaseService> logger) : IStarGiftPurchaseService, ITransientDependency
+    ILogger<StarGiftPurchaseService> logger,
+    IAppConfigHelper? appConfigHelper = null) : IStarGiftPurchaseService, ITransientDependency
 {
     private IMongoCollection<StarGiftDocument> Gifts => mongoDatabase.GetCollection<StarGiftDocument>("star-gifts");
     private IMongoCollection<SavedStarGiftDocument> Saved => mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
@@ -91,6 +92,11 @@ public sealed class StarGiftPurchaseService(
 
     public async Task<StarGiftDocument> ValidateAsync(IRequestInput input, TInputInvoiceStarGift invoice, Peer recipient)
     {
+        if (StarGiftLimits.IsBlocked(appConfigHelper))
+        {
+            RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
+        }
+
         var gift = await Gifts.Find(d => d.GiftId == invoice.GiftId).FirstOrDefaultAsync();
         if (gift == null || gift.Hidden)
         {
@@ -128,7 +134,7 @@ public sealed class StarGiftPurchaseService(
             }
         }
 
-        if (invoice.Message is TTextWithEntities { Text: { } text } && text.Length > StarGiftLimits.MessageLengthMax)
+        if (invoice.Message is TTextWithEntities { Text: { } text } && text.Length > StarGiftLimits.GetMessageLengthMax(appConfigHelper))
         {
             RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
         }

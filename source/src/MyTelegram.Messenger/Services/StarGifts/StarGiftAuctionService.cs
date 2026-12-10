@@ -31,7 +31,8 @@ public sealed class StarGiftAuctionService(
     IMessageAppService messageAppService,
     IObjectMessageSender objectMessageSender,
     IUserConverterService userConverterService,
-    ILogger<StarGiftAuctionService> logger) : IStarGiftAuctionService, ITransientDependency
+    ILogger<StarGiftAuctionService> logger,
+    IAppConfigHelper? appConfigHelper = null) : IStarGiftAuctionService, ITransientDependency
 {
     public const string AuctionsCollection = "star-gift-auctions";
     public const string AcquiredCollection = "star-gift-auction-acquired";
@@ -193,7 +194,7 @@ public sealed class StarGiftAuctionService(
                 RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
             }
 
-            if (bid.Message is TTextWithEntities { Text.Length: > StarGiftLimits.MessageLengthMax })
+            if (bid.Message is TTextWithEntities { Text: { } bidMsgText } && bidMsgText.Length > StarGiftLimits.GetMessageLengthMax(appConfigHelper))
             {
                 RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
             }

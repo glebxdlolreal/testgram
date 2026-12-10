@@ -27,7 +27,8 @@ internal sealed class GetStarsRevenueStatsHandler(
     IGraphBuilder graphBuilder,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     IMetricsStore? metricsStore = null,
-    IAccessHashHelper2? accessHashHelper = null)
+    IAccessHashHelper2? accessHashHelper = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarsRevenueStats, MyTelegram.Schema.Payments.IStarsRevenueStats>
 {
     protected override async Task<MyTelegram.Schema.Payments.IStarsRevenueStats> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarsRevenueStats obj)
@@ -40,7 +41,8 @@ internal sealed class GetStarsRevenueStatsHandler(
         var currency = obj.Ton ? ChannelRevenueHelper.TonCurrency : ChannelRevenueHelper.StarsCurrency;
         var nowUnix = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var usdRate = obj.Ton ? options.CurrentValue.Rates.TonUsdRate : options.CurrentValue.Rates.StarsUsdRate;
-        var withdrawalEnabled = ChannelRevenueHelper.IsWithdrawalEnabled(options.CurrentValue.Stars);
+        var withdrawalEnabled = ChannelRevenueHelper.IsWithdrawalEnabled(options.CurrentValue.Stars) &&
+                                (appConfigHelper?.GetBoolValue("channel_revenue_withdrawal_enabled", true) ?? true);
 
         // Own wallet (the Stars/TON balance screen opens stats for the caller's own id), an owned bot,
         // or a channel the caller administers; anything else is PEER_ID_INVALID / CHANNEL_INVALID / CHAT_ADMIN_REQUIRED.

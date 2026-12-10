@@ -15,7 +15,8 @@ internal sealed class CreateBusinessChatLinkHandler(
     IUserAppService userAppService,
     IMessageAppService messageAppService,
     IBusinessChatLinkStore chatLinkStore,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<RequestCreateBusinessChatLink, IBusinessChatLink>
 {
     /// <summary>appConfig <c>business_chat_links_limit</c>.</summary>
@@ -25,12 +26,13 @@ internal sealed class CreateBusinessChatLinkHandler(
         RequestCreateBusinessChatLink obj)
     {
         await userAppService.CheckAccountPremiumStatusAsync(input.UserId);
-        if (await chatLinkStore.CountAsync(input.UserId) >= ChatLinksLimit)
+        var limit = appConfigHelper?.GetInt32Value("business_chat_links_limit", ChatLinksLimit) ?? ChatLinksLimit;
+        if (await chatLinkStore.CountAsync(input.UserId) >= limit)
         {
             RpcErrors.RpcErrors400.ChatlinksTooMuch.ThrowRpcError();
         }
 
-        var (title, message, entities) = await BusinessChatLinkHelper.ReadAsync(input, obj.Link, messageAppService);
+        var (title, message, entities) = await BusinessChatLinkHelper.ReadAsync(input, obj.Link, messageAppService, appConfigHelper);
         var link = await chatLinkStore.CreateAsync(input.UserId, title, message, entities);
         return BusinessChatLinkHelper.ToTl(link, options.CurrentValue.JoinChatDomain);
     }
@@ -44,7 +46,7 @@ internal static class BusinessChatLinkHelper
     private const int MaxTitleLength = 32;
 
     public static async Task<(string? Title, string Message, TVector<IMessageEntity>? Entities)> ReadAsync(
-        IRequestInput input, IInputBusinessChatLink link, IMessageAppService messageAppService)
+        IRequestInput input, IInputBusinessChatLink link, IMessageAppService messageAppService, IAppConfigHelper? appConfigHelper = null)
     {
         if (link is not TInputBusinessChatLink l)
         {
@@ -53,7 +55,8 @@ internal static class BusinessChatLinkHelper
         }
 
         var message = l.Message ?? string.Empty;
-        if (message.Length > MaxMessageLength)
+        var maxMessageLength = appConfigHelper?.GetInt32Value("message_length_limit_default", MaxMessageLength) ?? MaxMessageLength;
+        if (message.Length > maxMessageLength)
         {
             RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
         }

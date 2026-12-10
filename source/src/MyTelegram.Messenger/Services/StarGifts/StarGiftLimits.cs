@@ -52,8 +52,57 @@ public static class StarGiftLimits
     /// <summary>Lifetime of a gift payment form.</summary>
     public const int PaymentFormTtlSeconds = 600;
 
-    public static long SellerShare(long price, bool ton) =>
-        price * (ton ? ResaleTonCommissionPermille : ResaleStarsCommissionPermille) / 1000;
+    public static long SellerShare(long price, bool ton, IAppConfigHelper? appConfigHelper = null)
+    {
+        var permille = Math.Clamp(
+            ton ? GetResaleTonCommissionPermille(appConfigHelper) : GetResaleStarsCommissionPermille(appConfigHelper),
+            0, 1000);
+        return price * permille / 1000;
+    }
+
+    public static bool IsBlocked(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetBoolValue("stargifts_blocked", false) ?? false;
+
+    public static bool IsResaleAllowed(bool ton, IAppConfigHelper? appConfigHelper)
+    {
+        if (appConfigHelper == null) return true;
+        var mode = appConfigHelper.GetStringValue(ton ? "stargifts_ton_resale" : "stargifts_stars_resale", "default");
+        return !string.Equals(mode, "hidden", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(mode, "disabled", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static int GetMessageLengthMax(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("stargifts_message_length_max", MessageLengthMax) ?? MessageLengthMax;
+
+    public static int GetConvertPeriodMax(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("stargifts_convert_period_max", ConvertPeriodMax) ?? ConvertPeriodMax;
+
+    public static int GetPinnedToTopLimit(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("stargifts_pinned_to_top_limit", PinnedToTopLimit) ?? PinnedToTopLimit;
+
+    public static int GetCollectionsLimit(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("stargifts_collections_limit", CollectionsLimit) ?? CollectionsLimit;
+
+    public static int GetCollectionGiftsLimit(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("stargifts_collection_gifts_limit", CollectionGiftsLimit) ?? CollectionGiftsLimit;
+
+    public static long GetResaleStarsMin(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt64Value("stars_stargift_resale_amount_min", ResaleStarsMin) ?? ResaleStarsMin;
+
+    public static long GetResaleStarsMax(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt64Value("stars_stargift_resale_amount_max", ResaleStarsMax) ?? ResaleStarsMax;
+
+    public static int GetResaleStarsCommissionPermille(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("stars_stargift_resale_commission_permille", ResaleStarsCommissionPermille) ?? ResaleStarsCommissionPermille;
+
+    public static long GetResaleTonMin(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt64Value("ton_stargift_resale_amount_min", ResaleTonMin) ?? ResaleTonMin;
+
+    public static long GetResaleTonMax(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt64Value("ton_stargift_resale_amount_max", ResaleTonMax) ?? ResaleTonMax;
+
+    public static int GetResaleTonCommissionPermille(IAppConfigHelper? appConfigHelper) =>
+        appConfigHelper?.GetInt32Value("ton_stargift_resale_commission_permille", ResaleTonCommissionPermille) ?? ResaleTonCommissionPermille;
 }
 
 /// <summary>

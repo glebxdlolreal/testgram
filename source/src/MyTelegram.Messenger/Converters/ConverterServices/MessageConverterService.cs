@@ -17,7 +17,8 @@ public class MessageConverterService(
     IDataEncryptionHelper dataEncryptionHelper,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     IMongoDatabase mongoDatabase,
-    ILogger<MessageConverterService> logger
+    ILogger<MessageConverterService> logger,
+    IAppConfigHelper? appConfigHelper = null
 ) : IMessageConverterService, ITransientDependency
 {
     private static readonly Lock KeyLock = new();
@@ -68,8 +69,11 @@ public class MessageConverterService(
             case SendMessageType.MessageService:
                 {
                     var m = messageServiceLayeredService.GetConverter(Layers.LayerLatest).ToMessage(readModel);
+                    var noForwardsExpirePeriod = appConfigHelper?.GetInt32Value(
+                        "no_forwards_request_expire_period",
+                        MyTelegramConsts.NoForwardsRequestExpirePeriod) ?? MyTelegramConsts.NoForwardsRequestExpirePeriod;
                     if (m.Action is TMessageActionNoForwardsRequest { Expired: false } req &&
-                        DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= readModel.Date + MyTelegramConsts.NoForwardsRequestExpirePeriod)
+                        DateTimeOffset.UtcNow.ToUnixTimeSeconds() >= readModel.Date + noForwardsExpirePeriod)
                     {
                         m.Action = new TMessageActionNoForwardsRequest
                         {

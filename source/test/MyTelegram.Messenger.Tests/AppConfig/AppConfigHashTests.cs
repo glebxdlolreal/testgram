@@ -12,7 +12,10 @@ using Moq;
 using MyTelegram.Core;
 using MyTelegram.Messenger.Handlers.LatestLayer.Account;
 using MyTelegram.Messenger.Handlers.LatestLayer.Help;
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Options;
+using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.AppConfig;
 using MyTelegram.Messenger.Services.Emoji;
@@ -21,7 +24,10 @@ using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Messenger.Services.Profile;
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
+using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Messenger.Services.Transcription;
 using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Queries;
@@ -71,11 +77,11 @@ public class AppConfigHashTests
 
         var map = entries.ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
 
-        // AI compose tones
-        ((TJsonNumber)map["aicompose_tone_examples_num"]).Value.ShouldBe(3);
+        // AI compose tones (custom saved tones not yet implemented -> saved/example limits truthfully 0)
+        ((TJsonNumber)map["aicompose_tone_examples_num"]).Value.ShouldBe(0);
         ((TJsonNumber)map["aicompose_tone_prompt_length_max"]).Value.ShouldBe(1024);
-        ((TJsonNumber)map["aicompose_tone_saved_limit_default"]).Value.ShouldBe(5);
-        ((TJsonNumber)map["aicompose_tone_saved_limit_premium"]).Value.ShouldBe(20);
+        ((TJsonNumber)map["aicompose_tone_saved_limit_default"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["aicompose_tone_saved_limit_premium"]).Value.ShouldBe(0);
         ((TJsonNumber)map["aicompose_tone_title_length_max"]).Value.ShouldBe(12);
 
         // Polls
@@ -99,9 +105,9 @@ public class AppConfigHashTests
         ((TJsonNumber)map["rich_message_max_media"]).Value.ShouldBe(50);
         ((TJsonNumber)map["rich_message_max_table_cols"]).Value.ShouldBe(20);
         ((TJsonString)map["rich_message_posting"]).Value.ShouldBe("disabled");
-        ((TJsonNumber)map["community_peers_limit"]).Value.ShouldBe(100);
-        ((TJsonNumber)map["community_bot_peers_limit"]).Value.ShouldBe(100);
-        ((TJsonNumber)map["ephemeral_welcome_messages_max"]).Value.ShouldBe(3);
+        ((TJsonNumber)map["community_peers_limit"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["community_bot_peers_limit"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["ephemeral_welcome_messages_max"]).Value.ShouldBe(0);
 
         // Group calls & live streams
         ((TJsonNumber)map["group_call_message_length_limit"]).Value.ShouldBe(128);
@@ -123,23 +129,27 @@ public class AppConfigHashTests
             row.ShouldAllBe(v => v > 0 && v <= 1000);
         }
 
-        ((TJsonBool)map["stargifts_craft_minted_first_source"]).Value.ShouldBeTrue();
+        ((TJsonBool)map["stargifts_craft_minted_first_source"]).Value.ShouldBeFalse();
         ((TJsonBool)map["stargifts_fixed_sale_enabled"]).Value.ShouldBeFalse();
         ((TJsonBool)map["stargifts_fragment_resale_enabled"]).Value.ShouldBeFalse();
         ((TJsonBool)map["onchain_stargift_offers_enabled"]).Value.ShouldBeFalse();
         ((TJsonBool)map["stars_resale_ton_topup_enabled"]).Value.ShouldBeFalse();
-        ((TJsonNumber)map["stargifts_merged_resale_collections_limit"]).Value.ShouldBe(5);
+        ((TJsonBool)map["stars_spend_topup_invoice_disabled"]).Value.ShouldBeTrue();
+        ((TJsonNumber)map["stargifts_merged_resale_collections_limit"]).Value.ShouldBe(0);
         ((TJsonString)map["stargifts_stars_resale"]).Value.ShouldBe("default");
         ((TJsonString)map["stargifts_ton_resale"]).Value.ShouldBe("default");
 
         // Bots, passkeys, stories, channels, wallet, misc
-        ((TJsonNumber)map["bot_additional_usernames_limit"]).Value.ShouldBe(2);
+        ((TJsonNumber)map["bot_additional_usernames_limit"]).Value.ShouldBe(0);
         ((TJsonArray)map["bot_allowed_suffixes"]).Value.OfType<TJsonString>().Select(s => s.Value).ShouldContain("bot");
         ((TJsonBool)map["ios_display_passkeys"]).Value.ShouldBeTrue();
         ((TJsonNumber)map["ios_disable_parallel_channel_reset"]).Value.ShouldBe(1);
         ((TJsonNumber)map["channel_color_level_min"]).Value.ShouldBe(5);
         ((TJsonNumber)map["channel_profile_color_level_min"]).Value.ShouldBe(5);
-        ((TJsonString)map["music_search_username"]).Value.ShouldBe("ugcmusicbot");
+        map.ShouldNotContainKey("music_search_username");
+        map.ShouldNotContainKey("weather_search_username");
+        map.ShouldNotContainKey("stories_venue_search_username");
+        map.ShouldNotContainKey("old_wallet_bot_username");
         ((TJsonString)map["news_feed"]).Value.ShouldBe("disabled");
         ((TJsonString)map["speech_to_text"]).Value.ShouldBe("enabled");
         ((TJsonBool)map["summarize_enabled"]).Value.ShouldBeFalse();
@@ -148,12 +158,11 @@ public class AppConfigHashTests
         ((TJsonNumber)map["wallet_transfer_min_nanos"]).Value.ShouldBe(100000000);
         ((TJsonNumber)map["wallet_gasless_min_nanos"]).Value.ShouldBe(100000000);
         ((TJsonNumber)map["wallet_gasless_daily_transfers"]).Value.ShouldBe(5);
-        ((TJsonString)map["old_wallet_bot_username"]).Value.ShouldBe("wallet");
         ((TJsonNumber)map["ton_stakedice_stake_amount_min"]).Value.ShouldBe(100000000);
         ((TJsonNumber)map["ton_stakedice_stake_amount_max"]).Value.ShouldBe(50000000000);
         ((TJsonArray)map["ton_stakedice_stake_suggested_amounts"]).Value.Count.ShouldBe(6);
         ((TJsonBool)map["stories_all_hidden"]).Value.ShouldBeFalse();
-        ((TJsonBool)map["stories_export_nopublic_link"]).Value.ShouldBeTrue();
+        ((TJsonBool)map["stories_export_nopublic_link"]).Value.ShouldBeFalse();
         ((TJsonNumber)map["story_expire_period"]).Value.ShouldBe(86400);
         ((TJsonString)map["youtube_pip"]).Value.ShouldBe("inapp");
         ((TJsonString)map["freeze_appeal_url"]).Value.ShouldBe("https://t.me/spambot");
@@ -499,6 +508,177 @@ public class AppConfigHashTests
             It.IsAny<TUpdates>(),
             It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<long?>(),
             It.IsAny<int>(), It.IsAny<int?>(), It.IsAny<long>(), It.IsAny<PushData?>(), It.IsAny<List<long>?>()), Times.Never);
+    }
+
+    [Fact]
+    public void AppConfigHelper_auto_derives_translation_and_withdrawal_switches_from_ServerOptions()
+    {
+        var serverMonitor = new MutableOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions
+        {
+            Translation = new TranslationConfig { Enabled = false, ApiKey = "" },
+            Stars = new StarsConfig { WithdrawalUrl = "" }
+        });
+
+        using var helper = new AppConfigHelper(optionsMonitor: serverMonitor);
+        var map = GetConfigMap(helper);
+        map["translations_manual_enabled"].ShouldBeOfType<TJsonString>().Value.ShouldBe("disabled");
+        map["translations_auto_enabled"].ShouldBeOfType<TJsonString>().Value.ShouldBe("disabled");
+        map["channel_revenue_withdrawal_enabled"].ShouldBeOfType<TJsonBool>().Value.ShouldBeFalse();
+
+        serverMonitor.Update(new MyTelegramMessengerServerOptions
+        {
+            Translation = new TranslationConfig { Enabled = true, ApiKey = "deepl-key" },
+            Stars = new StarsConfig { WithdrawalUrl = "https://withdraw.example/{tx_id}" }
+        });
+
+        map = GetConfigMap(helper);
+        map["translations_manual_enabled"].ShouldBeOfType<TJsonString>().Value.ShouldBe("enabled");
+        map["translations_auto_enabled"].ShouldBeOfType<TJsonString>().Value.ShouldBe("enabled");
+        map["channel_revenue_withdrawal_enabled"].ShouldBeOfType<TJsonBool>().Value.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Enforced_limits_respect_custom_AppConfig_overrides()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["App:AppConfig:message_length_limit_default"] = "50",
+                ["App:AppConfig:message_length_limit_premium"] = "80",
+                ["App:AppConfig:caption_length_limit_default"] = "20",
+                ["App:AppConfig:caption_length_limit_premium"] = "40",
+                ["App:AppConfig:quote_length_max"] = "15",
+                ["App:AppConfig:todo_title_length_max"] = "10",
+                ["App:AppConfig:todo_item_length_max"] = "8",
+                ["App:AppConfig:todo_items_max"] = "2",
+                ["App:AppConfig:factcheck_length_limit"] = "12",
+                ["App:AppConfig:contact_note_length_limit"] = "6",
+                ["App:AppConfig:stargifts_message_length_max"] = "9",
+                ["App:AppConfig:stars_stargift_resale_amount_min"] = "250",
+                ["App:AppConfig:stars_stargift_resale_commission_permille"] = "750",
+                ["App:AppConfig:stars_suggested_post_amount_min"] = "20",
+                ["App:AppConfig:stars_suggested_post_amount_max"] = "500",
+                ["App:AppConfig:stars_suggested_post_commission_permille"] = "900",
+                ["App:AppConfig:stars_subscription_amount_max"] = "300",
+                ["App:AppConfig:story_expire_period"] = "43200",
+                ["App:AppConfig:stories_posting"] = "premium",
+                ["App:AppConfig:stories_albums_limit"] = "7",
+                ["App:AppConfig:stories_album_stories_limit"] = "25",
+                ["App:AppConfig:channel_profile_bg_icon_level_min"] = "9",
+                ["App:AppConfig:group_profile_bg_icon_level_min"] = "6",
+                ["App:AppConfig:summarize_enabled"] = "false",
+                ["App:AppConfig:aicompose_tone_prompt_length_max"] = "10",
+                ["App:AppConfig:stars_purchase_blocked"] = "true",
+                ["App:AppConfig:premium_purchase_blocked"] = "true",
+            })
+            .Build();
+
+        using var helper = new AppConfigHelper(configuration: config);
+
+        // Messages, captions, quotes
+        Should.NotThrow(() => MessageLengthHelper.ValidateMessage(new string('a', 50), false, helper));
+        Should.Throw<RpcException>(() => MessageLengthHelper.ValidateMessage(new string('a', 51), false, helper));
+        Should.NotThrow(() => MessageLengthHelper.ValidateMessage(new string('a', 80), true, helper));
+        Should.Throw<RpcException>(() => MessageLengthHelper.ValidateMessage(new string('a', 81), true, helper));
+        Should.NotThrow(() => MessageLengthHelper.ValidateCaption(new string('a', 20), false, helper));
+        Should.Throw<RpcException>(() => MessageLengthHelper.ValidateCaption(new string('a', 21), false, helper));
+        Should.NotThrow(() => MessageLengthHelper.ValidateCaption(new string('a', 40), true, helper));
+        Should.Throw<RpcException>(() => MessageLengthHelper.ValidateCaption(new string('a', 41), true, helper));
+        Should.NotThrow(() => MessageLengthHelper.ValidateQuote(new TInputReplyToMessage { QuoteText = new string('q', 15) }, helper));
+        Should.Throw<RpcException>(() => MessageLengthHelper.ValidateQuote(new TInputReplyToMessage { QuoteText = new string('q', 16) }, helper));
+
+        // Fast-path guard must use Math.Min(default, premium) even if premium < default in .env
+        using var invertedHelper = new AppConfigHelper(configuration: new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["App:AppConfig:message_length_limit_default"] = "4096",
+                ["App:AppConfig:message_length_limit_premium"] = "500",
+                ["App:AppConfig:caption_length_limit_default"] = "1024",
+                ["App:AppConfig:caption_length_limit_premium"] = "250"
+            }).Build());
+        MessageLengthHelper.GetFastPathMessageLimit(invertedHelper).ShouldBe(500);
+        MessageLengthHelper.GetFastPathCaptionLimit(invertedHelper).ShouldBe(250);
+
+        // Todo lists
+        var validTodo = new TTodoList
+        {
+            Title = new TTextWithEntities { Text = "1234567890", Entities = [] },
+            List = [new TTodoItem { Id = 1, Title = new TTextWithEntities { Text = "12345678", Entities = [] } }]
+        };
+        Should.NotThrow(() => TodoListHelper.ValidateTodoList(validTodo, helper));
+        var tooLongTitle = new TTodoList
+        {
+            Title = new TTextWithEntities { Text = "12345678901", Entities = [] },
+            List = validTodo.List
+        };
+        Should.Throw<RpcException>(() => TodoListHelper.ValidateTodoList(tooLongTitle, helper));
+        var tooManyItems = new TTodoList
+        {
+            Title = validTodo.Title,
+            List =
+            [
+                new TTodoItem { Id = 1, Title = new TTextWithEntities { Text = "a", Entities = [] } },
+                new TTodoItem { Id = 2, Title = new TTextWithEntities { Text = "b", Entities = [] } },
+                new TTodoItem { Id = 3, Title = new TTextWithEntities { Text = "c", Entities = [] } }
+            ]
+        };
+        Should.Throw<RpcException>(() => TodoListHelper.ValidateTodoList(tooManyItems, helper));
+
+        // FactCheck & ContactNote
+        Should.NotThrow(() => FactCheckHelper.PrepareFactCheckText(new TTextWithEntities { Text = new string('f', 12), Entities = [] }, helper));
+        Should.Throw<RpcException>(() => FactCheckHelper.PrepareFactCheckText(new TTextWithEntities { Text = new string('f', 13), Entities = [] }, helper));
+        ContactNoteHelper.Normalize(new TTextWithEntities { Text = "abcdefghij", Entities = [] }, helper).Text.ShouldBe("abcdef");
+
+        // StarGiftLimits & SuggestedPostHelper & ChatInviteSubscriptionPricing
+        StarGiftLimits.GetMessageLengthMax(helper).ShouldBe(9);
+        StarGiftLimits.GetResaleStarsMin(helper).ShouldBe(250);
+        StarGiftLimits.SellerShare(1000, ton: false, helper).ShouldBe(750);
+        Should.Throw<RpcException>(() => SuggestedPostHelper.ValidatePriceOrThrow(new TStarsAmount { Amount = 19 }, helper));
+        Should.NotThrow(() => SuggestedPostHelper.ValidatePriceOrThrow(new TStarsAmount { Amount = 20 }, helper));
+        Should.Throw<RpcException>(() => SuggestedPostHelper.ValidatePriceOrThrow(new TStarsAmount { Amount = 501 }, helper));
+        SuggestedPostHelper.CalculateNetProceeds("XTR", 100, helper).NetWhole.ShouldBe(90);
+        Should.NotThrow(() => ChatInviteSubscriptionPricing.Validate(new TStarsSubscriptionPricing { Period = ChatInviteSubscriptionPricing.MonthlyPeriod, Amount = 300 }, true, false, null, helper));
+        Should.Throw<RpcException>(() => ChatInviteSubscriptionPricing.Validate(new TStarsSubscriptionPricing { Period = ChatInviteSubscriptionPricing.MonthlyPeriod, Amount = 301 }, true, false, null, helper));
+
+        // StoryConfigProvider & PeerColorPaletteProvider
+        var storyConfig = new StoryConfigProvider(helper);
+        storyConfig.GetExpirePeriod().ShouldBe(43200);
+        storyConfig.IsPostingAllowed(isPremium: false).ShouldBeFalse();
+        storyConfig.IsPostingAllowed(isPremium: true).ShouldBeTrue();
+        storyConfig.GetAlbumsLimit().ShouldBe(7);
+        storyConfig.GetAlbumStoriesLimit().ShouldBe(25);
+
+        var palette = new PeerColorPaletteProvider(helper);
+        palette.GetProfileColorOptions()[0].ChannelMinLevel.ShouldBe(9);
+        palette.GetProfileColorOptions()[0].GroupMinLevel.ShouldBe(6);
+
+        // Global stars_purchase_blocked / premium_purchase_blocked gates
+        var starsGate = new StarsPurchaseGate(Mock.Of<MongoDB.Driver.IMongoDatabase>(), helper);
+        (await starsGate.IsBlockedAsync(42)).ShouldBeTrue();
+        var premiumGate = new PremiumPurchaseGate(Mock.Of<MongoDB.Driver.IMongoDatabase>(), helper);
+        (await premiumGate.IsBlockedAsync(42)).ShouldBeTrue();
+
+        // SummarizeTextHandler & ComposeMessageWithAIHandler honor AppConfig gates/limits
+        var aiTextService = new Mock<IAiTextService>();
+        aiTextService.SetupGet(a => a.IsEnabled).Returns(true);
+        var summarizeHandler = new SummarizeTextHandler(
+            Mock.Of<IQueryProcessor>(), Mock.Of<IPeerHelper>(), Mock.Of<IChannelAppService>(),
+            aiTextService.Object, null, null, helper);
+        var reqInput = new Mock<IRequestInput>(MockBehavior.Loose);
+        var sumMethod = typeof(SummarizeTextHandler).GetMethod("HandleCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var sumEx = await Should.ThrowAsync<RpcException>(() =>
+            (Task<ITextWithEntities>)sumMethod.Invoke(summarizeHandler, [reqInput.Object, new MyTelegram.Schema.Messages.RequestSummarizeText { Peer = new TInputPeerSelf(), Id = 1 }])!);
+        sumEx.Message.ShouldBe("FEATURE_DISABLED");
+
+        var composeHandler = new ComposeMessageWithAIHandler(aiTextService.Object, helper);
+        var composeMethod = typeof(ComposeMessageWithAIHandler).GetMethod("HandleCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var composeEx = await Should.ThrowAsync<RpcException>(() =>
+            (Task<MyTelegram.Schema.Messages.IComposedMessageWithAI>)composeMethod.Invoke(composeHandler, [reqInput.Object, new MyTelegram.Schema.Messages.RequestComposeMessageWithAI
+            {
+                Text = new TTextWithEntities { Text = "hello", Entities = [] },
+                Tone = new TInputAiComposeToneSingleUse { CustomPrompt = new string('p', 11) }
+            }])!);
+        composeEx.Message.ShouldBe(RpcErrors.RpcErrors400.InputTextTooLong.Message);
     }
 
     private static Dictionary<string, IJSONValue> GetConfigMap(IAppConfigHelper helper) =>

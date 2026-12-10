@@ -5,7 +5,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 internal sealed class UpdateStarRefProgramHandler(
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestUpdateStarRefProgram, MyTelegram.Schema.IStarRefProgram>
+    IQueryProcessor queryProcessor,
+    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestUpdateStarRefProgram, MyTelegram.Schema.IStarRefProgram>
 {
     protected override async Task<MyTelegram.Schema.IStarRefProgram> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestUpdateStarRefProgram obj)
     {
@@ -58,7 +59,14 @@ internal sealed class UpdateStarRefProgramHandler(
             };
         }
 
-        if (obj.CommissionPermille < 10 || obj.CommissionPermille > 500)
+        if (appConfigHelper != null && !appConfigHelper.GetBoolValue("starref_program_allowed", true))
+        {
+            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        }
+
+        var minCommission = appConfigHelper?.GetInt32Value("starref_min_commission_permille", 10) ?? 10;
+        var maxCommission = appConfigHelper?.GetInt32Value("starref_max_commission_permille", 500) ?? 500;
+        if (obj.CommissionPermille < minCommission || obj.CommissionPermille > maxCommission)
             RpcErrors.RpcErrors400.StarrefPermilleInvalid.ThrowRpcError();
 
         // Validate that commission and duration can only be raised

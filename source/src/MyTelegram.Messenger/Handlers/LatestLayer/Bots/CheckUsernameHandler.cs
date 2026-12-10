@@ -18,7 +18,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// </remarks>
 internal sealed partial class CheckUsernameHandler(
     IMongoDatabase mongoDatabase,
-    IFragmentCollectibleCatalog collectibleCatalog)
+    IFragmentCollectibleCatalog collectibleCatalog,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCheckUsername, IBool>
 {
     private static readonly RpcError UsernameSuffixMissing = new(400, "USERNAME_SUFFIX_MISSING");
@@ -36,7 +37,12 @@ internal sealed partial class CheckUsernameHandler(
             RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
 
-        if (!username.EndsWith("bot", StringComparison.OrdinalIgnoreCase))
+        var allowedSuffixes = appConfigHelper?.GetStringListValue("bot_allowed_suffixes");
+        if (allowedSuffixes == null || allowedSuffixes.Count == 0)
+        {
+            allowedSuffixes = ["bot"];
+        }
+        if (!allowedSuffixes.Any(s => username.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
         {
             UsernameSuffixMissing.ThrowRpcError();
         }

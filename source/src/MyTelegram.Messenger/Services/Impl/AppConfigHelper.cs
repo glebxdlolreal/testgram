@@ -124,6 +124,20 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
                 new TJsonNumber { Value = serverOptions.PasskeysAccountPasskeysMax });
         }
 
+        // Auto-derive feature switches from deployment options when options are bound from DI
+        // (.env), unless explicitly overridden via App__AppConfig__<key>.
+        if (serverOptions != null)
+        {
+            var translationReady = serverOptions.Translation is { Enabled: true } &&
+                                   !string.IsNullOrWhiteSpace(serverOptions.Translation.ApiKey);
+            var translationState = translationReady ? "enabled" : "disabled";
+            SetConfig(target, "translations_manual_enabled", new TJsonString { Value = translationState });
+            SetConfig(target, "translations_auto_enabled", new TJsonString { Value = translationState });
+
+            var withdrawalEnabled = !string.IsNullOrWhiteSpace(serverOptions.Stars?.WithdrawalUrl);
+            SetConfig(target, "channel_revenue_withdrawal_enabled", new TJsonBool { Value = withdrawalEnabled });
+        }
+
         // Auto-derive summarize_enabled from App:Ai (.env App__Ai__Enabled/BaseUrl/ApiKey) unless
         // explicitly overridden via App:AppConfig:summarize_enabled.
         var aiOptions = _aiOptionsMonitor?.CurrentValue;
@@ -225,6 +239,29 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         // Live Telegram FAQ anchor for profile star rating.
         // See https://corefork.telegram.org/api/stars#star-rating
         SetConfig(target, "stars_rating_learnmore_url", new TJsonString { Value = "https://telegram.org/faq#q-what-does-profile-rating-mean" });
+
+        // Truthful defaults matching implemented server capabilities (all remain overridable via App__AppConfig__*):
+        // - ExportStoryLinkHandler requires a public username (USER_PUBLIC_MISSING otherwise).
+        SetConfig(target, "stories_export_nopublic_link", new TJsonBool { Value = false });
+        // - GetPaymentFormHandler supports the fixed Stars top-up packs only, not arbitrary deficit invoices.
+        SetConfig(target, "stars_spend_topup_invoice_disabled", new TJsonBool { Value = true });
+        // - StarGiftCollectibleService rejects minted/blockchain gifts as craft sources.
+        SetConfig(target, "stargifts_craft_minted_first_source", new TJsonBool { Value = false });
+        // - Unimplemented Layer 237 surfaces: merged resale collections, extra bot usernames, ephemeral welcome
+        //   messages, communities, and custom saved AI compose tones (built-in composeMessageWithAI still works).
+        SetConfig(target, "stargifts_merged_resale_collections_limit", new TJsonNumber { Value = 0 });
+        SetConfig(target, "bot_additional_usernames_limit", new TJsonNumber { Value = 0 });
+        SetConfig(target, "ephemeral_welcome_messages_max", new TJsonNumber { Value = 0 });
+        SetConfig(target, "community_peers_limit", new TJsonNumber { Value = 0 });
+        SetConfig(target, "community_bot_peers_limit", new TJsonNumber { Value = 0 });
+        SetConfig(target, "aicompose_tone_saved_limit_default", new TJsonNumber { Value = 0 });
+        SetConfig(target, "aicompose_tone_saved_limit_premium", new TJsonNumber { Value = 0 });
+        SetConfig(target, "aicompose_tone_examples_num", new TJsonNumber { Value = 0 });
+        // - Omit inline/bot usernames that are not seeded on this server (only @gif and @PremiumBot exist).
+        RemoveConfig(target, "old_wallet_bot_username");
+        RemoveConfig(target, "weather_search_username");
+        RemoveConfig(target, "stories_venue_search_username");
+        RemoveConfig(target, "music_search_username");
     }
 
     internal static void ApplyWebAppsConfig(TJsonObject target, WebAppsConfig webAppsConfig)

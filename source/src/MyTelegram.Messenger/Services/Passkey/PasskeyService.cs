@@ -29,7 +29,8 @@ public sealed record PasskeyLoginResult(PasskeyDocument Passkey, uint SignCount,
 public class PasskeyService(
     IMongoDatabase mongoDatabase,
     ICacheManager<string> cacheManager,
-    IOptionsMonitor<MyTelegramMessengerServerOptions> options) : IPasskeyService, ISingletonDependency
+    IOptionsMonitor<MyTelegramMessengerServerOptions> options,
+    IAppConfigHelper? appConfigHelper = null) : IPasskeyService, ISingletonDependency
 {
     private const string CollectionName = "passkey-readmodel";
     private const string WebAuthnCreateType = "webauthn.create";
@@ -42,7 +43,15 @@ public class PasskeyService(
     // Official Telegram passkeys are scoped to telegram.org as RP ID. Deployments may override it for local/test environments.
     private string RpId => string.IsNullOrWhiteSpace(options.CurrentValue.PasskeyRpId) ? "telegram.org" : options.CurrentValue.PasskeyRpId!;
     private string RpName => string.IsNullOrWhiteSpace(options.CurrentValue.PasskeyRpName) ? "Telegram" : options.CurrentValue.PasskeyRpName!;
-    public int MaxPasskeysPerAccount => options.CurrentValue.PasskeysAccountPasskeysMax <= 0 ? 20 : options.CurrentValue.PasskeysAccountPasskeysMax;
+    public int MaxPasskeysPerAccount
+    {
+        get
+        {
+            var fallback = options.CurrentValue.PasskeysAccountPasskeysMax <= 0 ? 20 : options.CurrentValue.PasskeysAccountPasskeysMax;
+            var configured = appConfigHelper?.GetInt32Value("passkeys_account_passkeys_max", fallback) ?? fallback;
+            return configured <= 0 ? fallback : configured;
+        }
+    }
 
     public async Task<string> CreateRegistrationOptionsAsync(long userId, string userName, int ttlSeconds = 300)
     {

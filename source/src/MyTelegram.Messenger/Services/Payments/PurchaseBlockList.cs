@@ -20,7 +20,7 @@ public abstract class PurchaseBlockList(IMongoDatabase mongoDatabase, string col
 
     private readonly ConcurrentDictionary<long, (bool Blocked, DateTime ReadAt)> _cache = new();
 
-    public async Task<bool> IsBlockedAsync(long userId)
+    public virtual async Task<bool> IsBlockedAsync(long userId)
     {
         if (userId <= 0)
         {

@@ -18,7 +18,8 @@ internal sealed class UpdateContactNoteHandler(
     IQueryProcessor queryProcessor,
     IAccessHashHelper2 accessHashHelper2,
     IFromMessagePeerResolver fromMessagePeerResolver,
-    IUserAppService userAppService)
+    IUserAppService userAppService,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestUpdateContactNote, IBool>, IObjectHandler
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestUpdateContactNote obj)
@@ -57,7 +58,7 @@ internal sealed class UpdateContactNoteHandler(
             RpcErrors.RpcErrors400.ContactMissing.ThrowRpcError();
         }
 
-        var (noteText, noteEntities) = ContactNoteHelper.Normalize(obj.Note);
+        var (noteText, noteEntities) = ContactNoteHelper.Normalize(obj.Note, appConfigHelper);
         var command = new UpdateContactNoteCommand(
             ContactId.Create(input.UserId, targetUserId),
             input.ToRequestInfo(),

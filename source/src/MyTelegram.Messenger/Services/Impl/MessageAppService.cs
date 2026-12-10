@@ -34,7 +34,8 @@ public class MessageAppService(
     IQuickReplyService quickReplyService,
     IBoostService boostService,
     ISlowModeTracker slowModeTracker,
-    IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null)
+    IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null,
+    IAppConfigHelper? appConfigHelper = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
     public void CheckBotPermission(long requestUserId, Peer toPeer)
@@ -1356,6 +1357,11 @@ public class MessageAppService(
 
     public async Task ValidateReplyToAsync(long senderUserId, Peer toPeer, IInputReplyTo? inputReplyTo)
     {
+        if (senderUserId != MyTelegramConsts.RepliesServiceUserId)
+        {
+            MessageLengthHelper.ValidateQuote(inputReplyTo, appConfigHelper);
+        }
+
         if (inputReplyTo is not TInputReplyToMessage { ReplyToPeerId: not null } replyTo ||
             senderUserId == MyTelegramConsts.RepliesServiceUserId)
         {

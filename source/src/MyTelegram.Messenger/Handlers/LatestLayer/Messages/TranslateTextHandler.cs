@@ -41,7 +41,8 @@ internal sealed class TranslateTextHandler(
     ITranslationCache translationCache,
     IObjectMessageSender objectMessageSender,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
-    ILogger<TranslateTextHandler> logger)
+    ILogger<TranslateTextHandler> logger,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestTranslateText,
         MyTelegram.Schema.Messages.ITranslatedText>
 {
@@ -89,7 +90,9 @@ internal sealed class TranslateTextHandler(
             RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
         }
 
-        if (!translationClient.IsEnabled)
+        var translationsManualAllowed = appConfigHelper == null ||
+            !string.Equals(appConfigHelper.GetStringValue("translations_manual_enabled", "enabled"), "disabled", StringComparison.OrdinalIgnoreCase);
+        if (!translationClient.IsEnabled || !translationsManualAllowed)
         {
             await ReportTranslationsUnavailableAsync(input);
             RpcErrors.RpcErrors406.TranslationsDisabled.ThrowRpcError();

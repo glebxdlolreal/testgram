@@ -55,7 +55,8 @@ public partial class BotFatherBotService(
     IBotBroadcastLimiter botBroadcastLimiter,
     IEventBus eventBus,
     MyTelegram.Messenger.Services.AccountDeletion.IAccountDeletionService accountDeletionService,
-    ILogger<BotFatherBotService> logger) : IBotFatherBotService, ISingletonDependency
+    ILogger<BotFatherBotService> logger,
+    IAppConfigHelper? appConfigHelper = null) : IBotFatherBotService, ISingletonDependency
 {
     public const long BotUserId = MyTelegramConsts.BotFatherUserId;
     private const string BotCollection = "botfather-bot-state";
@@ -816,10 +817,15 @@ public partial class BotFatherBotService(
             return;
         }
 
-        if (!username.EndsWith("bot", StringComparison.OrdinalIgnoreCase))
+        var allowedSuffixes = appConfigHelper?.GetStringListValue("bot_allowed_suffixes");
+        if (allowedSuffixes == null || allowedSuffixes.Count == 0)
+        {
+            allowedSuffixes = ["bot"];
+        }
+        if (!allowedSuffixes.Any(s => username.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
         {
             await SendAsync(input, fromUserId,
-                "Sorry, the username must end in 'bot'. E.g. 'Tetris_bot' or 'Tetrisbot'");
+                $"Sorry, the username must end in '{string.Join("' or '", allowedSuffixes)}'. E.g. 'Tetris_bot' or 'Tetrisbot'");
             return;
         }
 

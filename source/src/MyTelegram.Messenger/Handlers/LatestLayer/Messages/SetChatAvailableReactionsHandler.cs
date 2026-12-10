@@ -40,6 +40,10 @@ internal sealed class SetChatAvailableReactionsHandler(
         var prevReactions = await GetCurrentReactionsAsync(peer.PeerId);
 
         // paid_enabled is optional: when the client omits it, keep whatever the channel had.
+        if (obj.PaidEnabled == true && !appConfigHelper.GetBoolValue("stars_paid_reactions_available", true))
+        {
+            RpcErrors.RpcErrors400.ReactionsTooMany.ThrowRpcError();
+        }
         var paidEnabled = obj.PaidEnabled ?? await GetCurrentPaidEnabledAsync(peer.PeerId);
 
         var command = new SetAvailableReactionsCommand(

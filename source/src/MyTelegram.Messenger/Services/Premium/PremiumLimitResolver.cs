@@ -13,6 +13,7 @@ public sealed record PremiumLimit(string Key, int DefaultFallback, int PremiumFa
     public static readonly PremiumLimit ChannelsPublic = new("channels_public_limit", 10, 20);
     public static readonly PremiumLimit UploadMaxFileParts = new("upload_max_fileparts", 4000, 8000);
     public static readonly PremiumLimit BotsCreate = new("bots_create_limit", 20, 40);
+    public static readonly PremiumLimit MessageLength = new("message_length_limit", 4096, 8192);
     public static readonly PremiumLimit CaptionLength = new("caption_length_limit", 1024, 4096);
 }
 

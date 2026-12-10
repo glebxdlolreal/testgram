@@ -20,15 +20,18 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// would make a draft whose target has since been deleted impossible to save at all — clients retry
 /// the same request on every keystroke and cannot recover from it.</para>
 /// </remarks>
-internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerHelper, IMessageEffectAppService messageEffectAppService, IMessageEntityService messageEntityService, IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSaveDraft, IBool>
+internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerHelper, IMessageEffectAppService messageEffectAppService, IMessageEntityService messageEntityService, IQueryProcessor queryProcessor, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSaveDraft, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSaveDraft obj)
     {
-        if (obj.Message != null && obj.Message.Length > MessageLengthHelper.MessageLengthMax)
+        var fastMsgLimit = MessageLengthHelper.GetFastPathMessageLimit(appConfigHelper);
+        if (obj.Message != null && obj.Message.Length > fastMsgLimit)
         {
             var sender = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
-            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false);
+            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false, appConfigHelper);
         }
+
+        MessageLengthHelper.ValidateQuote(obj.ReplyTo, appConfigHelper);
 
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         var dialogId = DialogId.Create(input.UserId, peer);
@@ -71,7 +74,7 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
                 isMonoforum = channel?.IsMonoforum == true;
             }
 
-            sanitizedSuggestedPost = SuggestedPostHelper.ValidateAndSanitizeForDraft(obj.SuggestedPost, isMonoforum);
+            sanitizedSuggestedPost = SuggestedPostHelper.ValidateAndSanitizeForDraft(obj.SuggestedPost, isMonoforum, appConfigHelper);
         }
 
         // The media is echoed back to the clients as the InputMedia they sent (draftMessage.media is an

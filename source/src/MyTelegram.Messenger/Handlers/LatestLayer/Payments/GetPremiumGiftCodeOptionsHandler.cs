@@ -24,9 +24,18 @@ internal sealed class GetPremiumGiftCodeOptionsHandler(
     IOptions<PremiumOptions> premiumOptions,
     IPremiumPurchaseGate premiumPurchaseGate,
     IPurchasePricing purchasePricing,
-    IGiveawayValidator? giveawayValidator = null)
+    IGiveawayValidator? giveawayValidator = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetPremiumGiftCodeOptions, TVector<MyTelegram.Schema.IPremiumGiftCodeOption>>
 {
+    public GetPremiumGiftCodeOptionsHandler(
+        IOptions<PremiumOptions> premiumOptions,
+        IPremiumPurchaseGate premiumPurchaseGate,
+        IPurchasePricing purchasePricing,
+        IGiveawayValidator? giveawayValidator)
+        : this(premiumOptions, premiumPurchaseGate, purchasePricing, giveawayValidator, null)
+    {
+    }
     private const int MaxRecipients = 10;
 
     protected override async Task<TVector<MyTelegram.Schema.IPremiumGiftCodeOption>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetPremiumGiftCodeOptions obj)
@@ -37,7 +46,8 @@ internal sealed class GetPremiumGiftCodeOptionsHandler(
         }
 
         var options = new TVector<MyTelegram.Schema.IPremiumGiftCodeOption>();
-        if (await premiumPurchaseGate.IsBlockedAsync(input.UserId))
+        if (await premiumPurchaseGate.IsBlockedAsync(input.UserId) ||
+            (appConfigHelper != null && !appConfigHelper.GetBoolValue("giveaway_gifts_purchase_available", true)))
         {
             return options;
         }
@@ -46,10 +56,11 @@ internal sealed class GetPremiumGiftCodeOptionsHandler(
         var prices = await purchasePricing.ForUserAsync(input.UserId);
         var gifts = premium.GetPeriods().Where(p => p.Gift).OrderByDescending(p => p.Months).ToList();
 
-        // Gift codes go to 1–10 users; a giveaway (boost_peer set) may also have 25, 50 or 100 winners.
+        // Gift codes go to 1–giveaway_add_peers_max users; a giveaway (boost_peer set) may also have 25, 50 or 100 winners.
+        var maxRecipients = Math.Max(1, appConfigHelper?.GetInt32Value("giveaway_add_peers_max", MaxRecipients) ?? MaxRecipients);
         int[] quantities = obj.BoostPeer == null
-            ? [.. Enumerable.Range(1, MaxRecipients)]
-            : [.. Enumerable.Range(1, MaxRecipients), .. PremiumOptions.GiveawayExtraQuantities];
+            ? [.. Enumerable.Range(1, maxRecipients)]
+            : [.. Enumerable.Range(1, maxRecipients), .. PremiumOptions.GiveawayExtraQuantities];
         foreach (var period in gifts)
         {
             foreach (var users in quantities)

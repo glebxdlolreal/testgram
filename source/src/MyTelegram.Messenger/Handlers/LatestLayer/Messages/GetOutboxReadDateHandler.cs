@@ -25,7 +25,8 @@ internal sealed class GetOutboxReadDateHandler(
     IUserAppService userAppService,
     IPeerHelper peerHelper,
     IPrivacyAppService privacyAppService,
-    IAccessHashHelper2 accessHashHelper2)
+    IAccessHashHelper2 accessHashHelper2,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetOutboxReadDate, MyTelegram.Schema.IOutboxReadDate>
 {
     protected override async Task<MyTelegram.Schema.IOutboxReadDate> HandleCoreAsync(
@@ -66,7 +67,9 @@ internal sealed class GetOutboxReadDateHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
-        if (CurrentDate - messageReadModel!.Date > MyTelegramConsts.ChatReadMarkExpirePeriod)
+        var expirePeriod = appConfigHelper?.GetInt32Value("pm_read_date_expire_period", MyTelegramConsts.ChatReadMarkExpirePeriod)
+                           ?? MyTelegramConsts.ChatReadMarkExpirePeriod;
+        if (CurrentDate - messageReadModel!.Date > expirePeriod)
         {
             RpcErrors.RpcErrors400.MessageTooOld.ThrowRpcError();
         }

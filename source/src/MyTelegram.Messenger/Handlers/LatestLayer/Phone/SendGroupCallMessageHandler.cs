@@ -16,7 +16,8 @@ internal sealed class SendGroupCallMessageHandler(
     IObjectMessageSender objectMessageSender,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IUserConverterService? userConverterService = null,
-    IChatConverterService? chatConverterService = null)
+    IChatConverterService? chatConverterService = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<RequestSendGroupCallMessage, IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -52,9 +53,20 @@ internal sealed class SendGroupCallMessageHandler(
             channelAdminRightsChecker,
             RpcErrors.RpcErrors400.SendAsPeerInvalid);
 
+        var maxMessageLength = appConfigHelper?.GetInt32Value("group_call_message_length_limit", 128) ?? 128;
+        if (obj.AllowPaidStars is > 0 && maxMessageLength < 400)
+        {
+            // Paid tiers in stars_groupcall_message_limits allow up to 400 chars.
+            maxMessageLength = 400;
+        }
+        if (obj.Message?.Text != null && obj.Message.Text.Length > maxMessageLength)
+        {
+            RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
+        }
+
         // The message is styled text, so its entities are checked and legally nested before being
         // stored and echoed to every participant. See https://corefork.telegram.org/api/entities
-        MessageEntityValidator.Validate(obj.Message.Text, obj.Message.Entities);
+        MessageEntityValidator.Validate(obj.Message!.Text, obj.Message.Entities);
         obj.Message.Entities = new TVector<IMessageEntity>(
             MessageEntityNormalizer.Normalize(obj.Message.Text, obj.Message.Entities));
 
@@ -73,9 +85,10 @@ internal sealed class SendGroupCallMessageHandler(
         var requiredStars = groupCall.SendPaidMessagesStars.GetValueOrDefault(0);
         var allowPaidStars = obj.AllowPaidStars.GetValueOrDefault(0);
 
-        if (allowPaidStars < 0)
+        var maxPaidStars = appConfigHelper?.GetInt64Value("stars_groupcall_message_amount_max", 35000) ?? 35000;
+        if (allowPaidStars < 0 || allowPaidStars > maxPaidStars)
         {
-            RpcErrors.RpcErrors400.PaymentRequired.ThrowRpcError();
+            RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
             return null!;
         }
 

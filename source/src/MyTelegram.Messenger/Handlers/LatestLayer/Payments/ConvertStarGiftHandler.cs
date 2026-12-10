@@ -15,7 +15,8 @@ internal sealed class ConvertStarGiftHandler(
     IObjectMessageSender objectMessageSender,
     IQueryProcessor queryProcessor,
     IStarGiftAccessService access,
-    IStarGiftMessageService messages) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConvertStarGift, IBool>
+    IStarGiftMessageService messages,
+    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConvertStarGift, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestConvertStarGift obj)
     {
@@ -31,7 +32,7 @@ internal sealed class ConvertStarGiftHandler(
             RpcErrors.RpcErrors400.StargiftAlreadyConverted.ThrowRpcError();
         }
 
-        if (DateTime.UtcNow.ToTimestamp() - gift.Date > StarGiftLimits.ConvertPeriodMax)
+        if (DateTime.UtcNow.ToTimestamp() - gift.Date > StarGiftLimits.GetConvertPeriodMax(appConfigHelper))
         {
             StarGiftErrors.Throw("STARGIFT_CONVERT_TOO_OLD");
         }

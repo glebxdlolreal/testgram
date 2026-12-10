@@ -22,7 +22,8 @@ internal sealed class AddPollAnswerHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
     IMessageAppService messageAppService,
-    IChannelAppService channelAppService)
+    IChannelAppService channelAppService,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestAddPollAnswer, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Official per-option text limit for poll answers.</summary>
@@ -67,9 +68,10 @@ internal sealed class AddPollAnswerHandler(
             RpcErrors.RpcErrors400.PollAnswerInvalid.ThrowRpcError();
         }
 
-        // Official option-text limit is 100 chars; without a cap a multi-megabyte answer is stored,
+        // Official option-text limit (poll_answer_length_max); without a cap a multi-megabyte answer is stored,
         // pushed to every member and re-broadcast as a service message.
-        if (text!.Text.Length > MaxAnswerLength)
+        var maxAnswerLength = appConfigHelper?.GetInt32Value("poll_answer_length_max", MaxAnswerLength) ?? MaxAnswerLength;
+        if (text!.Text.Length > maxAnswerLength)
         {
             RpcErrors.RpcErrors400.PollAnswerInvalid.ThrowRpcError();
         }
@@ -88,6 +90,8 @@ internal sealed class AddPollAnswerHandler(
             input.UserId,
             CurrentDate);
 
+        var maxVoteOptions = appConfigHelper?.GetInt32Value("poll_answers_max", MyTelegramConsts.MaxVoteOptions) ?? MyTelegramConsts.MaxVoteOptions;
+
         // The aggregate enforces open_answers, the closed state, the option cap and duplicates,
         // and assigns the monotonic option id from PollState.NextOptionIndex.
         await commandBus.PublishAsync(new AddAnswerCommand(
@@ -95,7 +99,8 @@ internal sealed class AddPollAnswerHandler(
             input.ToRequestInfo(),
             input.UserId,
             answer,
-            CurrentDate));
+            CurrentDate,
+            maxVoteOptions));
 
         var updatedPollReadModel = await queryProcessor.ProcessAsync(new GetPollQuery(pollReadModel.PollId));
         var assignedAnswer = updatedPollReadModel?.Answers

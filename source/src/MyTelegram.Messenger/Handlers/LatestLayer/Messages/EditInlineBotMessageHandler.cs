@@ -35,7 +35,8 @@ internal sealed class EditInlineBotMessageHandler(
     ICommandBus commandBus,
     IDataEncryptionHelper dataEncryptionHelper,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
-    IUrlAuthService urlAuthService)
+    IUrlAuthService urlAuthService,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditInlineBotMessage, IBool>
 {
     private const string MessagesCollectionName = "eventflow-messagereadmodel";
@@ -51,7 +52,7 @@ internal sealed class EditInlineBotMessageHandler(
             RpcErrors.RpcErrors400.UserBotRequired.ThrowRpcError();
         }
 
-        MessageLengthHelper.ValidateMessage(obj.Message);
+        MessageLengthHelper.ValidateMessage(obj.Message, appConfigHelper);
 
         var (valid, ownerId, inlineMessageId, accessHash, isLegacy) = InlineBotMessageStore.Decode(obj.Id);
         if (!valid)
@@ -142,7 +143,7 @@ internal sealed class EditInlineBotMessageHandler(
                        (media == null && storedMedia is not null and not TMessageMediaEmpty);
         if (hasMedia)
         {
-            MessageLengthHelper.ValidateCaption(obj.Message, isPremium: false);
+            MessageLengthHelper.ValidateCaption(obj.Message, isPremium: false, appConfigHelper);
         }
         else if (string.IsNullOrEmpty(message) &&
                  (messageTextEdited || messageReadModel.EncryptedData is not { Length: > 0 }))

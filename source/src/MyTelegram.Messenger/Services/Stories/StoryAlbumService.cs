@@ -42,7 +42,10 @@ public interface IStoryAlbumService
 /// <see cref="StoryDocument.AlbumIds"/> and is maintained here.
 /// </para>
 /// </summary>
-public class StoryAlbumService(IMongoDatabase mongoDatabase, IFileReferenceHelper fileReferenceHelper) : IStoryAlbumService, ITransientDependency
+public class StoryAlbumService(
+    IMongoDatabase mongoDatabase,
+    IFileReferenceHelper fileReferenceHelper,
+    IStoryConfigProvider? storyConfigProvider = null) : IStoryAlbumService, ITransientDependency
 {
     private readonly IMongoCollection<StoryAlbumDocument> _albumCollection =
         mongoDatabase.GetCollection<StoryAlbumDocument>("story_albums");
@@ -57,8 +60,14 @@ public class StoryAlbumService(IMongoDatabase mongoDatabase, IFileReferenceHelpe
         string title,
         List<int> storyIds)
     {
-        var albumId = await NextAlbumIdAsync(ownerPeerId, ownerPeerType);
         var existingCount = await _albumCollection.CountDocumentsAsync(OwnerFilter(ownerPeerId, ownerPeerType));
+        var albumsLimit = storyConfigProvider?.GetAlbumsLimit() ?? 100;
+        if (albumsLimit > 0 && existingCount >= albumsLimit)
+        {
+            new RpcError(400, "ALBUMS_TOO_MUCH").ThrowRpcError();
+        }
+
+        var albumId = await NextAlbumIdAsync(ownerPeerId, ownerPeerType);
 
         var album = new StoryAlbumDocument
         {
@@ -104,6 +113,19 @@ public class StoryAlbumService(IMongoDatabase mongoDatabase, IFileReferenceHelpe
         if (storyIds.Count == 0)
         {
             return;
+        }
+
+        var albumStoriesLimit = storyConfigProvider?.GetAlbumStoriesLimit() ?? 1000;
+        if (albumStoriesLimit > 0)
+        {
+            var currentStories = await _storyCollection.CountDocumentsAsync(Builders<StoryDocument>.Filter.And(
+                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, ownerPeerId),
+                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, ownerPeerType),
+                Builders<StoryDocument>.Filter.AnyEq(s => s.AlbumIds, albumId)));
+            if (currentStories + storyIds.Count > albumStoriesLimit)
+            {
+                new RpcError(400, "ALBUM_STORIES_TOO_MUCH").ThrowRpcError();
+            }
         }
 
         await _storyCollection.UpdateManyAsync(

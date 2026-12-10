@@ -8,7 +8,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// lie within the <c>stars_stargift_resale_amount_*</c> / <c>ton_stargift_resale_amount_*</c> range.
 /// <para><c>See <a href="https://corefork.telegram.org/method/payments.updateStarGiftPrice"/> </c></para>
 /// </summary>
-internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, IStarGiftAccessService access)
+internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, IStarGiftAccessService access, IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestUpdateStarGiftPrice, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestUpdateStarGiftPrice obj)
@@ -41,6 +41,11 @@ internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, I
         var now = DateTime.UtcNow.ToTimestamp();
         if (amount > 0)
         {
+            if (!StarGiftLimits.IsResaleAllowed(isTon, appConfigHelper))
+            {
+                RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
+            }
+
             var lockedUntil = SavedStarGiftTlBuilder.Latest(unique.TransferLockedUntil, gift.CanResellAt);
             if (lockedUntil > now)
             {
@@ -48,8 +53,8 @@ internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, I
             }
 
             var (min, max) = isTon
-                ? (StarGiftLimits.ResaleTonMin, StarGiftLimits.ResaleTonMax)
-                : (StarGiftLimits.ResaleStarsMin, StarGiftLimits.ResaleStarsMax);
+                ? (StarGiftLimits.GetResaleTonMin(appConfigHelper), StarGiftLimits.GetResaleTonMax(appConfigHelper))
+                : (StarGiftLimits.GetResaleStarsMin(appConfigHelper), StarGiftLimits.GetResaleStarsMax(appConfigHelper));
             if (amount < min) StarGiftErrors.Throw("RESELL_STARS_TOO_FEW");
             if (amount > max) StarGiftErrors.Throw("RESELL_STARS_TOO_MUCH");
         }

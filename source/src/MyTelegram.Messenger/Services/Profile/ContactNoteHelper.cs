@@ -17,14 +17,15 @@ public static class ContactNoteHelper
     /// Normalizes a client-supplied <see cref="ITextWithEntities"/> into storage form.
     /// Empty or whitespace-only text returns <c>(null, null)</c>, clearing the note.
     /// </summary>
-    public static (string? Text, byte[]? EntitiesBytes) Normalize(ITextWithEntities? note)
+    public static (string? Text, byte[]? EntitiesBytes) Normalize(ITextWithEntities? note, IAppConfigHelper? appConfigHelper = null)
     {
         if (note == null || string.IsNullOrWhiteSpace(note.Text))
         {
             return (null, null);
         }
 
-        var text = TruncateCodePoints(note.Text, MaxLengthCodePoints);
+        var maxLen = Math.Max(1, appConfigHelper?.GetInt32Value("contact_note_length_limit", MaxLengthCodePoints) ?? MaxLengthCodePoints);
+        var text = TruncateCodePoints(note.Text, maxLen);
         if (string.IsNullOrWhiteSpace(text))
         {
             return (null, null);

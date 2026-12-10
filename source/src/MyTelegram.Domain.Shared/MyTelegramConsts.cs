@@ -99,13 +99,13 @@ public class MyTelegramConsts
     public const int UsernameMinLength = 5;
     public const int UsernameMaxLength = 32;
     public const int MaxRecentRepliersCount = 3;
-    public const int MaxVoteOptions = 10;
+    public const int MaxVoteOptions = 12;
 
     /// <summary>Minimum <c>close_period</c> accepted for a poll, in seconds.</summary>
     public const int MinPollClosePeriod = 5;
 
-    /// <summary>Maximum <c>close_period</c> accepted for a poll, in seconds.</summary>
-    public const int MaxPollClosePeriod = 600;
+    /// <summary>Maximum <c>close_period</c> accepted for a poll, in seconds (30 days, matching <c>poll_close_period_max</c>).</summary>
+    public const int MaxPollClosePeriod = 2628000;
 
     /// <summary>How many recent voters are exposed in <c>pollResults.recent_voters</c>.</summary>
     public const int MaxPollRecentVoters = 3;

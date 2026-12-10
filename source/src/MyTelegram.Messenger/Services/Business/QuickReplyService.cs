@@ -57,7 +57,8 @@ public sealed class QuickReplyService(
     IMongoDatabase mongoDatabase,
     IUserAppService userAppService,
     IMessageConverterService messageConverterService,
-    IObjectMessageSender objectMessageSender) : IQuickReplyService, ITransientDependency
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null) : IQuickReplyService, ITransientDependency
 {
     /// <summary>appConfig <c>quick_replies_limit</c>.</summary>
     public const int QuickRepliesLimit = MyTelegramConsts.QuickRepliesLimit;
@@ -67,11 +68,18 @@ public sealed class QuickReplyService(
 
     public const int MaxShortcutNameLength = 32;
 
+    private int GetQuickRepliesLimit() =>
+        appConfigHelper?.GetInt32Value("quick_replies_limit", QuickRepliesLimit) ?? QuickRepliesLimit;
+
+    private int GetQuickReplyMessagesLimit() =>
+        appConfigHelper?.GetInt32Value("quick_reply_messages_limit", QuickReplyMessagesLimit) ?? QuickReplyMessagesLimit;
+
     public async Task<QuickReplyItem> ResolveForSendAsync(long ownerUserId,
         IInputQuickReplyShortcut inputShortcut,
         Dictionary<string, QuickReplyItem> resolvedInThisRequest)
     {
-        if (TryTakeResolved(inputShortcut, resolvedInThisRequest, out var resolved))
+        var messagesLimit = GetQuickReplyMessagesLimit();
+        if (TryTakeResolved(inputShortcut, resolvedInThisRequest, messagesLimit, out var resolved))
         {
             return resolved;
         }
@@ -98,7 +106,7 @@ public sealed class QuickReplyService(
                 if (shortcut == null)
                 {
                     await userAppService.CheckAccountPremiumStatusAsync(ownerUserId);
-                    if (shortcuts.Count >= QuickRepliesLimit)
+                    if (shortcuts.Count >= GetQuickRepliesLimit())
                     {
                         RpcErrors.RpcErrors400.QuickRepliesTooMuch.ThrowRpcError();
                     }
@@ -118,7 +126,7 @@ public sealed class QuickReplyService(
         }
 
         var count = (await GetMessagesAsync(ownerUserId, [shortcut!.ShortcutId])).Count;
-        if (count >= QuickReplyMessagesLimit)
+        if (count >= messagesLimit)
         {
             RpcErrors.RpcErrors400.ReplyMessagesTooMuch.ThrowRpcError();
         }
@@ -133,7 +141,7 @@ public sealed class QuickReplyService(
     /// against the per-shortcut limit.
     /// </summary>
     private static bool TryTakeResolved(IInputQuickReplyShortcut inputShortcut,
-        Dictionary<string, QuickReplyItem> resolvedInThisRequest, out QuickReplyItem item)
+        Dictionary<string, QuickReplyItem> resolvedInThisRequest, int messagesLimit, out QuickReplyItem item)
     {
         var cached = inputShortcut switch
         {
@@ -148,7 +156,7 @@ public sealed class QuickReplyService(
             return false;
         }
 
-        if (cached.Count >= QuickReplyMessagesLimit)
+        if (cached.Count >= messagesLimit)
         {
             RpcErrors.RpcErrors400.ReplyMessagesTooMuch.ThrowRpcError();
         }
@@ -180,11 +188,11 @@ public sealed class QuickReplyService(
         var shortcut = FindByName(shortcuts, name);
         if (shortcut == null)
         {
-            return shortcuts.Count < QuickRepliesLimit;
+            return shortcuts.Count < GetQuickRepliesLimit();
         }
 
         var count = (await GetMessagesAsync(ownerUserId, [shortcut.ShortcutId])).Count;
-        return count < QuickReplyMessagesLimit;
+        return count < GetQuickReplyMessagesLimit();
     }
 
     public List<SendMessageInput> BuildSendInputs(RequestInfo requestInfo, long senderUserId, Peer toPeer,

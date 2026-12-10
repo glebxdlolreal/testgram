@@ -25,7 +25,8 @@ internal sealed class ToggleSuggestedPostApprovalHandler(
     IObjectMessageSender objectMessageSender,
     ICommandBus commandBus,
     IIdGenerator idGenerator,
-    IMessageEncryptionHelper messageEncryptionHelper)
+    IMessageEncryptionHelper messageEncryptionHelper,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestToggleSuggestedPostApproval, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
@@ -132,7 +133,7 @@ internal sealed class ToggleSuggestedPostApprovalHandler(
         {
             if (obj.ScheduleDate.HasValue)
             {
-                SuggestedPostHelper.ValidateScheduleDateRangeOrThrow(obj.ScheduleDate.Value, now);
+                SuggestedPostHelper.ValidateScheduleDateRangeOrThrow(obj.ScheduleDate.Value, now, appConfigHelper);
                 effectiveScheduleDate = obj.ScheduleDate.Value;
             }
             else if (suggested.ScheduleDate.HasValue)
@@ -153,9 +154,10 @@ internal sealed class ToggleSuggestedPostApprovalHandler(
             SuggestedPostRefundHelper.SettlementsCollection);
         var settlementId = SuggestedPostSettlementDocument.BuildId(monoforumPeer.PeerId, obj.MsgId);
 
+        var ageMinSeconds = SuggestedPostHelper.GetAgeMinSeconds(appConfigHelper);
         var (currency, grossAmount, isPaid) = ExtractPrice(suggested.Price);
         var (netWhole, netNanos, commissionPermille) = isPaid
-            ? SuggestedPostHelper.CalculateNetProceeds(currency, grossAmount)
+            ? SuggestedPostHelper.CalculateNetProceeds(currency, grossAmount, appConfigHelper)
             : (0L, 0, 0);
 
         // Atomic claim prevents concurrent double-approval / double-charging / double-publishing.
@@ -176,7 +178,7 @@ internal sealed class ToggleSuggestedPostApprovalHandler(
             CommissionPermille = commissionPermille,
             ApprovedAt = now,
             ScheduledFor = shouldSchedule ? effectiveScheduleDate : null,
-            AgeMinSeconds = SuggestedPostHelper.AgeMinSeconds,
+            AgeMinSeconds = ageMinSeconds,
             Status = SuggestedPostSettlementDocument.StatusClaiming,
         };
 
@@ -389,7 +391,7 @@ internal sealed class ToggleSuggestedPostApprovalHandler(
                 .Set(x => x.ScheduledChannelMsgId, null)
                 .Set(x => x.PublishedChannelMsgId, allocatedChannelMsgId)
                 .Set(x => x.PublishedAt, now)
-                .Set(x => x.SettleAt, now + SuggestedPostHelper.AgeMinSeconds);
+                .Set(x => x.SettleAt, now + ageMinSeconds);
         }
 
         await settlementsCol.UpdateOneAsync(

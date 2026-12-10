@@ -23,6 +23,18 @@ public interface IStoryConfigProvider
 
     /// <summary>Whether styled caption entities are allowed for this user, per <c>stories_entities</c>.</summary>
     bool AreEntitiesAllowed(bool isPremium);
+
+    /// <summary>Default story lifetime in seconds, per <c>story_expire_period</c>.</summary>
+    int GetExpirePeriod() => 86400;
+
+    /// <summary>Whether story posting is allowed for this user, per <c>stories_posting</c>.</summary>
+    bool IsPostingAllowed(bool isPremium) => true;
+
+    /// <summary>Max story albums per peer, per <c>stories_albums_limit</c>.</summary>
+    int GetAlbumsLimit() => 100;
+
+    /// <summary>Max stories per album, per <c>stories_album_stories_limit</c>.</summary>
+    int GetAlbumStoriesLimit() => 1000;
 }
 
 /// <summary>
@@ -80,6 +92,26 @@ public class StoryConfigProvider(IAppConfigHelper appConfigHelper) : IStoryConfi
             _ => false
         };
     }
+
+    public int GetExpirePeriod()
+    {
+        var period = GetInt("story_expire_period", 86400);
+        return period > 0 ? period : 86400;
+    }
+
+    public bool IsPostingAllowed(bool isPremium)
+    {
+        return GetString("stories_posting", "enabled") switch
+        {
+            "enabled" => true,
+            "premium" => isPremium,
+            _ => false
+        };
+    }
+
+    public int GetAlbumsLimit() => GetInt("stories_albums_limit", 100);
+
+    public int GetAlbumStoriesLimit() => GetInt("stories_album_stories_limit", 1000);
 
     private IJSONValue? FindValue(string key)
     {

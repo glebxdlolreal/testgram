@@ -22,7 +22,8 @@ internal sealed class AppendTodoListHandler(
     ICommandBus commandBus,
     IMessageAppService messageAppService,
     IPeerHelper peerHelper,
-    IChannelAppService channelAppService)
+    IChannelAppService channelAppService,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestAppendTodoList, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestAppendTodoList obj)
@@ -70,7 +71,7 @@ internal sealed class AppendTodoListHandler(
             RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
         }
 
-        TodoListHelper.ValidateAppendedItems(messageMediaToDo.Todo, obj.List);
+        TodoListHelper.ValidateAppendedItems(messageMediaToDo.Todo, obj.List, appConfigHelper);
 
         var todo = messageMediaToDo.Todo;
         todo.List = new TVector<ITodoItem>(todo.List.Concat(obj.List));

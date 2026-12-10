@@ -87,7 +87,8 @@ public sealed class ForumTopicService(
     IMessageConverterService messageConverterService,
     IChatConverterService chatConverterService,
     IUserConverterService userConverterService,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null)
     : IForumTopicService, ITransientDependency
 {
     private const int MinSearchQueryLength = 2;
@@ -650,6 +651,21 @@ public sealed class ForumTopicService(
         if (currentlyPinned == pinned)
         {
             new RpcError(400, "PINNED_TOPIC_NOT_MODIFIED").ThrowRpcError();
+        }
+
+        if (pinned)
+        {
+            var pinnedLimit = appConfigHelper?.GetInt32Value("topics_pinned_limit", 5) ?? 5;
+            if (pinnedLimit > 0)
+            {
+                var pinnedCount = await topicsCol.CountDocumentsAsync(Builders<BsonDocument>.Filter.And(
+                    Builders<BsonDocument>.Filter.Eq("ChannelId", channelId),
+                    Builders<BsonDocument>.Filter.Eq("Pinned", true)));
+                if (pinnedCount >= pinnedLimit)
+                {
+                    RpcErrors.RpcErrors400.PinnedDialogsTooMuch.ThrowRpcError();
+                }
+            }
         }
 
         var update = Builders<BsonDocument>.Update.Set("Pinned", pinned);

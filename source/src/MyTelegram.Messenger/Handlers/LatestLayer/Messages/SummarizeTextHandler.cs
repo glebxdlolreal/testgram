@@ -24,13 +24,19 @@ internal sealed class SummarizeTextHandler(
     IChannelAppService channelAppService,
     IAiTextService aiTextService,
     IAccessHashHelper2? accessHashHelper = null,
-    IMessageConverterService? messageConverterService = null)
+    IMessageConverterService? messageConverterService = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSummarizeText, MyTelegram.Schema.ITextWithEntities>
 {
     protected override async Task<MyTelegram.Schema.ITextWithEntities> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Messages.RequestSummarizeText obj)
     {
+        if (appConfigHelper != null && !appConfigHelper.GetBoolValue("summarize_enabled", true))
+        {
+            AiTextService.FeatureDisabledError.ThrowRpcError();
+        }
+
         if (obj.Peer == null)
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();

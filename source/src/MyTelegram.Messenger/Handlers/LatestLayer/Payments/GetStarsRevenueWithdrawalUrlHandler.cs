@@ -113,7 +113,8 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
         }
 
         var configuredUrl = options?.CurrentValue.Stars.WithdrawalUrl;
-        if (!string.IsNullOrWhiteSpace(configuredUrl))
+        if (!string.IsNullOrWhiteSpace(configuredUrl) &&
+            appConfigHelper.GetBoolValue("channel_revenue_withdrawal_enabled", true))
         {
             var currency = obj.Ton ? ChannelRevenueHelper.TonCurrency : ChannelRevenueHelper.StarsCurrency;
             var txId = StarsBalanceHelper.NewTransactionId();

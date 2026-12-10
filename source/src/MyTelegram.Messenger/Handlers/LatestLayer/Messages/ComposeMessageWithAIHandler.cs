@@ -16,9 +16,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ComposeMessageWithAIHandler(IAiTextService aiTextService)
+internal sealed class ComposeMessageWithAIHandler(
+    IAiTextService aiTextService,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestComposeMessageWithAI, MyTelegram.Schema.Messages.IComposedMessageWithAI>
 {
+    private const int DefaultTonePromptLengthMax = 1024;
+
     protected override async Task<MyTelegram.Schema.Messages.IComposedMessageWithAI> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Messages.RequestComposeMessageWithAI obj)
@@ -29,6 +33,16 @@ internal sealed class ComposeMessageWithAIHandler(IAiTextService aiTextService)
         }
 
         MessageEntityValidator.Validate(obj.Text!.Text, obj.Text.Entities);
+
+        if (obj.Tone is TInputAiComposeToneSingleUse { CustomPrompt: { Length: > 0 } customPrompt })
+        {
+            var promptLimit = appConfigHelper?.GetInt32Value("aicompose_tone_prompt_length_max", DefaultTonePromptLengthMax)
+                              ?? DefaultTonePromptLengthMax;
+            if (customPrompt.Length > promptLimit)
+            {
+                RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
+            }
+        }
 
         var tone = obj.Tone switch
         {

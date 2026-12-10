@@ -24,7 +24,8 @@ internal sealed class ToggleNoForwardsHandler(
     IChannelAppService channelAppService,
     IUserAppService userAppService,
     IQueryProcessor queryProcessor,
-    IRandomHelper randomHelper) : RpcResultObjectHandler<RequestToggleNoForwards, IUpdates>
+    IRandomHelper randomHelper,
+    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<RequestToggleNoForwards, IUpdates>
 {
     private static readonly RpcError RequestMsgExpired = new(400, "REQUEST_MSG_EXPIRED");
 
@@ -136,8 +137,11 @@ internal sealed class ToggleNoForwardsHandler(
                 return null!;
             }
 
+            var noForwardsExpirePeriod = appConfigHelper?.GetInt32Value(
+                "no_forwards_request_expire_period",
+                MyTelegramConsts.NoForwardsRequestExpirePeriod) ?? MyTelegramConsts.NoForwardsRequestExpirePeriod;
             if (reqAction.Expired ||
-                CurrentDate >= msg.Date + MyTelegramConsts.NoForwardsRequestExpirePeriod ||
+                CurrentDate >= msg.Date + noForwardsExpirePeriod ||
                 (state.Enabled && state.EnabledByUserId == peer.PeerId))
             {
                 RequestMsgExpired.ThrowRpcError();

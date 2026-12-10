@@ -25,7 +25,8 @@ public sealed class SuggestedPostSettlementProcessor(
     IQueryProcessor queryProcessor,
     IChannelAppService channelAppService,
     IObjectMessageSender? objectMessageSender,
-    ILogger<SuggestedPostSettlementProcessor> logger) : ITransientDependency
+    ILogger<SuggestedPostSettlementProcessor> logger,
+    IAppConfigHelper? appConfigHelper = null) : ITransientDependency
 {
     public async Task<int> ProcessOnceAsync(CancellationToken ct = default)
     {
@@ -112,7 +113,7 @@ public sealed class SuggestedPostSettlementProcessor(
                 else
                 {
                     (netAmount, netNanos, _) = SuggestedPostHelper.CalculateNetProceeds(
-                        doc.Currency, doc.EffectiveGrossAmount);
+                        doc.Currency, doc.EffectiveGrossAmount, appConfigHelper);
                 }
 
                 // Credit the broadcast channel revenue ledger now that the age_min hold period has passed.

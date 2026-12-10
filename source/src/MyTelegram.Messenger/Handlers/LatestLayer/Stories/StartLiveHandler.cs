@@ -24,7 +24,8 @@ internal sealed class StartLiveHandler(
     IFileReferenceHelper fileReferenceHelper,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     IStoryUpdatesSender? storyUpdatesSender = null,
-    IBoostLevelCalculator? boostLevelCalculator = null)
+    IBoostLevelCalculator? boostLevelCalculator = null,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<RequestStartLive, IUpdates>
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -48,7 +49,7 @@ internal sealed class StartLiveHandler(
         }
 
         var currentDate = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var period = 86400;
+        var period = storyConfigProvider.GetExpirePeriod();
         long expireDate = currentDate + period;
 
         var existingStory = await _storyCollection.Find(s =>
@@ -70,6 +71,28 @@ internal sealed class StartLiveHandler(
         }
 
         var isPremium = (await userAppService.GetAsync((long?)input.UserId))?.Premium ?? false;
+        if (!storyConfigProvider.IsPostingAllowed(isPremium))
+        {
+            var mode = storyConfigProvider.GetString("stories_posting", "enabled");
+            if (string.Equals(mode, "premium", StringComparison.OrdinalIgnoreCase))
+            {
+                RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
+            }
+            else
+            {
+                new RpcError(400, "STORIES_DISABLED").ThrowRpcError();
+            }
+        }
+
+        if (obj.SendPaidMessagesStars.HasValue)
+        {
+            var maxPaidStars = appConfigHelper?.GetInt64Value("stars_groupcall_message_amount_max", 35000) ?? 35000;
+            if (obj.SendPaidMessagesStars.Value < 0 || obj.SendPaidMessagesStars.Value > maxPaidStars)
+            {
+                RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+            }
+        }
+
         if (!string.IsNullOrEmpty(obj.Caption) && obj.Caption.Length > storyConfigProvider.GetCaptionLengthLimit(isPremium))
         {
             RpcErrors.RpcErrors400.MediaCaptionTooLong.ThrowRpcError();

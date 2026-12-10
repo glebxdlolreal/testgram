@@ -26,9 +26,22 @@ internal sealed class SetCustomVerificationHandler(
     IAccessHashHelper2 accessHashHelper,
     IFromMessagePeerResolver fromMessagePeerResolver,
     IChannelUpdateNotifier channelUpdateNotifier,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestSetCustomVerification, IBool>
 {
+    public SetCustomVerificationHandler(
+        IUserAppService userAppService,
+        IChannelAppService channelAppService,
+        IBotVerificationStore botVerificationStore,
+        IBotOwnershipChecker botOwnershipChecker,
+        IAccessHashHelper2 accessHashHelper,
+        IFromMessagePeerResolver fromMessagePeerResolver,
+        IChannelUpdateNotifier channelUpdateNotifier,
+        IObjectMessageSender objectMessageSender)
+        : this(userAppService, channelAppService, botVerificationStore, botOwnershipChecker, accessHashHelper, fromMessagePeerResolver, channelUpdateNotifier, objectMessageSender, null)
+    {
+    }
     /// <summary>
     /// Mirrors <c>bot_verification_description_length_limit</c> in <c>AppConfigHelper</c>, which is
     /// what clients read to pre-validate the field.
@@ -188,7 +201,7 @@ internal sealed class SetCustomVerificationHandler(
     /// The bot's own description wins when it is allowed to set one, then the organisation's default,
     /// and finally the wording the official server falls back to.
     /// </summary>
-    private static (string Text, byte[]? EntitiesBytes) ResolveDescription(
+    private (string Text, byte[]? EntitiesBytes) ResolveDescription(
         BotVerifierSettingsDocument settings,
         ITextWithEntities? customDescription)
     {
@@ -201,7 +214,9 @@ internal sealed class SetCustomVerificationHandler(
             customDescription != null &&
             !string.IsNullOrWhiteSpace(customDescription.Text))
         {
-            if (System.Text.Encoding.UTF8.GetByteCount(customDescription.Text) > DescriptionLengthLimit)
+            var descLimit = appConfigHelper?.GetInt32Value("bot_verification_description_length_limit", DescriptionLengthLimit)
+                            ?? DescriptionLengthLimit;
+            if (System.Text.Encoding.UTF8.GetByteCount(customDescription.Text) > descLimit)
             {
                 throw new RpcException(new RpcError(400, "DESCRIPTION_TOO_LONG"));
             }

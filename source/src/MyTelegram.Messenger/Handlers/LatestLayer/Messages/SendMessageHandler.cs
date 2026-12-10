@@ -91,17 +91,18 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, IWebPageScraperService? webPageScraperService = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
+internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, IWebPageScraperService? webPageScraperService = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendMessage obj)
     {
         if (string.IsNullOrWhiteSpace(obj.Message))
             RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
 
-        if (obj.Message.Length > MessageLengthHelper.MessageLengthMax)
+        var fastMsgLimit = MessageLengthHelper.GetFastPathMessageLimit(appConfigHelper);
+        if (obj.Message.Length > fastMsgLimit)
         {
             var sender = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
-            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false);
+            MessageLengthHelper.ValidateMessage(obj.Message, sender?.Premium ?? false, appConfigHelper);
         }
 
         var dedupKey = $"sendmsg:{input.UserId}:{obj.RandomId}";
@@ -190,7 +191,8 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             linkedBroadcastChannel,
             obj.ScheduleDate,
             CurrentDate,
-            obj.QuickReplyShortcut != null);
+            obj.QuickReplyShortcut != null,
+            appConfigHelper);
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
         long? paidMessageStars = null;
         if (toPeer.PeerType == PeerType.User && paidMessagesPolicyService != null)

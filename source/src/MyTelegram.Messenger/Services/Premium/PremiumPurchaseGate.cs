@@ -29,10 +29,20 @@ public interface IPremiumPurchaseGate
 }
 
 /// <inheritdoc cref="IPremiumPurchaseGate" />
-public sealed class PremiumPurchaseGate(IMongoDatabase mongoDatabase)
+public sealed class PremiumPurchaseGate(IMongoDatabase mongoDatabase, IAppConfigHelper? appConfigHelper = null)
     : PurchaseBlockList(mongoDatabase, CollectionName), IPremiumPurchaseGate, ISingletonDependency
 {
     public const string CollectionName = "premium-purchase-blocks";
+
+    public override Task<bool> IsBlockedAsync(long userId)
+    {
+        if (appConfigHelper?.GetBoolValue("premium_purchase_blocked", false) == true)
+        {
+            return Task.FromResult(true);
+        }
+
+        return base.IsBlockedAsync(userId);
+    }
 
     /// <summary>The one "Premium unavailable" error the API documents (payments.canPurchaseStore).</summary>
     protected override void ThrowBlocked() => RpcErrors.RpcErrors406.PremiumCurrentlyUnavailable.ThrowRpcError();

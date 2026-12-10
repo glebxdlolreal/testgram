@@ -27,7 +27,8 @@ public sealed record ChatInviteSubscriptionPricing(int Period, long Amount)
     public static ChatInviteSubscriptionPricing? Validate(IStarsSubscriptionPricing? pricing,
         bool broadcast,
         bool requestNeeded,
-        int? usageLimit)
+        int? usageLimit,
+        IAppConfigHelper? appConfigHelper = null)
     {
         if (pricing is not TStarsSubscriptionPricing p)
         {
@@ -39,9 +40,11 @@ public sealed record ChatInviteSubscriptionPricing(int Period, long Amount)
             RpcErrors.RpcErrors400.SubscriptionPeriodInvalid.ThrowRpcError();
         }
 
+        var maxAmount = appConfigHelper?.GetInt64Value("stars_subscription_amount_max", MaxAmount) ?? MaxAmount;
+
         // Only broadcast channels can be subscribed to, and a paid link can neither gate on admin
         // approval nor cap the number of subscribers.
-        if (!broadcast || requestNeeded || usageLimit is > 0 || p.Amount <= 0 || p.Amount > MaxAmount)
+        if (!broadcast || requestNeeded || usageLimit is > 0 || p.Amount <= 0 || p.Amount > maxAmount)
         {
             RpcErrors.RpcErrors400.PricingChatInvalid.ThrowRpcError();
         }

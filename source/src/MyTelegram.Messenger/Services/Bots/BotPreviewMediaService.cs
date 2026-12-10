@@ -27,7 +27,8 @@ public interface IBotPreviewMediaService
 public sealed class BotPreviewMediaService(
     IMongoDatabase mongoDatabase,
     IMediaHelper mediaHelper,
-    IFileReferenceHelper fileReferenceHelper) : IBotPreviewMediaService, ITransientDependency
+    IFileReferenceHelper fileReferenceHelper,
+    IAppConfigHelper? appConfigHelper = null) : IBotPreviewMediaService, ITransientDependency
 {
     public const string CollectionName = "bot_preview_media";
     private const int MaxPreviewsPerLang = 12;
@@ -44,7 +45,8 @@ public sealed class BotPreviewMediaService(
 
         var collection = GetCollection();
         var existingDocs = await FindByBotAndLangAsync(collection, botUserId, normalizedLang);
-        if (existingDocs.Count >= MaxPreviewsPerLang)
+        var maxPreviews = appConfigHelper?.GetInt32Value("bot_preview_medias_max", MaxPreviewsPerLang) ?? MaxPreviewsPerLang;
+        if (existingDocs.Count >= maxPreviews)
         {
             RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
         }

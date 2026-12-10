@@ -34,6 +34,9 @@ public static class SuggestedPostHelper
     /// </summary>
     public const string TransactionTitle = "Suggested Post";
 
+    public static int GetAgeMinSeconds(IAppConfigHelper? appConfigHelper = null) =>
+        appConfigHelper?.GetInt32Value("stars_suggested_post_age_min", AgeMinSeconds) ?? AgeMinSeconds;
+
     /// <summary>
     /// Validates and sanitizes a client-supplied <see cref="ISuggestedPost"/> for sending or forwarding
     /// into a monoforum. Strips client-set <c>accepted</c>/<c>rejected</c> flags so callers cannot forge
@@ -45,7 +48,8 @@ public static class SuggestedPostHelper
         IChannelReadModel? linkedBroadcastChannel,
         int? sendScheduleDate,
         int nowUnix,
-        bool hasQuickReplyShortcut = false)
+        bool hasQuickReplyShortcut = false,
+        IAppConfigHelper? appConfigHelper = null)
     {
         if (suggestedPost == null)
         {
@@ -73,11 +77,11 @@ public static class SuggestedPostHelper
             RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
         }
 
-        var price = ValidatePriceOrThrow(suggestedPost.Price);
+        var price = ValidatePriceOrThrow(suggestedPost.Price, appConfigHelper);
         var scheduleDate = suggestedPost.ScheduleDate;
         if (scheduleDate.HasValue)
         {
-            ValidateScheduleDateRangeOrThrow(scheduleDate.Value, nowUnix);
+            ValidateScheduleDateRangeOrThrow(scheduleDate.Value, nowUnix, appConfigHelper);
         }
 
         return CreateSanitized(price, scheduleDate, accepted: false, rejected: false);
@@ -88,7 +92,10 @@ public static class SuggestedPostHelper
     /// Drafts do not fail on slightly stale timestamps (matching TDLib <c>DraftMessage</c>), but still
     /// require a monoforum peer, valid price bounds, and non-forged acceptance flags.
     /// </summary>
-    public static TSuggestedPost? ValidateAndSanitizeForDraft(ISuggestedPost? suggestedPost, bool isMonoforum)
+    public static TSuggestedPost? ValidateAndSanitizeForDraft(
+        ISuggestedPost? suggestedPost,
+        bool isMonoforum,
+        IAppConfigHelper? appConfigHelper = null)
     {
         if (suggestedPost == null)
         {
@@ -100,7 +107,7 @@ public static class SuggestedPostHelper
             RpcErrors.RpcErrors400.SuggestedPostPeerInvalid.ThrowRpcError();
         }
 
-        var price = ValidatePriceOrThrow(suggestedPost.Price);
+        var price = ValidatePriceOrThrow(suggestedPost.Price, appConfigHelper);
         int? scheduleDate = suggestedPost.ScheduleDate is > 0 ? suggestedPost.ScheduleDate : null;
         if (suggestedPost.ScheduleDate is < 0)
         {
@@ -114,14 +121,20 @@ public static class SuggestedPostHelper
     /// Validates an explicit <c>schedule_date</c> (either when sending a suggested post or overriding the
     /// publish time in <c>messages.toggleSuggestedPostApproval</c>).
     /// </summary>
-    public static void ValidateScheduleDateRangeOrThrow(int scheduleDate, int nowUnix)
+    public static void ValidateScheduleDateRangeOrThrow(
+        int scheduleDate,
+        int nowUnix,
+        IAppConfigHelper? appConfigHelper = null)
     {
-        if (scheduleDate < nowUnix + FutureMinSeconds)
+        var futureMin = appConfigHelper?.GetInt32Value("stars_suggested_post_future_min", FutureMinSeconds) ?? FutureMinSeconds;
+        var futureMax = appConfigHelper?.GetInt32Value("stars_suggested_post_future_max", FutureMaxSeconds) ?? FutureMaxSeconds;
+
+        if (scheduleDate < nowUnix + futureMin)
         {
             RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
         }
 
-        if (scheduleDate > nowUnix + FutureMaxSeconds)
+        if (scheduleDate > nowUnix + futureMax)
         {
             RpcErrors.RpcErrors400.ScheduleDateTooLate.ThrowRpcError();
         }
@@ -187,7 +200,7 @@ public static class SuggestedPostHelper
         }
     }
 
-    public static IStarsAmount? ValidatePriceOrThrow(IStarsAmount? price)
+    public static IStarsAmount? ValidatePriceOrThrow(IStarsAmount? price, IAppConfigHelper? appConfigHelper = null)
     {
         if (price == null)
         {
@@ -197,7 +210,9 @@ public static class SuggestedPostHelper
         switch (price)
         {
             case TStarsAmount stars:
-                if (stars.Nanos != 0 || stars.Amount < StarsAmountMin || stars.Amount > StarsAmountMax)
+                var starsMin = appConfigHelper?.GetInt64Value("stars_suggested_post_amount_min", StarsAmountMin) ?? StarsAmountMin;
+                var starsMax = appConfigHelper?.GetInt64Value("stars_suggested_post_amount_max", StarsAmountMax) ?? StarsAmountMax;
+                if (stars.Nanos != 0 || stars.Amount < starsMin || stars.Amount > starsMax)
                 {
                     RpcErrors.RpcErrors400.SuggestedPostAmountInvalid.ThrowRpcError();
                 }
@@ -205,7 +220,9 @@ public static class SuggestedPostHelper
                 return new TStarsAmount { Amount = stars.Amount, Nanos = 0 };
 
             case TStarsTonAmount ton:
-                if (ton.Amount < TonAmountMin || ton.Amount > TonAmountMax)
+                var tonMin = appConfigHelper?.GetInt64Value("ton_suggested_post_amount_min", TonAmountMin) ?? TonAmountMin;
+                var tonMax = appConfigHelper?.GetInt64Value("ton_suggested_post_amount_max", TonAmountMax) ?? TonAmountMax;
+                if (ton.Amount < tonMin || ton.Amount > tonMax)
                 {
                     RpcErrors.RpcErrors400.SuggestedPostAmountInvalid.ThrowRpcError();
                 }
@@ -244,7 +261,8 @@ public static class SuggestedPostHelper
     /// </summary>
     public static (long NetWhole, int NetNanos, int CommissionPermille) CalculateNetProceeds(
         string currency,
-        long grossAmount)
+        long grossAmount,
+        IAppConfigHelper? appConfigHelper = null)
     {
         if (grossAmount <= 0)
         {
@@ -253,15 +271,21 @@ public static class SuggestedPostHelper
 
         if (currency == ChannelRevenueHelper.TonCurrency)
         {
-            var netNanotons = grossAmount * TonCommissionPermille / 1000L;
-            return (netNanotons, 0, TonCommissionPermille);
+            var tonCommission = Math.Clamp(
+                appConfigHelper?.GetInt32Value("ton_suggested_post_commission_permille", TonCommissionPermille) ?? TonCommissionPermille,
+                0, 1000);
+            var netNanotons = grossAmount * tonCommission / 1000L;
+            return (netNanotons, 0, tonCommission);
         }
 
         // 1 Star = 1_000_000_000 nanostars, so 1 millistar = 1_000_000 nanostars.
-        var totalMillistars = grossAmount * StarsCommissionPermille;
+        var starsCommission = Math.Clamp(
+            appConfigHelper?.GetInt32Value("stars_suggested_post_commission_permille", StarsCommissionPermille) ?? StarsCommissionPermille,
+            0, 1000);
+        var totalMillistars = grossAmount * starsCommission;
         var netWhole = totalMillistars / 1000L;
         var netNanos = (int)((totalMillistars % 1000L) * 1_000_000L);
-        return (netWhole, netNanos, StarsCommissionPermille);
+        return (netWhole, netNanos, starsCommission);
     }
 
     /// <summary>
