@@ -112,6 +112,59 @@ public class StarGiftTlBuilderTests
     }
 
     [Fact]
+    public void A_partially_sold_limited_gift_with_sale_dates_must_not_claim_sold_out()
+    {
+        // Bit 1 marks sold_out AND guards first_sale_date/last_sale_date. StarGiftPurchaseService
+        // records both dates from the very first purchase, so emitting them while supply remains
+        // sets bit 1 in TStarGift.CalculateFlags() and makes clients display the gift as sold out
+        // even when availability_remains > 0.
+        var gift = Build(new StarGiftDocument
+        {
+            GiftId = 5,
+            Limited = true,
+            SoldOut = false,
+            AvailabilityTotal = 500,
+            AvailabilityRemains = 499,
+            FirstSaleDate = 1796930089,
+            LastSaleDate = 1796930280,
+        });
+
+        gift.SoldOut.ShouldBeFalse();
+        gift.FirstSaleDate.ShouldBeNull();
+        gift.LastSaleDate.ShouldBeNull();
+
+        var rt = gift.ToBytes()!.AsMemory().ToTObject<TStarGift>();
+        rt.Limited.ShouldBeTrue();
+        rt.AvailabilityRemains.ShouldBe(499);
+        rt.AvailabilityTotal.ShouldBe(500);
+        rt.SoldOut.ShouldBeFalse();
+        rt.FirstSaleDate.ShouldBeNull();
+        rt.LastSaleDate.ShouldBeNull();
+    }
+
+    [Fact]
+    public void An_unlimited_gift_with_stale_availability_counts_must_not_claim_limited()
+    {
+        // Bit 0 marks limited AND guards availability_remains/availability_total.
+        var gift = Build(new StarGiftDocument
+        {
+            GiftId = 5,
+            Limited = false,
+            AvailabilityTotal = 500,
+            AvailabilityRemains = 499,
+        });
+
+        gift.Limited.ShouldBeFalse();
+        gift.AvailabilityRemains.ShouldBeNull();
+        gift.AvailabilityTotal.ShouldBeNull();
+
+        var rt = gift.ToBytes()!.AsMemory().ToTObject<TStarGift>();
+        rt.Limited.ShouldBeFalse();
+        rt.AvailabilityRemains.ShouldBeNull();
+        rt.AvailabilityTotal.ShouldBeNull();
+    }
+
+    [Fact]
     public void A_gift_whose_type_metadata_is_missing_still_round_trips()
     {
         // Live data has saved gifts referencing a GiftId absent from `star-gifts`.

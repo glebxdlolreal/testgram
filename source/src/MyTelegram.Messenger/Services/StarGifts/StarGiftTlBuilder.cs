@@ -53,7 +53,9 @@ public static class StarGiftTlBuilder
         extras ??= new StarGiftTlExtras();
 
         var hasAvailability = meta?.AvailabilityRemains is not null && meta.AvailabilityTotal is not null;
+        var isLimited = (meta?.Limited ?? false) && hasAvailability;
         var hasSaleDates = meta?.FirstSaleDate is not null && meta.LastSaleDate is not null;
+        var isSoldOut = (meta?.SoldOut ?? false) && hasSaleDates;
         var hasResale = extras.ResaleCount is > 0 && extras.ResellMinStars is > 0;
         var perUserRemains = extras.PerUserRemains ?? meta?.PerUserRemains;
         var hasPerUser = (meta?.LimitedPerUser ?? false) && meta!.PerUserTotal is not null && perUserRemains is not null;
@@ -70,12 +72,12 @@ public static class StarGiftTlBuilder
             Birthday = meta?.Birthday ?? false,
             RequirePremium = meta?.RequirePremium ?? false,
             PeerColorAvailable = meta?.PeerColorAvailable ?? false,
-            Limited = (meta?.Limited ?? false) && hasAvailability,
-            SoldOut = (meta?.SoldOut ?? false) && hasSaleDates,
-            AvailabilityRemains = hasAvailability ? meta!.AvailabilityRemains : null,
-            AvailabilityTotal = hasAvailability ? meta!.AvailabilityTotal : null,
-            FirstSaleDate = hasSaleDates ? meta!.FirstSaleDate : null,
-            LastSaleDate = hasSaleDates ? meta!.LastSaleDate : null,
+            Limited = isLimited,
+            SoldOut = isSoldOut,
+            AvailabilityRemains = isLimited ? meta!.AvailabilityRemains : null,
+            AvailabilityTotal = isLimited ? meta!.AvailabilityTotal : null,
+            FirstSaleDate = isSoldOut ? meta!.FirstSaleDate : null,
+            LastSaleDate = isSoldOut ? meta!.LastSaleDate : null,
             AvailabilityResale = hasResale ? extras.ResaleCount : null,
             ResellMinStars = hasResale ? extras.ResellMinStars : null,
             LimitedPerUser = hasPerUser,

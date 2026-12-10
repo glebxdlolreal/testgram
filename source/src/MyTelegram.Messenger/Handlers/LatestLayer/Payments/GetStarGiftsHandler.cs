@@ -51,9 +51,10 @@ internal sealed class GetStarGiftsHandler(
         var numbers = new List<long>();
         foreach (var g in gifts)
         {
-            numbers.AddRange([g.Id, g.Stars, g.ConvertStars, g.UpgradeStars ?? 0, g.AvailabilityRemains ?? -1,
-                g.SoldOut ? 1 : 0, g.AvailabilityResale ?? 0, g.ResellMinStars ?? 0, g.PerUserRemains ?? -1,
-                g.LockedUntilDate ?? 0, g.UpgradeVariants ?? 0, g.Title == null ? 0 : StarGiftCollectionHelper.StableStringHash(g.Title)]);
+            numbers.AddRange([g.Id, g.CalculateFlags(), g.Stars, g.ConvertStars, g.UpgradeStars ?? 0,
+                g.AvailabilityRemains ?? -1, g.SoldOut ? 1 : 0, g.AvailabilityResale ?? 0,
+                g.ResellMinStars ?? 0, g.PerUserRemains ?? -1, g.LockedUntilDate ?? 0,
+                g.UpgradeVariants ?? 0, g.Title == null ? 0 : StarGiftCollectionHelper.StableStringHash(g.Title)]);
         }
 
         if (numbers.Count == 0) return 0;
