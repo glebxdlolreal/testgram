@@ -12,7 +12,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetWebPageHandler(IWebPageScraperService webPageScraperService)
+internal sealed class GetWebPageHandler(
+    IWebPageScraperService webPageScraperService,
+    IUserConverterService? userConverterService = null,
+    IChatConverterService? chatConverterService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetWebPage, MyTelegram.Schema.Messages.IWebPage>
 {
     protected override async Task<MyTelegram.Schema.Messages.IWebPage> HandleCoreAsync(
@@ -25,12 +28,46 @@ internal sealed class GetWebPageHandler(IWebPageScraperService webPageScraperSer
         }
 
         var webPage = await webPageScraperService.GetWebPageAsync(obj.Url, obj.Hash, input.UserId);
+        var (users, chats) = await LoadReferencedPeersAsync(input, webPage);
 
         return new MyTelegram.Schema.Messages.TWebPage
         {
             Webpage = webPage ?? new TWebPageEmpty { Id = 0, Url = obj.Url },
-            Users = [],
-            Chats = []
+            Users = users,
+            Chats = chats
         };
+    }
+
+    private async Task<(TVector<IUser> Users, TVector<IChat> Chats)> LoadReferencedPeersAsync(
+        IRequestInput input,
+        MyTelegram.Schema.IWebPage? webPage)
+    {
+        var users = new TVector<IUser>();
+        var chats = new TVector<IChat>();
+        if (webPage is not Schema.TWebPage)
+        {
+            return (users, chats);
+        }
+
+        var (userIds, channelIds) = WebPagePeerCollector.Collect(webPage);
+        if (userIds.Count > 0 && userConverterService != null)
+        {
+            var resolvedUsers = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false);
+            foreach (var u in resolvedUsers)
+            {
+                users.Add(u);
+            }
+        }
+
+        if (channelIds.Count > 0 && chatConverterService != null)
+        {
+            var resolvedChats = await chatConverterService.GetChannelListAsync(input, channelIds.ToList());
+            foreach (var c in resolvedChats)
+            {
+                chats.Add(c);
+            }
+        }
+
+        return (users, chats);
     }
 }

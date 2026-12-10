@@ -25,7 +25,8 @@ internal sealed class ExportStoryLinkHandler(
     IMongoDatabase mongoDatabase,
     IUserAppService userAppService,
     IChannelAppService channelAppService,
-    IStoryAccessService storyAccessService)
+    IStoryAccessService storyAccessService,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<RequestExportStoryLink, IExportedStoryLink>
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -67,7 +68,7 @@ internal sealed class ExportStoryLinkHandler(
 
         return new TExportedStoryLink
         {
-            Link = $"https://t.me/{username}/s/{obj.Id}"
+            Link = TelegramDeepLinkHelper.GetStoryLink(username, obj.Id, serverOptions?.CurrentValue.JoinChatDomain)
         };
     }
 

@@ -5,6 +5,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.WebPages;
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
 public partial class MessageDomainEventHandler(
@@ -1493,6 +1494,11 @@ public partial class MessageDomainEventHandler(
                         AddTlPeer(orig.RecipientId);
                     }
                 }
+            }
+
+            if (item.Media is TMessageMediaWebPage webPageMedia)
+            {
+                WebPagePeerCollector.CollectInto(webPageMedia.Webpage, extraUserIds, extraChannelIds);
             }
         }
 

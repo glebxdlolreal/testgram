@@ -111,7 +111,7 @@ internal sealed class ExportInvoiceHandler(
 
         return new MyTelegram.Schema.Payments.TExportedInvoice
         {
-            Url = $"https://t.me/${storedInvoice.Slug}"
+            Url = TelegramDeepLinkHelper.GetInvoiceLink(storedInvoice.Slug, options?.Value.JoinChatDomain)
         };
     }
 }

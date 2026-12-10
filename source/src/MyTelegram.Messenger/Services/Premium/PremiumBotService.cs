@@ -89,7 +89,8 @@ public sealed partial class PremiumBotService(
     /// The deep link <c>premiumSubscriptionOption.bot_url</c> carries, as real Telegram sends it
     /// (<c>https://t.me/PremiumBot?start=12</c>); clients open it with an autostarted startBot.
     /// </summary>
-    public static string BotUrlFor(int months) => $"https://t.me/{MyTelegramConsts.PremiumBotUserName}?start={months}";
+    public static string BotUrlFor(int months, string? joinChatDomain = null) =>
+        TelegramDeepLinkHelper.GetBotStartLink(MyTelegramConsts.PremiumBotUserName, months.ToString(), joinChatDomain);
 
     public async Task HandleMessageAsync(IRequestInput input, string text)
     {

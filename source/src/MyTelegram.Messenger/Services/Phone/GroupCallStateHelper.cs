@@ -54,7 +54,8 @@ internal static class GroupCallStateHelper
             TInputGroupCall inputGroupCall => Filter(inputGroupCall),
             TInputGroupCallSlug slug => Builders<GroupCallDocument>.Filter.Or(
                 Builders<GroupCallDocument>.Filter.Eq(g => g.InviteHash, slug.Slug),
-                Builders<GroupCallDocument>.Filter.Eq(g => g.InviteLink, TelegramDeepLinkHelper.GetConferenceCallLink(slug.Slug))),
+                Builders<GroupCallDocument>.Filter.Eq(g => g.InviteLink, TelegramDeepLinkHelper.GetConferenceCallLink(slug.Slug)),
+                Builders<GroupCallDocument>.Filter.Regex(g => g.InviteLink, new MongoDB.Bson.BsonRegularExpression($"/call/{System.Text.RegularExpressions.Regex.Escape(slug.Slug)}$", "i"))),
             TInputGroupCallInviteMessage inviteMessage => Builders<GroupCallDocument>.Filter.ElemMatch(
                 g => g.InviteMessages,
                 invite => invite.UserId == userId && invite.MessageId == inviteMessage.MsgId),

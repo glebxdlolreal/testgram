@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.WebPages;
+
 namespace MyTelegram.Messenger.Services;
 
 /// <summary>
@@ -62,6 +64,11 @@ public static class MessagePeerReferences
 
         if (message.Media2 is TMessageMediaGiveawayResults giveawayResults &&
             giveawayResults.Winners?.Contains(userId) == true)
+        {
+            return true;
+        }
+
+        if (WebPagePeerCollector.ReferencesUser(message.Media2, userId))
         {
             return true;
         }
@@ -140,6 +147,11 @@ public static class MessagePeerReferences
 
         if (message.MessageAction is TMessageActionPrizeStars { BoostPeer: TPeerChannel prizeBoostChannel } &&
             prizeBoostChannel.ChannelId == channelId)
+        {
+            return true;
+        }
+
+        if (WebPagePeerCollector.ReferencesChannel(message.Media2, channelId))
         {
             return true;
         }

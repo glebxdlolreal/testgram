@@ -553,7 +553,7 @@ public sealed partial class PremiumBotService
             rows.Add(InlineRow(new TKeyboardInlineButton
             {
                 Text = $"{(russian ? "На" : "For")} {MonthsText(gift.Months, russian)} - {FormatPrice(amount, prices.Currency)}",
-                Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
+                Type = new TInlineButtonTypeUrl { Url = TelegramDeepLinkHelper.GetInvoiceLink(slug, serverOptions.CurrentValue.JoinChatDomain) }
             }));
         }
 
@@ -637,7 +637,7 @@ public sealed partial class PremiumBotService
                 row.Buttons.Add(new TKeyboardInlineButton
                 {
                     Text = $"{pack.Stars} ⭐️ ({FormatPrice(amount, prices.Currency)})",
-                    Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
+                    Type = new TInlineButtonTypeUrl { Url = TelegramDeepLinkHelper.GetInvoiceLink(slug, serverOptions.CurrentValue.JoinChatDomain) }
                 });
             }
 
@@ -860,7 +860,7 @@ public sealed partial class PremiumBotService
                 row.Buttons.Add(new TKeyboardInlineButton
                 {
                     Text = $"{quantity}x {months}{(russian ? "м." : "mo")} ({FormatPrice(amount, prices.Currency)})",
-                    Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
+                    Type = new TInlineButtonTypeUrl { Url = TelegramDeepLinkHelper.GetInvoiceLink(slug, serverOptions.CurrentValue.JoinChatDomain) }
                 });
             }
 
@@ -906,7 +906,7 @@ public sealed partial class PremiumBotService
                 Text = russian
                     ? $"{users} {Plural(users, "победитель", "победителя", "победителей")}, {perUserStars} ⭐️ каждому"
                     : $"{users} {(users == 1 ? "winner" : "winners")}, {perUserStars} ⭐️ each",
-                Type = new TInlineButtonTypeUrl { Url = $"https://t.me/${slug}" }
+                Type = new TInlineButtonTypeUrl { Url = TelegramDeepLinkHelper.GetInvoiceLink(slug, serverOptions.CurrentValue.JoinChatDomain) }
             });
         }
 

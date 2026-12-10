@@ -24,7 +24,8 @@ internal sealed class GetPremiumPromoHandler(
     IUserConverterService userConverterService,
     IOptions<PremiumOptions> premiumOptions,
     IPremiumPurchaseGate premiumPurchaseGate,
-    IPurchasePricing purchasePricing) : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetPremiumPromo, MyTelegram.Schema.Help.IPremiumPromo>
+    IPurchasePricing purchasePricing,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null) : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetPremiumPromo, MyTelegram.Schema.Help.IPremiumPromo>
 {
     protected override async Task<MyTelegram.Schema.Help.IPremiumPromo> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Help.RequestGetPremiumPromo obj)
     {
@@ -39,12 +40,12 @@ internal sealed class GetPremiumPromoHandler(
 
         promo.PeriodOptions = await premiumPurchaseGate.IsBlockedAsync(input.UserId)
             ? new TVector<IPremiumSubscriptionOption>()
-            : BuildPeriodOptions(premiumOptions.Value, await purchasePricing.ForUserAsync(input.UserId));
+            : BuildPeriodOptions(premiumOptions.Value, await purchasePricing.ForUserAsync(input.UserId), serverOptions?.CurrentValue.JoinChatDomain);
 
         return promo;
     }
 
-    private static TVector<IPremiumSubscriptionOption> BuildPeriodOptions(PremiumOptions premium, PurchasePrices prices)
+    private static TVector<IPremiumSubscriptionOption> BuildPeriodOptions(PremiumOptions premium, PurchasePrices prices, string? joinChatDomain)
     {
         var options = premium.GetPeriods()
             .Where(p => p.Subscription && p.Amount > 0)
@@ -54,7 +55,7 @@ internal sealed class GetPremiumPromoHandler(
                 Months = p.Months,
                 Currency = prices.Currency,
                 Amount = prices.Price(p.Amount),
-                BotUrl = PremiumBotService.BotUrlFor(p.Months),
+                BotUrl = PremiumBotService.BotUrlFor(p.Months, joinChatDomain),
                 StoreProduct = StoreProductFor(p.Months)
             })
             .ToList();

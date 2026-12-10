@@ -18,7 +18,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Chatlists;
 /// </remarks>
 internal sealed class EditExportedInviteHandler(
     IPeerHelper peerHelper,
-    IChatlistInviteStore chatlistInviteStore)
+    IChatlistInviteStore chatlistInviteStore,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<RequestEditExportedInvite, MyTelegram.Schema.IExportedChatlistInvite>
 {
     protected override async Task<MyTelegram.Schema.IExportedChatlistInvite> HandleCoreAsync(IRequestInput input,
@@ -67,7 +68,7 @@ internal sealed class EditExportedInviteHandler(
         return new MyTelegram.Schema.TExportedChatlistInvite
         {
             Title = invite!.Title,
-            Url = $"https://t.me/addlist/{invite.Slug}",
+            Url = TelegramDeepLinkHelper.GetChatlistLink(invite.Slug, serverOptions?.CurrentValue.JoinChatDomain),
             Peers = [.. invite.ToPeers().Select(p => p.ToPeer())]
         };
     }

@@ -293,6 +293,77 @@ public sealed class CloudThemeService(
         return await BuildThemeAsync(themeDoc!, input.UserId, normalizedFormat);
     }
 
+    public async Task<ThemeWebPageData?> GetThemeForWebPageAsync(
+        string slug,
+        long selfUserId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            return null;
+        }
+
+        var trimmed = slug.Trim();
+        var filter = Builders<BsonDocument>.Filter.Eq("Slug", trimmed);
+        var themeDoc = await Themes.Find(filter).FirstOrDefaultAsync(cancellationToken)
+                       ?? await ChatThemes.Find(filter).FirstOrDefaultAsync(cancellationToken);
+        if (themeDoc == null)
+        {
+            return null;
+        }
+
+        // Collect ALL uploaded platform documents (android, ios, tdesktop, macos) because
+        // Android scans webPageAttributeTheme.documents for application/x-tgtheme-android
+        // while tdesktop scans it for application/x-tgtheme-tdesktop.
+        var docIds = new HashSet<long>();
+        if (themeDoc.Contains("Documents") && themeDoc["Documents"].IsBsonDocument)
+        {
+            foreach (var element in themeDoc["Documents"].AsBsonDocument.Elements)
+            {
+                var id = element.Value.IsNumeric ? element.Value.ToInt64() : 0L;
+                if (id > 0)
+                {
+                    docIds.Add(id);
+                }
+            }
+        }
+
+        var legacyDocId = GetInt64(themeDoc, "DocumentId");
+        if (legacyDocId > 0)
+        {
+            docIds.Add(legacyDocId);
+        }
+
+        var documentsById = await LoadDocumentsByIdAsync(docIds);
+        var documents = docIds
+            .Where(documentsById.ContainsKey)
+            .Select(id => (MyTelegram.Schema.IDocument)documentsById[id])
+            .ToList();
+
+        var forChat = GetBool(themeDoc, "ForChat");
+        var emoticon = GetString(themeDoc, "Emoticon");
+        var settingsArray = themeDoc.Contains("Settings") && themeDoc["Settings"].IsBsonArray
+            ? themeDoc["Settings"].AsBsonArray
+            : null;
+        var settingsList = await ThemeSettingsSerializer.DeserializeAsync(
+            wallPaperCatalog,
+            settingsArray,
+            selfUserId,
+            fallbackEmoticon: forChat ? emoticon : null);
+
+        var title = GetString(themeDoc, "Title");
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = trimmed;
+        }
+
+        return new ThemeWebPageData(
+            Title: title,
+            Slug: GetString(themeDoc, "Slug") ?? trimmed,
+            Documents: documents,
+            Settings: settingsList?.FirstOrDefault());
+    }
+
     public async Task<MyTelegram.Schema.Account.IThemes> GetThemesAsync(
         long userId,
         string format,

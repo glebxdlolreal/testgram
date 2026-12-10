@@ -304,6 +304,7 @@ public sealed partial class WebPageScraperService : IWebPageScraperService, ITra
     private readonly IStoredFileStorage? _storedFileStorage;
     private readonly IFileReferenceHelper? _fileReferenceHelper;
     private readonly ICommandBus? _commandBus;
+    private readonly ITelegramLinkWebPageResolver? _telegramLinkResolver;
     private readonly HttpClient? _injectedHttpClient;
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _dnsResolver;
 
@@ -313,9 +314,10 @@ public sealed partial class WebPageScraperService : IWebPageScraperService, ITra
         ILogger<WebPageScraperService> logger,
         IStoredFileStorage? storedFileStorage = null,
         IFileReferenceHelper? fileReferenceHelper = null,
-        ICommandBus? commandBus = null)
+        ICommandBus? commandBus = null,
+        ITelegramLinkWebPageResolver? telegramLinkResolver = null)
         : this(mongoDatabase, options, logger, storedFileStorage, fileReferenceHelper, commandBus,
-            httpMessageHandler: null, dnsResolver: null)
+            httpMessageHandler: null, dnsResolver: null, telegramLinkResolver: telegramLinkResolver)
     {
     }
 
@@ -327,7 +329,8 @@ public sealed partial class WebPageScraperService : IWebPageScraperService, ITra
         IFileReferenceHelper? fileReferenceHelper,
         ICommandBus? commandBus,
         HttpMessageHandler? httpMessageHandler,
-        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver)
+        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver,
+        ITelegramLinkWebPageResolver? telegramLinkResolver = null)
     {
         _mongoDatabase = mongoDatabase;
         _options = options;
@@ -335,6 +338,7 @@ public sealed partial class WebPageScraperService : IWebPageScraperService, ITra
         _storedFileStorage = storedFileStorage;
         _fileReferenceHelper = fileReferenceHelper;
         _commandBus = commandBus;
+        _telegramLinkResolver = telegramLinkResolver;
         _dnsResolver = dnsResolver ?? Dns.GetHostAddressesAsync;
 
         if (httpMessageHandler != null)
@@ -427,6 +431,12 @@ public sealed partial class WebPageScraperService : IWebPageScraperService, ITra
             }
         }
 
+        var configuredHostCandidate = _telegramLinkResolver?.TryFindConfiguredDomainUrl(message);
+        if (configuredHostCandidate != null)
+        {
+            candidates.Add(configuredHostCandidate.Value);
+        }
+
         candidates.Sort((a, b) => a.Offset.CompareTo(b.Offset));
 
         foreach (var (_, raw) in candidates)
@@ -451,7 +461,20 @@ public sealed partial class WebPageScraperService : IWebPageScraperService, ITra
         }
 
         var normalizedUrl = NormalizeUrl(url);
-        if (normalizedUrl == null || !WebPageSsrfGuard.TryValidateUri(normalizedUrl, config.AllowPrivateIps, out var initialUri))
+        if (normalizedUrl == null)
+        {
+            return null;
+        }
+
+        // Internal links targeting the configured App:JoinChatDomain are exclusively resolved
+        // against local services/MongoDB (before SSRF checks, so custom .local/LAN domains work
+        // without AllowPrivateIps and missing local entities never leak to external HTTP scraping).
+        if (_telegramLinkResolver != null && _telegramLinkResolver.IsInternalTelegramLink(normalizedUrl))
+        {
+            return await _telegramLinkResolver.ResolveAsync(normalizedUrl, hash, userId, cancellationToken);
+        }
+
+        if (!WebPageSsrfGuard.TryValidateUri(normalizedUrl, config.AllowPrivateIps, out var initialUri))
         {
             return null;
         }

@@ -23,6 +23,7 @@ internal sealed class GetConfigHandler(
             BuildAdvertisedDcOptions(_options),
             _options.ThisDcId,
             dataCenterHelper.GetMediaDcId());
+        config.MeUrlPrefix = TelegramDeepLinkHelper.GetMeUrlPrefix(_options.JoinChatDomain);
 
         if (input.UserId != 0)
         {

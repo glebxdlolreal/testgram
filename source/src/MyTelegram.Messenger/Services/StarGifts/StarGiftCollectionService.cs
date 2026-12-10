@@ -11,6 +11,8 @@ public interface IStarGiftCollectionService
     Task DeleteAsync(IRequestInput input, IInputPeer peer, int collectionId);
     Task<List<IStarGiftCollection>> ListAsync(StarGiftOwner owner);
     Task<StarGiftCollectionDocument?> FindAsync(StarGiftOwner owner, int collectionId);
+    Task<(StarGiftCollectionDocument Collection, List<IDocument> Icons)?> GetPreviewAsync(
+        StarGiftOwner owner, int collectionId, int maxIcons = 4, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -181,6 +183,59 @@ public sealed class StarGiftCollectionService(IMongoDatabase mongoDatabase, ISta
     public Task<StarGiftCollectionDocument?> FindAsync(StarGiftOwner owner, int collectionId) =>
         Collections.Find(owner.CollectionFilter & Builders<StarGiftCollectionDocument>.Filter.Eq(d => d.CollectionId, collectionId))
             .FirstOrDefaultAsync()!;
+
+    public async Task<(StarGiftCollectionDocument Collection, List<IDocument> Icons)?> GetPreviewAsync(
+        StarGiftOwner owner, int collectionId, int maxIcons = 4, CancellationToken cancellationToken = default)
+    {
+        var doc = await Collections
+            .Find(owner.CollectionFilter & Builders<StarGiftCollectionDocument>.Filter.Eq(d => d.CollectionId, collectionId))
+            .FirstOrDefaultAsync(cancellationToken);
+        if (doc == null)
+        {
+            return null;
+        }
+
+        var icons = new List<IDocument>();
+        var items = doc.Items.Take(Math.Clamp(maxIcons, 1, 8)).ToList();
+        if (items.Count > 0)
+        {
+            var itemFilters = items.Select(ItemFilter).ToList();
+            var candidates = await mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts")
+                .Find(owner.SavedFilter & Builders<SavedStarGiftDocument>.Filter.Or(itemFilters))
+                .ToListAsync(cancellationToken);
+
+            var matched = new List<SavedStarGiftDocument>();
+            foreach (var item in items)
+            {
+                var gift = candidates.FirstOrDefault(g =>
+                    StarGiftCollectionHelper.Matches(item, g, g.MessageId > 0 ? g.MessageId : g.LocalMsgId));
+                if (gift != null)
+                {
+                    matched.Add(gift);
+                }
+            }
+
+            if (matched.Count > 0)
+            {
+                var builder = await SavedStarGiftTlBuilder.CreateAsync(mongoDatabase, matched);
+                foreach (var gift in matched)
+                {
+                    var icon = builder.BuildGift(gift) switch
+                    {
+                        TStarGift s => s.Sticker,
+                        TStarGiftUnique u => u.Attributes.OfType<TStarGiftAttributeModel>().FirstOrDefault()?.Document,
+                        _ => null
+                    };
+                    if (icon != null)
+                    {
+                        icons.Add(icon);
+                    }
+                }
+            }
+        }
+
+        return (doc, icons);
+    }
 
     /// <summary>The collection icon is the sticker of its first gift.</summary>
     private async Task<IStarGiftCollection> ToTlAsync(StarGiftCollectionDocument doc)

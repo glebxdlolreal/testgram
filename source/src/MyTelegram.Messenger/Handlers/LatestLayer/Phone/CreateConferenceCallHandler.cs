@@ -15,7 +15,8 @@ internal sealed class CreateConferenceCallHandler(
     IMongoDatabase mongoDatabase,
     IPeerHelper peerHelper,
     IGroupCallMediaServer mediaServer,
-    ILogger<CreateConferenceCallHandler> logger)
+    ILogger<CreateConferenceCallHandler> logger,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Phone.RequestCreateConferenceCall, MyTelegram.Schema.IUpdates>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -52,7 +53,7 @@ internal sealed class CreateConferenceCallHandler(
             InviteHash = GroupCallStateHelper.CreateInviteHash(),
             Date = GroupCallStateHelper.CurrentDate()
         };
-        call.InviteLink = TelegramDeepLinkHelper.GetConferenceCallLink(call.InviteHash);
+        call.InviteLink = TelegramDeepLinkHelper.GetConferenceCallLink(call.InviteHash, serverOptions?.CurrentValue.JoinChatDomain);
 
         GroupCallParticipantDoc? participant = null;
         GroupCallMediaJoinResult? media = null;

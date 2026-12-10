@@ -21,7 +21,8 @@ internal sealed class ConnectStarRefBotHandler(
     IChannelAppService? channelAppService = null,
     IBotOwnershipChecker? botOwnershipChecker = null,
     IAccessHashHelper2? accessHashHelper = null,
-    IAppConfigHelper? appConfigHelper = null)
+    IAppConfigHelper? appConfigHelper = null,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestConnectStarRefBot, MyTelegram.Schema.Payments.IConnectedStarRefBots>
 {
     protected override async Task<MyTelegram.Schema.Payments.IConnectedStarRefBots> HandleCoreAsync(
@@ -81,7 +82,7 @@ internal sealed class ConnectStarRefBotHandler(
         var prefixes = appConfigHelper?.GetStringListValue("starref_start_param_prefixes");
         var prefix = prefixes is { Count: > 0 } ? prefixes[0] : "_tgr_";
         var linkId = Guid.NewGuid().ToString("N")[..16];
-        var url = $"https://t.me/{botUser.UserName}?start={prefix}{linkId}";
+        var url = TelegramDeepLinkHelper.GetBotStartLink(botUser.UserName, $"{prefix}{linkId}", serverOptions?.CurrentValue.JoinChatDomain);
 
         var normalizedPeerType = peer.PeerType == PeerType.Channel ? PeerType.Channel : PeerType.User;
         var commissionPermille = (int)StarRefAffiliateHelper.ReadInt64(program, "commission_permille");

@@ -793,6 +793,7 @@ services:
       App__EncryptionConfig__IndexKeys__0__Id: ${App__EncryptionConfig__IndexKeys__0__Id}
       App__EncryptionConfig__IndexKeys__0__Key: ${App__EncryptionConfig__IndexKeys__0__Key}
       App__JoinChatDomain: ${App__JoinChatDomain:-https://t.me}
+      App__WebPages__SiteName: ${App__WebPages__SiteName:-${Portal__BrandName:-Testgram}}
       App__EditTimeLimit: ${App__EditTimeLimit:-172800}
       App__AdminLogRetentionSeconds: ${App__AdminLogRetentionSeconds:-172800}
       App__EnableFutureAuthToken: ${App__EnableFutureAuthToken:-True}
@@ -994,6 +995,7 @@ services:
       App__EncryptionConfig__IndexKeys__0__Id: ${App__EncryptionConfig__IndexKeys__0__Id}
       App__EncryptionConfig__IndexKeys__0__Key: ${App__EncryptionConfig__IndexKeys__0__Key}
       App__JoinChatDomain: ${App__JoinChatDomain:-https://t.me}
+      App__WebPages__SiteName: ${App__WebPages__SiteName:-${Portal__BrandName:-Testgram}}
       App__EditTimeLimit: ${App__EditTimeLimit:-172800}
       App__AdminLogRetentionSeconds: ${App__AdminLogRetentionSeconds:-172800}
       App__EnableFutureAuthToken: ${App__EnableFutureAuthToken:-True}

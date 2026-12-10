@@ -34,4 +34,10 @@ public class WebPageOptions
 
     /// <summary>Maximum number of HTTP redirects followed per fetch.</summary>
     public int MaxRedirects { get; set; } = 5;
+
+    /// <summary>
+    /// Brand / site name advertised on internal link previews (e.g. <c>Testgram</c>).
+    /// Bound from <c>App:WebPages:SiteName</c> (in docker-compose defaults to <c>Portal__BrandName</c> / <c>Testgram</c>).
+    /// </summary>
+    public string SiteName { get; set; } = "Testgram";
 }

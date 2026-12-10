@@ -14,7 +14,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetWebPagePreviewHandler(IWebPageScraperService webPageScraperService)
+internal sealed class GetWebPagePreviewHandler(
+    IWebPageScraperService webPageScraperService,
+    IUserConverterService? userConverterService = null,
+    IChatConverterService? chatConverterService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetWebPagePreview, MyTelegram.Schema.Messages.IWebPagePreview>
 {
     protected override async Task<MyTelegram.Schema.Messages.IWebPagePreview> HandleCoreAsync(
@@ -44,11 +47,35 @@ internal sealed class GetWebPagePreviewHandler(IWebPageScraperService webPageScr
             ? new TMessageMediaWebPage { Webpage = webPage }
             : new TMessageMediaEmpty();
 
+        var users = new TVector<IUser>();
+        var chats = new TVector<IChat>();
+        if (webPage is Schema.TWebPage)
+        {
+            var (userIds, channelIds) = WebPagePeerCollector.Collect(webPage);
+            if (userIds.Count > 0 && userConverterService != null)
+            {
+                var resolvedUsers = await userConverterService.GetUserListAsync(input, userIds.ToList(), false, false);
+                foreach (var u in resolvedUsers)
+                {
+                    users.Add(u);
+                }
+            }
+
+            if (channelIds.Count > 0 && chatConverterService != null)
+            {
+                var resolvedChats = await chatConverterService.GetChannelListAsync(input, channelIds.ToList());
+                foreach (var c in resolvedChats)
+                {
+                    chats.Add(c);
+                }
+            }
+        }
+
         return new TWebPagePreview
         {
             Media = media,
-            Users = [],
-            Chats = []
+            Users = users,
+            Chats = chats
         };
     }
 }

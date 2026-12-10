@@ -19,7 +19,8 @@ internal sealed class ExportGroupCallInviteHandler(
     IMongoDatabase mongoDatabase,
     IAccessHashHelper2 accessHashHelper2,
     IChannelAppService channelAppService,
-    IChannelAdminRightsChecker channelAdminRightsChecker)
+    IChannelAdminRightsChecker channelAdminRightsChecker,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Phone.RequestExportGroupCallInvite, MyTelegram.Schema.Phone.IExportedGroupCallInvite>
 {
     private readonly IMongoCollection<GroupCallDocument> _groupCallCollection =
@@ -46,7 +47,7 @@ internal sealed class ExportGroupCallInviteHandler(
                 changed = true;
             }
 
-            var link = TelegramDeepLinkHelper.GetConferenceCallLink(groupCall.InviteHash);
+            var link = TelegramDeepLinkHelper.GetConferenceCallLink(groupCall.InviteHash, serverOptions?.CurrentValue.JoinChatDomain);
             if (groupCall.InviteLink != link)
             {
                 groupCall.InviteLink = link;
@@ -85,7 +86,8 @@ internal sealed class ExportGroupCallInviteHandler(
             var link = TelegramDeepLinkHelper.GetGroupCallInviteLink(
                 channel.UserName,
                 groupCall.InviteHash,
-                channel.Broadcast);
+                channel.Broadcast,
+                serverOptions?.CurrentValue.JoinChatDomain);
 
             if (groupCall.InviteLink != link)
             {

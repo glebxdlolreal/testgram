@@ -23,7 +23,8 @@ internal sealed class GetBoostsStatusHandler(
     IPeerHelper peerHelper,
     IAccessHashHelper2 accessHashHelper2,
     IChannelAppService channelAppService,
-    IBoostLevelCalculator boostLevelCalculator)
+    IBoostLevelCalculator boostLevelCalculator,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<RequestGetBoostsStatus, IBoostsStatus>
 {
     protected override async Task<IBoostsStatus> HandleCoreAsync(IRequestInput input, RequestGetBoostsStatus obj)
@@ -84,7 +85,7 @@ internal sealed class GetBoostsStatusHandler(
         var myBoost = mySlots.Count > 0;
         TVector<int>? myBoostSlots = myBoost ? new TVector<int>(mySlots) : null;
 
-        var boostUrl = TelegramDeepLinkHelper.GetBoostLink(activeUsername, channelId);
+        var boostUrl = TelegramDeepLinkHelper.GetBoostLink(activeUsername, channelId, serverOptions?.CurrentValue.JoinChatDomain);
 
         var isAdmin = channel.CreatorId == input.UserId ||
                       channel.AdminList.Any(a => a.UserId == input.UserId);

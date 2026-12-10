@@ -8,6 +8,7 @@ using MyTelegram.Messenger.Services.Dice;
 using MyTelegram.Messenger.Services.GeoLive;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Scheduled;
+using MyTelegram.Messenger.Services.WebPages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -78,7 +79,8 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     MyTelegram.Messenger.Services.Bots.IUrlAuthService urlAuthService,
     IPaidMediaService paidMediaService,
     IChannelAppService? channelAppService = null,
-    IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
+    IAppConfigHelper? appConfigHelper = null,
+    IWebPageScraperService? webPageScraperService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditMessage obj)
     {
@@ -289,6 +291,50 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
 
             GeoLiveHelper.Validate(editGeoLive, forEdit: true);
             media = GeoLiveHelper.BuildEditedMedia(editGeoLive, oldGeoLive, messageReadModel.Date, CurrentDate);
+        }
+
+        if (obj.Media == null)
+        {
+            if (obj.NoWebpage && storedMedia is TMessageMediaWebPage)
+            {
+                media = new TMessageMediaEmpty();
+            }
+            else if (!obj.NoWebpage &&
+                     obj.Message != null &&
+                     webPageScraperService != null &&
+                     storedMedia is null or TMessageMediaEmpty or TMessageMediaWebPage)
+            {
+                var previewUrl = webPageScraperService.ExtractFirstUrl(obj.Message, obj.Entities);
+                if (!string.IsNullOrEmpty(previewUrl))
+                {
+                    try
+                    {
+                        var webPage = await webPageScraperService
+                            .GetWebPageAsync(previewUrl, hash: 0, userId: input.UserId)
+                            .WaitAsync(TimeSpan.FromMilliseconds(1500));
+                        if (webPage is Schema.TWebPage)
+                        {
+                            media = new TMessageMediaWebPage { Webpage = webPage };
+                        }
+                        else if (storedMedia is TMessageMediaWebPage)
+                        {
+                            media = new TMessageMediaEmpty();
+                        }
+                    }
+                    catch (TimeoutException)
+                    {
+                        // Do not block message edit on slow external URLs.
+                    }
+                    catch
+                    {
+                        // Best-effort webpage refresh during edit.
+                    }
+                }
+                else if (storedMedia is TMessageMediaWebPage)
+                {
+                    media = new TMessageMediaEmpty();
+                }
+            }
         }
 
         var hasEffectiveMedia = media != null

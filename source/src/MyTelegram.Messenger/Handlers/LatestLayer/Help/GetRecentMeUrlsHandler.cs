@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Help;
+using MyTelegram.Messenger.Services.WebPages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 
@@ -16,7 +17,8 @@ internal sealed class GetRecentMeUrlsHandler(
     IRecentMeUrlStore recentMeUrlStore,
     IMongoDatabase mongoDatabase,
     IUserConverterService userConverterService,
-    IChatConverterService chatConverterService)
+    IChatConverterService chatConverterService,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetRecentMeUrls, MyTelegram.Schema.Help.IRecentMeUrls>
 {
     private const string UsernameReadModelCollection = "eventflow-usernamereadmodel";
@@ -136,10 +138,12 @@ internal sealed class GetRecentMeUrlsHandler(
             _ => "unknown"
         };
 
+        var joinChatDomain = serverOptions?.CurrentValue.JoinChatDomain;
+        TelegramLinkDomainHelper.TryGetConfiguredUri(joinChatDomain, out var configuredUri);
         var url = referer.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
                   || referer.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             ? referer
-            : $"t.me/{slug}";
+            : $"{configuredUri.Authority}/{slug}";
 
         return new RecentMeUrlDocument
         {
@@ -153,22 +157,32 @@ internal sealed class GetRecentMeUrlsHandler(
         };
     }
 
-    private static string? ExtractSlug(string referer)
+    private string? ExtractSlug(string referer)
     {
         var trimmed = referer.Trim();
-        if (trimmed.StartsWith("https://t.me/", StringComparison.OrdinalIgnoreCase))
+        var joinChatDomain = serverOptions?.CurrentValue.JoinChatDomain;
+        TelegramLinkDomainHelper.TryGetConfiguredUri(joinChatDomain, out var configuredUri);
+        var authority = configuredUri.Authority;
+
+        var prefixes = new[]
         {
-            trimmed = trimmed["https://t.me/".Length..];
-        }
-        else if (trimmed.StartsWith("http://t.me/", StringComparison.OrdinalIgnoreCase))
+            $"https://{authority}/",
+            $"http://{authority}/",
+            $"{authority}/"
+        };
+
+        var matched = false;
+        foreach (var prefix in prefixes)
         {
-            trimmed = trimmed["http://t.me/".Length..];
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                trimmed = trimmed[prefix.Length..];
+                matched = true;
+                break;
+            }
         }
-        else if (trimmed.StartsWith("t.me/", StringComparison.OrdinalIgnoreCase))
-        {
-            trimmed = trimmed["t.me/".Length..];
-        }
-        else
+
+        if (!matched)
         {
             return null;
         }

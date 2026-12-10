@@ -205,6 +205,52 @@ public class StickerSetMapper(
             .ToList();
     }
 
+    public async Task<List<IDocument>> BuildPreviewDocumentsAsync(BsonDocument stickerSetDocument, int maxCount = 4,
+        CancellationToken cancellationToken = default)
+    {
+        var limit = Math.Clamp(maxCount, 1, 10);
+        var documentIds = stickerSetDocument.GetInt64List("DocumentIds").Take(limit).ToList();
+        if (documentIds.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await LoadDocumentRowsAsync(documentIds, cancellationToken);
+        var isEmojiSet = stickerSetDocument.GetBool("Emojis");
+        var textColor = stickerSetDocument.GetBool("TextColor");
+        var isMaskSet = stickerSetDocument.GetBool("Masks");
+        var altByDocumentId = StickerSetPackReader.BuildAltByDocumentId(stickerSetDocument, null);
+        var setId = stickerSetDocument.GetInt64("StickerSetId");
+        var setAccessHash = stickerSetDocument.GetInt64("AccessHash");
+        var inputSet = setId == 0 ? null : new TInputStickerSetID { Id = setId, AccessHash = setAccessHash };
+
+        var result = new List<IDocument>(documentIds.Count);
+        foreach (var documentId in documentIds)
+        {
+            if (!rows.TryGetValue(documentId, out var row))
+            {
+                continue;
+            }
+
+            result.Add(new TDocument
+            {
+                Id = documentId,
+                AccessHash = row.GetInt64("AccessHash"),
+                FileReference = fileReferenceHelper.Create(AccessHashType.Document, documentId),
+                Date = row.GetInt32("Date"),
+                MimeType = row.GetString("MimeType", "application/octet-stream"),
+                Size = row.GetInt64("Size"),
+                DcId = row.GetInt32("DcId") > 0 ? row.GetInt32("DcId") : MyTelegramConsts.MediaDcId,
+                Thumbs = StickerSetPackReader.ReadThumbs(row),
+                VideoThumbs = StickerSetPackReader.ReadVideoThumbs(row),
+                Attributes = BuildAttributes(row, inputSet, altByDocumentId.GetValueOrDefault(documentId),
+                    isEmojiSet, textColor, isMaskSet)
+            });
+        }
+
+        return result;
+    }
+
     private async Task<InstalledStickerSetDocument?> GetInstalledAsync(long userId, long stickerSetId,
         CancellationToken cancellationToken)
     {

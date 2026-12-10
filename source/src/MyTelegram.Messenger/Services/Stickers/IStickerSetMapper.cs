@@ -58,4 +58,12 @@ public interface IStickerSetMapper
     /// </summary>
     Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<long> documentIds,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Builds up to <paramref name="maxCount"/> preview sticker/custom-emoji documents for a
+    /// <c>webPageAttributeStickerSet</c> without requiring a live <see cref="IRequestInput"/>.
+    /// Outbound access hashes and file references are stamped on delivery.
+    /// </summary>
+    Task<List<IDocument>> BuildPreviewDocumentsAsync(BsonDocument stickerSetDocument, int maxCount = 4,
+        CancellationToken cancellationToken = default);
 }

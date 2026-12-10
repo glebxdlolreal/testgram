@@ -10,7 +10,9 @@ namespace MyTelegram.Messenger.Services.Payments;
 /// is sent without a keyboard, as before.
 /// See https://core.telegram.org/bots/api#sendinvoice (start_parameter)
 /// </summary>
-public sealed class ForwardedReplyMarkupProvider(IUserAppService userAppService)
+public sealed class ForwardedReplyMarkupProvider(
+    IUserAppService userAppService,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : IForwardedReplyMarkupProvider, ITransientDependency
 {
     public async Task<IReplyMarkup?> GetForwardedReplyMarkupAsync(MessageItem original)
@@ -45,7 +47,10 @@ public sealed class ForwardedReplyMarkupProvider(IUserAppService userAppService)
                     Style = buy.Style,
                     Type = new TInlineButtonTypeUrl
                     {
-                        Url = $"https://t.me/{bot.UserName}?start={Uri.EscapeDataString(startParam)}"
+                        Url = TelegramDeepLinkHelper.GetBotStartLink(
+                            bot.UserName,
+                            Uri.EscapeDataString(startParam),
+                            serverOptions?.CurrentValue.JoinChatDomain)
                     }
                 })
             })

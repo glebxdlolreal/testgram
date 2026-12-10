@@ -209,7 +209,7 @@ public sealed class BusinessBotNotifier(
         }
         peerSettings.BusinessBotId = connection.BotId;
         peerSettings.BusinessBotManageUrl = bot?.UserName != null
-            ? $"https://t.me/{bot.UserName}?start=bizChat{peerUserId}"
+            ? TelegramDeepLinkHelper.GetBotStartLink(bot.UserName, $"bizChat{peerUserId}", options.Value.JoinChatDomain)
             : $"tg://user?id={connection.BotId}";
         peerSettings.BusinessBotPaused = await connectionStore.IsPausedAsync(selfUserId, peerUserId);
         peerSettings.BusinessBotCanReply = connection.Rights.Reply;

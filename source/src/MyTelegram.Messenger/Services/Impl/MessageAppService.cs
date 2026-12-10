@@ -8,6 +8,7 @@ using MyTelegram.Messenger.Services.Entities;
 using MyTelegram.Messenger.Services.HistoryTTL;
 using MyTelegram.Messenger.Services.Scheduled;
 using MyTelegram.Messenger.Services.VideoProcessing;
+using MyTelegram.Messenger.Services.WebPages;
 
 namespace MyTelegram.Messenger.Services.Impl;
 
@@ -1879,6 +1880,10 @@ public class MessageAppService(
                             userIds.Add(winnerId);
                         }
                     }
+                    break;
+
+                case TMessageMediaWebPage mediaWebPage:
+                    WebPagePeerCollector.CollectInto(mediaWebPage.Webpage, userIds, channelIds);
                     break;
             }
         }
