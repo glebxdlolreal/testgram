@@ -77,11 +77,11 @@ public class AppConfigHashTests
 
         var map = entries.ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
 
-        // AI compose tones (custom saved tones not yet implemented -> saved/example limits truthfully 0)
+        // AI compose tones (saved tones are enabled; no generated examples)
         ((TJsonNumber)map["aicompose_tone_examples_num"]).Value.ShouldBe(0);
         ((TJsonNumber)map["aicompose_tone_prompt_length_max"]).Value.ShouldBe(1024);
-        ((TJsonNumber)map["aicompose_tone_saved_limit_default"]).Value.ShouldBe(0);
-        ((TJsonNumber)map["aicompose_tone_saved_limit_premium"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["aicompose_tone_saved_limit_default"]).Value.ShouldBe(5);
+        ((TJsonNumber)map["aicompose_tone_saved_limit_premium"]).Value.ShouldBe(20);
         ((TJsonNumber)map["aicompose_tone_title_length_max"]).Value.ShouldBe(12);
 
         // Polls
@@ -670,7 +670,7 @@ public class AppConfigHashTests
             (Task<ITextWithEntities>)sumMethod.Invoke(summarizeHandler, [reqInput.Object, new MyTelegram.Schema.Messages.RequestSummarizeText { Peer = new TInputPeerSelf(), Id = 1 }])!);
         sumEx.Message.ShouldBe("FEATURE_DISABLED");
 
-        var composeHandler = new ComposeMessageWithAIHandler(aiTextService.Object, helper);
+        var composeHandler = new ComposeMessageWithAIHandler(aiTextService.Object, Mock.Of<IAiComposeTones>(), helper);
         var composeMethod = typeof(ComposeMessageWithAIHandler).GetMethod("HandleCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var composeEx = await Should.ThrowAsync<RpcException>(() =>
             (Task<MyTelegram.Schema.Messages.IComposedMessageWithAI>)composeMethod.Invoke(composeHandler, [reqInput.Object, new MyTelegram.Schema.Messages.RequestComposeMessageWithAI

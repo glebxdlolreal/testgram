@@ -248,14 +248,12 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         // - StarGiftCollectibleService rejects minted/blockchain gifts as craft sources.
         SetConfig(target, "stargifts_craft_minted_first_source", new TJsonBool { Value = false });
         // - Unimplemented Layer 237 surfaces: merged resale collections, extra bot usernames, ephemeral welcome
-        //   messages, communities, and custom saved AI compose tones (built-in composeMessageWithAI still works).
+        //   messages and community linking.
         SetConfig(target, "stargifts_merged_resale_collections_limit", new TJsonNumber { Value = 0 });
         SetConfig(target, "bot_additional_usernames_limit", new TJsonNumber { Value = 0 });
         SetConfig(target, "ephemeral_welcome_messages_max", new TJsonNumber { Value = 0 });
         SetConfig(target, "community_peers_limit", new TJsonNumber { Value = 0 });
         SetConfig(target, "community_bot_peers_limit", new TJsonNumber { Value = 0 });
-        SetConfig(target, "aicompose_tone_saved_limit_default", new TJsonNumber { Value = 0 });
-        SetConfig(target, "aicompose_tone_saved_limit_premium", new TJsonNumber { Value = 0 });
         SetConfig(target, "aicompose_tone_examples_num", new TJsonNumber { Value = 0 });
         // - Omit inline/bot usernames that are not seeded on this server (only @gif and @PremiumBot exist).
         RemoveConfig(target, "old_wallet_bot_username");

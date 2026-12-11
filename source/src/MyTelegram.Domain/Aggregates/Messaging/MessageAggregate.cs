@@ -33,20 +33,31 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
     }
 
     [DoNotInheritRequestCommand]
-    public void UpdateMessageReactions(RequestInfo requestInfo, long senderUserId, List<Reaction> senderReactions)
+    public void UpdateMessageReactions(RequestInfo requestInfo, long senderUserId, List<Reaction> senderReactions,
+        Reaction? paid = null, int? settledCount = null)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
-        // The previous set is carried in the event so subscribers can report old_reactions to bots.
-        var oldReactions = _state.RecentReactions.ToList();
-
-        // Merge against authoritative state instead of trusting a full list precomputed by the caller
-        // from the (eventually consistent) read model. Two users reacting to the same message would
-        // otherwise each rebuild the list without the other's reaction and the second write would clobber
-        // the first. Keep everyone else's reactions untouched and replace only this sender's set; on an
-        // optimistic-concurrency retry EventFlow reloads state and re-runs this, so the merge always sees
-        // the latest reactions.
-        var reactions = _state.RecentReactions.Where(r => r.UserId != senderUserId).ToList();
-        reactions.AddRange(senderReactions);
+        var oldReactions = Reaction.CompactPaid(_state.RecentReactions);
+        List<Reaction> reactions;
+        if (paid == null)
+        {
+            reactions = oldReactions.Where(r => r.UserId != senderUserId || r.IsPaid).ToList();
+            reactions.AddRange(senderReactions.Where(r => !r.IsPaid));
+        }
+        else
+        {
+            var previous = oldReactions.FirstOrDefault(r => r.IsPaid && r.UserId == senderUserId);
+            reactions = oldReactions.Where(r => r != previous).ToList();
+            // Historical stars predate the settlement ledger. Add only its newly settled delta.
+            var previousTotal = previous?.SettledPaidCount ?? 0;
+            var total = Math.Max(previousTotal, settledCount ?? previousTotal);
+            var count = checked((previous?.Count ?? 0) + (total - previousTotal));
+            if (count > 0)
+            {
+                reactions.Add(settledCount.HasValue && settledCount <= previousTotal && previous != null
+                    ? previous : paid with { Count = count, SettledPaidCount = total });
+            }
+        }
 
         Emit(new MessageReactionsUpdatedEvent(requestInfo, _state.MessageItem, reactions, oldReactions));
     }

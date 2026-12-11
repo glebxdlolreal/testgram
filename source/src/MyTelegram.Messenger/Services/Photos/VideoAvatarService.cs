@@ -221,7 +221,7 @@ public sealed class VideoAvatarService(
                 // file-server writes the exact same (FileId, AccessHash, Date, Key, Iv) FileReadModel row,
                 // avoids running redundant ffmpeg inside file-server, and does not crash file-server on
                 // corrupt or non-standard video inputs before our validation runs.
-                var doc = await AssembleVideoDocumentViaSaveMediaAsync(input.Video!, videoFile.Name, input.UploaderUserId);
+                var doc = await UploadedVideo.AssembleAsync(mediaHelper, input.Video!, videoFile.Name, input.UploaderUserId);
                 photo = new TPhoto
                 {
                     Id = doc.Id,
@@ -482,27 +482,8 @@ public sealed class VideoAvatarService(
 
     private async Task<long> AssembleVideoViaSaveMediaAsync(IInputFile video, string fileName, long userId)
     {
-        var doc = await AssembleVideoDocumentViaSaveMediaAsync(video, fileName, userId);
+        var doc = await UploadedVideo.AssembleAsync(mediaHelper, video, fileName, userId);
         return doc.Id;
-    }
-
-    private async Task<TDocument> AssembleVideoDocumentViaSaveMediaAsync(IInputFile video, string fileName, long userId)
-    {
-        var safeName = string.IsNullOrWhiteSpace(fileName) ? "avatar.mp4" : fileName;
-        var media = await mediaHelper.SaveMediaAsync(new TInputMediaUploadedDocument
-        {
-            File = video,
-            MimeType = "video/mp4",
-            Attributes = [new TDocumentAttributeFilename { FileName = safeName }]
-        }, userId);
-
-        if (media is TMessageMediaDocument { Document: TDocument doc } && doc.Id != 0)
-        {
-            return doc;
-        }
-
-        RpcErrors.RpcErrors400.VideoFileInvalid.ThrowRpcError();
-        return null!;
     }
 
     private async Task CleanupFailedPhotoObjectsAsync(long photoId)

@@ -61,7 +61,7 @@ public class ReactionDomainEventHandler(
                             : string.IsNullOrEmpty(first.Emoticon)
                             ? new TReactionCustomEmoji { DocumentId = first.CustomEmojiDocumentId!.Value }
                             : (IReaction)new TReactionEmoji { Emoticon = first.Emoticon },
-                        Count = g.Count(),
+                        Count = g.Sum(r => r.Count),
                         ChosenOrder = viewerReactionOrders.TryGetValue(g.Key, out var order) ? order : (int?)null
                     };
                 })
@@ -296,7 +296,7 @@ public class ReactionDomainEventHandler(
                 .Select(g => (IReactionCount)new TReactionCount
                 {
                     Reaction = ToReaction(g.First()),
-                    Count = g.Count()
+                    Count = g.Sum(r => r.Count)
                 })
                 .ToList();
 
@@ -407,7 +407,7 @@ public class ReactionDomainEventHandler(
                         : peerId != 0
                             ? new TPeerChannel { ChannelId = peerId }
                             : new TPeerUser { UserId = g.Key },
-                    Count = g.Count()
+                    Count = g.Sum(r => r.Count)
                 };
             })
             .OrderByDescending(r => r.Count)

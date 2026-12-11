@@ -23,6 +23,7 @@ public class MessengerEventHandler(
 {
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
     private const uint InputTakeoutFileLocationConstructorId = 0x29be5899;
+    private const uint GetGroupCallStreamChannelsConstructorId = 0x1ab21940;
     private const uint GetFileHashesConstructorId = 0x9156982a;
     private const uint GetCdnFileHashesConstructorId = 0x91dc3f31;
     private const uint ReuploadCdnFileConstructorId = 0x9b2754a8;
@@ -235,7 +236,7 @@ public class MessengerEventHandler(
 
     private async Task<bool> TryRerouteGroupCallStreamFileAsync(DataReceivedEvent eventData, string sourceLane)
     {
-        if (eventData.ObjectId is GetFileHashesConstructorId
+        if (eventData.ObjectId is GetGroupCallStreamChannelsConstructorId or GetFileHashesConstructorId
             or GetCdnFileHashesConstructorId
             or ReuploadCdnFileConstructorId
             or GetWebFileConstructorId

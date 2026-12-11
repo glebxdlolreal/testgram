@@ -677,7 +677,10 @@ public class Layer237CompatShimsTests
                 ResultText = new TTextWithEntities { Text = "Hello!", Entities = [] }
             });
 
-        var handler = new ComposeMessageWithAIHandler(aiService.Object);
+        var savedTones = new Mock<IAiComposeTones>();
+        savedTones.Setup(s => s.PromptAsync(It.IsAny<IRequestInput>(), It.IsAny<TInputAiComposeToneSlug>())).ReturnsAsync("write like a pirate");
+        savedTones.Setup(s => s.PromptAsync(It.IsAny<IRequestInput>(), It.IsAny<TInputAiComposeToneID>())).ReturnsAsync("keep it brief");
+        var handler = new ComposeMessageWithAIHandler(aiService.Object, savedTones.Object);
         var text = new TTextWithEntities { Text = "hello", Entities = [] };
 
         IInputAiComposeTone?[] tones =
@@ -698,7 +701,7 @@ public class Layer237CompatShimsTests
             });
         }
 
-        observedTones.ShouldBe(["formal", "pirate_style", "sound enthusiastic", "4242", null]);
+        observedTones.ShouldBe(["formal", "write like a pirate", "sound enthusiastic", "keep it brief", null]);
     }
 
     [Fact]

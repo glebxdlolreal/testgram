@@ -67,22 +67,12 @@ internal sealed class SendReactionHandler(
         var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
         await ValidateAsync(input, peer, isSavedMessages, messageReadModel!, previousOwnReactions, newUserReactions);
 
-        // Only this user's reactions are carried; the aggregate keeps everyone else's from its
-        // authoritative state so a concurrent reaction by another user is never clobbered.
-        // Paid reactions are managed by messages.sendPaidReaction and must survive a plain sendReaction,
-        // so the caller's own paid reactions are preserved here.
-        var ownPaidReactions = messageReadModel!.RecentReactions2?
-            .Where(r => r.SenderUserId == input.UserId && r.Reaction is TReactionPaid)
-            .Select(r => new Reaction(r.SenderUserId, null, null, r.Date, IsPaid: true))
-            .ToList() ?? [];
-
-        var ownReactions = new List<Reaction>(ownPaidReactions);
-        ownReactions.AddRange(newUserReactions.Select(r => r switch
+        var ownReactions = newUserReactions.Select(r => r switch
         {
             TReactionEmoji emoji => new Reaction(input.UserId, emoji.Emoticon, null, CurrentDate, obj.Big),
             TReactionCustomEmoji custom => new Reaction(input.UserId, null, custom.DocumentId, CurrentDate, obj.Big),
             _ => throw new InvalidOperationException("Unsupported reaction type")
-        }));
+        }).ToList();
 
         var messageId = MessageId.Create(ownerPeerId, obj.MsgId);
         await PublishReactionsAsync(messageId, input, ownReactions);

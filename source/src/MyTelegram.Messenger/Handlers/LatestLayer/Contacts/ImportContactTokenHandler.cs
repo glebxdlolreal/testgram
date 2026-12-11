@@ -27,14 +27,17 @@ internal sealed class ImportContactTokenHandler(
         var doc = await mongoDatabase.GetCollection<BsonDocument>("contact_tokens")
             .Find(Builders<BsonDocument>.Filter.Eq("_id", obj.Token))
             .FirstOrDefaultAsync();
-        if (doc == null || doc.GetValue("Expires", 0).ToInt32() < CurrentDate)
+        var owner = doc == null
+            ? await Services.PaidMessages.NoPaidMessagesTokens.ResolveContactAsync(mongoDatabase, obj.Token)
+            : doc.GetValue("Expires", 0).ToInt32() >= CurrentDate ? doc["UserId"].ToInt64() : (long?)null;
+        if (owner == null)
         {
             RpcErrors.RpcErrors400.ImportTokenInvalid.ThrowRpcError();
         }
 
         return await userConverterService.GetUserAsync(
             input,
-            doc.GetValue("UserId", 0L).ToInt64(),
+            owner!.Value,
             skipSetContactProperties: false,
             skipPrivacy: false);
     }

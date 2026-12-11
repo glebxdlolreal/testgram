@@ -38,6 +38,7 @@ public sealed class FileDownloadLaneRouter(
     private const uint InputGroupCallStreamConstructorId = 0x0598a92a;
     private const uint InputTakeoutFileLocationConstructorId = 0x29be5899;
     private const uint UploadMediaLayerNConstructorId = 0x519bc2b1;
+    private const uint GetGroupCallStreamChannelsConstructorId = 0x1ab21940;
     private const uint GetFileHashesConstructorId = 0x9156982a;
     private const uint GetCdnFileHashesConstructorId = 0x91dc3f31;
     private const uint ReuploadCdnFileConstructorId = 0x9b2754a8;
@@ -46,7 +47,7 @@ public sealed class FileDownloadLaneRouter(
     private const int FloodErrorCode = 420;
 
     private static bool IsMessengerHandledUploadRpc(uint objectId) => objectId is
-        GetFileHashesConstructorId
+        GetGroupCallStreamChannelsConstructorId or GetFileHashesConstructorId
         or GetCdnFileHashesConstructorId
         or ReuploadCdnFileConstructorId
         or GetWebFileConstructorId

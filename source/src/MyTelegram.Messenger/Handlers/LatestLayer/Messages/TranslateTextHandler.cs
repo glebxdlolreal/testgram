@@ -34,6 +34,10 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class TranslateTextHandler(
     IPeerHelper peerHelper,
+    IAccessHashHelper2 accessHashHelper,
+    IFromMessagePeerResolver fromMessage,
+    IChannelAppService channelAppService,
+    IMessageConverterService messageConverterService,
     IQueryProcessor queryProcessor,
     IUserAppService userAppService,
     ITextTranslationClient translationClient,
@@ -120,9 +124,19 @@ internal sealed class TranslateTextHandler(
     private async Task<List<Item>> LoadMessagesAsync(IRequestInput input,
         MyTelegram.Schema.Messages.RequestTranslateText obj)
     {
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (obj.Peer == null)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
 
-        if (peer == null)
+        if (obj.Peer is TInputPeerUserFromMessage user)
+            await fromMessage.ResolveUserIdAsync(input, user.Peer, user.MsgId, user.UserId);
+        else if (obj.Peer is TInputPeerChannelFromMessage channelPeer)
+            await fromMessage.ResolveChannelIdAsync(input, channelPeer.Peer, channelPeer.MsgId, channelPeer.ChannelId);
+        else
+            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer!);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer?.PeerType is not (PeerType.Self or PeerType.User or PeerType.Chat or PeerType.Channel))
         {
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
@@ -131,8 +145,21 @@ internal sealed class TranslateTextHandler(
         // copy; a channel numbers them once for everybody. Same rule messages.getMessages applies.
         var ownerPeerId = peer!.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
 
+        var restrictToOwnTopic = false;
+        if (peer.PeerType is PeerType.Channel or PeerType.Chat)
+        {
+            var channel = await channelAppService.GetAsync((long?)peer.PeerId);
+            if (channel == null || channel.IsDeleted || !await channelAppService.HasReadAccessAsync(input.UserId, channel))
+            {
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+            }
+
+            restrictToOwnTopic = channel!.IsMonoforum &&
+                !await MonoforumAccessHelper.CanManageAllTopicsAsync(channel, input.UserId, channelAppService);
+        }
+
         var requested = obj.Id!.ToList();
-        var messageIds = requested.Select(p => MessageId.Create(ownerPeerId, p).Value).ToList();
+        var messageIds = requested.Distinct().Select(p => MessageId.Create(ownerPeerId, p).Value).ToList();
 
         var messages = await queryProcessor.ProcessAsync(new GetMessagesByIdListQuery(messageIds));
         var byId = messages.ToDictionary(p => p.MessageId);
@@ -141,12 +168,23 @@ internal sealed class TranslateTextHandler(
 
         foreach (var id in requested)
         {
-            if (!byId.TryGetValue(id, out var message))
+            if (!byId.TryGetValue(id, out var message) || message.OwnerPeerId != ownerPeerId ||
+                message.ToPeerId != peer.PeerId ||
+                !(message.ToPeerType == peer.PeerType ||
+                  (message.ToPeerType is PeerType.Self or PeerType.User && peer.PeerType is PeerType.Self or PeerType.User)) ||
+                (restrictToOwnTopic && !MonoforumAccessHelper.IsOwnTopic(message.SavedPeerId, input.UserId)))
             {
                 RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
             }
 
-            items.Add(new Item(message!.Message ?? string.Empty, ReadEntities(message)));
+            var text = message!.Message;
+            if (string.IsNullOrEmpty(text) && message.EncryptedData is { Length: > 0 } encrypted &&
+                !messageConverterService.TryDecryptMessage(message.OwnerPeerId, message.MessageId, encrypted, out text))
+            {
+                RpcErrors.RpcErrors500.TranslateReqFailed.ThrowRpcError();
+            }
+
+            items.Add(new Item(text ?? string.Empty, ReadEntities(message)));
         }
 
         return items;

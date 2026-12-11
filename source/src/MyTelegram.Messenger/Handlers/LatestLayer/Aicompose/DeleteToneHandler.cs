@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Ai;
+using MyTelegram.Schema.AiCompose;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.AiCompose;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class DeleteToneHandler : RpcResultObjectHandler<MyTelegram.Schema.AiCompose.RequestDeleteTone, IBool>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/aicompose.deleteTone</summary>
+internal sealed class DeleteToneHandler(IAiComposeTones tones) : RpcResultObjectHandler<RequestDeleteTone, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.AiCompose.RequestDeleteTone obj)
-    {
-        return Task.FromResult<IBool>(new TBoolTrue());
-    }
+    protected override Task<IBool> HandleCoreAsync(IRequestInput input, RequestDeleteTone obj) =>
+        tones.DeleteAsync(input, obj.Tone);
 }
-

@@ -83,6 +83,30 @@ public class HlsGroupCallStreamPartTests
     }
 
     [Fact]
+    public void ManifestGapsAdvanceTimeWithoutAdvertisingMissingBytes()
+    {
+        var service = new HlsGroupCallStreamService(null!, null!, NullLogger<HlsGroupCallStreamService>.Instance);
+        var manifest = service.ParseMediaManifestForTests("http://rtmp-server:8888/live/test/video.m3u8", """
+            #EXTM3U
+            #EXT-X-PROGRAM-DATE-TIME:2026-11-01T15:00:00.000Z
+            #EXTINF:1,
+            first.mp4
+            #EXT-X-GAP
+            #EXTINF:1,
+            gap.mp4
+            #EXTINF:1,
+            third.mp4
+            #EXT-X-PART:DURATION=0.5,URI="missing.mp4",GAP=YES
+            #EXT-X-PART:DURATION=0.5,URI="part.mp4",INDEPENDENT=YES
+            """);
+        var start = DateTimeOffset.Parse("2026-11-01T15:00:00Z").ToUnixTimeMilliseconds();
+        manifest.Segments.Select(s => s.TimestampMs).ShouldBe([start, start + 2000]);
+        manifest.Parts.Single().TimestampMs.ShouldBe(start + 3500);
+        Should.Throw<RpcException>(() => HlsGroupCallStreamService.SelectWindow(manifest, start + 500, start + 2500, true))
+            .RpcError.Message.ShouldBe("TIME_TOO_SMALL");
+    }
+
+    [Fact]
     public void Window_StartsOnTheKeyframeBeforeItAndWaitsForTheWholeSecond()
     {
         var service = new HlsGroupCallStreamService(null!, null!, NullLogger<HlsGroupCallStreamService>.Instance);

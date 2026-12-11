@@ -167,7 +167,9 @@ public class LogFixesRegressionTests
         var svc = new StoryMediaService(
             mediaHelper.Object,
             new Mock<IMongoDatabase>().Object,
-            NullLogger<StoryMediaService>.Instance);
+            NullLogger<StoryMediaService>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.VideoProcessing.IStoredFileStorage>(),
+            Mock.Of<MyTelegram.Messenger.Services.VideoProcessing.IVideoTranscoder>());
 
         var info = await svc.SaveStoryMediaAsync(
             new TInputMediaUploadedPhoto

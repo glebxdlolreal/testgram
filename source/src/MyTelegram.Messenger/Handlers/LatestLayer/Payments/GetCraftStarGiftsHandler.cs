@@ -51,19 +51,9 @@ internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase) : R
             : new Dictionary<string, SavedStarGiftDocument>();
 
         var gifts = new TVector<ISavedStarGift>();
-        var nowForCooldown = DateTime.UtcNow.ToTimestamp();
         foreach (var uniqueDoc in uniqueDocs)
         {
             savedBySlug.TryGetValue(uniqueDoc.Slug, out var saved);
-            var cooldownAt = uniqueDoc.TransferLockedUntil;
-            if (cooldownAt.HasValue && cooldownAt.Value <= nowForCooldown) cooldownAt = null;
-            var canTransferAt = LaterTimestamp(saved?.CanTransferAt, cooldownAt);
-            if (canTransferAt.HasValue && canTransferAt.Value <= nowForCooldown) canTransferAt = null;
-            var canResellAt = LaterTimestamp(saved?.CanResellAt, cooldownAt);
-            if (canResellAt.HasValue && canResellAt.Value <= nowForCooldown) canResellAt = null;
-            var canCraftAt = LaterTimestamp(saved?.CanCraftAt, cooldownAt);
-            if (canCraftAt.HasValue && canCraftAt.Value <= nowForCooldown) canCraftAt = null;
-
             gifts.Add(new TSavedStarGift
             {
                 Gift = UniqueStarGiftHelper.ToTl(
@@ -84,9 +74,6 @@ internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase) : R
                 NameHidden = saved?.NameHidden ?? uniqueDoc.NameHidden,
                 PinnedToTop = saved?.PinnedToTop ?? false,
                 GiftNum = saved?.GiftNum ?? uniqueDoc.Num,
-                CanTransferAt = canTransferAt,
-                CanResellAt = canResellAt,
-                CanCraftAt = canCraftAt,
             });
         }
 
@@ -98,17 +85,5 @@ internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase) : R
             Chats = new TVector<IChat>(),
             Users = new TVector<IUser>(),
         };
-    }
-
-    private static int? LaterTimestamp(params int?[] values)
-    {
-        int? result = null;
-        foreach (var value in values)
-        {
-            if (value.HasValue && (!result.HasValue || value.Value > result.Value))
-                result = value.Value;
-        }
-
-        return result;
     }
 }

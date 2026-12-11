@@ -1,25 +1,11 @@
-
+using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Schema.AiCompose;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.AiCompose;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetTonesHandler : RpcResultObjectHandler<MyTelegram.Schema.AiCompose.RequestGetTones, MyTelegram.Schema.AiCompose.ITones>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/aicompose.getTones</summary>
+internal sealed class GetTonesHandler(IAiComposeTones tones) : RpcResultObjectHandler<RequestGetTones, ITones>
 {
-    protected override async Task<MyTelegram.Schema.AiCompose.ITones> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.AiCompose.RequestGetTones obj)
-    {
-        return new TTones
-        {
-            Tones = [
-
-            ],
-            Users = [],
-        };
-    }
+    protected override Task<ITones> HandleCoreAsync(IRequestInput input, RequestGetTones obj) =>
+        tones.GetAsync(input, null, obj.Hash);
 }
-

@@ -100,7 +100,7 @@ internal sealed class UpdatePinnedMessageHandler(ICommandBus commandBus, IPeerHe
         var messageText = messageItem.Message ?? string.Empty;
         if (string.IsNullOrEmpty(messageText) && messageItem.EncryptedData is { Length: > 0 })
         {
-            messageText = messageConverterService.DecryptMessage(peer.PeerId, messageItem.MessageId, messageItem.EncryptedData.Value);
+            messageText = messageConverterService.DecryptMessage(messageItem.OwnerPeerId, messageItem.MessageId, messageItem.EncryptedData.Value);
         }
 
         // The pinned flag is what tells the client whether the entry is a pin or an unpin.

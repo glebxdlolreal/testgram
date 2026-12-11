@@ -81,11 +81,10 @@ public class SavedStarGiftDocument
     public int? GiftNum { get; set; }
     public bool PrepaidUpgrade { get; set; }
     public string? PrepaidUpgradeHash { get; set; }
-    public int? CanTransferAt { get; set; } // Unix timestamp - can't transfer before this date
-    public int? CanResellAt { get; set; }  // won from auction — cannot be resold
-
-    // Layer 223+ craft field
-    public int? CanCraftAt { get; set; }   // Unix timestamp - can't craft before this date
+    // Legacy fields retained for compatibility with existing MongoDB documents.
+    public int? CanTransferAt { get; set; }
+    public int? CanResellAt { get; set; }
+    public int? CanCraftAt { get; set; }
 
     // Sticker fields
     public long DocumentId { get; set; }

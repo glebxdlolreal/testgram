@@ -37,9 +37,6 @@ public static class StarGiftLimits
     /// <summary><c>ton_stargift_resale_commission_permille</c>.</summary>
     public const int ResaleTonCommissionPermille = 900;
 
-    /// <summary>Cooldown before a freshly upgraded/acquired collectible may be transferred or resold.</summary>
-    public const int TransferCooldownSeconds = 21 * 24 * 60 * 60;
-
     /// <summary>Default price of <c>inputInvoiceStarGiftDropOriginalDetails</c> when the gift type sets none.</summary>
     public const long DefaultDropOriginalDetailsStars = 25;
 
@@ -120,5 +117,4 @@ public static class StarGiftErrors
     public static void SavedIdEmpty() => RpcErrors.RpcErrors400.SavedIdEmpty.ThrowRpcError();
     public static void PeerInvalid() => RpcErrors.RpcErrors400.StargiftPeerInvalid.ThrowRpcError();
     public static void CollectionIdInvalid() => Throw("COLLECTION_ID_INVALID");
-    public static void TooEarly(string kind, int seconds) => Throw($"STARGIFT_{kind}_TOO_EARLY_{Math.Max(1, seconds)}");
 }

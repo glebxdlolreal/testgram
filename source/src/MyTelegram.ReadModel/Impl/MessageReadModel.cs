@@ -604,26 +604,27 @@ public class MessageReadModel : IMessageReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<MessageAggregate, MessageId, MessageReactionsUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        var reactions = domainEvent.AggregateEvent.Reactions;
+        var reactions = Reaction.CompactPaid(domainEvent.AggregateEvent.Reactions);
         var counts = new Dictionary<long, ReactionCount>();
         foreach (var r in reactions)
         {
             var id = r.GetReactionId();
             if (counts.TryGetValue(id, out var existing))
-                existing.Count++;
+                existing.Count += r.Count;
             else
                 counts[id] = new ReactionCount(
                     r.IsPaid ? new TReactionPaid()
                         : string.IsNullOrEmpty(r.Emoticon)
                         ? new TReactionCustomEmoji { DocumentId = r.CustomEmojiDocumentId!.Value }
                         : (IReaction)new TReactionEmoji { Emoticon = r.Emoticon },
-                    1, r.Emoticon, r.CustomEmojiDocumentId);
+                    r.Count, r.Emoticon, r.CustomEmojiDocumentId);
         }
         Reactions = counts.Values.ToList();
         RecentReactions2 = reactions.Select(r => new MessagePeerReaction
         {
             PeerId = new Peer(PeerType.User, r.UserId),
             SenderUserId = r.UserId,
+            Count = r.Count,
             Date = r.Date ?? 0,
             Reaction = r.IsPaid ? new TReactionPaid()
                 : string.IsNullOrEmpty(r.Emoticon)
@@ -772,7 +773,7 @@ public class MessageReadModel : IMessageReadModel,
                             : new Peer(PeerType.User, g.Key),
                     Anonymous = anonymous,
                     SenderUserId = g.Key,
-                    Count = g.Count()
+                    Count = g.Sum(r => r.Count)
                 };
             })
             .OrderByDescending(r => r.Count)

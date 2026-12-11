@@ -183,7 +183,7 @@ internal sealed class GetChannelDifferenceHandler(
                     channelMemberReadModel, dto.MessageList);
             }
 
-            var maxPts = 0;
+            var maxPts = obj.Pts;
             if (updatesReadModels.Count > 0)
             {
                 maxPts = updatesReadModels.Max(p => p.Pts);
@@ -192,6 +192,7 @@ internal sealed class GetChannelDifferenceHandler(
             var allUpdateList = StoredUpdateNormalizer.Normalize(
                 updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? [])).ToList();
 
+            await RestoreServiceMessagesAsync(input.UserId, channelId, allUpdateList);
             if (messagesFilter != null)
             {
                 allUpdateList = FilterUpdatesByRanges(allUpdateList, messagesFilter);
@@ -268,6 +269,49 @@ internal sealed class GetChannelDifferenceHandler(
 
         RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
         return null!;
+    }
+
+    private async Task RestoreServiceMessagesAsync(long userId, long channelId, List<IUpdate> updates)
+    {
+        var incomplete = updates.Select(u => u switch
+            {
+                TUpdateNewChannelMessage n => n.Message as TMessageService,
+                TUpdateEditChannelMessage e => e.Message as TMessageService,
+                _ => null
+            })
+            .OfType<TMessageService>().Where(m => m.Action == null || m.PeerId == null).ToList();
+        if (incomplete.Count == 0)
+            return;
+
+        var ids = incomplete.Select(m => m.Id).Distinct().Select(id => MessageId.Create(channelId, id).Value).ToList();
+        var sources = (await queryProcessor.ProcessAsync(new GetMessagesByIdListQuery(ids)))
+            .ToDictionary(m => m.MessageId);
+        var unavailable = new HashSet<int>();
+        foreach (var message in incomplete)
+        {
+            message.PeerId ??= new TPeerChannel { ChannelId = channelId };
+            if (message.Action != null)
+                continue;
+            if (sources.TryGetValue(message.Id, out var source) &&
+                (source.MessageAction != null || !string.IsNullOrEmpty(source.MessageActionData)) &&
+                messageConverterService?.ToMessage(userId, source) is TMessageService restored)
+            {
+                message.Action = restored.Action;
+                message.SavedPeerId ??= restored.SavedPeerId;
+            }
+            else
+            {
+                // A historic update can outlive its source message. The page still consumes its pts.
+                unavailable.Add(message.Id);
+            }
+        }
+
+        updates.RemoveAll(u => u switch
+        {
+            TUpdateNewChannelMessage { Message: TMessageService m } => m.Action == null && unavailable.Contains(m.Id),
+            TUpdateEditChannelMessage { Message: TMessageService m } => m.Action == null && unavailable.Contains(m.Id),
+            _ => false
+        });
     }
 
     private async Task<MyTelegram.Schema.Updates.IChannelDifference> BuildChannelDifferenceTooLongAsync(

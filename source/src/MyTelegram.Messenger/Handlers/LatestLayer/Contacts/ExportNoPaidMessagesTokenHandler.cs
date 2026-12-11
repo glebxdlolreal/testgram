@@ -1,17 +1,19 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.PaidMessages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class ExportNoPaidMessagesTokenHandler : RpcResultObjectHandler<MyTelegram.Schema.Contacts.RequestExportNoPaidMessagesToken, MyTelegram.Schema.IExportedNoPaidMessagesToken>
+/// <summary>Exports a QR exemption for paid messages. See https://core.telegram.org/method/contacts.exportNoPaidMessagesToken</summary>
+internal sealed class ExportNoPaidMessagesTokenHandler(IMongoDatabase database, IUserAppService users,
+    IOptions<MyTelegramMessengerServerOptions> options)
+    : RpcResultObjectHandler<RequestExportNoPaidMessagesToken, IExportedNoPaidMessagesToken>
 {
-    protected override Task<MyTelegram.Schema.IExportedNoPaidMessagesToken> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Contacts.RequestExportNoPaidMessagesToken obj)
+    protected override async Task<IExportedNoPaidMessagesToken> HandleCoreAsync(IRequestInput input, RequestExportNoPaidMessagesToken obj)
     {
-        throw new NotImplementedException();
+        var owner = await users.GetAsync(input.UserId);
+        if (owner == null || owner.IsDeleted == true)
+            RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
+        return await NoPaidMessagesTokens.ExportAsync(database, input.UserId, owner!.UserName,
+            ExportContactTokenHandler.NormalizeDomain(options.Value.JoinChatDomain), obj.Temporary, obj.Revoke, CurrentDate);
     }
 }
-

@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Schema;
+using MyTelegram.Messenger.Services.VideoProcessing;
 
 namespace MyTelegram.Messenger.Services.Stories;
 
@@ -54,13 +55,24 @@ public interface IStoryMediaService
 public class StoryMediaService(
     IMediaHelper mediaHelper,
     IMongoDatabase mongoDatabase,
-    ILogger<StoryMediaService> logger) : IStoryMediaService, ITransientDependency
+    ILogger<StoryMediaService> logger,
+    IStoredFileStorage storage,
+    IVideoTranscoder transcoder) : IStoryMediaService, ITransientDependency
 {
     public Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media) =>
         SaveStoryMediaAsync(media, 0);
 
     public async Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media, long uploaderUserId)
     {
+        if (media is TInputMediaUploadedDocument upload &&
+            string.Equals(upload.MimeType, "video/mp4", StringComparison.OrdinalIgnoreCase) &&
+            upload.File is TInputFile or TInputFileBig)
+        {
+            var name = upload.File is TInputFile small ? small.Name : ((TInputFileBig)upload.File).Name;
+            var document = await UploadedVideo.AssembleAsync(mediaHelper, upload.File, name, uploaderUserId);
+            return await ReadUploadedVideoAsync(document);
+        }
+
         var savedMedia = await mediaHelper.SaveMediaAsync(media, uploaderUserId);
         if (savedMedia == null)
         {
@@ -110,6 +122,50 @@ public class StoryMediaService(
             default:
                 RpcErrors.RpcErrors400.MediaTypeInvalid.ThrowRpcError();
                 return null!;
+        }
+    }
+
+    private async Task<StoryMediaInfo> ReadUploadedVideoAsync(TDocument document)
+    {
+        var workDir = Directory.CreateTempSubdirectory("story-video-");
+        try
+        {
+            var path = Path.Combine(workDir.FullName, "story.mp4");
+            if (!await storage.DownloadToFileAsync(document.Id, path))
+            {
+                RpcErrors.RpcErrors400.VideoFileInvalid.ThrowRpcError();
+            }
+
+            var info = await transcoder.ProbeAsync(path);
+            if (info is not { Width: > 0, Height: > 0, DurationSeconds: > 0 })
+            {
+                RpcErrors.RpcErrors400.VideoFileInvalid.ThrowRpcError();
+            }
+
+            var frame = Path.Combine(workDir.FullName, "frame.jpg");
+            if (!await transcoder.ExtractFrameAtAsync(path, frame, 0, 320))
+            {
+                RpcErrors.RpcErrors400.ImageProcessFailed.ThrowRpcError();
+            }
+
+            var preview = PaidMediaHelper.TryCreateStrippedThumb(await File.ReadAllBytesAsync(frame));
+            if (preview is not { Length: > 0 })
+            {
+                RpcErrors.RpcErrors400.ImageProcessFailed.ThrowRpcError();
+            }
+
+            return new StoryMediaInfo
+            {
+                MediaType = 2, FileId = document.Id, AccessHash = document.AccessHash,
+                FileReference = document.FileReference.ToArray(), DcId = document.DcId,
+                Size = new FileInfo(path).Length, MimeType = "video/mp4",
+                VideoWidth = info!.Width, VideoHeight = info.Height, VideoDuration = info.DurationSeconds,
+                StrippedThumbBytes = preview
+            };
+        }
+        finally
+        {
+            workDir.Delete(recursive: true);
         }
     }
 

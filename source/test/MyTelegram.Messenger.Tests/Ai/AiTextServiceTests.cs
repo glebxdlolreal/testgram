@@ -3,14 +3,19 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using EventFlow.Queries;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using MyTelegram.Core;
+using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.Ai;
+using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Tests.Stats;
+using MyTelegram.Schema.AiCompose;
 using MyTelegram.Queries;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
@@ -26,6 +31,35 @@ public sealed class AiTextServiceTests
     private const long PeerUserId = 2002;
     private const long ChannelId = 1_000_000_001L;
 
+    [RequiresMongoDbFact]
+    public async Task SavedToneIdRoundTripsWithTheViewersAccessHash()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        using var config = new AppConfigHelper();
+        var settings = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["App:AccessHashSecretKey"] = "test-tone-hash-secret"
+        }).Build();
+        var hashes = new AccessHashHelper2(settings, Mock.Of<IPeerHelper>());
+        var service = new AiComposeTones(mongo.Database, config, Mock.Of<IUserAppService>(),
+            Mock.Of<IUserConverterService>(), hashes);
+        var owner = CreateRequestInput();
+        var viewer = CreateRequestInput(PeerUserId, sessionKey: 3002);
+        var created = (TAiComposeTone)await service.CreateAsync(owner, new RequestCreateTone { Title = "Calm", Prompt = "Keep it calm" });
+        var ownerRef = new TInputAiComposeToneID { Id = created.Id, AccessHash = created.AccessHash };
+        (await service.PromptAsync(owner, ownerRef)).ShouldBe("Keep it calm");
+        await Should.ThrowAsync<RpcException>(() => service.PromptAsync(viewer, ownerRef));
+
+        var shared = new TInputAiComposeToneSlug { Slug = created.Slug };
+        await service.SaveAsync(viewer, shared, false);
+        var saved = (TTones)await service.GetAsync(viewer, null, 0);
+        var tone = saved.Tones.Single().ShouldBeOfType<TAiComposeTone>();
+        tone.Prompt.ShouldBeNull();
+        var viewerRef = new TInputAiComposeToneID { Id = tone.Id, AccessHash = tone.AccessHash };
+        (await service.PromptAsync(viewer, viewerRef)).ShouldBe("Keep it calm");
+        (await service.GetAsync(viewer, null, saved.Hash)).ShouldBeOfType<TTonesNotModified>();
+    }
+
     private static IOptionsMonitor<AiOptions> OptionsOf(AiOptions value)
     {
         var mock = new Mock<IOptionsMonitor<AiOptions>>();
@@ -35,13 +69,13 @@ public sealed class AiTextServiceTests
 
     private static T Unwrap<T>(IObject? result) => (T)(result is TRpcResult rpc ? rpc.Result : result!);
 
-    private static IRequestInput CreateRequestInput(long userId = CallerUserId)
+    private static IRequestInput CreateRequestInput(long userId = CallerUserId, long sessionKey = 2001)
     {
         var mock = new Mock<IRequestInput>(MockBehavior.Loose);
         mock.SetupGet(x => x.UserId).Returns(userId);
-        mock.SetupGet(x => x.AuthKeyId).Returns(2001);
-        mock.SetupGet(x => x.PermAuthKeyId).Returns(2001);
-        mock.SetupGet(x => x.AccessHashKeyId).Returns(2001);
+        mock.SetupGet(x => x.AuthKeyId).Returns(sessionKey);
+        mock.SetupGet(x => x.PermAuthKeyId).Returns(sessionKey);
+        mock.SetupGet(x => x.AccessHashKeyId).Returns(sessionKey);
         mock.SetupGet(x => x.Layer).Returns(237);
         mock.SetupGet(x => x.RequestId).Returns(Guid.NewGuid());
         return mock.Object;
@@ -340,7 +374,7 @@ public sealed class AiTextServiceTests
         aiService.Setup(x => x.ComposeAsync("fix me", true, false, "en", "casual", It.IsAny<CancellationToken>()))
             .ReturnsAsync(expected);
 
-        var handler = new ComposeMessageWithAIHandler(aiService.Object);
+        var handler = new ComposeMessageWithAIHandler(aiService.Object, Mock.Of<IAiComposeTones>());
 
         // Empty text throws INPUT_TEXT_EMPTY
         var emptyEx = await Should.ThrowAsync<RpcException>(() =>

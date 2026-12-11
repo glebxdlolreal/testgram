@@ -18,7 +18,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class ComposeMessageWithAIHandler(
     IAiTextService aiTextService,
-    IAppConfigHelper? appConfigHelper = null)
+    IAiComposeTones tones, IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestComposeMessageWithAI, MyTelegram.Schema.Messages.IComposedMessageWithAI>
 {
     private const int DefaultTonePromptLengthMax = 1024;
@@ -47,9 +47,8 @@ internal sealed class ComposeMessageWithAIHandler(
         var tone = obj.Tone switch
         {
             TInputAiComposeToneDefault d => d.Tone,
-            TInputAiComposeToneSlug s => s.Slug,
+            TInputAiComposeToneSlug or TInputAiComposeToneID => await tones.PromptAsync(input, obj.Tone),
             TInputAiComposeToneSingleUse su => su.CustomPrompt,
-            TInputAiComposeToneID id => id.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
             _ => null
         };
 

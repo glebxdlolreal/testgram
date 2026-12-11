@@ -31,6 +31,30 @@ public record Reaction(
     /// </summary>
     public long AnonymousPeerId { get; set; } = AnonymousPeerId;
 
+    public int Count { get; init; } = 1;
+    public int SettledPaidCount { get; init; }
+
+    public static List<Reaction> CompactPaid(IEnumerable<Reaction> reactions)
+    {
+        var result = new List<Reaction>();
+        var paid = new Dictionary<long, Reaction>();
+        foreach (var r in reactions)
+        {
+            if (!r.IsPaid)
+            {
+                result.Add(r);
+                continue;
+            }
+
+            paid[r.UserId] = paid.TryGetValue(r.UserId, out var earlier)
+                ? r with { Count = checked(earlier.Count + r.Count), SettledPaidCount = Math.Max(earlier.SettledPaidCount, r.SettledPaidCount) }
+                : r;
+        }
+
+        result.AddRange(paid.Values);
+        return result;
+    }
+
     public long GetReactionId()
     {
         if (IsPaid) return 0x523da4eb;

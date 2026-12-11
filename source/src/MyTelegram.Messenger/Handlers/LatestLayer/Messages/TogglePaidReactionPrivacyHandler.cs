@@ -49,7 +49,11 @@ internal sealed class TogglePaidReactionPrivacyHandler(
         await paidReactionPrivacyAppService.SetForMessageAsync(input.UserId, peer.PeerId, obj.MsgId, setting);
 
         // Rebuild the message's reaction list so the top reactors leaderboard picks up the new privacy.
-        await RepublishReactionsAsync(input, peer, messageReadModel, obj.MsgId, setting, ownPaidCount);
+        var paid = new Reaction(input.UserId, null, null, CurrentDate, IsPaid: true,
+            Anonymous: setting.Type == PaidReactionPrivacyType.Anonymous,
+            AnonymousPeerId: setting.Type == PaidReactionPrivacyType.Peer ? setting.PeerId : 0);
+        await commandBus.PublishAsync(new UpdateMessageReactionsCommand(MessageId.Create(peer.PeerId, obj.MsgId),
+            input.ToRequestInfo() with { ReqMsgId = 0 }, input.UserId, [], paid, null));
 
         var privacyUpdates = new TUpdates
         {
@@ -66,40 +70,5 @@ internal sealed class TogglePaidReactionPrivacyHandler(
             excludeAuthKeyId: input.PermAuthKeyId);
 
         return new TBoolTrue();
-    }
-
-    private async Task RepublishReactionsAsync(IRequestInput input, Peer peer, MessageReadModel messageReadModel,
-        int msgId, PaidReactionPrivacySetting setting, int ownPaidCount)
-    {
-        var anonymous = setting.Type != PaidReactionPrivacyType.Default;
-        var anonymousPeerId = setting.Type == PaidReactionPrivacyType.Peer ? setting.PeerId : 0;
-
-        // Only this user's reactions are carried; the aggregate keeps everyone else's from its
-        // authoritative state so a concurrent reaction is never clobbered. Keep our own non-paid
-        // reaction and re-emit our paid reactions with the new anonymity setting.
-        var reactions = messageReadModel.RecentReactions2?
-            .Where(r => r.SenderUserId == input.UserId && r.Reaction is not TReactionPaid)
-            .Select(r => new Reaction(
-                r.SenderUserId,
-                r.Reaction is TReactionEmoji e ? e.Emoticon : null,
-                r.Reaction is TReactionCustomEmoji c ? c.DocumentId : null,
-                r.Date))
-            .ToList() ?? [];
-
-        for (var i = 0; i < ownPaidCount; i++)
-        {
-            reactions.Add(new Reaction(input.UserId, null, null, CurrentDate, IsPaid: true,
-                Anonymous: anonymous, AnonymousPeerId: anonymousPeerId));
-        }
-
-        try
-        {
-            await commandBus.PublishAsync(new UpdateMessageReactionsCommand(
-                MessageId.Create(peer.PeerId, msgId), input.ToRequestInfo(), input.UserId, reactions));
-        }
-        catch (DomainError)
-        {
-            // Message exists in the read model but its aggregate was never created (legacy message).
-        }
     }
 }

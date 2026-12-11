@@ -1,0 +1,78 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
+
+namespace MyTelegram.Messenger.Services.Themes;
+
+internal static class ShareThemeStore
+{
+    public static async Task<IShareThemeBackdrops> BackdropsAsync(IMongoDatabase db, int hash)
+    {
+        var rows = await db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config")
+            .Find(b => b.Type == "backdrop" && b.BackdropId != null && b.CenterColor != null &&
+                       b.EdgeColor != null && b.PatternColor != null && b.TextColor != null)
+            .SortBy(b => b.BackdropId).ThenBy(b => b.GiftId).ThenBy(b => b.Name).ToListAsync();
+        TVector<IShareThemeBackdropOption> backdrops = [.. rows.DistinctBy(b => b.BackdropId).Select(b => new TShareThemeBackdropOption
+        {
+            BackdropId = b.BackdropId!.Value, Name = b.Name, CenterColor = b.CenterColor!.Value,
+            EdgeColor = b.EdgeColor!.Value, PatternColor = b.PatternColor!.Value, TextColor = b.TextColor!.Value
+        })];
+        var current = BinaryPrimitives.ReadInt32LittleEndian(SHA256.HashData(backdrops.ToBytes()!));
+        if (current == 0) current = 1;
+        return current == hash ? new TShareThemeBackdropsNotModified()
+            : new TShareThemeBackdrops { Hash = current, Backdrops = backdrops };
+    }
+
+    public static async Task<IShareTheme?> ReadAsync(IMongoDatabase db, long peerId, bool channel)
+    {
+        var row = await db.GetCollection<BsonDocument>("share_themes")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", peerId)).FirstOrDefaultAsync();
+        if (row == null) return null;
+        if (row.TryGetValue("GiftSlug", out var slug))
+        {
+            var gift = await db.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
+                .Find(g => g.Slug == slug.AsString && !g.Burned && g.OwnerChannelId == (channel ? peerId : 0) &&
+                           (channel || g.OwnerUserId == peerId)).FirstOrDefaultAsync();
+            return gift == null ? null : new TShareThemeGift { Stargift = UniqueStarGiftHelper.ToTl(gift) };
+        }
+
+        return row["Theme"].AsBsonBinaryData.Bytes.ToTObject<IShareTheme>();
+    }
+
+    public static async Task SaveAsync(IMongoDatabase db, IStarGiftAccessService gifts, IRequestInput input,
+        Peer peer, IShareTheme theme)
+    {
+        var collection = db.GetCollection<BsonDocument>("share_themes");
+        var filter = Builders<BsonDocument>.Filter.Eq("_id", peer.PeerId);
+        var row = new BsonDocument("_id", peer.PeerId);
+        switch (theme)
+        {
+            case TShareThemeDefault:
+                await collection.DeleteOneAsync(filter);
+                return;
+            case TShareThemeEmojiBackdrop emojis:
+                if (emojis.BackdropId is { } id &&
+                    !await db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config")
+                        .Find(b => b.Type == "backdrop" && b.BackdropId == id).AnyAsync())
+                    RpcErrors.RpcErrors400.ThemeInvalid.ThrowRpcError();
+                if (emojis.Emojis?.Count > 6 || emojis.Emojis?.Any(r => r is not
+                    (TReactionEmoji { Emoticon.Length: > 0 } or TReactionCustomEmoji { DocumentId: > 0 })) == true)
+                    RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+                row["Theme"] = new BsonBinaryData(emojis.ToBytes()!);
+                break;
+            case TInputShareThemeGift selected:
+                var (gift, owner) = await gifts.ResolveSavedAsync(input, selected.Stargift);
+                if (!gift.IsUnique || gift.UniqueSlug == null || !owner.CanManage ||
+                    (peer.PeerType == PeerType.Channel ? owner.ChannelId != peer.PeerId : owner.UserId != input.UserId || owner.ChannelId != 0))
+                    StarGiftErrors.OwnerInvalid();
+                row["GiftSlug"] = gift.UniqueSlug!;
+                break;
+            default:
+                RpcErrors.RpcErrors400.ThemeInvalid.ThrowRpcError();
+                return;
+        }
+        await collection.ReplaceOneAsync(filter, row, new ReplaceOptions { IsUpsert = true });
+    }
+}

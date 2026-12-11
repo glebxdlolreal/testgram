@@ -41,6 +41,10 @@ internal static class WalletIndexes
                 }));
         }
 
+        await db.GetCollection<BsonDocument>("paid_reaction_sent").Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+            Builders<BsonDocument>.IndexKeys.Ascending("UserId").Ascending("ChannelId").Ascending("MsgId").Ascending("Credited"),
+            new CreateIndexOptions { Name = "paid_reaction_message_total" }));
+
         await db.GetCollection<BsonDocument>(ChannelRevenueHelper.BalanceCollection).Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(
                 Builders<BsonDocument>.IndexKeys.Ascending("PeerId").Ascending("Currency"),

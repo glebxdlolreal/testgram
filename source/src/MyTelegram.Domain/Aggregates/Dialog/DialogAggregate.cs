@@ -486,7 +486,11 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
 
     public void UpdateDialogTopMessageId(int newTopMessageId)
     {
-        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        // History deletion can outlive either participant's dialog.
+        if (IsNew || _state.TopMessageId == newTopMessageId)
+        {
+            return;
+        }
         Emit(new TopMessageIdUpdatedEvent(_state.OwnerId, _state.ToPeer, newTopMessageId));
     }
     protected override Task<DialogSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)

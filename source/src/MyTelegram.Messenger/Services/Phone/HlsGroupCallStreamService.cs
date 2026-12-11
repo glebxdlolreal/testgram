@@ -68,7 +68,7 @@ public sealed class HlsGroupCallStreamService(
         {
             var manifest = await WaitForInitialBackfillWindowAsync(groupCall, video: true, VideoChannel);
             var lastEnd = MaxTimestamp(manifest.LatestSegmentEndTimestampMs, manifest.LatestPartEndTimestampMs);
-            if (lastEnd is null)
+            if (lastEnd is null || !HasInitialBackfillWindow(manifest))
             {
                 logger.LogWarning(
                     "No stream data available for group call {CallId}: Segments={Segments}, Parts={Parts}, LatestSegmentTs={LatestSegmentTs}, LatestPartTs={LatestPartTs}",
@@ -517,8 +517,18 @@ public sealed class HlsGroupCallStreamService(
             }
 
             var fragments = candidates.Skip(first).TakeWhile(fragment => fragment.TimestampMs < toMs).ToList();
-            var last = fragments[^1];
-            if (last.TimestampMs + last.DurationMs + TimestampToleranceMs >= toMs)
+            var coveredUntil = fragments.Count > 0 ? fragments[0].TimestampMs : fromMs;
+            foreach (var fragment in fragments)
+            {
+                if (fragment.TimestampMs > coveredUntil + TimestampToleranceMs)
+                {
+                    break;
+                }
+
+                coveredUntil = Math.Max(coveredUntil, fragment.TimestampMs + fragment.DurationMs);
+            }
+
+            if (fragments.Count > 0 && coveredUntil + TimestampToleranceMs >= toMs)
             {
                 return fragments;
             }
@@ -534,10 +544,11 @@ public sealed class HlsGroupCallStreamService(
     private static bool HasInitialBackfillWindow(MediaManifest manifest)
     {
         var oldest = OldestTimestamp(manifest);
-        var latest = MaxTimestamp(manifest.LatestSegmentTimestampMs, manifest.LatestPartTimestampMs);
+        var latest = MaxTimestamp(manifest.LatestSegmentEndTimestampMs, manifest.LatestPartEndTimestampMs);
         return oldest is not null &&
                latest is not null &&
-               latest.Value - oldest.Value >= InitialBackfillWindowMs;
+               LastCompletePartTimestamp(latest.Value) - (InitialBackfillWindowMs - SegmentDurationMs)
+                   >= oldest.Value - TimestampToleranceMs;
     }
 
     private static long? OldestTimestamp(MediaManifest manifest)
@@ -560,6 +571,7 @@ public sealed class HlsGroupCallStreamService(
         long? currentProgramDateTimeMs = null;
         long? partCursorMs = null;
         int pendingSegmentDurationMs = 1000;
+        var gap = false;
 
         foreach (var line in lines)
         {
@@ -585,9 +597,18 @@ public sealed class HlsGroupCallStreamService(
                 }
 
                 var durationMs = ParseDurationAttributeMs(line, "DURATION") ?? 200;
-                parts.Add(new HlsFragment(uri, partCursorMs.Value, durationMs,
-                    line.Contains("INDEPENDENT=YES", StringComparison.OrdinalIgnoreCase)));
+                if (!line.Contains("GAP=YES", StringComparison.OrdinalIgnoreCase))
+                {
+                    parts.Add(new HlsFragment(uri, partCursorMs.Value, durationMs,
+                        line.Contains("INDEPENDENT=YES", StringComparison.OrdinalIgnoreCase)));
+                }
                 partCursorMs += durationMs;
+                continue;
+            }
+
+            if (line.Equals("#EXT-X-GAP", StringComparison.OrdinalIgnoreCase))
+            {
+                gap = true;
                 continue;
             }
 
@@ -603,7 +624,8 @@ public sealed class HlsGroupCallStreamService(
                     line,
                     currentProgramDateTimeMs,
                     pendingSegmentDurationMs,
-                    ParseSegmentNumber(line)));
+                    ParseSegmentNumber(line), gap));
+                gap = false;
                 if (currentProgramDateTimeMs != null)
                 {
                     currentProgramDateTimeMs += pendingSegmentDurationMs;
@@ -613,7 +635,7 @@ public sealed class HlsGroupCallStreamService(
         }
 
         var fixedSegments = FillMissingSegmentTimestamps(segments)
-            .Where(fragment => fragment.TimestampMs != null)
+            .Where(fragment => fragment.TimestampMs != null && !fragment.Gap)
             .Select(fragment => new HlsFragment(fragment.Uri, fragment.TimestampMs!.Value, fragment.DurationMs, Independent: true))
             .ToList();
 
@@ -975,7 +997,7 @@ public sealed class HlsGroupCallStreamService(
 
     private sealed record HlsSessionCookieCacheEntry(string CookieHeader, DateTimeOffset ExpiresAt);
 
-    private sealed record ParsedFragment(string Uri, long? TimestampMs, int DurationMs, int? Sequence);
+    private sealed record ParsedFragment(string Uri, long? TimestampMs, int DurationMs, int? Sequence, bool Gap);
 }
 
 public sealed record HlsGroupCallStreamChannel(int Channel, int Scale, long LastTimestampMs);

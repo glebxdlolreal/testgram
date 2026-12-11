@@ -23,6 +23,17 @@ internal static class StoredUpdateNormalizer
                 }
             }
 
+            var message = update switch
+            {
+                TUpdateNewChannelMessage u => u.Message as TMessageService,
+                TUpdateEditChannelMessage u => u.Message as TMessageService,
+                TUpdateNewMessage u => u.Message as TMessageService,
+                TUpdateEditMessage u => u.Message as TMessageService,
+                _ => null
+            };
+            if (message?.Action is TMessageActionStarGiftUnique gift)
+                message.Action = gift.WithoutCooldowns();
+
             yield return update;
         }
     }

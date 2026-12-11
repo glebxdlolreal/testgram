@@ -277,20 +277,20 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
 
     public void Apply(MessageReactionsUpdatedEvent aggregateEvent)
     {
-        RecentReactions = aggregateEvent.Reactions;
+        RecentReactions = Reaction.CompactPaid(aggregateEvent.Reactions);
         ReactionCounts.Clear();
         foreach (var r in aggregateEvent.Reactions)
         {
             var id = r.GetReactionId();
             if (ReactionCounts.TryGetValue(id, out var existing))
-                existing.Count++;
+                existing.Count += r.Count;
             else
                 ReactionCounts[id] = new ReactionCount(
                     r.IsPaid ? new TReactionPaid()
                         : string.IsNullOrEmpty(r.Emoticon)
                         ? new TReactionCustomEmoji { DocumentId = r.CustomEmojiDocumentId!.Value }
                         : (IReaction)new TReactionEmoji { Emoticon = r.Emoticon },
-                    1, r.Emoticon, r.CustomEmojiDocumentId);
+                    r.Count, r.Emoticon, r.CustomEmojiDocumentId);
         }
     }
 

@@ -122,9 +122,8 @@ public class StarGiftCoreTests
         };
         await mongo.Database.GetCollection<SavedStarGiftDocument>("saved-star-gifts").InsertOneAsync(doc);
         var builder = await SavedStarGiftTlBuilder.CreateAsync(mongo.Database, [doc]);
-        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var mine = await builder.BuildAsync(doc, viewerIsOwner: true, now);
+        var mine = await builder.BuildAsync(doc, viewerIsOwner: true);
         mine.FromId.ShouldBeOfType<TPeerUser>().UserId.ShouldBe(9);
         mine.Message.ShouldNotBeNull();
         mine.MsgId.ShouldBe(77);
@@ -132,7 +131,7 @@ public class StarGiftCoreTests
         mine.PrepaidUpgradeHash.ShouldBe("abc");
         mine.UpgradeStars.ShouldBeNull();
 
-        var theirs = await builder.BuildAsync(doc, viewerIsOwner: false, now);
+        var theirs = await builder.BuildAsync(doc, viewerIsOwner: false);
         theirs.FromId.ShouldBeNull();
         theirs.Message.ShouldBeNull();
         theirs.ToBytes()!.AsMemory().ToTObject<TSavedStarGift>().NameHidden.ShouldBeTrue();

@@ -158,7 +158,6 @@ public sealed class StarGiftCollectibleService(
             MimeType = type.MimeType,
             DocumentSize = type.DocumentSize,
             DcId = type.DcId,
-            TransferLockedUntil = now + StarGiftLimits.TransferCooldownSeconds,
             CraftChancePermille = UniqueStarGiftHelper.DefaultCraftChancePermille,
             OfferMinStars = (int)Math.Min(int.MaxValue, Math.Max(StarGiftLimits.GetResaleStarsMin(appConfigHelper), type.Stars)),
             ThemeAvailable = theme.ThemeAvailable,
@@ -190,9 +189,6 @@ public sealed class StarGiftCollectibleService(
             UniqueSlug = slug,
             IsAuction = gift.IsAuction,
             GiftNum = gift.GiftNum,
-            CanTransferAt = unique.TransferLockedUntil,
-            CanResellAt = unique.TransferLockedUntil,
-            CanCraftAt = unique.TransferLockedUntil,
             UpgradedFromMessageId = gift.MessageId,
             UpgradedFromSenderMessageId = gift.SenderMessageId,
             UpgradedFromSenderOwnerId = gift.SenderMessageOwnerId,
@@ -233,9 +229,6 @@ public sealed class StarGiftCollectibleService(
             PrepaidUpgrade = gift.PrepaidUpgrade,
             Gift = UniqueStarGiftHelper.ToTl(unique),
             TransferStars = 0,
-            CanTransferAt = unique.TransferLockedUntil,
-            CanResellAt = unique.TransferLockedUntil,
-            CanCraftAt = unique.TransferLockedUntil,
             DropOriginalDetailsStars = keepOriginalDetails ? type.DropOriginalDetailsStars ?? StarGiftLimits.DefaultDropOriginalDetailsStars : null,
         };
         await SendFromCallerAsync(input, viaPaymentForm, counterpart, messageRandomId, action);
@@ -400,11 +393,6 @@ public sealed class StarGiftCollectibleService(
             StarGiftErrors.NotOwner();
         }
 
-        var lockedUntil = SavedStarGiftTlBuilder.Latest(unique.TransferLockedUntil, gift.CanTransferAt);
-        if (lockedUntil > Now)
-        {
-            StarGiftErrors.TooEarly("TRANSFER", lockedUntil!.Value - Now);
-        }
 
         var recipient = await ResolveCollectibleRecipientAsync(input, toPeer, unique);
         if ((recipient.PeerType == PeerType.User && recipient.PeerId == owner.UserId && !owner.IsChannel) ||
@@ -538,8 +526,6 @@ public sealed class StarGiftCollectibleService(
             Saved = saved,
             Date = now,
             GiftNum = unique.Num,
-            CanTransferAt = resaleStars.HasValue ? now + StarGiftLimits.TransferCooldownSeconds : unique.TransferLockedUntil,
-            CanResellAt = resaleStars.HasValue ? now + StarGiftLimits.TransferCooldownSeconds : unique.TransferLockedUntil,
             DocumentId = unique.DocumentId,
             DocumentAccessHash = unique.DocumentAccessHash,
             FileReference = unique.FileReference,
@@ -708,8 +694,6 @@ public sealed class StarGiftCollectibleService(
             FromId = sellerChannelId > 0 ? new TPeerChannel { ChannelId = sellerChannelId } : new TPeerUser { UserId = sellerUserId },
             ResaleAmount = Amount(price),
             TransferStars = 0,
-            CanTransferAt = Now + StarGiftLimits.TransferCooldownSeconds,
-            CanResellAt = Now + StarGiftLimits.TransferCooldownSeconds,
         };
 
         if (recipient.PeerType == PeerType.Channel)
@@ -755,11 +739,6 @@ public sealed class StarGiftCollectibleService(
                 StarGiftErrors.Throw("STARGIFT_ALREADY_CRAFTED");
             }
 
-            var lockedUntil = SavedStarGiftTlBuilder.Latest(unique.TransferLockedUntil, gift.CanCraftAt);
-            if (lockedUntil > now)
-            {
-                StarGiftErrors.TooEarly("CRAFT", lockedUntil!.Value - now);
-            }
 
             if (parts.Any(p => p.Unique.Id == unique.Id))
             {

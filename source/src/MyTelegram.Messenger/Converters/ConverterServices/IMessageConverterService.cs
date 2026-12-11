@@ -21,5 +21,7 @@ public interface IMessageConverterService
         bool mentioned = false
     );
 
+    bool TryDecryptMessage(long ownerPeerId, int messageId, ReadOnlyMemory<byte>? encryptedData, out string text);
+
     string DecryptMessage(long ownerPeerId, int messageId, ReadOnlyMemory<byte>? encryptedData);
 }

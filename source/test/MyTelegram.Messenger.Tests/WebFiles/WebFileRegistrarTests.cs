@@ -61,7 +61,10 @@ public class WebFileRegistrarTests
                 ["FileId"] = 123L
             });
 
-        var registrar = Registrar(mongo.Database);
+        var readModels = mongo.Database.GetCollection<BsonDocument>(WebFileRegistrar.ReadModelCollectionName);
+        var originalId = ObjectId.GenerateNewId();
+        await readModels.InsertOneAsync(new BsonDocument { ["_id"] = originalId, ["FileId"] = 123L, ["Version"] = 4L });
+        var registrar = Registrar(mongo.Database, storage: ReadableStorage([1, 2, 3]).Object);
 
         // No file server is reachable in a test, so a call to it would fail — reaching true proves the
         // cache was consulted first.
@@ -69,6 +72,10 @@ public class WebFileRegistrarTests
 
         // And the answer is available synchronously afterwards, which is what the converter needs.
         registrar.IsRegistered(url).ShouldBeTrue();
+        var metadata = await readModels.Find(new BsonDocument("FileId", 123L)).SingleAsync();
+        metadata["_id"].AsObjectId.ShouldBe(originalId);
+        metadata["Version"].ToInt64().ShouldBe(4);
+        metadata["Size"].ToInt32().ShouldBe(3);
     }
 
     /// <summary>
@@ -97,7 +104,7 @@ public class WebFileRegistrarTests
         using var mongo = EmbeddedMongoServer.Start();
         var url = $"https://telegram.org/file/{Guid.NewGuid():N}";
         await Remember(mongo.Database, url, "image/jpeg", 77);
-        var storage = new Mock<IStoredFileStorage>();
+        var storage = ReadableStorage([0xff, 0xd8, 0xff], MockBehavior.Loose);
         byte[]? stored = null;
         storage.Setup(s => s.UploadFileAsync(77, It.IsAny<string>(), It.IsAny<CancellationToken>(), "webfile"))
             .Callback<long, string, CancellationToken, string?>((_, path, _, _) => stored = File.ReadAllBytes(path))
@@ -120,11 +127,34 @@ public class WebFileRegistrarTests
         await Remember(mongo.Database, video, "video/mp4", 79);
         await mongo.Database.GetCollection<BsonDocument>("eventflow-filereadmodel").InsertOneAsync(
             new BsonDocument { ["_id"] = "file-78", ["FileId"] = 78L, ["Key"] = new BsonBinaryData(new byte[32]) });
-        var storage = new Mock<IStoredFileStorage>(MockBehavior.Strict);
+        var storage = ReadableStorage([1]);
         var registrar = Registrar(mongo.Database, fetcher: Fetcher([1]), storage: storage.Object);
 
         (await registrar.EnsureRegisteredAsync(UserId, image, "image/jpeg", 1, null)).ShouldBeTrue();
         (await registrar.EnsureRegisteredAsync(UserId, video, "video/mp4", 1, null)).ShouldBeTrue();
+    }
+
+    [RequiresMongoDbFact]
+    public async Task A_cached_registration_with_a_missing_body_is_retried()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var url = $"https://media.tenor.com/{Guid.NewGuid():N}/gone.mp4";
+        await Remember(mongo.Database, url, "video/mp4", 80);
+        var registrar = Registrar(mongo.Database, fetcher: Fetcher([]));
+        (await registrar.EnsureRegisteredAsync(UserId, url, "video/mp4", 1, null)).ShouldBeFalse();
+        registrar.IsRegistered(url).ShouldBeFalse();
+    }
+
+    private static Mock<IStoredFileStorage> ReadableStorage(byte[] body, MockBehavior behavior = MockBehavior.Strict)
+    {
+        var storage = new Mock<IStoredFileStorage>(behavior);
+        storage.Setup(s => s.DownloadToFileAsync(It.IsAny<long>(), It.IsAny<string>(), "webfile", It.IsAny<CancellationToken>()))
+            .Returns<long, string, string, CancellationToken>((_, path, _, _) =>
+            {
+                File.WriteAllBytes(path, body);
+                return Task.FromResult(true);
+            });
+        return storage;
     }
 
     private static Task Remember(IMongoDatabase database, string url, string mimeType, long fileId) =>

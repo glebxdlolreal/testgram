@@ -1,5 +1,4 @@
 using MyTelegram.Services.Services;
-using EventFlow.Exceptions;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Extensions;
@@ -19,6 +18,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </summary>
 internal sealed class SendPaidReactionHandler(
     ICommandBus commandBus,
+    IAccessHashHelper2 accessHashHelper,
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
     IMongoDatabase mongoDatabase,
@@ -28,10 +28,10 @@ internal sealed class SendPaidReactionHandler(
     IChannelAppService channelAppService,
     IMessageAppService messageAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendPaidReaction, MyTelegram.Schema.IUpdates>
 {
-    private const string SentCollectionName = "paid_reaction_sent";
 
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSendPaidReaction obj)
     {
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
 
         if (peer.PeerType != PeerType.Channel)
@@ -63,18 +63,13 @@ internal sealed class SendPaidReactionHandler(
         if (messageReadModel == null)
             RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
 
-        // random_id makes the request idempotent: a retried or double-tapped send must not charge twice.
-        if (!await TryClaimRandomIdAsync(input.UserId, obj.RandomId))
-        {
-            return null!;
-        }
+        if (obj.RandomId == 0)
+            RpcErrors.RpcErrors400.RandomIdInvalid.ThrowRpcError();
 
-        // Atomic conditional debit — the real balance guard. A separate read-then-write check races:
-        // two concurrent sends could both pass it and both debit, driving the balance negative and
-        // minting stars into the channel owner's wallet. Done before any other writes so an
-        // insufficient balance fails fast with no side effects.
-        if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, input.UserId, obj.Count))
-            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
+        var messageId = MessageId.Create(peer.PeerId, obj.MsgId);
+        if (!await mongoDatabase.GetCollection<BsonDocument>("eventflow.events")
+                .Find(Builders<BsonDocument>.Filter.Eq("AggregateId", messageId.Value)).AnyAsync())
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
 
         var setting = obj.Private != null
             ? PaidReactionPrivacyConverter.FromTl(obj.Private, peerHelper, input.UserId)
@@ -93,81 +88,25 @@ internal sealed class SendPaidReactionHandler(
             }
         }
 
-        await paidReactionPrivacyAppService.SetForMessageAsync(input.UserId, peer.PeerId, obj.MsgId, setting);
+        var settlement = new PaidReactionSettlement(mongoDatabase);
+        var receipt = await settlement.OpenAsync(input.UserId, peer.PeerId, obj.MsgId, obj.RandomId, obj.Count, setting);
+        if (receipt.GetValue("Completed", false).AsBoolean)
+        {
+            // This operation was already delivered. There are no new updates for this retry.
+            return new TUpdates { Updates = [], Users = [], Chats = [], Date = CurrentDate };
+        }
 
-        // Credit the channel only after the debit succeeded. Paid reactions are channel revenue,
-        // shown in its Monetization balance, not a top-up of the owner's personal wallet.
-        // See https://corefork.telegram.org/api/stars#paid-reactions
-        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -obj.Count, peerChannelId: peer.PeerId, reaction: true, msgId: obj.MsgId);
-        await ChannelRevenueHelper.CreditAsync(mongoDatabase, peer.PeerId, ChannelRevenueHelper.StarsCurrency, obj.Count,
-            sourceUserId: input.UserId, title: "Paid reaction", msgId: obj.MsgId, reaction: true, transactionId: transactionId);
+        var total = await settlement.SettleAsync(receipt);
+        setting = new PaidReactionPrivacySetting((PaidReactionPrivacyType)receipt["Privacy"].ToInt32(), receipt["AsPeer"].ToInt64());
+        await paidReactionPrivacyAppService.SetForMessageAsync(input.UserId, peer.PeerId, obj.MsgId, setting);
+        var paid = new Reaction(input.UserId, null, null, CurrentDate, IsPaid: true,
+            Anonymous: setting.Type == PaidReactionPrivacyType.Anonymous,
+            AnonymousPeerId: setting.Type == PaidReactionPrivacyType.Peer ? setting.PeerId : 0);
+        await commandBus.PublishAsync(new UpdateMessageReactionsCommand(messageId, input.ToRequestInfo(), input.UserId, [], paid, total));
+        await settlement.CompleteAsync(receipt);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
         await BalancePushHelper.PushChannelRevenueStatusAsync(objectMessageSender, mongoDatabase, channelReadModel,
             ChannelRevenueHelper.StarsCurrency);
-
-        var anonymous = setting.Type != PaidReactionPrivacyType.Default;
-        var anonymousPeerId = setting.Type == PaidReactionPrivacyType.Peer ? setting.PeerId : 0;
-
-        // Only this user's reactions are carried; the aggregate keeps everyone else's from its
-        // authoritative state so a concurrent reaction is never clobbered.
-        // Keep our own non-paid reaction: sendPaidReaction must not clear a regular reaction.
-        var ownReactions = messageReadModel!.RecentReactions2?
-            .Where(r => r.SenderUserId == input.UserId && r.Reaction is not TReactionPaid)
-            .Select(r => new Reaction(
-                r.SenderUserId,
-                r.Reaction is TReactionEmoji e ? e.Emoticon : null,
-                r.Reaction is TReactionCustomEmoji c ? c.DocumentId : (long?)null,
-                r.Date))
-            .ToList() ?? [];
-
-        // Paid reactions accumulate: previously sent stars stay, this request adds obj.Count more.
-        var previousOwnPaidCount = messageReadModel.RecentReactions2?
-            .Count(r => r.SenderUserId == input.UserId && r.Reaction is TReactionPaid) ?? 0;
-
-        for (var i = 0; i < previousOwnPaidCount + obj.Count; i++)
-        {
-            ownReactions.Add(new Reaction(input.UserId, null, null, CurrentDate, IsPaid: true,
-                Anonymous: anonymous, AnonymousPeerId: anonymousPeerId));
-        }
-
-        var messageId = MessageId.Create(peer.PeerId, obj.MsgId);
-        try
-        {
-            await commandBus.PublishAsync(new UpdateMessageReactionsCommand(messageId, input.ToRequestInfo(), input.UserId, ownReactions));
-        }
-        catch (DomainError)
-        {
-            // Message exists in the read model but its aggregate was never created (legacy message).
-        }
-
         return null!;
-    }
-
-    /// <summary>
-    /// Inserts the random_id, returning false when this send was already processed.
-    /// </summary>
-    private async Task<bool> TryClaimRandomIdAsync(long userId, long randomId)
-    {
-        if (randomId == 0)
-        {
-            // Clients are expected to supply one; without it there is nothing to deduplicate on.
-            return true;
-        }
-
-        try
-        {
-            await mongoDatabase.GetCollection<BsonDocument>(SentCollectionName).InsertOneAsync(new BsonDocument
-            {
-                ["_id"] = $"paid-reaction-{userId}-{randomId}",
-                ["UserId"] = userId,
-                ["RandomId"] = randomId,
-                ["Date"] = CurrentDate
-            });
-            return true;
-        }
-        catch (MongoWriteException e) when (e.WriteError.Category == ServerErrorCategory.DuplicateKey)
-        {
-            return false;
-        }
     }
 }

@@ -21,8 +21,6 @@ public class MessageConverterService(
     IAppConfigHelper? appConfigHelper = null
 ) : IMessageConverterService, ITransientDependency
 {
-    private static readonly Lock KeyLock = new();
-    private static Dictionary<int, byte[]> _keys = [];
     public IMessage ToMessage(
         long selfUserId,
         IMessageReadModel readModel,
@@ -856,60 +854,42 @@ public class MessageConverterService(
         return messageReplies;
     }
 
-    private Dictionary<int, byte[]> GetKeys()
-    {
-        var keys = Volatile.Read(ref _keys);
-        if (keys.Count > 0)
-        {
-            return keys;
-        }
-
-        lock (KeyLock)
-        {
-            keys = _keys;
-            if (keys.Count == 0)
-            {
-                var configuredKeys = options.CurrentValue.EncryptionConfig?.MessageKeys;
-                if (configuredKeys is { Count: > 0 })
-                {
-                    keys = configuredKeys.ToDictionary(k => k.Id, v => Encoding.UTF8.GetBytes(v.Key));
-                    Volatile.Write(ref _keys, keys);
-                }
-            }
-
-            return keys;
-        }
-    }
-
     public string DecryptMessage(long ownerPeerId, int messageId, ReadOnlyMemory<byte>? encryptedData)
     {
+        TryDecryptMessage(ownerPeerId, messageId, encryptedData, out var text);
+        return text;
+    }
+
+    public bool TryDecryptMessage(long ownerPeerId, int messageId, ReadOnlyMemory<byte>? encryptedData, out string text)
+    {
+        text = string.Empty;
         // Minimum layout: 4-byte keyId + 12-byte nonce + 16-byte tag = 32 bytes.
         if (encryptedData == null || encryptedData.Value.Length < 32)
         {
-            return string.Empty;
+            return false;
         }
-
-        var keys = GetKeys();
 
         var encryptedSpan = encryptedData.Value.Span;
         var keyId = BinaryPrimitives.ReadInt32LittleEndian(encryptedSpan);
 
-        if (!keys.TryGetValue(keyId, out var masterKey))
+        var key = options.CurrentValue.EncryptionConfig?.MessageKeys?.FirstOrDefault(k => k.Id == keyId);
+        if (key == null)
         {
-            return string.Empty;
+            return false;
         }
 
         var tempBytes = ArrayPool<byte>.Shared.Rent(encryptedSpan.Length);
         try
         {
             var span = tempBytes.AsSpan(0, encryptedSpan.Length);
-            var count = dataEncryptionHelper.Decrypt(masterKey, ownerPeerId, encryptedSpan.Slice(4), span);
-            return Encoding.UTF8.GetString(span.Slice(0, count));
+            var count = dataEncryptionHelper.Decrypt(Encoding.UTF8.GetBytes(key.Key), ownerPeerId, encryptedSpan.Slice(4), span);
+            text = Encoding.UTF8.GetString(span.Slice(0, count));
+            return true;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to decrypt message: ownerPeerId={OwnerPeerId}, messageId={MessageId}", ownerPeerId, messageId);
-            return string.Empty;
+            return false;
         }
         finally
         {

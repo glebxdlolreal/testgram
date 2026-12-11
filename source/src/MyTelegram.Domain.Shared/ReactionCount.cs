@@ -19,6 +19,7 @@ public class MessageReactor
 
 public class MessagePeerReaction
 {
+    public int Count { get; set; } = 1;
     public bool Big { get; set; }
     public required Peer PeerId { get; set; }
     public long SenderUserId { get; set; }

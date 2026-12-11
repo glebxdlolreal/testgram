@@ -133,6 +133,7 @@ internal sealed class GetFullChannelHandler(
             // to hardcode it to false. See https://corefork.telegram.org/api/translation
             if (fullChat is TChannelFull translatable)
             {
+                translatable.ShareTheme = await ShareThemeStore.ReadAsync(mongoDatabase, channelId, true);
                 translatable.TranslationsDisabled = await peerTranslationSettings.IsDisabledAsync(
                     input.UserId, new Peer(PeerType.Channel, channelId));
                 if (channelReadModel.GeoPoint is { } geoPoint)

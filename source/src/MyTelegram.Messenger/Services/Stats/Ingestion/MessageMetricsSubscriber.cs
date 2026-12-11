@@ -142,12 +142,12 @@ public sealed class MessageMetricsSubscriber(
         foreach (var reaction in actorReactions)
         {
             var emotion = GetEmotionKey(reaction);
-            emotionBreakdown[emotion] = emotionBreakdown.GetValueOrDefault(emotion) + 1;
+            emotionBreakdown[emotion] = emotionBreakdown.GetValueOrDefault(emotion) + reaction.Count;
         }
 
-        await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Reactions, utcDay, actorReactions.Count,
+        await metricsStore.RecordAsync(channelEntity, StatsMetricNames.Reactions, utcDay, actorReactions.Sum(r => r.Count),
             emotionBreakdown);
-        await metricsStore.RecordAsync(messageEntity, StatsMetricNames.Reactions, utcDay, actorReactions.Count,
+        await metricsStore.RecordAsync(messageEntity, StatsMetricNames.Reactions, utcDay, actorReactions.Sum(r => r.Count),
             emotionBreakdown);
     }
 

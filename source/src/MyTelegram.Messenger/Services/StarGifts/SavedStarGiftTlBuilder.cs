@@ -82,7 +82,7 @@ public sealed class SavedStarGiftTlBuilder
             meta?.UpgradeStars ?? doc.UpgradeStars, StarGiftTlBuilder.Sticker(doc, meta), meta);
     }
 
-    public async Task<TSavedStarGift> BuildAsync(SavedStarGiftDocument doc, bool viewerIsOwner, int now)
+    public async Task<TSavedStarGift> BuildAsync(SavedStarGiftDocument doc, bool viewerIsOwner)
     {
         var isChannel = doc.OwnerChannelId > 0;
         int? msgId = isChannel ? null : await SavedStarGiftMsgIdHelper.ResolveAsync(_db, doc);
@@ -128,8 +128,6 @@ public sealed class SavedStarGiftTlBuilder
             ? new TTextWithEntities { Text = doc.MessageText, Entities = doc.MessageEntities ?? new TVector<IMessageEntity>() }
             : null;
 
-        int? Active(int? at) => at.HasValue && at.Value > now ? at : null;
-        var cooldown = Latest(doc.CanTransferAt, unique?.TransferLockedUntil);
         var upgradable = !isUnique && (meta?.UpgradeStars ?? doc.UpgradeStars) is > 0;
         var collectionIds = viewerIsOwner ? CollectionIdsOf(doc, msgId) : [];
 
@@ -153,26 +151,11 @@ public sealed class SavedStarGiftTlBuilder
             PrepaidUpgradeHash = !isUnique && !doc.PrepaidUpgrade && upgradable ? doc.PrepaidUpgradeHash : null,
             // tdlib treats the presence of transfer_stars as "can be transferred"; 0 means free.
             TransferStars = isUnique && viewerIsOwner && !unique!.Burned ? 0 : null,
-            CanTransferAt = isUnique ? Active(cooldown) : null,
-            CanResellAt = isUnique ? Active(Latest(doc.CanResellAt, cooldown)) : null,
-            CanCraftAt = isUnique && !unique!.Crafted ? Active(Latest(doc.CanCraftAt, cooldown)) : null,
             DropOriginalDetailsStars = isUnique && viewerIsOwner && !unique!.OriginalDetailsDropped
                 ? meta?.DropOriginalDetailsStars ?? StarGiftLimits.DefaultDropOriginalDetailsStars
                 : null,
             GiftNum = doc.GiftNum is > 0 ? doc.GiftNum : null,
             CollectionId = collectionIds.Count > 0 ? new TVector<int>(collectionIds) : null,
         };
-    }
-
-    public static int? Latest(params int?[] values)
-    {
-        int? result = null;
-        foreach (var value in values)
-        {
-            if (value.HasValue && (!result.HasValue || value.Value > result.Value))
-                result = value.Value;
-        }
-
-        return result;
     }
 }

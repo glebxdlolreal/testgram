@@ -685,13 +685,13 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         var oldMessageText = oldMessage.Message ?? string.Empty;
         if (string.IsNullOrEmpty(oldMessageText) && oldMessage.EncryptedData.HasValue && oldMessage.EncryptedData.Value.Length > 0)
         {
-            oldMessageText = messageConverterService.DecryptMessage(peer.PeerId, oldMessage.MessageId, oldMessage.EncryptedData.Value);
+            oldMessageText = messageConverterService.DecryptMessage(oldMessage.OwnerPeerId, oldMessage.MessageId, oldMessage.EncryptedData.Value);
         }
 
         // Decrypt new message text if needed
         if (string.IsNullOrEmpty(newMessageText) && newEncryptedData != null && newEncryptedData.Length > 0)
         {
-            newMessageText = messageConverterService.DecryptMessage(peer.PeerId, oldMessage.MessageId, newEncryptedData);
+            newMessageText = messageConverterService.DecryptMessage(oldMessage.OwnerPeerId, oldMessage.MessageId, newEncryptedData);
         }
 
         // Build old message
@@ -756,7 +756,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         var messageText = pollMessage.Message ?? string.Empty;
         if (string.IsNullOrEmpty(messageText) && pollMessage.EncryptedData is { Length: > 0 })
         {
-            messageText = messageConverterService.DecryptMessage(peer.PeerId, pollMessage.MessageId,
+            messageText = messageConverterService.DecryptMessage(pollMessage.OwnerPeerId, pollMessage.MessageId,
                 pollMessage.EncryptedData.Value);
         }
 

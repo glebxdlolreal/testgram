@@ -1,17 +1,24 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.Themes;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class SetShareThemeHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetShareTheme, IBool>
+/// <summary>Sets a profile or channel's QR theme. See https://core.telegram.org/method/messages.setShareTheme</summary>
+internal sealed class SetShareThemeHandler(IMongoDatabase database, IPeerHelper peers, IAccessHashHelper2 hashes,
+    IChannelAdminRightsChecker rights, IStarGiftAccessService gifts)
+    : RpcResultObjectHandler<RequestSetShareTheme, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSetShareTheme obj)
+    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSetShareTheme obj)
     {
-        throw new NotImplementedException();
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peers.GetPeer(obj.Peer, input.UserId);
+        if (peer.PeerType == PeerType.Channel)
+            await rights.CheckAdminRightAsync(peer.PeerId, input.UserId, r => r.ChangeInfo);
+        else if (peer.PeerType is not (PeerType.User or PeerType.Self) || peer.PeerId != input.UserId)
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+
+        await ShareThemeStore.SaveAsync(database, gifts, input, peer, obj.Theme);
+        return new TBoolTrue();
     }
 }
-

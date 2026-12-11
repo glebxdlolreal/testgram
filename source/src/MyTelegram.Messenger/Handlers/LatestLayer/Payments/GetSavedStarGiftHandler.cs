@@ -28,11 +28,10 @@ internal sealed class GetSavedStarGiftHandler(
         }
 
         var builder = await SavedStarGiftTlBuilder.CreateAsync(mongoDatabase, docs);
-        var now = DateTime.UtcNow.ToTimestamp();
         var gifts = new TVector<ISavedStarGift>();
         foreach (var doc in docs)
         {
-            gifts.Add(await builder.BuildAsync(doc, true, now));
+            gifts.Add(await builder.BuildAsync(doc, true));
         }
 
         var users = builder.UserIds.Count > 0

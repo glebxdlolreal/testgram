@@ -46,12 +46,6 @@ internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, I
                 RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
             }
 
-            var lockedUntil = SavedStarGiftTlBuilder.Latest(unique.TransferLockedUntil, gift.CanResellAt);
-            if (lockedUntil > now)
-            {
-                StarGiftErrors.TooEarly("RESELL", lockedUntil!.Value - now);
-            }
-
             var (min, max) = isTon
                 ? (StarGiftLimits.GetResaleTonMin(appConfigHelper), StarGiftLimits.GetResaleTonMax(appConfigHelper))
                 : (StarGiftLimits.GetResaleStarsMin(appConfigHelper), StarGiftLimits.GetResaleStarsMax(appConfigHelper));

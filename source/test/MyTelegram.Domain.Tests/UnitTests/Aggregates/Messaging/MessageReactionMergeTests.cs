@@ -66,6 +66,21 @@ public class MessageReactionMergeTests : TestsFor<MessageAggregate>
         reactions.Count(r => r.UserId == UserB).ShouldBe(1);
     }
 
+    [Fact]
+    public void Paid_settlement_totals_survive_replay_privacy_and_regular_reactions()
+    {
+        Sut.CreateOutboxMessage(A<RequestInfo>(), A<MessageItem>());
+        var paid = new Reaction(UserA, null, null, IsPaid: true);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [], paid, 2500);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [], paid, 2500);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [], paid with { Anonymous = true }, null);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [new Reaction(UserA, "❤", null)]);
+        var donor = LastReactions().Single(r => r.IsPaid);
+        donor.Count.ShouldBe(2500);
+        donor.Anonymous.ShouldBeTrue();
+        Reaction.CompactPaid([paid, paid, paid]).Single().Count.ShouldBe(3);
+    }
+
     private List<Reaction> LastReactions() =>
         Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<MessageReactionsUpdatedEvent>().Reactions;
 }

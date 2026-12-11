@@ -84,11 +84,10 @@ internal sealed class GetSavedStarGiftsHandler(
         }
 
         var builder = await SavedStarGiftTlBuilder.CreateAsync(mongoDatabase, docs);
-        var now = DateTime.UtcNow.ToTimestamp();
         var gifts = new TVector<ISavedStarGift>();
         foreach (var doc in docs)
         {
-            gifts.Add(await builder.BuildAsync(doc, owner.CanManage, now));
+            gifts.Add(await builder.BuildAsync(doc, owner.CanManage));
         }
 
         if (owner.IsChannel) builder.ChannelIds.Add(owner.ChannelId);

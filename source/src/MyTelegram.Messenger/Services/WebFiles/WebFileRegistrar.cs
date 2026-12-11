@@ -102,44 +102,39 @@ public class WebFileRegistrar(
             return true;
         }
 
-        if (await WasRegisteredBeforeAsync(url, cancellationToken) is { } registeredFileId)
-        {
-            await EnsureReadableBodyAsync(registeredFileId, url, mimeType, cancellationToken);
-            Registered[url] = true;
-
-            return true;
-        }
-
         try
         {
-            var client = GrpcClientFactory.CreateMediaServiceClient(
-                options.CurrentValue.FileServerGrpcServiceUrl);
-
-            // The file id is derived from the URL, so this answers the same value however often it is
-            // called; a repeat call also trips the file server's own "aggregate is not new" guard, which
-            // it logs and swallows, and the body it already stored stays valid.
-            var response = await client.SaveWebFileAsync(new SaveWebFileRequest
+            var previous = await WasRegisteredBeforeAsync(url, cancellationToken);
+            long fileId;
+            if (previous is > 0)
             {
-                Url = url,
-                UserId = userId,
-                IsPhoto = false,
-                MimeType = mimeType,
-                Attributes = ByteString.CopyFrom((attributes ?? new TVector<IDocumentAttribute>()).ToBytes())
-            }, cancellationToken: cancellationToken).ResponseAsync;
-
-            if (response.FileId == 0)
+                fileId = previous.Value;
+            }
+            else
             {
-                logger.LogWarning("The file server stored no web file for a proxied URL");
+                var client = GrpcClientFactory.CreateMediaServiceClient(options.CurrentValue.FileServerGrpcServiceUrl);
+                var response = await client.SaveWebFileAsync(new SaveWebFileRequest
+                {
+                    Url = url, UserId = userId, IsPhoto = false, MimeType = mimeType,
+                    Attributes = ByteString.CopyFrom((attributes ?? []).ToBytes())
+                }, cancellationToken: cancellationToken).ResponseAsync;
+                fileId = response.FileId;
+            }
 
+            if (fileId == 0)
+            {
                 return false;
             }
 
-            await WriteReadModelAsync(response.FileId, url, mimeType, size, cancellationToken);
-            await EnsureReadableBodyAsync(response.FileId, url, mimeType, cancellationToken);
+            var storedSize = await EnsureReadableBodyAsync(fileId, url, mimeType, cancellationToken);
+            if (storedSize <= 0)
+            {
+                return false;
+            }
 
+            await WriteReadModelAsync(fileId, url, mimeType, storedSize, cancellationToken);
+            await RememberAsync(url, mimeType, fileId, cancellationToken);
             Registered[url] = true;
-            await RememberAsync(url, mimeType, response.FileId, cancellationToken);
-
             return true;
         }
         catch (Exception ex)
@@ -160,18 +155,11 @@ public class WebFileRegistrar(
     private async Task WriteReadModelAsync(long fileId, string url, string mimeType, int size,
         CancellationToken cancellationToken)
     {
-        await mongoDatabase.GetCollection<BsonDocument>(ReadModelCollectionName).ReplaceOneAsync(
+        await mongoDatabase.GetCollection<BsonDocument>(ReadModelCollectionName).UpdateOneAsync(
             Builders<BsonDocument>.Filter.Eq("FileId", fileId),
-            new BsonDocument
-            {
-                ["_id"] = $"webfile-{fileId}",
-                ["FileId"] = fileId,
-                ["Url"] = url,
-                ["MimeType"] = mimeType,
-                ["Size"] = size,
-                ["Version"] = 1L
-            },
-            new ReplaceOptions { IsUpsert = true },
+            Builders<BsonDocument>.Update.SetOnInsert("_id", $"webfile-{fileId}")
+                .SetOnInsert("Version", 1L).Set("Url", url).Set("MimeType", mimeType).Set("Size", size),
+            new UpdateOptions { IsUpsert = true },
             cancellationToken);
     }
 
@@ -198,50 +186,42 @@ public class WebFileRegistrar(
     /// Replaces an image body the file server stored encrypted without keeping its key (see the class
     /// summary) with the plain body. A body that has its key is left alone: the file server decrypts it.
     /// </summary>
-    private async Task EnsureReadableBodyAsync(long fileId, string url, string mimeType,
+    private async Task<int> EnsureReadableBodyAsync(long fileId, string url, string mimeType,
         CancellationToken cancellationToken)
     {
-        if (fileId == 0 || !mimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        string? path = null;
+        var path = Path.GetTempFileName();
         try
         {
-            var keyed = await mongoDatabase.GetCollection<BsonDocument>(FileReadModelCollectionName)
-                .Find(Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("FileId", fileId),
-                    Builders<BsonDocument>.Filter.Exists("Key")))
-                .AnyAsync(cancellationToken);
-            if (keyed)
+            if (mimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                var keyed = await mongoDatabase.GetCollection<BsonDocument>(FileReadModelCollectionName)
+                    .Find(Builders<BsonDocument>.Filter.Eq("FileId", fileId) &
+                          Builders<BsonDocument>.Filter.Ne("Key", BsonNull.Value))
+                    .AnyAsync(cancellationToken);
+                if (!keyed)
+                {
+                    var body = await fetcher.GetAsync(url, mimeType, cancellationToken);
+                    if (body?.Bytes is not { Length: > 0 })
+                    {
+                        return 0;
+                    }
+
+                    await File.WriteAllBytesAsync(path, body.Bytes, cancellationToken);
+                    await storedFileStorage.UploadFileAsync(fileId, path, cancellationToken, WebFileObjectSuffix);
+                    await storedFileStorage.UploadFileAsync(fileId, path, cancellationToken);
+                }
             }
 
-            var body = await fetcher.GetAsync(url, mimeType, cancellationToken);
-            if (body == null)
+            if (!await storedFileStorage.DownloadToFileAsync(fileId, path, WebFileObjectSuffix, cancellationToken))
             {
-                logger.LogWarning("The web file {Url} could not be fetched to store it readable", url);
-                return;
+                return 0;
             }
 
-            path = Path.GetTempFileName();
-            await File.WriteAllBytesAsync(path, body.Bytes, cancellationToken);
-            // upload.getWebFile reads the {fileId}_webfile object; {fileId} is the same body under its plain id.
-            await storedFileStorage.UploadFileAsync(fileId, path, cancellationToken, WebFileObjectSuffix);
-            await storedFileStorage.UploadFileAsync(fileId, path, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "The web file {Url} could not be stored readable", url);
+            return checked((int)new FileInfo(path).Length);
         }
         finally
         {
-            if (path != null)
-            {
-                File.Delete(path);
-            }
+            File.Delete(path);
         }
     }
 

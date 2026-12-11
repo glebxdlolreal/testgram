@@ -49,7 +49,7 @@ internal sealed class ExportContactTokenHandler(
         };
     }
 
-    private static string NormalizeDomain(string? domain)
+    internal static string NormalizeDomain(string? domain)
     {
         var trimmed = domain?.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))

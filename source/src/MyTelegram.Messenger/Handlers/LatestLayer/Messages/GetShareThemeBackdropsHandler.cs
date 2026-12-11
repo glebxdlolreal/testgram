@@ -1,17 +1,12 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Themes;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetShareThemeBackdropsHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetShareThemeBackdrops, MyTelegram.Schema.IShareThemeBackdrops>
+/// <summary>Returns the collectible backdrop palette. See https://core.telegram.org/method/messages.getShareThemeBackdrops</summary>
+internal sealed class GetShareThemeBackdropsHandler(IMongoDatabase database)
+    : RpcResultObjectHandler<RequestGetShareThemeBackdrops, IShareThemeBackdrops>
 {
-    protected override Task<MyTelegram.Schema.IShareThemeBackdrops> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetShareThemeBackdrops obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IShareThemeBackdrops> HandleCoreAsync(IRequestInput input, RequestGetShareThemeBackdrops obj) =>
+        ShareThemeStore.BackdropsAsync(database, obj.Hash);
 }
-

@@ -57,6 +57,8 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
 
         var peerNotifySettings = peerNotifySettingsLayeredService.GetConverter(input.Layer).ToPeerNotifySettings(peerNotifySettingReadModel?.NotifySettings ?? PeerNotifySettings.DefaultSettings);
         var userFull = userConverterService.ToUserFull(input, userReadModel, photoReadModels, contactReadModels, privacyReadModels);
+        if (userFull is Schema.TUserFull qrProfile)
+            qrProfile.ShareTheme = await ShareThemeStore.ReadAsync(mongoDatabase, targetUserId, false);
         userFull.Settings = peerSettingsResult.Settings;
         userFull.NotifySettings = peerNotifySettings;
         var (isBlocked, isBlockedMyStoriesFrom) = input.UserId != targetUserId

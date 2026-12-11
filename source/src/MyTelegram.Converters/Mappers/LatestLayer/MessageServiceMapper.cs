@@ -20,6 +20,9 @@ internal sealed class MessageServiceMapper
     /// </summary>
     private static IMessageAction ForViewer(IMessageAction action, bool isOut)
     {
+        if (action is TMessageActionStarGiftUnique gift)
+            return gift.WithoutCooldowns();
+
         if (!isOut)
         {
             return action;
