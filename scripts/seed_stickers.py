@@ -61,6 +61,8 @@ EXTRA_SHORT_NAME_TARGETS = [
     "StatusPack",
     "GiftsPremium",
     "tg_placeholders_android",
+    "tg_superplaceholders_android_2",
+    "UtyaDuck",
 ]
 
 MIME_TO_EXT = {
@@ -319,9 +321,8 @@ async def cmd_download():
         print("ERROR: Set TG_API_ID, TG_API_HASH, and TG_PHONE environment variables")
         return
 
-    client = TelegramClient("sticker_seeder", TG_API_ID, TG_API_HASH)
-    await client.start()
-    await client.sign_in(TG_PHONE)
+    client = TelegramClient(os.environ.get("TG_SESSION", "sticker_seeder"), TG_API_ID, TG_API_HASH)
+    await client.start(phone=TG_PHONE)
 
     manifest = []
     downloaded_count = 0
@@ -344,12 +345,22 @@ async def cmd_download():
             target_set,
             target_set,
         )
-        if payload:
-            manifest.append(payload["manifest"])
-            downloaded_count += payload["downloaded_count"]
-            skipped_count += payload["skipped_count"]
+        await client.disconnect()
+        if not payload:
+            raise SystemExit(f"Could not fetch sticker set {target_set}")
+        entry = payload["manifest"]
+        if MANIFEST_FILE.exists():
+            manifest = json.loads(MANIFEST_FILE.read_text())
+        for index, old in enumerate(manifest):
+            if old["set_id"] == entry["set_id"]:
+                entry["input_stickerset_type"] = old.get("input_stickerset_type")
+                manifest[index] = entry
+                break
         else:
-            print(f"ERROR: Could not fetch sticker set {target_set}")
+            manifest.append(entry)
+        MANIFEST_FILE.write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
+        print(f"Updated {target_set} in {MANIFEST_FILE}")
+        return
     else:
         print("\n=== Fetching featured sticker sets ===")
         try:
