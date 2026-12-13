@@ -75,7 +75,7 @@ internal sealed class DeleteChatUserHandler(
                 input.ToRequestInfo(),
                 obj.ChatId,
                 input.UserId,
-                false);
+                !channelReadModel.IsMonoforum);
             await commandBus.PublishAsync(leaveCommand);
             await AdminLogHelper.LogParticipantLeave(mongoDatabase, obj.ChatId, input.UserId);
         }

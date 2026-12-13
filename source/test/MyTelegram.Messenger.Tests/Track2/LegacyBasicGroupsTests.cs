@@ -10,6 +10,7 @@ using MyTelegram.Domain.Aggregates.Temp;
 using MyTelegram.Domain.Shared;
 using MyTelegram.EventBus;
 using MyTelegram.Messenger.Converters.ConverterServices;
+using MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Channels;
@@ -30,6 +31,27 @@ public sealed class LegacyBasicGroupsTests
     private const long ChatId = 800_000_600_001;
     private const long OwnerId = 60_001;
     private const long MemberId = 60_002;
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task LeaveChannel_NotifiesGroupButNotMonoforum(bool isMonoforum, bool notify)
+    {
+        var input = MakeInput(MemberId);
+        var channel = new TInputChannel { ChannelId = ChatId };
+        var resolver = new Mock<IChannelInputResolver>();
+        resolver.Setup(x => x.ResolveChannelIdAsync(input, channel)).ReturnsAsync(ChatId);
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(x => x.ProcessAsync(It.IsAny<GetChannelByIdQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<IChannelReadModel>(c => c.IsMonoforum == isMonoforum));
+        var bus = new Mock<ICommandBus>();
+        var handler = new LeaveChannelHandler(resolver.Object, queries.Object, bus.Object, MockMongo());
+
+        await handler.HandleAsync(input, new MyTelegram.Schema.Channels.RequestLeaveChannel { Channel = channel });
+
+        bus.Verify(x => x.PublishAsync(It.Is<LeaveChannelCommand>(c =>
+            c.MemberUserId == MemberId && c.NotifyOtherParticipants == notify), It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     private static T Unwrap<T>(IObject? obj) where T : class =>
         (obj is TRpcResult rpc ? rpc.Result : obj).ShouldBeOfType<T>();

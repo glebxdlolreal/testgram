@@ -92,7 +92,7 @@ public class ChatlistMembershipService(
                 input.ToRequestInfo() with { ReqMsgId = 0 },
                 channelReadModel.ChannelId,
                 input.UserId,
-                false));
+                !channelReadModel.IsMonoforum));
 
             logger.LogDebug("User {UserId} leaves channel {ChannelId} with a shared folder",
                 input.UserId, channelReadModel.ChannelId);

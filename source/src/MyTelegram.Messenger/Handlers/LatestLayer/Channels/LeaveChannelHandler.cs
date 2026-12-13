@@ -22,6 +22,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class LeaveChannelHandler(
     IChannelInputResolver channelInputResolver,
+    IQueryProcessor queryProcessor,
     ICommandBus commandBus,
     IMongoDatabase mongoDatabase)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestLeaveChannel, MyTelegram.Schema.IUpdates>
@@ -29,7 +30,9 @@ internal sealed class LeaveChannelHandler(
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestLeaveChannel obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
-        var command = new LeaveChannelCommand(ChannelMemberId.Create(channelId, input.UserId), input.ToRequestInfo(), channelId, input.UserId, false);
+        var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(channelId));
+        var command = new LeaveChannelCommand(ChannelMemberId.Create(channelId, input.UserId),
+            input.ToRequestInfo(), channelId, input.UserId, channel is { IsMonoforum: false });
         await commandBus.PublishAsync(command);
 
         // Log to admin log

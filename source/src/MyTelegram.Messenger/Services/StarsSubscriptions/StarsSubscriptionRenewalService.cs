@@ -238,7 +238,7 @@ public class StarsSubscriptionRenewalService(
                 BuildRequestInfo(subscription.UserId),
                 subscription.PeerId,
                 subscription.UserId,
-                false));
+                !channel.IsMonoforum));
 
             logger.LogInformation(
                 "Star subscription {SubscriptionId} lapsed at {UntilDate}: user {UserId} left channel {ChannelId}",
