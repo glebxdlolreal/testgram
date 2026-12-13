@@ -1019,8 +1019,11 @@ public class GiveawayFeaturesTests
             It.IsAny<string>(), MainChannelId, first.LaunchMsgId, 2, 4, It.IsAny<int>(), null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [RequiresMongoDbFact]
-    public async Task GiveawayCompletionProcessor_zero_eligible_posts_action_and_refunds_full_stars_pool()
+    [RequiresMongoDbTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task GiveawayCompletionProcessor_zero_eligible_refunds_at_most_once(bool deleted, bool failPost)
     {
         using var mongo = EmbeddedMongoServer.Start();
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -1067,6 +1070,27 @@ public class GiveawayFeaturesTests
             new AppConfigHelper(),
             Mock.Of<IObjectMessageSender>(),
             NullLogger<GiveawayCompletionProcessor>.Instance);
+
+        if (deleted)
+        {
+            channelApp.Setup(x => x.GetListAsync(It.IsAny<IEnumerable<long>>())).ReturnsAsync([]);
+            (await processor.ProcessDueGiveawaysAsync()).ShouldBe(0);
+            (await processor.ProcessDueGiveawaysAsync()).ShouldBe(0);
+            (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, OwnerId)).ShouldBe(0L);
+            sentMessages.ShouldBeEmpty();
+            return;
+        }
+
+        if (failPost)
+        {
+            messageApp.Setup(x => x.SendMessageAsync(It.Is<List<SendMessageInput>>(
+                    list => list.Any(m => m.ToPeer.PeerId == MainChannelId))))
+                .Returns(Task.FromException(new InvalidOperationException("post failed")));
+            await Should.ThrowAsync<InvalidOperationException>(() => processor.ProcessDueGiveawaysAsync());
+            (await processor.ProcessDueGiveawaysAsync()).ShouldBe(0);
+            (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, OwnerId)).ShouldBe(500L);
+            return;
+        }
 
         (await processor.ProcessDueGiveawaysAsync()).ShouldBe(1);
 

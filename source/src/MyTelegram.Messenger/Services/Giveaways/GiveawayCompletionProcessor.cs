@@ -91,14 +91,14 @@ public sealed class GiveawayCompletionProcessor(
 
         try
         {
-            await CompleteClaimedGiveawayAsync(claimed, now, cancellationToken);
-            return true;
+            return await CompleteClaimedGiveawayAsync(claimed, now, cancellationToken);
         }
         catch
         {
-            // Release lease back to active so transient failures retry cleanly.
+            // Only preparation is retryable. A payout may already have credited wallets.
             await giveawayCol.UpdateOneAsync(
-                fb.And(fb.Eq("_id", rawId), fb.Eq("Status", "completing")),
+                fb.And(fb.Eq("_id", rawId), fb.Eq("Status", "completing"),
+                    fb.Eq("ClaimedUntil", now + LeaseDurationSeconds)),
                 Builders<BsonDocument>.Update
                     .Set("Status", "active")
                     .Set("ClaimedUntil", 0),
@@ -107,7 +107,7 @@ public sealed class GiveawayCompletionProcessor(
         }
     }
 
-    private async Task CompleteClaimedGiveawayAsync(BsonDocument doc, int now, CancellationToken cancellationToken)
+    private async Task<bool> CompleteClaimedGiveawayAsync(BsonDocument doc, int now, CancellationToken cancellationToken)
     {
         var giveawayCol = mongoDatabase.GetCollection<BsonDocument>(GiveawayDocumentReader.GiveawaysCollectionName);
         var parsed = GiveawayDocumentReader.Parse(doc);
@@ -150,6 +150,18 @@ public sealed class GiveawayCompletionProcessor(
         var channels = await channelAppService.GetListAsync(allChannelIds);
         var channelsById = channels.ToDictionary(c => c.ChannelId);
         channelsById.TryGetValue(parsed.ChannelId, out var mainChannel);
+        var lease = Builders<BsonDocument>.Filter;
+        var owned = lease.And(lease.Eq("_id", parsed.RawId), lease.Eq("Status", "completing"),
+            lease.Eq("ClaimedUntil", now + LeaseDurationSeconds));
+        // GetListAsync omits deleted channels. Never reroll or refund an orphaned giveaway.
+        if (mainChannel is null or { IsDeleted: true })
+        {
+            await giveawayCol.UpdateOneAsync(owned, Builders<BsonDocument>.Update
+                .Set("Status", "review").Set("ReviewReason", "channel_unavailable").Set("ClaimedUntil", 0),
+                cancellationToken: cancellationToken);
+            logger.LogWarning("Giveaway {GiveawayKey} requires reconciliation: channel unavailable", parsed.GiveawayKey);
+            return false;
+        }
 
         var eligibleUserIds = await SelectEligibleParticipantsAsync(
             parsed, allChannelIds, channelsById, cancellationToken);
@@ -160,6 +172,17 @@ public sealed class GiveawayCompletionProcessor(
         logger.LogInformation(
             "Completing giveaway {GiveawayKey} (type={Type}, channel={ChannelId}, launchMsgId={LaunchMsgId}): eligible={Eligible}, winners={Winners}/{Planned}, unclaimed={Unclaimed}",
             parsed.GiveawayKey, parsed.Type, parsed.ChannelId, launchMsgId, eligibleUserIds.Count, winners.Count, plannedWinners, unclaimedCount);
+
+        // Fence the non-idempotent phase before the first transfer. A crash or failed
+        // results post must leave a recoverable record, not schedule another draw.
+        var payout = await giveawayCol.UpdateOneAsync(owned, Builders<BsonDocument>.Update
+            .Set("Status", "distributing").Set("PayoutStartedAt", now)
+            .Set("WinnerUserIds", new BsonArray(winners)).Set("UnclaimedCount", unclaimedCount),
+            cancellationToken: cancellationToken);
+        if (payout.ModifiedCount != 1)
+        {
+            return false;
+        }
 
         long perUserStars = 0;
         if (parsed.IsStars)
@@ -187,6 +210,7 @@ public sealed class GiveawayCompletionProcessor(
                 .Set("PerUserStars", perUserStars)
                 .Set("ClaimedUntil", 0),
             cancellationToken: cancellationToken);
+        return true;
     }
 
     private async Task<List<long>> SelectEligibleParticipantsAsync(

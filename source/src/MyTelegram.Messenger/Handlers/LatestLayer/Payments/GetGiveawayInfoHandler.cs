@@ -268,6 +268,7 @@ internal sealed class GetGiveawayInfoHandler(
             && disallowedCountry == null
             && joinedTooEarlyDate == null;
         var preparingResults = string.Equals(parsed.Status, "completing", StringComparison.OrdinalIgnoreCase)
+            || parsed.Status is "distributing" or "review"
             || (string.Equals(parsed.Status, "active", StringComparison.OrdinalIgnoreCase)
                 && parsed.UntilDate > 0
                 && parsed.UntilDate <= now);
