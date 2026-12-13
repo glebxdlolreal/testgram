@@ -305,7 +305,8 @@ public record GetMessagesQuery(
     long FilterSenderChannelId = 0,
     bool SortByPtsAscending = false,
     bool UrlOnly = false,
-    bool GeneralBotTopic = false
+    bool GeneralBotTopic = false,
+    MessageSearchMode SearchMode = MessageSearchMode.Text
 )
     : IQuery<IReadOnlyCollection<IMessageReadModel>>
 {

@@ -928,8 +928,8 @@ public class TakeoutApiHandlersTests
 
         var store = new FakeQueryOnlyStore<MongoMessageReadModel>(messages);
         var tokenStore = new FakeQueryOnlyStore<MongoMessageTokenReadModel>([]);
-        var queryHandler = new GetMessagesQueryHandler(store, tokenStore);
-        var countHandler = new GetMessagesCountQueryHandler(store, tokenStore);
+        var queryHandler = new GetMessagesQueryHandler(store, tokenStore, Mock.Of<IMongoDatabase>(), Mock.Of<IMessageEncryptionHelper>());
+        var countHandler = new GetMessagesCountQueryHandler(store, tokenStore, Mock.Of<IMongoDatabase>(), Mock.Of<IMessageEncryptionHelper>());
         var offsetHelper = new OffsetHelper();
         var peer = new Peer(PeerType.User, UserBId);
 

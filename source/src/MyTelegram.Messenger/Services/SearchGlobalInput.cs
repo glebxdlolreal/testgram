@@ -6,6 +6,7 @@ public class SearchGlobalInput : GetPagedListInput
     public bool IsSearchGlobal => true;
     public MessageType MessageType { get; set; }
     public long OwnerPeerId { get; set; }
+    public MessageSearchMode SearchMode { get; set; }
     public string Q { get; set; } = default!;
     public long SelfUserId { get; set; }
 

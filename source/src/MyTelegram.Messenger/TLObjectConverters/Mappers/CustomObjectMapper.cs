@@ -139,6 +139,7 @@ public class CustomObjectMapper : ILayeredMapper,
                 MinId: source.MinId,
                 MaxId: source.MaxId,
                 OffsetRate: source.OffsetRate,
+                SearchMode: source.SearchMode,
                 UrlOnly: source.UrlOnly
             )
         {
@@ -178,6 +179,7 @@ public class CustomObjectMapper : ILayeredMapper,
             RangeMinId: source.RangeMinId,
             RangeMaxId: source.RangeMaxId,
             FilterSenderChannelId: source.FilterSenderChannelId,
+            SearchMode: source.SearchMode,
             UrlOnly: source.UrlOnly
             );
     }

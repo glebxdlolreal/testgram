@@ -326,6 +326,7 @@ public class MessageReadModel : IMessageReadModel,
         }
 
         InvertMedia = messageItem.InvertMedia;
+        MentionedUserIds = messageItem.MentionedUserIds;
         EncryptedData = messageItem.EncryptedData;
         PaidMessageStars = messageItem.PaidMessageStars;
         SuggestedPost = messageItem.SuggestedPost;

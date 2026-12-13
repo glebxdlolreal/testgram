@@ -6,7 +6,9 @@ namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 // ReSharper disable once UnusedMember.Global
 public class GetMessagesQueryHandler(
     IQueryOnlyReadModelStore<MessageReadModel> store,
-    IQueryOnlyReadModelStore<MessageTokenReadModel> messageTokenStore)
+    IQueryOnlyReadModelStore<MessageTokenReadModel> messageTokenStore,
+    IMongoDatabase database,
+    MyTelegram.Domain.Shared.IMessageEncryptionHelper encryption)
     : IQueryHandler<GetMessagesQuery, IReadOnlyCollection<IMessageReadModel>>
 {
     private const int MinTextSearchLength = 2;
@@ -35,7 +37,7 @@ public class GetMessagesQueryHandler(
             // Quick reply messages are stored with their owner but belong to no chat.
             .WhereIf(true, p => !p.IsQuickReplyMessage)
             .WhereIf(query.MessageActionType.HasValue, p => p.MessageActionType == query.MessageActionType)
-            .WhereIf(q.Length >= MinTextSearchLength, p => p.Message.Contains(q))
+            .WhereIf(query.SearchMode == MessageSearchMode.Text && q.Length >= MinTextSearchLength, p => p.Message.Contains(q))
             .WhereIf(
                 query.MessageType != MessageType.Unknown && query.MessageType != MessageType.Pinned,
                 p => p.MessageType == query.MessageType)
@@ -84,6 +86,24 @@ public class GetMessagesQueryHandler(
         }
 
         var predicate = BuildBasePredicate(query);
+        if (query.SearchMode != MessageSearchMode.Text)
+        {
+            async Task<IReadOnlyCollection<MessageReadModel>> Slice(Expression<Func<MessageReadModel, bool>> filter,
+                int skip, int limit, bool ascending)
+            {
+                var page = new List<MessageReadModel>();
+                await MessageSearchPipeline.ReadAsync(database, encryption, query, filter, cancellationToken,
+                    page, skip, limit, ascending);
+                return page;
+            }
+
+            if (query.Offset != null && !query.IsSearchGlobal)
+                return await OffsetPagination.FindAsync<MessageReadModel, MessageReadModel>(query.Offset, predicate,
+                    p => p.MessageId, p => p.Date, Slice);
+            if (query.Offset != null)
+                predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
+            return await Slice(predicate, 0, query.Offset?.Limit ?? query.Limit, false);
+        }
 
         if (query.IsSearchGlobal)
         {

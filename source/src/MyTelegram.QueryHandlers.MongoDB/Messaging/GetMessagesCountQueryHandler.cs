@@ -5,12 +5,15 @@ namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 // ReSharper disable once UnusedMember.Global
 public class GetMessagesCountQueryHandler(
     IQueryOnlyReadModelStore<MessageReadModel> store,
-    IQueryOnlyReadModelStore<MessageTokenReadModel> messageTokenStore)
+    IQueryOnlyReadModelStore<MessageTokenReadModel> messageTokenStore,
+    IMongoDatabase database,
+    MyTelegram.Domain.Shared.IMessageEncryptionHelper encryption)
     : IQueryHandler<GetMessagesCountQuery, int>
 {
     public async Task<int> ExecuteQueryAsync(GetMessagesCountQuery query, CancellationToken cancellationToken)
     {
-        var messagesQuery = query.Query;
+        var messagesQuery = query.Query.SearchMode == MessageSearchMode.Text
+            ? query.Query : query.Query with { OffsetRate = 0 };
         if (messagesQuery.Tokens?.Count > 0 && messagesQuery.FilterSenderChannelId <= 0)
         {
             var tokenPredicate = GetMessagesQueryHandler.BuildTokenBasePredicate(messagesQuery);
@@ -36,6 +39,11 @@ public class GetMessagesCountQueryHandler(
         if (query.GreaterThanMessageId > 0)
         {
             predicate = predicate.And(p => p.MessageId > query.GreaterThanMessageId);
+        }
+
+        if (messagesQuery.SearchMode != MessageSearchMode.Text)
+        {
+            return await MessageSearchPipeline.ReadAsync(database, encryption, messagesQuery, predicate, cancellationToken);
         }
 
         return (int)await store.CountAsync(predicate, cancellationToken);

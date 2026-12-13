@@ -4,6 +4,7 @@ using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Takeout;
+using MyTelegram.QueryHandlers.MongoDB.Messaging;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -62,7 +63,8 @@ internal sealed class SearchHandler(
         var hasSavedReaction = isSavedMessages && obj.SavedReaction is { Count: > 0 };
         var hasSavedPeer = isSavedMessages && savedPeer != null && savedPeer.PeerType != PeerType.Empty;
 
-        var q = NormalizeQuery(obj.Q);
+        var search = MessageSearch.Parse(obj.Q, hasChat: peer.PeerType != PeerType.Empty);
+        var q = search.Text;
         var messageTypes = MessageFilterHelper.GetMessageTypes(obj.Filter);
         var isPinned = MessageFilterHelper.IsPinnedFilter(obj.Filter);
         var myMentionsOnly = MessageFilterHelper.IsMyMentionsFilter(obj.Filter);
@@ -83,12 +85,12 @@ internal sealed class SearchHandler(
                         obj.MinDate > 0 ||
                         obj.MaxDate > 0;
 
-        if (q.Length == 0 && !hasFilter)
+        if (search.Mode == MessageSearchMode.Text && q.Length == 0 && !hasFilter)
         {
             RpcErrors.RpcErrors400.SearchQueryEmpty.ThrowRpcError();
         }
 
-        if (q.Length is > 0 and < MinTextSearchLength)
+        if (search.Mode == MessageSearchMode.Text && q.Length is > 0 and < MinTextSearchLength)
         {
             if (!hasFilter)
             {
@@ -108,7 +110,7 @@ internal sealed class SearchHandler(
             return await SearchSavedMessagesAsync(
                 input,
                 obj,
-                q,
+                search with { Text = q },
                 messageTypes,
                 isPinned,
                 savedPeer,
@@ -150,12 +152,13 @@ internal sealed class SearchHandler(
         }
 
         var range = peer.PeerType != PeerType.Channel ? MessageRangeContext.CurrentRange : null;
-        var tokens = tokenizer.BuildSearchTokens(q);
+        var tokens = search.Mode == MessageSearchMode.Text ? tokenizer.BuildSearchTokens(q) : null;
         var getMessageOutput = await messageAppService.SearchAsync(new SearchInput
         {
             OwnerPeerId = ownerPeerId,
             SelfUserId = userId,
             Limit = limit,
+            SearchMode = search.Mode,
             Q = q,
             OffsetId = obj.OffsetId,
             AddOffset = obj.AddOffset,
@@ -189,7 +192,7 @@ internal sealed class SearchHandler(
             var hash = VectorHashHelper.ComputeHash(getMessageOutput.MessageList.Select(m => (long)m.MessageId));
             if (hash == obj.Hash)
             {
-                return new TMessagesNotModified { Count = getMessageOutput.MessageList.Count };
+                return new TMessagesNotModified { Count = getMessageOutput.TotalCount ?? getMessageOutput.MessageList.Count };
             }
         }
 
@@ -199,7 +202,7 @@ internal sealed class SearchHandler(
     private async Task<IMessages> SearchSavedMessagesAsync(
         IRequestInput input,
         MyTelegram.Schema.Messages.RequestSearch obj,
-        string q,
+        MessageSearch search,
         List<MessageType> messageTypes,
         bool isPinned,
         Peer? savedPeer,
@@ -264,9 +267,8 @@ internal sealed class SearchHandler(
             .Include("Message")
             .Include("EncryptedData");
 
-        var docs = await mongoDatabase
-            .GetCollection<BsonDocument>("eventflow-messagereadmodel")
-            .Find(filter)
+        var pattern = search.TextPattern();
+        var docs = await MessageSearchPipeline.Match(mongoDatabase, filter, search.Mode, userId)
             .Project(projection)
             .ToListAsync();
 
@@ -298,7 +300,7 @@ internal sealed class SearchHandler(
                 continue;
             }
 
-            if (q.Length >= MinTextSearchLength)
+            if (pattern != null || search.Text.Length >= MinTextSearchLength)
             {
                 var text = doc.TryGetValue("Message", out var msgVal) && msgVal.IsString ? msgVal.AsString : string.Empty;
                 if (string.IsNullOrEmpty(text) &&
@@ -309,7 +311,7 @@ internal sealed class SearchHandler(
                     text = messageEncryptionHelper.Decrypt(userId, messageId, encVal.AsBsonBinaryData.Bytes);
                 }
 
-                if (string.IsNullOrEmpty(text) || !text.Contains(q, StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(text) || !(pattern?.IsMatch(text) ?? text.Contains(search.Text, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
@@ -475,10 +477,5 @@ internal sealed class SearchHandler(
     private static int NormalizeLimit(int limit)
     {
         return limit <= 0 ? 20 : Math.Min(limit, MaxSearchLimit);
-    }
-
-    private static string NormalizeQuery(string? query)
-    {
-        return query?.Trim() ?? string.Empty;
     }
 }
