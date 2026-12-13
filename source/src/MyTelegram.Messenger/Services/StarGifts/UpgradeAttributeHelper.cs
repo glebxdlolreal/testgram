@@ -100,11 +100,12 @@ public static class UpgradeAttributeHelper
         return attrs;
     }
 
-    /// <summary>Number of regular (non-craft) collectible variants of a gift type: <c>starGift.upgrade_variants</c>.</summary>
-    public static async Task<int> CountVariantsAsync(IMongoDatabase db, StarGiftDocument gift)
+    internal static async Task<Dictionary<long, int>> VariantCountsAsync(IMongoDatabase mongoDatabase, IEnumerable<StarGiftDocument> gifts)
     {
-        var attrs = await GetAllAsync(db, gift);
-        return attrs.OfType<TStarGiftAttributeModel>().Count(a => !a.Crafted);
+        var upgradeIds = gifts.Where(g => g.UpgradeStars is > 0).Select(g => g.GiftId).Distinct().ToArray();
+        var entries = upgradeIds.Length == 0 ? [] : await LoadAsync(mongoDatabase, upgradeIds, includeCraft: false);
+        // Build uses the gift sticker as the only model if both pools are empty.
+        return upgradeIds.ToDictionary(id => id, id => Math.Max(1, Pool(entries, "model", id).Count));
     }
 
     /// <summary>

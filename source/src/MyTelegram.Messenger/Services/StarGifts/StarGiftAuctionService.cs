@@ -65,7 +65,7 @@ public sealed class StarGiftAuctionService(
             ["expires_at"] = Now + StarGiftLimits.AuctionSubscriptionSeconds
         }, new ReplaceOptions { IsUpsert = true });
 
-        var gift = await GiftTlAsync(auction);
+        var gifts = await AuctionGiftsAsync([auction]);
         var acquired = (int)await Acquired.CountDocumentsAsync(x => x.GiftId == auction.GiftId && x.UserId == input.UserId);
         MyTelegram.Schema.IStarGiftAuctionState state = !auction.Finished && version != 0 && version == auction.Version
             ? new TStarGiftAuctionStateNotModified()
@@ -76,7 +76,7 @@ public sealed class StarGiftAuctionService(
 
         return new MyTelegram.Schema.Payments.TStarGiftAuctionState
         {
-            Gift = gift,
+            Gift = gifts[auction.GiftId],
             State = state,
             UserState = AuctionHelper.ToUserState(auction, input.UserId, acquired),
             Timeout = auction.Finished ? 0 : StarGiftLimits.AuctionSubscriptionSeconds,
@@ -91,6 +91,7 @@ public sealed class StarGiftAuctionService(
                                            Builders<AuctionDocument>.Filter.ElemMatch(a => a.Bids, b => b.UserId == input.UserId))
             .SortBy(a => a.StartDate).ToListAsync();
 
+        var gifts = await AuctionGiftsAsync(auctions);
         var states = new List<IStarGiftActiveAuctionState>();
         var hashNumbers = new List<long>();
         foreach (var auction in auctions)
@@ -105,7 +106,7 @@ public sealed class StarGiftAuctionService(
 
             states.Add(new TStarGiftActiveAuctionState
             {
-                Gift = await GiftTlAsync(auction),
+                Gift = gifts[auction.GiftId],
                 State = AuctionHelper.ToState(auction),
                 UserState = userState,
             });
@@ -508,16 +509,27 @@ public sealed class StarGiftAuctionService(
         }
     }
 
-    private async Task<IStarGift> GiftTlAsync(AuctionDocument auction)
+    private async Task<Dictionary<long, TStarGift>> AuctionGiftsAsync(IReadOnlyCollection<AuctionDocument> auctions)
     {
-        var gift = await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts").Find(x => x.GiftId == auction.GiftId).FirstOrDefaultAsync();
-        if (gift == null)
+        if (auctions.Count == 0) return [];
+        var ids = auctions.Select(a => a.GiftId).ToArray();
+        var gifts = await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts")
+            .Find(Builders<StarGiftDocument>.Filter.In(g => g.GiftId, ids)).ToListAsync();
+        var byId = gifts.ToDictionary(g => g.GiftId);
+        var counts = await UpgradeAttributeHelper.VariantCountsAsync(mongoDatabase, gifts);
+        var result = new Dictionary<long, TStarGift>();
+        foreach (var auction in auctions)
         {
-            RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
-        }
+            if (!byId.TryGetValue(auction.GiftId, out var gift))
+            {
+                RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
+            }
 
-        gift!.AvailabilityRemains = Math.Max(0, auction.GiftsLeft);
-        return StarGiftTlBuilder.FromGift(gift);
+            gift!.AvailabilityRemains = Math.Max(0, auction.GiftsLeft);
+            result[auction.GiftId] = StarGiftTlBuilder.FromGift(gift,
+                new StarGiftTlExtras(UpgradeVariants: counts.GetValueOrDefault(auction.GiftId)));
+        }
+        return result;
     }
 
     private async Task<string> TitleAsync(AuctionDocument auction) =>

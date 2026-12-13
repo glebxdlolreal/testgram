@@ -189,8 +189,7 @@ public sealed class StarGiftPurchaseService(
             .ToListAsync();
         var resaleById = resale.ToDictionary(r => r.GiftId);
 
-        var upgradeIds = gifts.Where(g => g.UpgradeStars is > 0).Select(g => g.GiftId).ToArray();
-        var entries = upgradeIds.Length == 0 ? [] : await UpgradeAttributeHelper.LoadAsync(mongoDatabase, upgradeIds, includeCraft: false);
+        var countsByGift = await UpgradeAttributeHelper.VariantCountsAsync(mongoDatabase, gifts);
         var keys = gifts.Where(g => g.LimitedPerUser && g.PerUserTotal > 0).Select(g => PerUserCounterId(g.GiftId, userId)).ToArray();
         var counts = keys.Length == 0 ? [] : (await mongoDatabase.GetCollection<BsonDocument>("counters")
             .Find(Builders<BsonDocument>.Filter.In("_id", keys)).ToListAsync()).ToDictionary(d => d["_id"].AsString, d => d["seq"].ToInt32());
@@ -198,7 +197,7 @@ public sealed class StarGiftPurchaseService(
         foreach (var gift in gifts)
         {
             resaleById.TryGetValue(gift.GiftId, out var r);
-            var variants = gift.UpgradeStars is > 0 ? Math.Max(1, UpgradeAttributeHelper.Pool(entries, "model", gift.GiftId).Count) : 0;
+            var variants = countsByGift.GetValueOrDefault(gift.GiftId);
             var bought = counts.GetValueOrDefault(PerUserCounterId(gift.GiftId, userId));
             result[gift.GiftId] = new StarGiftTlExtras(
                 gift.LimitedPerUser && gift.PerUserTotal is > 0 ? Math.Max(0, gift.PerUserTotal.Value - bought) : null,

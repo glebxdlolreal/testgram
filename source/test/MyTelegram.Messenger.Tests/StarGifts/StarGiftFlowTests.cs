@@ -446,7 +446,7 @@ public class StarGiftFlowTests
         var db = mongo.Database;
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var auctions = db.GetCollection<AuctionDocument>(StarGiftAuctionService.AuctionsCollection);
-        await db.GetCollection<StarGiftDocument>("star-gifts").InsertOneAsync(new() { GiftId = 7, IsAuction = true, DocumentId = 11, Title = "Lake" });
+        await db.GetCollection<StarGiftDocument>("star-gifts").InsertOneAsync(new() { GiftId = 7, IsAuction = true, UpgradeStars = 25, DocumentId = 11, Title = "Lake" });
         await auctions.InsertOneAsync(new()
         {
             GiftId = 7, StartDate = now - 2, NextRoundAt = now + 10, EndDate = now + 500,
@@ -464,6 +464,17 @@ public class StarGiftFlowTests
                 GiftId = 7, Peer = new TInputPeerSelf(), BidAmount = user == Owner ? 100 : user == Buyer ? 200 : 250
             });
         }
+        var config = db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config");
+        await config.InsertManyAsync([
+            new() { GiftId = 0, Type = "model", DocumentId = 101 },
+            new() { GiftId = 0, Type = "model", DocumentId = 102 }]);
+        var state = await service.GetStateAsync(input, new TInputStarGiftAuction { GiftId = 7 }, 0);
+        state.Gift.ToBytes()!.AsMemory().ToTObject<TStarGift>().UpgradeVariants.ShouldBe(2);
+        await config.InsertManyAsync([
+            new() { GiftId = 7, Type = "model", DocumentId = 103 },
+            new() { GiftId = 7, Type = "model", DocumentId = 104, Crafted = true }]);
+        var active = (TStarGiftActiveAuctions)await service.GetActiveAsync(input, 0);
+        active.Auctions.Single().Gift.ToBytes()!.AsMemory().ToTObject<TStarGift>().UpgradeVariants.ShouldBe(1);
         var raise = new TInputInvoiceStarGiftAuctionBid { GiftId = 7, UpdateBid = true, BidAmount = 300 };
         (await service.BidPriceAsync(input, raise)).ShouldBe(200);
         await service.PlaceBidAsync(input, raise);
