@@ -645,10 +645,8 @@ public partial class MessageDomainEventHandler(
 
         await AnchorForwardedPaidMediaAsync(aggregateEvent.MessageItems);
 
-        var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent);
         var selfOtherDeviceUpdates = sendMessageConverterService.ToSelfOtherDeviceUpdates(aggregateEvent);
 
-        await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates);
         await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates);
 
         var updatesType = UpdatesType.Updates;
@@ -686,6 +684,8 @@ public partial class MessageDomainEventHandler(
         }
         else
         {
+            var selfUpdates = sendMessageConverterService.ToUpdates(aggregateEvent);
+            await EnrichSavedAndForwardedPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates);
             if (IsGiftAction(item.MessageAction) &&
                 await RpcResultShapeDocument.TakeAsync(mongoDatabase, aggregateEvent.RequestInfo.ReqMsgId,
                     aggregateEvent.RequestInfo.UserId) == RpcResultShapeDocument.PaymentResult)
@@ -1477,6 +1477,15 @@ public partial class MessageDomainEventHandler(
                             break;
                     }
                 }
+            }
+
+            // A gift can start a private chat before the sender has cached the recipient.
+            // Include both users in the push and in the stored update for getDifference.
+            if (item.IsOut && item.ToPeer.PeerType == PeerType.User &&
+                item.MessageAction is TMessageActionStarGift or TMessageActionGiftStars)
+            {
+                AddPeer(item.SenderPeer);
+                AddPeer(item.ToPeer);
             }
 
             if (item.MessageAction is TMessageActionSetChatTheme setChatThemeAction)
