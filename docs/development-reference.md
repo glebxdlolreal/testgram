@@ -1931,7 +1931,7 @@ Code: `Services/StarGifts/` (services) and thin handlers in `Handlers/LatestLaye
   11): a group is claimed only when all its fields exist. `SavedStarGiftTlBuilder` builds pages with batched
   lookups. The owner always sees `from_id`/message (`name_hidden` only hides them from profile viewers);
   own collectibles carry `transfer_stars = 0` (tdlib treats the *flag* as "can transfer");
-  `prepaid_upgrade_hash` is set on **unpaid** upgradable gifts; `upgrade_stars` only when prepaid.
+  `prepaid_upgrade_hash` is set only for other viewers of **unpaid** upgradable gifts. Android selects prepayment when present. Send `upgrade_stars` only when prepaid.
 * **Anchors.** The stored gift is written *before* its message, with `MessageRandomId`. The query
   server's `MessageDomainEventHandler.AnchorGiftAsync` records the owner's copy in `MessageId` and the
   counterpart's in `SenderMessageId/SenderMessageOwnerId`, and marks the original

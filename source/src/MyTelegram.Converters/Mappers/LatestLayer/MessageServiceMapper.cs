@@ -18,10 +18,18 @@ internal sealed class MessageServiceMapper
     /// rendering for - and there is no reason to ship the credentials back to their author.
     /// See https://corefork.telegram.org/api/passport
     /// </summary>
-    private static IMessageAction ForViewer(IMessageAction action, bool isOut)
+    private static IMessageAction ForViewer(IMessageAction action, bool isOut, bool isSelf)
     {
         if (action is TMessageActionStarGiftUnique gift)
             return gift.WithoutCooldowns();
+
+        // Android uses the hash to prepay another person's upgrade. Preserve the sender's copy.
+        if (action is TMessageActionStarGift { PrepaidUpgradeHash: not null } received && (!isOut || isSelf))
+        {
+            var copy = received.ToBytes().ToTObject<TMessageActionStarGift>()!;
+            copy.PrepaidUpgradeHash = null;
+            return copy;
+        }
 
         if (!isOut)
         {
@@ -132,7 +140,7 @@ internal sealed class MessageServiceMapper
         destination.Date = source.Date;
         destination.Action = ForViewer(
             source.MessageAction ?? source.MessageActionData?.ToBytes().ToTObject<IMessageAction>() ?? new TMessageActionEmpty(),
-            source.Out);
+            source.Out, source.ToPeerType == PeerType.Self || source.ToPeerId == source.OwnerPeerId);
         //destination.Reactions = source.Reactions;
         destination.TtlPeriod = source.TtlPeriod;
 
@@ -179,7 +187,8 @@ internal sealed class MessageServiceMapper
 
         destination.ReplyTo = source.InputReplyTo.ToMessageReplyHeader(source.ForumTopic);
         destination.Date = source.Date;
-        destination.Action = ForViewer(source.MessageAction ?? new TMessageActionEmpty(), source.IsOut);
+        destination.Action = ForViewer(source.MessageAction ?? new TMessageActionEmpty(), source.IsOut,
+            source.ToPeer.PeerType == PeerType.Self || source.ToPeer.PeerId == source.OwnerPeer.PeerId);
         //destination.Reactions = source.Reactions;
         destination.TtlPeriod = source.TtlPeriod;
 

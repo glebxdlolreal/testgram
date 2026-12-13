@@ -148,7 +148,7 @@ public sealed class SavedStarGiftTlBuilder
             ConvertStars = !isUnique && !doc.IsAuction && !doc.Converted && doc.ConvertStars > 0 ? doc.ConvertStars : null,
             // Set only when the upgrade is already paid for (Android adds it to the gift value).
             UpgradeStars = !isUnique && doc.PrepaidUpgrade ? (doc.UpgradeStars ?? meta?.UpgradeStars) : null,
-            PrepaidUpgradeHash = !isUnique && !doc.PrepaidUpgrade && upgradable ? doc.PrepaidUpgradeHash : null,
+            PrepaidUpgradeHash = !viewerIsOwner && !doc.PrepaidUpgrade && upgradable ? doc.PrepaidUpgradeHash : null,
             // tdlib treats the presence of transfer_stars as "can be transferred"; 0 means free.
             TransferStars = isUnique && viewerIsOwner && !unique!.Burned ? 0 : null,
             DropOriginalDetailsStars = isUnique && viewerIsOwner && !unique!.OriginalDetailsDropped

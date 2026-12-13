@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Converters.Mappers.LatestLayer;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Schema;
@@ -109,6 +110,32 @@ public class StarGiftCoreTests
         StarGiftCollectionHelper.ContentHash(doc, null).ShouldNotBe(before);
     }
 
+    [Fact]
+    public void Only_the_sender_to_another_user_gets_the_prepayment_hash()
+    {
+        var sender = new Peer(PeerType.User, 9);
+        var recipient = new Peer(PeerType.User, 5);
+        var action = new TMessageActionStarGift { Gift = StarGiftTlBuilder.FromGift(Type()), CanUpgrade = true, PrepaidUpgradeHash = "abc" };
+        var item = new MessageItem(sender, recipient, sender, 9, 77, "", 1, 123, true, MessageAction: action);
+        var mapper = new MessageServiceMapper();
+        TMessageActionStarGift Render(MessageItem message) => mapper.Map(message).Action.ShouldBeOfType<TMessageActionStarGift>();
+        Render(item with { OwnerPeer = recipient, ToPeer = sender, IsOut = false }).PrepaidUpgradeHash.ShouldBeNull();
+        Render(item with { ToPeer = sender }).PrepaidUpgradeHash.ShouldBeNull();
+        Render(item).PrepaidUpgradeHash.ShouldBe("abc");
+    }
+
+    [Fact]
+    public void Upgrade_form_tracks_the_gift_even_when_original_details_are_toggled()
+    {
+        var gift = new TInputSavedStarGiftUser { MsgId = 77 };
+        var invoice = new TInputInvoiceStarGiftUpgrade { Stargift = gift };
+        var key = StarGiftPaymentForms.Key(invoice);
+        invoice.KeepOriginalDetails = true;
+        StarGiftPaymentForms.Key(invoice).ShouldBe(key);
+        gift.MsgId++;
+        StarGiftPaymentForms.Key(invoice).ShouldNotBe(key);
+    }
+
     [RequiresMongoDbFact]
     public async Task Saved_gift_shows_the_sender_to_the_owner_only_when_the_name_is_hidden()
     {
@@ -128,10 +155,15 @@ public class StarGiftCoreTests
         mine.Message.ShouldNotBeNull();
         mine.MsgId.ShouldBe(77);
         mine.CanUpgrade.ShouldBeTrue();
-        mine.PrepaidUpgradeHash.ShouldBe("abc");
+        mine.PrepaidUpgradeHash.ShouldBeNull();
         mine.UpgradeStars.ShouldBeNull();
 
         var theirs = await builder.BuildAsync(doc, viewerIsOwner: false);
+        theirs.PrepaidUpgradeHash.ShouldBe("abc");
+        doc.PrepaidUpgrade = true;
+        var paid = await builder.BuildAsync(doc, viewerIsOwner: true);
+        paid.UpgradeStars.ShouldBe(500L);
+        paid.PrepaidUpgradeHash.ShouldBeNull();
         theirs.FromId.ShouldBeNull();
         theirs.Message.ShouldBeNull();
         theirs.ToBytes()!.AsMemory().ToTObject<TSavedStarGift>().NameHidden.ShouldBeTrue();

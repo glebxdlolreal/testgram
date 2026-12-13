@@ -42,7 +42,8 @@ public static class StarGiftPaymentForms
     public static string Key(IInputInvoice invoice) => invoice switch
     {
         TInputInvoiceStarGift g => $"gift:{g.GiftId}:{PeerKey(g.Peer)}:{g.IncludeUpgrade}",
-        TInputInvoiceStarGiftUpgrade u => $"upgrade:{SavedKey(u.Stargift)}:{u.KeepOriginalDetails}",
+        // Android can toggle original details after fetching the form without changing the price.
+        TInputInvoiceStarGiftUpgrade u => $"upgrade:{SavedKey(u.Stargift)}",
         TInputInvoiceStarGiftPrepaidUpgrade p => $"prepaid:{PeerKey(p.Peer)}:{p.Hash}",
         TInputInvoiceStarGiftTransfer t => $"transfer:{SavedKey(t.Stargift)}:{PeerKey(t.ToId)}",
         TInputInvoiceStarGiftResale r => $"resale:{r.Slug}:{r.Ton}:{PeerKey(r.ToId)}",
