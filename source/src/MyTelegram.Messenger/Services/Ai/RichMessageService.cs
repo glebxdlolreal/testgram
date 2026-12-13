@@ -15,6 +15,21 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
 {
     public async Task<StoredRichMessage> StoreAsync(IRequestInput input, IInputRichMessage value)
     {
+        // Only publication requires this permission. Drafts, translation and AI use ResolveAsync directly.
+        switch (config.GetStringValue("rich_message_posting", "disabled"))
+        {
+            case "enabled":
+                break;
+            case "premium":
+                var caller = await queries.ProcessAsync(new GetUserByIdQuery(input.UserId));
+                if (caller?.Premium != true)
+                    RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
+                break;
+            default:
+                RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+                break;
+        }
+
         var bytes = (await ResolveAsync(input, value)).ToBytes()!;
         return encryption.IsEnabled
             ? new StoredRichMessage(encryption.Encrypt(input.UserId, Convert.ToBase64String(bytes)), input.UserId)

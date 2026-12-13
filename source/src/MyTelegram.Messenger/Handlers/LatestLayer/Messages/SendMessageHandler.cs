@@ -194,6 +194,8 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             obj.QuickReplyShortcut != null,
             appConfigHelper);
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
+        // Validate rich content and posting rights before charging the sender.
+        var richMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage);
         long? paidMessageStars = null;
         if (toPeer.PeerType == PeerType.User && paidMessagesPolicyService != null)
         {
@@ -263,7 +265,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         var messageType = media != null || !string.IsNullOrEmpty(previewUrl) ? MessageType.Url : MessageType.Text;
         var sendMessageInput = new SendMessageInput(input.ToRequestInfo(), input.UserId, toPeer, obj.Message, obj.RandomId, obj.Entities, obj.ReplyTo, obj.ClearDraft, media: media, messageType: messageType, replyMarkup: obj.ReplyMarkup, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, ttlPeriod: ttlPeriod, savedPeerId: savedPeerId, suggestedPost: sanitizedSuggestedPost, noForwards: obj.Noforwards)
         {
-            RichMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage)
+            RichMessage = richMessage
         };
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip).
         await botBroadcastLimiter.CheckAsync(input.UserId, 1, obj.AllowPaidFloodskip);

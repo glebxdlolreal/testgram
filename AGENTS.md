@@ -88,6 +88,12 @@ Read the reference for full rules and evidence; this list is only a guard agains
 - Private-chat emoji interactions need message-ID translation between each participant's numbering.
 - Dice outcomes are server-generated with emoji-specific ranges. No edits/albums/drafts; private-chat revoke waits 24 hours, with documented exemptions.
 
+### AppConfig and feature permissions
+
+- Whenever adding, changing or fixing any feature anywhere in Testgram, check whether AppConfig affects it. If so, identify all relevant keys, their types and the values required by the task. Check `App__AppConfig__<key>` in the actual Compose `.env` and both running messenger services. Environment overrides take precedence over code and `.env.example`. When changing a setting, update any conflicting override for that key and preserve unrelated settings. After deployment, verify the effective values with `help.getAppConfig(hash=0)`. Never print unrelated environment values.
+- Enforce posting permissions on the server before charging Stars or saving media. Use `IRichMessageService.StoreAsync` for sends and edits, including scheduled messages. `enabled` allows all callers, `premium` requires Premium on `input.UserId`, and `disabled`, missing or unknown modes deny posting. Keep `ResolveAsync` available for drafts, translation and AI previews. Test all modes and ordinary text separately.
+- For every relevant AppConfig permission, check both client visibility and server authorization. Some official clients independently require Premium even when the server advertises `enabled`.
+
 ### Other surfaces
 - GIFs are silent MPEG4 plus `documentAttributeAnimated`; sending saves them, re-saving moves to front. Android inline previews need proxied registered web documents.
 - `uploadRingtone` itself saves the sound. Duration comes from real audio probing, rounded to nearest second; conversion replaces the original list entry with a real MP3 document. Notification sound fields are platform-specific and mute-only writes must preserve them.

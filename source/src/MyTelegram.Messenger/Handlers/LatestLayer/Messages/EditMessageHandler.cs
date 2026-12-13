@@ -103,6 +103,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             ownerPeerId = peer.PeerId;
         }
 
+        var richMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage);
         IMessageMedia? media = null;
         if (obj.Media != null)
         {
@@ -163,7 +164,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             // The id may address the schedule queue of the peer instead of the history: clients edit and
             // reschedule queued messages with this very method.
             // See https://corefork.telegram.org/api/scheduled-messages
-            var scheduledUpdates = await TryEditScheduledMessageAsync(input, obj, peer, media);
+            var scheduledUpdates = await TryEditScheduledMessageAsync(input, obj, peer, media, richMessage);
             if (scheduledUpdates != null)
             {
                 return scheduledUpdates;
@@ -393,7 +394,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             ? (string.IsNullOrEmpty(obj.Message) ? [] : messageAppService.GetHashtags(obj.Message))
             : messageReadModel.Hashtags;
         var command = new EditOutboxMessageCommand(MessageId.Create(ownerPeerId, obj.Id, obj.QuickReplyShortcutId.HasValue), input.ToRequestInfo(), obj.Id, message, CurrentDate, entities, media, obj.ReplyMarkup, obj.InvertMedia, hashtags, encryptedData, inboxMessageEncryptedData,
-            richMessage: obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage));
+            richMessage: richMessage);
         await commandBus.PublishAsync(command);
 
         // Create admin log for channel message edit
@@ -510,7 +511,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     /// See https://corefork.telegram.org/api/scheduled-messages
     /// </summary>
     private async Task<IUpdates?> TryEditScheduledMessageAsync(IRequestInput input, RequestEditMessage obj, Peer peer,
-        IMessageMedia? media)
+        IMessageMedia? media, StoredRichMessage? richMessage)
     {
         var sharedQueue = await scheduledMessageStore.CheckQueueAccessAsync(peer, input.UserId);
         var document = (await scheduledMessageStore.GetQueueAsync(peer, input.UserId, sharedQueue, [obj.Id]))
@@ -535,7 +536,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
 
         var item = document.Item;
         if (obj.RichMessage != null || obj.Message != null)
-            item = item with { RichMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage) };
+            item = item with { RichMessage = richMessage };
         if (obj.Message != null)
         {
             if (obj.Message.Length == 0)
