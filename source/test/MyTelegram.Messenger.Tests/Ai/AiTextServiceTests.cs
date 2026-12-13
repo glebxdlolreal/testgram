@@ -333,6 +333,58 @@ public sealed class AiTextServiceTests
         summary.Entities.ShouldHaveSingleItem().ShouldBeOfType<TMessageEntityBold>();
     }
 
+    [Fact]
+    public async Task Rich_editor_generates_from_a_single_use_prompt_without_source_text()
+    {
+        using var config = new AppConfigHelper();
+        var quota = new Mock<IAiEditorQuota>();
+        quota.Setup(x => x.RunAsync(It.IsAny<IRequestInput>(), It.IsAny<Func<Task<IComposedRichMessageWithAI>>>()))
+            .Returns((IRequestInput _, Func<Task<IComposedRichMessageWithAI>> compose) => compose());
+        var http = new DelegateHttpMessageHandler(async (req, ct) =>
+        {
+            req.RequestUri!.AbsolutePath.ShouldBe("/api/compose/rich");
+            using var json = JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
+            var root = json.RootElement;
+            root.GetProperty("single_use_prompt").GetString().ShouldBe("Explain <b> & HTML");
+            root.GetProperty("content").GetString().ShouldBe("<p>Explain &lt;b&gt; &amp; HTML</p>");
+            root.GetProperty("format").GetString().ShouldBe("html");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                """{"status":"ok","rich_message":{"blocks":[{"_":"types.PageBlockParagraph","text":{"_":"types.TextPlain","text":"Article"}}]}}""") };
+        });
+        var ai = new AiTextService(OptionsOf(new AiOptions { Enabled = true, ApiKey = "k" }), NullLogger<AiTextService>.Instance, http);
+        var handler = new ComposeRichMessageWithAIHandler(ai, Mock.Of<IAiComposeTones>(), config,
+            rich: null!, quota.Object);
+        var response = Unwrap<IComposedRichMessageWithAI>(await handler.HandleAsync(CreateRequestInput(), new RequestComposeRichMessageWithAI
+        {
+            Tone = new TInputAiComposeToneSingleUse { CustomPrompt = "  Explain <b> & HTML  " }
+        }));
+        response.Result.Blocks.Single().ShouldBeOfType<TPageBlockParagraph>().Text.ShouldBeOfType<TTextPlain>().Text.ShouldBe("Article");
+        quota.Verify(x => x.RunAsync(It.IsAny<IRequestInput>(), It.IsAny<Func<Task<IComposedRichMessageWithAI>>>()), Times.Once);
+    }
+
+    public static TheoryData<string?, string> InvalidArticlePrompts => new()
+    {
+        { null, "INPUT_TEXT_EMPTY" },
+        { "   ", "INPUT_TEXT_EMPTY" },
+        { new string('x', 1025), "INPUT_TEXT_TOO_LONG" }
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidArticlePrompts))]
+    public async Task Rich_editor_rejects_missing_or_invalid_prompt_before_quota(string? prompt, string error)
+    {
+        using var config = new AppConfigHelper();
+        var quota = new Mock<IAiEditorQuota>(MockBehavior.Strict);
+        var handler = new ComposeRichMessageWithAIHandler(Mock.Of<IAiTextService>(), Mock.Of<IAiComposeTones>(), config,
+            rich: null!, quota.Object);
+        var ex = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(CreateRequestInput(), new RequestComposeRichMessageWithAI
+        {
+            Tone = prompt == null ? null : new TInputAiComposeToneSingleUse { CustomPrompt = prompt }
+        }));
+        ex.RpcError.Message.ShouldBe(error);
+        quota.Verify(x => x.RunAsync(It.IsAny<IRequestInput>(), It.IsAny<Func<Task<IComposedRichMessageWithAI>>>()), Times.Never);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
