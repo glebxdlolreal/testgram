@@ -220,6 +220,44 @@ public class AccountDeletionServiceTests
 
     // ---- Fixtures ------------------------------------------------------------------------------------
 
+    private static RegistrationCooldown CreateCooldown(IMongoDatabase database, IOptionsMonitor<MyTelegramMessengerServerOptions> options)
+    {
+        var config = new Mock<Microsoft.Extensions.Configuration.IConfiguration>();
+        config.Setup(c => c["App:AccessHashSecretKey"]).Returns("unit-test-key");
+        return new RegistrationCooldown(database, config.Object, options);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Deletion_reserves_only_the_deleted_number_and_preserves_the_longer_spam_deadline()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var jobs = mongo.Database.GetCollection<BsonDocument>("antispam_jobs");
+        var limits = mongo.Database.GetCollection<BsonDocument>("registration_cooldowns");
+        var cooldown = CreateCooldown(mongo.Database, Mock.Of<IOptionsMonitor<MyTelegramMessengerServerOptions>>(
+            x => x.CurrentValue == new MyTelegramMessengerServerOptions()));
+        var now = DateTime.UtcNow;
+        await jobs.InsertManyAsync([
+            new BsonDocument { ["sender"] = UserId, ["state"] = "pending" },
+            new BsonDocument { ["sender"] = UserId + 1, ["confirmed_date"] = now }
+        ]);
+        await CreateService(mongo.Database).DeleteAccountAsync(UserId, "");
+        var error = await Should.ThrowAsync<RpcException>(() => cooldown.EnsureAvailableAsync("+1 2222222222"));
+        error.RpcError.ErrorCode.ShouldBe(420);
+        error.RpcError.Message.ShouldStartWith("FLOOD_WAIT_");
+        await cooldown.EnsureAvailableAsync("12222222223");
+        var stored = await limits.Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
+        stored.ToString().ShouldNotContain("12222222222");
+        stored["expires"].ToUniversalTime().ShouldBe(now.AddDays(3), TimeSpan.FromSeconds(10));
+
+        await jobs.InsertOneAsync(new BsonDocument { ["sender"] = UserId, ["confirmed_date"] = now.AddDays(-1) });
+        await cooldown.RecordAsync(UserId, "12222222222", default);
+        await cooldown.RecordAsync(UserId + 2, "12222222222", default);
+        stored = await limits.Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
+        stored["expires"].ToUniversalTime().ShouldBe(now.AddDays(6), TimeSpan.FromMilliseconds(1));
+        await limits.UpdateOneAsync(FilterDefinition<BsonDocument>.Empty, Builders<BsonDocument>.Update.Set("expires", now.AddMinutes(-1)));
+        await cooldown.EnsureAvailableAsync("12222222222");
+    }
+
     private static AccountDeletionService CreateService(IMongoDatabase database,
         Mock<ICommandBus>? commandBus = null,
         Mock<IEventBus>? eventBus = null,
@@ -267,6 +305,7 @@ public class AccountDeletionServiceTests
             new Mock<IPassportVerificationStore>(MockBehavior.Loose).Object,
             userAppService.Object,
             options.Object,
-            new Mock<ILogger<AccountDeletionService>>(MockBehavior.Loose).Object);
+            new Mock<ILogger<AccountDeletionService>>(MockBehavior.Loose).Object,
+            CreateCooldown(database, options.Object));
     }
 }

@@ -24,6 +24,7 @@ public class AccountDeletionService(
     IUserAppService userAppService,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     ILogger<AccountDeletionService> logger,
+    IRegistrationCooldown cooldown,
     IPasskeyService? passkeyService = null)
     : IAccountDeletionService, ISingletonDependency
 {
@@ -56,6 +57,8 @@ public class AccountDeletionService(
 
         await ReleaseUserNamesAsync(user, cancellationToken);
 
+        // Reserve the number before the deletion event clears it from the user projection.
+        await cooldown.RecordAsync(userId, user.PhoneNumber, cancellationToken);
         await commandBus.PublishAsync(new DeleteAccountCommand(
             UserId.Create(userId),
             requestInfo ?? CreateRequestInfo(userId),

@@ -1,8 +1,10 @@
+using MyTelegram.Messenger.Services.AccountDeletion;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
 /// <summary>
 /// Registers a validated phone number in the system.
 /// Possible errors
+/// 420 FLOOD_WAIT_X The number is temporarily reserved after account deletion.
 /// Code Type Description
 /// 400 FIRSTNAME_INVALID The first name is invalid.
 /// 400 LASTNAME_INVALID The last name is invalid.
@@ -17,7 +19,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
-internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper randomHelper, IQueryProcessor queryProcessor)
+internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper randomHelper, IQueryProcessor queryProcessor,
+    IRegistrationCooldown cooldown)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignUp, MyTelegram.Schema.Auth.IAuthorization>
 {
     private const int MaxNameLength = 64;
@@ -52,6 +55,8 @@ internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper random
         {
             RpcErrors.RpcErrors400.PhoneNumberOccupied.ThrowRpcError();
         }
+
+        await cooldown.EnsureAvailableAsync(phoneNumber);
 
         var command = new CheckSignUpCodeCommand(
             AppCodeId.Create(phoneNumber, obj.PhoneCodeHash),

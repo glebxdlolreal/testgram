@@ -1767,6 +1767,18 @@ every username through `DeleteUserNameCommand`, revokes every device plus `Sessi
 and drops the 2FA password. **Messages are not deleted** — the official server keeps the other
 party's copy too, see the Telegram FAQ.
 
+Before publishing the deletion command, reserve the normalized phone in `registration_cooldowns`.
+The key is an HMAC derived from `App:AccessHashSecretKey`. Rotating this secret invalidates existing
+reservations. Only an expiry is stored alongside the key. `auth.signUp` and `account.changePhone`
+return `420 FLOOD_WAIT_X` until the later of these deadlines (zero disables the corresponding rule).
+
+- `App__AccountDeletion__ReRegistrationDelayDays` after deletion (default 3, maximum 365).
+- `App__AccountDeletion__SpamDelayDays` after the latest confirmed native anti-spam message deletion
+  known when reserving the number (default 7, maximum 30 due to job retention). Reports alone do not count.
+
+Scheduling or cancelling a pending deletion does not reserve the number. A failed deletion command can
+leave a reservation until expiry. Existing account sign-in is unaffected.
+
 With a 2FA password that was *not* passed to the method, deletion is delayed by
 `App__AccountDeletion__TwoFaDelayDays` (7) when the password is older than a week **and** the account
 was online in the last week (`user_status.LastOnline`); otherwise the account goes immediately. The

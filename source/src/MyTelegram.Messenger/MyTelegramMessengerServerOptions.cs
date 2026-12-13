@@ -430,6 +430,8 @@ public class AccountDeletionConfig
     /// </summary>
     [Range(1, 30)]
     public int TwoFaDelayDays { get; set; } = 7;
+    public int ReRegistrationDelayDays { get; set; } = 3;
+    public int SpamDelayDays { get; set; } = 7;
 
     /// <summary>
     /// Deletes accounts that have not come online for longer than their <c>account.setAccountTTL</c>

@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.AccountDeletion;
 using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Caching;
@@ -7,6 +8,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <summary>
 /// Change the phone number of the current account.
 /// Possible errors
+/// 420 FLOOD_WAIT_X The number is temporarily reserved after account deletion.
 /// Code Type Description
 /// 406 FRESH_CHANGE_PHONE_FORBIDDEN You can't change phone number right after logging in, please wait at least 24 hours.
 /// 400 PHONE_CODE_EMPTY phone_code is missing.
@@ -28,6 +30,7 @@ internal sealed class ChangePhoneHandler(
     IEventBus eventBus,
     IPeerSettingsService peerSettingsService,
     IObjectMessageSender objectMessageSender,
+    IRegistrationCooldown cooldown,
     ISessionFreshnessChecker? freshnessChecker = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestChangePhone, MyTelegram.Schema.IUser>
 {
@@ -72,6 +75,8 @@ internal sealed class ChangePhoneHandler(
         {
             RpcErrors.RpcErrors400.PhoneCodeInvalid.ThrowRpcError();
         }
+
+        await cooldown.EnsureAvailableAsync(phoneNumber);
 
         // Consume the AppCode immediately so it cannot be replayed.
         await commandBus.PublishAsync(new CancelCodeCommand(

@@ -807,6 +807,8 @@ services:
       App__AntiSpam__Enabled: ${App__AntiSpam__Enabled:-True}
       App__AccountDeletion__Enabled: ${App__AccountDeletion__Enabled:-True}
       App__AccountDeletion__TwoFaDelayDays: ${App__AccountDeletion__TwoFaDelayDays:-7}
+      App__AccountDeletion__ReRegistrationDelayDays: ${App__AccountDeletion__ReRegistrationDelayDays:-3}
+      App__AccountDeletion__SpamDelayDays: ${App__AccountDeletion__SpamDelayDays:-7}
       App__AccountDeletion__SelfDestructEnabled: ${App__AccountDeletion__SelfDestructEnabled:-True}
       App__HistoryImport__Enabled: ${App__HistoryImport__Enabled:-True}
       App__WebRtcConnections__0__Ip: ${App__WebRtcConnections__0__Ip}
@@ -1010,6 +1012,8 @@ services:
       App__AntiSpam__Enabled: ${App__AntiSpam__Enabled:-True}
       App__AccountDeletion__Enabled: ${App__AccountDeletion__Enabled:-True}
       App__AccountDeletion__TwoFaDelayDays: ${App__AccountDeletion__TwoFaDelayDays:-7}
+      App__AccountDeletion__ReRegistrationDelayDays: ${App__AccountDeletion__ReRegistrationDelayDays:-3}
+      App__AccountDeletion__SpamDelayDays: ${App__AccountDeletion__SpamDelayDays:-7}
       App__AccountDeletion__SelfDestructEnabled: ${App__AccountDeletion__SelfDestructEnabled:-True}
       App__HistoryImport__Enabled: ${App__HistoryImport__Enabled:-True}
       # Push notifications (FCM / APNS / WebPush), see https://corefork.telegram.org/api/push-updates

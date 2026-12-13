@@ -484,7 +484,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         signUpQp.Setup(x => x.ProcessAsync(It.IsAny<GetUserByPhoneNumberQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IUserReadModel?)null);
         var signUpHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.SignUpHandler",
-            signUpBus.Object, new Mock<IRandomHelper>().Object, signUpQp.Object);
+            signUpBus.Object, new Mock<IRandomHelper>().Object, signUpQp.Object, Mock.Of<IRegistrationCooldown>());
         await InvokeAsync(signUpHandler, CreateInput(), new RequestSignUp
         {
             PhoneNumber = "12025550177",
@@ -819,6 +819,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             userAppService.Object,
             new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions()),
             NullLogger<AccountDeletionService>.Instance,
+            Mock.Of<IRegistrationCooldown>(),
             passkeyService.Object);
 
         await deletionService.DeleteAccountAsync(uid, "test");

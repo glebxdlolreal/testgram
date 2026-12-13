@@ -16,6 +16,8 @@ public sealed class AntiSpamJobStore(IMongoDatabase database, IOptions<AntiSpamO
     {
         await Jobs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("expires"),
             new CreateIndexOptions { ExpireAfter = TimeSpan.Zero }), cancellationToken: ct);
+        await Jobs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys
+            .Ascending("sender").Descending("confirmed_date")), cancellationToken: ct);
         await Jobs.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("state").Ascending("due")), cancellationToken: ct);
     }
 
