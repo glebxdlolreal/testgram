@@ -624,7 +624,8 @@ public record GetTopMessageQuery(long OwnerPeerId, List<int> MessageIds) : IQuer
 public record GetMessageItemListToBeDeletedQuery(long OwnerPeerId, List<int> MessageIds, bool Revoke)
     : IQuery<IReadOnlyCollection<MessageItemToBeDeleted>>;
 
-public record GetMessageItemListToBeDeletedQuery2(long OwnerPeerId, long ToPeerId, int MaxId, int Limit, bool Revoke)
+public record GetMessageItemListToBeDeletedQuery2(long OwnerPeerId, long ToPeerId, int MaxId, int Limit, bool Revoke,
+    PeerType PeerType, int MinDate = 0, int MaxDate = 0)
     : IQuery<IReadOnlyCollection<MessageItemToBeDeleted>>;
 
 public record GetPhoneCallHistoryToBeDeletedQuery(long UserId, int Limit, bool Revoke)

@@ -20,11 +20,24 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelper randomHelper,
+internal sealed class DeleteHistoryHandler(ICommandBus commandBus, IAccessHashHelper2 accessHashHelper,
  IPeerHelper peerHelper, IQueryProcessor queryProcessor, IPtsHelper ptsHelper, IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeleteHistory, MyTelegram.Schema.Messages.IAffectedHistory>
 {
     protected override async Task<IAffectedHistory> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestDeleteHistory obj)
     {
+        if (obj.MaxId < 0)
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+        if (obj.MinDate < 0)
+        {
+            RpcErrors.RpcErrors400.MinDateInvalid.ThrowRpcError();
+        }
+        if (obj.MaxDate < 0 || (obj.MaxDate > 0 && obj.MinDate > obj.MaxDate))
+        {
+            RpcErrors.RpcErrors400.MaxDateInvalid.ThrowRpcError();
+        }
+        await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         var hasDateRange = obj.MinDate > 0 || obj.MaxDate > 0;
         var isPrivatePeer = peer.PeerType is PeerType.User or PeerType.Self;
@@ -43,13 +56,8 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
         }
 
         var pageSize = MyTelegramConsts.ClearHistoryDefaultPageSize;
-        var maxId = obj.MaxId;
-        if (maxId > 0)
-        {
-            maxId = maxId + 1;
-        }
-
-        var messageItemsToBeDeleted = await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery2(input.UserId, peer.PeerId, maxId, pageSize, obj.Revoke));
+        var messageItemsToBeDeleted = await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery2(
+            input.UserId, peer.PeerId, obj.MaxId, pageSize, obj.Revoke, peer.PeerType, obj.MinDate ?? 0, obj.MaxDate ?? 0));
         if (messageItemsToBeDeleted.Count == 0)
         {
             var cachedPts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId);
@@ -65,13 +73,24 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
         var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
         int? newTopMessageId = null;
         var hasSavedReactionTags = false;
-        if (isSavedMessages)
+        int? otherTop = null;
+        if (isPrivatePeer)
         {
             var deletingIds = messageItemsToBeDeleted
                 .Where(p => p.OwnerUserId == input.UserId)
                 .Select(p => p.MessageId)
                 .ToList();
-            newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(input.UserId, deletingIds, input.UserId));
+            newTopMessageId = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(input.UserId, deletingIds, peer.PeerId));
+            if (obj.Revoke && !isSavedMessages)
+            {
+                var otherIds = messageItemsToBeDeleted.Where(p => p.OwnerUserId == peer.PeerId).Select(p => p.MessageId).ToList();
+                isLastBatch &= otherIds.Count < pageSize;
+                otherTop = await queryProcessor.ProcessAsync(new GetTopMessageIdQuery(peer.PeerId, otherIds, input.UserId));
+            }
+        }
+        if (isSavedMessages)
+        {
+            var deletingIds = messageItemsToBeDeleted.Select(p => p.MessageId).ToList();
             var fb = Builders<BsonDocument>.Filter;
             hasSavedReactionTags = await mongoDatabase
                 .GetCollection<BsonDocument>("eventflow-messagereadmodel")
@@ -83,7 +102,8 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, //IRandomHelp
                 .AnyAsync();
         }
 
-        var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false, newTopMessageId, isLastBatch: isLastBatch, isSavedMessages: isSavedMessages, hasSavedReactionTags: hasSavedReactionTags);
+        var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false, newTopMessageId, isLastBatch: isLastBatch, isSavedMessages: isSavedMessages, hasSavedReactionTags: hasSavedReactionTags,
+            newTopMessageIdForOtherParticipant: otherTop);
         await commandBus.PublishAsync(command);
         return null !;
     }

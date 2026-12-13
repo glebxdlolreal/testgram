@@ -115,7 +115,7 @@ public class
             domainEvent.AggregateEvent.DeleteGroupMessagesForEveryone,
             true,
             domainEvent.AggregateEvent.NewTopMessageId,
-            null,
+            domainEvent.AggregateEvent.NewTopMessageIdForOtherParticipant,
             domainEvent.AggregateEvent.IsDeletePhoneCallHistory,
             domainEvent.AggregateEvent.IsLastBatch,
             domainEvent.AggregateEvent.IsSavedMessages,
@@ -177,6 +177,12 @@ public class
                     DialogId.Create(_state.ToPeer.PeerId, PeerType.User, _state.RequestInfo.UserId),
                     _state.NewTopMessageIdForOtherParticipant.Value);
                 Publish(command);
+            }
+
+            // A previous local deletion can leave a revoke page containing only the peer's copies.
+            if (_state.IsDeleteHistory && !_state.DeletedMessageIds.ContainsKey(_state.RequestInfo.UserId))
+            {
+                Emit(new DeleteSelfHistoryCompletedSagaEvent(_state.RequestInfo, 0, 0, _state.IsLastBatch ? 0 : 1, [], false));
             }
 
             foreach (var kv in _state.DeletedMessageIds)
@@ -332,6 +338,10 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
         TotalCount = aggregateEvent.MessageItems.Count;
 
         var item = aggregateEvent.MessageItems.FirstOrDefault(p => p.OwnerUserId == aggregateEvent.RequestInfo.UserId);
+        if (item == null && aggregateEvent.NewTopMessageIdForOtherParticipant.HasValue)
+        {
+            ToPeer = new Peer(PeerType.User, aggregateEvent.MessageItems.First().OwnerUserId);
+        }
         if (item != null)
         {
             ToPeer = aggregateEvent.IsSavedMessages

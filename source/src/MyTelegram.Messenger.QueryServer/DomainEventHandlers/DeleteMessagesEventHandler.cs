@@ -9,7 +9,8 @@ public class DeleteMessagesEventHandler(
     IAckCacheService ackCacheService,
     IUpdatesConverterService updatesConverterService,
     IQueryProcessor queryProcessor,
-    ISavedDialogAppService savedDialogAppService)
+    ISavedDialogAppService savedDialogAppService,
+    MyTelegram.Messenger.Services.Caching.IPtsHelper ptsHelper)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<DeleteMessagesSaga4, DeleteMessagesSaga4Id, DeleteSelfMessagesCompletedSagaEvent>,
         ISubscribeSynchronousTo<DeleteMessagesSaga4, DeleteMessagesSaga4Id,
@@ -163,6 +164,16 @@ public class DeleteMessagesEventHandler(
         IDomainEvent<DeleteMessagesSaga4, DeleteMessagesSaga4Id, DeleteSelfHistoryCompletedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
+        if (domainEvent.AggregateEvent.PtsCount == 0)
+        {
+            var completed = domainEvent.AggregateEvent;
+            var userId = completed.RequestInfo.UserId;
+            var pts = (await ptsHelper.GetPtsForUserAsync(userId))?.Pts ?? ptsHelper.GetCachedPts(userId);
+            await SendRpcMessageToClientAsync(completed.RequestInfo,
+                new TAffectedHistory { Pts = pts, PtsCount = 0, Offset = completed.Offset }, userId, pts);
+            return;
+        }
+
         IObject r = new TAffectedHistory
         {
             Pts = domainEvent.AggregateEvent.Pts,

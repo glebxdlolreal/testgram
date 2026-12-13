@@ -190,9 +190,9 @@ public class TempAggregate : AggregateRoot<TempAggregate, TempId>, ISkipAggregat
         Emit(new DeleteMessagesStartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, newTopMessageId, newTopMessageIdForOtherParticipant, isSavedMessages, hasSavedReactionTags));
     }
 
-    public void StartDeleteHistory(RequestInfo requestInfo, IReadOnlyCollection<MessageItemToBeDeleted> messageItems, bool revoke, bool deleteGroupMessagesForEveryone, bool isDeletePhoneCallHistory, int? newTopMessageId = null, bool isLastBatch = false, bool isSavedMessages = false, bool hasSavedReactionTags = false)
+    public void StartDeleteHistory(RequestInfo requestInfo, IReadOnlyCollection<MessageItemToBeDeleted> messageItems, bool revoke, bool deleteGroupMessagesForEveryone, bool isDeletePhoneCallHistory, int? newTopMessageId = null, bool isLastBatch = false, bool isSavedMessages = false, bool hasSavedReactionTags = false, int? newTopMessageIdForOtherParticipant = null)
     {
-        Emit(new DeleteHistoryStartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, isDeletePhoneCallHistory, newTopMessageId, isLastBatch, isSavedMessages, hasSavedReactionTags));
+        Emit(new DeleteHistoryStartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, isDeletePhoneCallHistory, newTopMessageId, isLastBatch, isSavedMessages, hasSavedReactionTags, newTopMessageIdForOtherParticipant));
     }
 
     public void StartDeleteChannelMessages(RequestInfo requestInfo,

@@ -217,6 +217,33 @@ public sealed class BatchPtsSagaTests
     }
 
     [Fact]
+    public async Task DeleteHistory_OnlyPeerCopiesRemain_AcknowledgesCallerAndUpdatesPeer()
+    {
+        var ids = new Mock<IIdGenerator>(MockBehavior.Strict);
+        ids.Setup(x => x.NextIdAsync(IdType.Pts, 1002, 1, It.IsAny<CancellationToken>())).ReturnsAsync(42);
+        var saga = new DeleteMessagesSaga4(new DeleteMessagesSaga4Id("deletemessagessaga4-" + Guid.NewGuid()),
+            Mock.Of<IEventStore>(), ids.Object);
+        var request = MakeReq(1001);
+        var item = new MessageItemToBeDeleted(1002, 77, PeerType.User, 1001);
+        await saga.HandleAsync(WrapEvent<TempAggregate, TempId, DeleteHistoryStartedEvent>(
+            new DeleteHistoryStartedEvent(request, [item], true, true, false, 0, true, false, false, 0), TempId.New),
+            Mock.Of<ISagaContext>(), CancellationToken.None);
+        await saga.HandleAsync(WrapEvent<MessageAggregate, MessageId, MessageDeleted4Event>(
+            new MessageDeleted4Event(request, new Peer(PeerType.User, 1001), 1002, 77, false, 1001, 12),
+            MessageId.Create(1002, 77)), Mock.Of<ISagaContext>(), CancellationToken.None);
+
+        saga.SagaState.ToPeer.PeerId.ShouldBe(1002);
+        var events = saga.UncommittedEvents.Select(e => e.AggregateEvent).ToList();
+        var reply = events.OfType<DeleteSelfHistoryCompletedSagaEvent>().Single();
+        reply.PtsCount.ShouldBe(0);
+        reply.Offset.ShouldBe(0);
+        var update = events.OfType<DeleteOtherParticipantHistoryCompletedSagaEvent>().Single();
+        update.UserId.ShouldBe(1002);
+        update.MessageIds.Single().ShouldBe(77);
+        update.Pts.ShouldBe(42);
+    }
+
+    [Fact]
     public async Task UnpinAllMessagesSaga_AllocatesSingleContiguousBatchPts()
     {
         var ids = new Mock<IIdGenerator>();
