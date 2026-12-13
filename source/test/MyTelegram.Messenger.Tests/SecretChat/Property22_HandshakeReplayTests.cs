@@ -636,6 +636,7 @@ internal sealed class StubMessageAppService : IMessageAppService
 
     public Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer) => Task.CompletedTask;
 
+    public Task<Peer?> GetDefaultSendAsAsync(long userId, Peer destination, bool rejectInvalid = false) => Task.FromResult<Peer?>(null);
     public Task CheckSendAsAsync(long requestUserId, Peer toPeer, Peer? sendAs) => throw new NotSupportedException();
 
     public Task<Peer?> GetAnonymousSendAsPeerAsync(long channelId, long userId) => throw new NotSupportedException();

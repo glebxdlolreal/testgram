@@ -46,7 +46,7 @@ internal sealed class ReportReactionHandler(
 
         // The reported peer must actually have reacted to this message.
         var hasReaction = messageReadModel!.RecentReactions2?
-            .Any(r => r.SenderUserId == reportedPeer.PeerId) ?? false;
+            .Any(r => r.Reaction is not TReactionPaid && r.SenderUserId != input.UserId && r.PeerId == reportedPeer) ?? false;
         if (!hasReaction)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();

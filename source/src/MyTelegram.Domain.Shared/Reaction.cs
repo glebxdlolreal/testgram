@@ -31,6 +31,13 @@ public record Reaction(
     /// </summary>
     public long AnonymousPeerId { get; set; } = AnonymousPeerId;
 
+    // UserId remains the owner for replacement, removal and viewer-specific flags.
+    public long? SendAsChannelId { get; init; }
+
+    public Peer GetVisiblePeer() => SendAsChannelId is long channelId && !IsPaid
+        ? new Peer(PeerType.Channel, channelId)
+        : new Peer(PeerType.User, UserId);
+
     public int Count { get; init; } = 1;
     public int SettledPaidCount { get; init; }
 

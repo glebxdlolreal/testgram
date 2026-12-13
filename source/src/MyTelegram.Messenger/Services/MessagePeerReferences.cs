@@ -98,6 +98,12 @@ public static class MessagePeerReferences
             return true;
         }
 
+        if (!message.Post && message.RecentReactions2?.Any(r =>
+                r.Reaction is not TReactionPaid && IsChannelPeer(r.PeerId, channelId)) == true)
+        {
+            return true;
+        }
+
         if (message.SendAs is { PeerType: PeerType.Channel } sendAs && sendAs.PeerId == channelId)
         {
             return true;

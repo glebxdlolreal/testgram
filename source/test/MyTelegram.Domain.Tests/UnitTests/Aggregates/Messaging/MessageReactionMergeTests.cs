@@ -81,6 +81,35 @@ public class MessageReactionMergeTests : TestsFor<MessageAggregate>
         Reaction.CompactPaid([paid, paid, paid]).Single().Count.ShouldBe(3);
     }
 
+    [Fact]
+    public void Switching_from_channel_to_self_replaces_only_the_owners_reaction()
+    {
+        Sut.CreateOutboxMessage(A<RequestInfo>(), A<MessageItem>());
+        var channel = new Peer(PeerType.Channel, 800000000001);
+        var reaction = new Reaction(UserA, "❤", null) { SendAsChannelId = channel.PeerId };
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [reaction]);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserB, [new Reaction(UserB, "❤", null)]);
+        LastReactions().Single(r => r.UserId == UserA).GetVisiblePeer().ShouldBe(channel);
+
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [new Reaction(UserA, null, 123)]);
+        LastReactions().Single(r => r.UserId == UserA).GetVisiblePeer().ShouldBe(new Peer(PeerType.User, UserA));
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [reaction]);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, []);
+        LastReactions().Single().UserId.ShouldBe(UserB);
+    }
+
+    [Fact]
+    public void Snapshot_restores_channel_attribution_and_owner()
+    {
+        var state = new MessageState();
+        var reaction = new Reaction(UserA, null, 123) { SendAsChannelId = 800000000001 };
+        state.LoadSnapshot(new MessageSnapshot(A<MessageItem>(), [], 0, false, 0, false, 0, false,
+            recentReactions: [reaction]));
+        state.RecentReactions.Single().ShouldBe(reaction);
+        state.LoadSnapshot(new MessageSnapshot(A<MessageItem>(), [], 0, false, 0, false, 0, false));
+        state.RecentReactions.ShouldBeEmpty();
+    }
+
     private List<Reaction> LastReactions() =>
         Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<MessageReactionsUpdatedEvent>().Reactions;
 }

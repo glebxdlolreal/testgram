@@ -157,7 +157,7 @@ public sealed class MinConstructorReducer(IPeerHelper peerHelper)
     /// client is told to keep whatever it had rather than read false as "not hidden".
     /// </para>
     /// </summary>
-    private static void ReduceChannel(TChannel channel)
+    public static void ReduceChannel(TChannel channel)
     {
         channel.Left = false;
         channel.BannedRights = null;

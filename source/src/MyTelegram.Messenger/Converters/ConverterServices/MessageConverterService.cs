@@ -222,7 +222,7 @@ public class MessageConverterService(
                     if (m.Reactions is TMessageReactions mr && mr.Results?.Count > 0 && readModel.RecentReactions2 != null)
                     {
                         var myReactionIds = readModel.RecentReactions2
-                            .Where(r => r.SenderUserId == selfUserId)
+                            .Where(r => r.SenderUserId == selfUserId && r.Reaction is not TReactionPaid)
                             .Select((r, i) => (Id: r.Reaction.GetReactionId(), Order: i))
                             .GroupBy(x => x.Id)
                             .ToDictionary(g => g.Key, g => g.First().Order);
@@ -234,11 +234,10 @@ public class MessageConverterService(
                         // Mark my reactions in recent_reactions
                         if (mr.RecentReactions != null)
                         {
-                            foreach (var rr in mr.RecentReactions.OfType<TMessagePeerReaction>())
-                            {
-                                if (rr.PeerId is TPeerUser pu && pu.UserId == selfUserId)
-                                    rr.My = true;
-                            }
+                            // The public peer may be a channel. Match the same non-paid rows as MessageMapper.
+                            var visible = readModel.RecentReactions2.Where(r => r.Reaction is not TReactionPaid);
+                            foreach (var (rr, row) in mr.RecentReactions.OfType<TMessagePeerReaction>().Zip(visible))
+                                rr.My = row.SenderUserId == selfUserId;
                         }
 
                         // Mark my entry in the paid reaction leaderboard. Anonymous entries carry no

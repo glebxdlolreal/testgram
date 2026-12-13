@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using MyTelegram.Domain.Aggregates.UserConfig;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Boosts;
@@ -123,10 +124,10 @@ public class MessageAppService(
                         return false;
                     }
 
-                    var sendAsChannelReadModel = await channelAppService.GetAsync(sendAsPeer.PeerId);
+                    var sendAsChannelReadModel = await channelAppService.GetAsync((long?)sendAsPeer.PeerId);
 
                     // We can only use the public channels created by the current user as SendAsPeer
-                    if (sendAsChannelReadModel == null! ||
+                    if (sendAsChannelReadModel is null or { IsDeleted: true } ||
                         sendAsChannelReadModel.CreatorId != requestUserId ||
                         (string.IsNullOrEmpty(sendAsChannelReadModel.UserName) &&
                          sendAsChannelReadModel.LinkedChatId != toPeer.PeerId &&
@@ -136,10 +137,36 @@ public class MessageAppService(
                     }
 
                     break;
+                default:
+                    return false;
             }
         }
 
         return true;
+    }
+
+    public async Task<Peer?> GetDefaultSendAsAsync(long userId, Peer destination, bool rejectInvalid = false)
+    {
+        if (destination.PeerType != PeerType.Channel)
+            return null;
+
+        // The legacy global key has no destination and cannot safely be applied to any group.
+        var config = await queryProcessor.ProcessAsync(
+            new GetUserConfigByKeyQuery(userId, UserConfigId.SendAsKey(destination.PeerId)));
+        if (config == null)
+            return null;
+
+        if (long.TryParse(config.Value, out var id))
+        {
+            var sender = peerHelper.GetPeer(id);
+            if (await IsValidSendAsPeerAsync(userId, destination, sender))
+                return sender;
+        }
+
+        if (rejectInvalid)
+            RpcErrors.RpcErrors400.SendAsPeerInvalid.ThrowRpcError();
+
+        return null;
     }
 
     public async Task CheckSendAsAsync(long requestUserId, Peer toPeer, Peer? sendAsPeer)
@@ -953,21 +980,9 @@ public class MessageAppService(
 
                 return null;
             }
-            Peer? sendAsPeer;
-
-            var userConfigReadModel = await queryProcessor.ProcessAsync(
-                new GetUserConfigByKeyQuery(input.RequestInfo.UserId, ((int)UserConfigType.SendAsPeer).ToString()));
-            if (userConfigReadModel != null)
-            {
-                if (long.TryParse(userConfigReadModel.Value, out var sendAsPeerId))
-                {
-                    sendAsPeer = peerHelper.GetPeer(sendAsPeerId);
-                    if (await IsValidSendAsPeerAsync(input.RequestInfo.UserId, input.ToPeer, sendAsPeer))
-                    {
-                        return sendAsPeer;
-                    }
-                }
-            }
+            var sendAsPeer = await GetDefaultSendAsAsync(input.RequestInfo.UserId, input.ToPeer);
+            if (sendAsPeer != null)
+                return sendAsPeer;
 
             if (channelReadModel is { MegaGroup: true, LinkedChatId: not null })
             {
@@ -1756,6 +1771,12 @@ public class MessageAppService(
         {
             AddPeerIdIfNeeded(messageReadModel.SendAs);
             AddPeerIdIfNeeded(messageReadModel.SavedPeerId);
+            if (!messageReadModel.Post && messageReadModel.RecentReactions2 != null)
+            {
+                foreach (var reaction in messageReadModel.RecentReactions2)
+                    if (reaction.Reaction is not TReactionPaid)
+                        AddPeerIdIfNeeded(reaction.PeerId);
+            }
             if (SavedMessagesHelper.IsSavedMessagesMessage(
                     messageReadModel.OwnerPeerId,
                     messageReadModel.ToPeerType,

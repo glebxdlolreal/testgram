@@ -5,6 +5,7 @@ public interface IMessageAppService
     void CheckBotPermission(long requestUserId, Peer toPeer);
     Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer);
 
+    Task<Peer?> GetDefaultSendAsAsync(long userId, Peer destination, bool rejectInvalid = false);
     Task CheckSendAsAsync(long requestUserId, Peer toPeer, Peer? sendAs);
 
     /// <summary>

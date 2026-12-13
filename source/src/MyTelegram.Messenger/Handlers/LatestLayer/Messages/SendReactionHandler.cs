@@ -19,6 +19,9 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </summary>
 internal sealed class SendReactionHandler(
     ICommandBus commandBus,
+    IMessageAppService messageAppService,
+    IAccessHashHelper2 accessHashHelper,
+    IFromMessagePeerResolver fromMessageResolver,
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
     IUserAppService userAppService,
@@ -38,6 +41,10 @@ internal sealed class SendReactionHandler(
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         if (peer.PeerType == PeerType.Channel)
         {
+            if (obj.Peer is TInputPeerChannelFromMessage ch)
+                await fromMessageResolver.ResolveChannelIdAsync(input, ch.Peer, ch.MsgId, ch.ChannelId);
+            else
+                await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
             var membershipChannel = await channelAppService.GetAsync((long?)peer.PeerId);
             if (membershipChannel == null)
             {
@@ -67,12 +74,15 @@ internal sealed class SendReactionHandler(
         var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
         await ValidateAsync(input, peer, isSavedMessages, messageReadModel!, previousOwnReactions, newUserReactions);
 
-        var ownReactions = newUserReactions.Select(r => r switch
+        // Clearing reactions must still work after losing access to the selected channel.
+        var sender = newUserReactions.Count == 0 ? null
+            : await messageAppService.GetDefaultSendAsAsync(input.UserId, peer, rejectInvalid: true);
+        var ownReactions = newUserReactions.Select(r => (r switch
         {
             TReactionEmoji emoji => new Reaction(input.UserId, emoji.Emoticon, null, CurrentDate, obj.Big),
             TReactionCustomEmoji custom => new Reaction(input.UserId, null, custom.DocumentId, CurrentDate, obj.Big),
             _ => throw new InvalidOperationException("Unsupported reaction type")
-        }).ToList();
+        }) with { SendAsChannelId = sender?.PeerType == PeerType.Channel ? sender.PeerId : null }).ToList();
 
         var messageId = MessageId.Create(ownerPeerId, obj.MsgId);
         await PublishReactionsAsync(messageId, input, ownReactions);
@@ -309,7 +319,7 @@ internal sealed class SendReactionHandler(
         }
         catch (DomainError)
         {
-            // Message exists in the read model but its aggregate was never created (legacy message).
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
     }
 

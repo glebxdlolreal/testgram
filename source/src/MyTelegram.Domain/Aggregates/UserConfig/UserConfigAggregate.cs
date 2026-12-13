@@ -2,6 +2,8 @@
 
 public class UserConfigId(string value) : Identity<UserConfigId>(value)
 {
+    public static string SendAsKey(long channelId) => $"{(int)UserConfigType.SendAsPeer}:{channelId}";
+
     public static UserConfigId Create(long userId, string key)
     {
         return NewDeterministic(GuidFactories.Deterministic.Namespaces.Commands, $"userconfig-id-{userId}-{key}");

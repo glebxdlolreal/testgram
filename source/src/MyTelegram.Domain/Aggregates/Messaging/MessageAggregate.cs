@@ -679,7 +679,8 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
             _state.IsChannelDeleted,
             _state.ChannelDeletionRequestId,
             _channelDeletionProofVersion,
-            _state.AntiSpamDeletionCancelledRequestId
+            _state.AntiSpamDeletionCancelledRequestId,
+            _state.RecentReactions
         ));
     }
 

@@ -150,16 +150,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 {
                     if (await messageAppService.CanSendAsPeerAsync(targetChannelReadModel.ChannelId, input.UserId))
                     {
-                        var defaultSendAs = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(input.UserId, ((int)UserConfigType.SendAsPeer).ToString()));
-                        if (defaultSendAs != null && long.TryParse(defaultSendAs.Value, out var sendAsPeerId))
-                        {
-                            var tempSendAs = peerHelper.GetPeer(sendAsPeerId);
-                            if (await messageAppService.IsValidSendAsPeerAsync(input.UserId, toPeer, tempSendAs))
-                            {
-                                sendAs = tempSendAs;
-                            }
-                        }
-
+                        sendAs ??= await messageAppService.GetDefaultSendAsAsync(input.UserId, toPeer);
                         sendAs ??= toPeer;
                     }
                 }

@@ -628,7 +628,8 @@ public class MessageReadModel : IMessageReadModel,
         Reactions = counts.Values.ToList();
         RecentReactions2 = reactions.Select(r => new MessagePeerReaction
         {
-            PeerId = new Peer(PeerType.User, r.UserId),
+            PeerId = r.GetVisiblePeer(),
+            Big = r.Big,
             SenderUserId = r.UserId,
             Count = r.Count,
             Date = r.Date ?? 0,

@@ -733,6 +733,7 @@ public sealed class FakeMessageAppService : IMessageAppService
 
     public Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer) => Task.CompletedTask;
 
+    public Task<Peer?> GetDefaultSendAsAsync(long userId, Peer destination, bool rejectInvalid = false) => Task.FromResult<Peer?>(null);
     public Task CheckSendAsAsync(long requestUserId, Peer toPeer, Peer? sendAs) => Task.CompletedTask;
 
     public Task<Peer?> GetAnonymousSendAsPeerAsync(long channelId, long userId) => Task.FromResult<Peer?>(null);

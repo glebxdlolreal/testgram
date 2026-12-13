@@ -242,6 +242,7 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
     public void LoadSnapshot(MessageSnapshot snapshot)
     {
         MessageItem = snapshot.MessageItem;
+        RecentReactions = snapshot.RecentReactions ?? [];
         InboxItems = snapshot.InboxItems;
         SenderMessageId = snapshot.SenderMessageId;
         Pinned = snapshot.Pinned;

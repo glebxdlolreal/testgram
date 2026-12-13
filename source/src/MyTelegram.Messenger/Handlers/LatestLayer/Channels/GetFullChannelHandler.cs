@@ -25,6 +25,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class GetFullChannelHandler(
+    IMessageAppService messageAppService,
     IAccessHashHelper2 accessHashHelper2,
     IQueryProcessor queryProcessor,
     IUserConverterService userConverterService,
@@ -108,6 +109,14 @@ internal sealed class GetFullChannelHandler(
                 if (channelPts != null && channelPts.Pts > layeredChannelFull.Pts)
                 {
                     layeredChannelFull.Pts = channelPts.Pts;
+                }
+
+                var sendAs = await messageAppService.GetDefaultSendAsAsync(input.UserId, channelId.ToChannelPeer());
+                layeredChannelFull.DefaultSendAs = sendAs?.ToPeer();
+                if (sendAs is { PeerType: PeerType.Channel } && sendAs.PeerId != channelId &&
+                    sendAs.PeerId != channelReadModel.LinkedChatId)
+                {
+                    chatFull.Chats.Add(await chatConverterService.GetChannelAsync(input, sendAs.PeerId, true, null));
                 }
 
                 layeredChannelFull.ViewForumAsMessages = dialogReadModel?.ViewForumAsMessages ?? false;

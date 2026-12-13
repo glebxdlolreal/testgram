@@ -89,14 +89,15 @@ internal sealed class MessageMapper
                     Reaction = r.GetReaction(),
                     Count = r.Count
                 }).ToList()),
-                RecentReactions = source.RecentReactions2 != null
+                RecentReactions = source.Post ? null : source.RecentReactions2 != null
                     // Paid reactions live in top_reactors only: listing them here would expose the
                     // sender of a reaction they may have sent anonymously.
                     ? new TVector<IMessagePeerReaction>(source.RecentReactions2
                         .Where(r => r.Reaction is not TReactionPaid)
                         .Select(r => (IMessagePeerReaction)new TMessagePeerReaction
                         {
-                            PeerId = new TPeerUser { UserId = r.SenderUserId },
+                            PeerId = r.PeerId.ToPeer(),
+                            Big = r.Big,
                             Date = r.Date,
                             Reaction = r.Reaction
                         }).ToList())
@@ -108,7 +109,7 @@ internal sealed class MessageMapper
                     source.ToPeerType,
                     source.ToPeerId,
                     source.IsQuickReplyMessage),
-                CanSeeList = true
+                CanSeeList = !source.Post
             };
         }
         //destination.RestrictionReason = source.RestrictionReason;

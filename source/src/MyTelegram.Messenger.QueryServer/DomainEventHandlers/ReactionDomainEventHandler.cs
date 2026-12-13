@@ -1,4 +1,6 @@
 using EventFlow.Exceptions;
+using MyTelegram.Schema.Extensions;
+using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -14,6 +16,7 @@ public class ReactionDomainEventHandler(
     IPtsHelper ptsHelper,
     IChannelAppService channelAppService,
     IPeerHelper peerHelper,
+    IChatConverterService chatConverterService,
     IBotUpdatesSender botUpdatesSender)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<MessageAggregate, MessageId, MessageReactionsUpdatedEvent>
@@ -73,7 +76,7 @@ public class ReactionDomainEventHandler(
                 ? []
                 : reactions.Where(r => !r.IsPaid).Select(r => (IMessagePeerReaction)new TMessagePeerReaction
                 {
-                    PeerId = new TPeerUser { UserId = r.UserId },
+                    PeerId = r.GetVisiblePeer().ToPeer(),
                     Date = r.Date ?? 0,
                     Big = r.Big,
                     My = r.UserId == viewerUserId,
@@ -85,6 +88,7 @@ public class ReactionDomainEventHandler(
 
             return new TMessageReactions
             {
+                Min = viewerUserId == 0,
                 Results = new TVector<IReactionCount>(reactionCounts),
                 RecentReactions = recentReactions.Count > 0 ? new TVector<IMessagePeerReaction>(recentReactions) : null,
                 TopReactors = BuildTopReactors(reactions, viewerUserId),
@@ -128,11 +132,13 @@ public class ReactionDomainEventHandler(
             updateItems.Add(new TUpdateSavedReactionTags());
         }
 
+        var channelIds = reactions.Where(r => !isChannel && !r.IsPaid && r.SendAsChannelId.HasValue)
+            .Select(r => r.SendAsChannelId!.Value).Distinct().ToList();
         var updates = new TUpdates
         {
             Updates = updateItems,
             Users = new TVector<IUser>(),
-            Chats = new TVector<IChat>(),
+            Chats = new TVector<IChat>(await chatConverterService.GetChannelListAsync(e.RequestInfo, channelIds)),
             Date = DateTime.UtcNow.ToTimestamp(),
             Seq = 0
         };
@@ -201,11 +207,19 @@ public class ReactionDomainEventHandler(
                 // per-viewer flags stay unset and clients refresh them via messages.getMessagesReactions.
                 Reactions = BuildMessageReactions(0)
             };
+            // The fan-out has no recipient-specific access hash or membership information.
+            var chats = await chatConverterService.GetChannelListAsync(RequestInfo.Empty, channelIds);
+            foreach (var chat in chats.OfType<TChannel>())
+            {
+                MinConstructorReducer.ReduceChannel(chat);
+                chat.AccessHash = null;
+            }
+
             var channelUpdates = new TUpdates
             {
                 Updates = new TVector<IUpdate>(channelUpdate),
                 Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
+                Chats = new TVector<IChat>(chats),
                 Date = DateTime.UtcNow.ToTimestamp(),
                 Seq = 0
             };
@@ -316,36 +330,29 @@ public class ReactionDomainEventHandler(
         }
 
         // Paid reactions are excluded: they may be anonymous and are not part of the public list.
-        var actorUserId = e.RequestInfo.UserId;
-        var oldReactions = e.OldReactions
-            .Where(r => r.UserId == actorUserId && !r.IsPaid)
-            .Select(ToReaction)
-            .ToList();
-        var newReactions = e.Reactions
-            .Where(r => r.UserId == actorUserId && !r.IsPaid)
-            .Select(ToReaction)
-            .ToList();
-
-        // Nothing changed for this actor, so there is nothing to report.
-        if (oldReactions.Count == 0 && newReactions.Count == 0)
+        var before = e.OldReactions.Where(r => r.UserId == e.RequestInfo.UserId && !r.IsPaid).ToList();
+        var after = e.Reactions.Where(r => r.UserId == e.RequestInfo.UserId && !r.IsPaid).ToList();
+        // Switching identity removes the previous peer's reactions and adds the new peer's.
+        foreach (var actor in before.Concat(after).Select(r => r.GetVisiblePeer()).Distinct())
         {
-            return;
-        }
+            var oldReactions = before.Where(r => r.GetVisiblePeer() == actor).Select(ToReaction).ToList();
+            var newReactions = after.Where(r => r.GetVisiblePeer() == actor).Select(ToReaction).ToList();
+            if (oldReactions.Select(r => r.GetReactionId()).SequenceEqual(newReactions.Select(r => r.GetReactionId())))
+                continue;
 
-        var actor = new Peer(PeerType.User, actorUserId).ToPeer();
-
-        foreach (var botUserId in botUserIds)
-        {
-            await botUpdatesSender.PushUpdateToBotAsync(botUserId, qts => new TUpdateBotMessageReaction
+            foreach (var botUserId in botUserIds)
             {
-                Peer = peer,
-                MsgId = messageItem.MessageId,
-                Date = date,
-                Actor = actor,
-                OldReactions = new TVector<IReaction>(oldReactions),
-                NewReactions = new TVector<IReaction>(newReactions),
-                Qts = qts
-            });
+                await botUpdatesSender.PushUpdateToBotAsync(botUserId, qts => new TUpdateBotMessageReaction
+                {
+                    Peer = peer,
+                    MsgId = messageItem.MessageId,
+                    Date = date,
+                    Actor = actor.ToPeer(),
+                    OldReactions = new TVector<IReaction>(oldReactions),
+                    NewReactions = new TVector<IReaction>(newReactions),
+                    Qts = qts
+                });
+            }
         }
     }
 

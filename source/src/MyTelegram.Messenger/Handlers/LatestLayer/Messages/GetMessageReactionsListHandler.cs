@@ -2,6 +2,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class GetMessageReactionsListHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
+    IChatConverterService chatConverterService,
     IUserConverterService userConverterService,
     IChannelAppService channelAppService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetMessageReactionsList, MyTelegram.Schema.Messages.IMessageReactionsList>
@@ -10,6 +11,7 @@ internal sealed class GetMessageReactionsListHandler(
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         var isChannel = peer.PeerType == PeerType.Channel;
+        var isBroadcast = false;
         var ownerPeerId = isChannel ? peer.PeerId : input.UserId;
         if (isChannel)
         {
@@ -18,6 +20,8 @@ internal sealed class GetMessageReactionsListHandler(
             {
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
+
+            isBroadcast = membershipChannel!.Broadcast;
 
             // For non-broadcast channels this list names who reacted, which is member-only data.
             // GetPeer validates no access hash, so resolve membership explicitly.
@@ -41,14 +45,6 @@ internal sealed class GetMessageReactionsListHandler(
                 obj.Reaction is TReactionCustomEmoji custom && r.Reaction is TReactionCustomEmoji rc && rc.DocumentId == custom.DocumentId
             ).ToList();
 
-        // Only broadcast channels hide who reacted
-        bool isBroadcast = false;
-        if (isChannel)
-        {
-            var channel = await channelAppService.GetAsync(peer.PeerId);
-            isBroadcast = channel?.Broadcast ?? false;
-        }
-
         if (isBroadcast)
         {
             return new TMessageReactionsList
@@ -71,14 +67,18 @@ internal sealed class GetMessageReactionsListHandler(
 
         var reactionsList = page.Select(r => (IMessagePeerReaction)new TMessagePeerReaction
         {
-            PeerId = new TPeerUser { UserId = r.SenderUserId },
+            PeerId = r.PeerId.ToPeer(),
             Date = r.Date,
+            Big = r.Big,
             My = r.SenderUserId == input.UserId,
             Unread = msg?.SenderUserId == input.UserId && ReactionReadState.IsUnread(r, input.UserId, readDate),
             Reaction = r.Reaction
         }).ToList();
 
-        var userIds = page.Select(r => r.SenderUserId).Distinct().ToList();
+        var peers = page.Select(r => r.PeerId).Distinct().ToList();
+        var userIds = peers.Where(p => p.PeerType == PeerType.User).Select(p => p.PeerId).ToList();
+        var chats = await chatConverterService.GetChannelListAsync(input,
+            peers.Where(p => p.PeerType == PeerType.Channel).Select(p => p.PeerId).ToList());
         var users = userIds.Count > 0
             ? await userConverterService.GetUserListAsync(input, userIds, false, false)
             : [];
@@ -90,7 +90,7 @@ internal sealed class GetMessageReactionsListHandler(
             Count = reactions.Count,
             Reactions = new TVector<IMessagePeerReaction>(reactionsList),
             Users = new TVector<IUser>(users),
-            Chats = new TVector<IChat>(),
+            Chats = new TVector<IChat>(chats),
             NextOffset = nextOffset
         };
     }

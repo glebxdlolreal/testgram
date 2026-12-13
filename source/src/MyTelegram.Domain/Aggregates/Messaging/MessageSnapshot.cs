@@ -11,10 +11,11 @@ public class MessageSnapshot(MessageItem messageItem,
         bool isChannelDeleted = false,
         Guid? channelDeletionRequestId = null,
         int channelDeletionProofVersion = 0,
-        Guid? antiSpamDeletionCancelledRequestId = null)
+        Guid? antiSpamDeletionCancelledRequestId = null,
+        List<Reaction>? recentReactions = null)
     : ISnapshot
 {
-    //bool editHide,
+    public List<Reaction>? RecentReactions { get; } = recentReactions;
     //EditHide = editHide;
 
     public int EditDate { get; } = editDate;
