@@ -467,14 +467,19 @@ public class StarGiftFlowTests
         var config = db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config");
         await config.InsertManyAsync([
             new() { GiftId = 0, Type = "model", DocumentId = 101 },
-            new() { GiftId = 0, Type = "model", DocumentId = 102 }]);
+            new() { GiftId = 0, Type = "model", DocumentId = 102 },
+            new() { GiftId = 0, Type = "pattern", DocumentId = 201 },
+            new() { GiftId = 0, Type = "pattern", DocumentId = 202 },
+            new() { GiftId = 0, Type = "pattern", DocumentId = 203 },
+            new() { GiftId = 0, Type = "backdrop", BackdropId = 1 },
+            new() { GiftId = 0, Type = "backdrop", BackdropId = 2 }]);
         var state = await service.GetStateAsync(input, new TInputStarGiftAuction { GiftId = 7 }, 0);
-        state.Gift.ToBytes()!.AsMemory().ToTObject<TStarGift>().UpgradeVariants.ShouldBe(2);
+        state.Gift.ToBytes()!.AsMemory().ToTObject<TStarGift>().UpgradeVariants.ShouldBe(2 * 3 * 2);
         await config.InsertManyAsync([
             new() { GiftId = 7, Type = "model", DocumentId = 103 },
             new() { GiftId = 7, Type = "model", DocumentId = 104, Crafted = true }]);
         var active = (TStarGiftActiveAuctions)await service.GetActiveAsync(input, 0);
-        active.Auctions.Single().Gift.ToBytes()!.AsMemory().ToTObject<TStarGift>().UpgradeVariants.ShouldBe(1);
+        active.Auctions.Single().Gift.ToBytes()!.AsMemory().ToTObject<TStarGift>().UpgradeVariants.ShouldBe(1 * 3 * 2);
         var raise = new TInputInvoiceStarGiftAuctionBid { GiftId = 7, UpdateBid = true, BidAmount = 300 };
         (await service.BidPriceAsync(input, raise)).ShouldBe(200);
         await service.PlaceBidAsync(input, raise);

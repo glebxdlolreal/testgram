@@ -104,8 +104,14 @@ public static class UpgradeAttributeHelper
     {
         var upgradeIds = gifts.Where(g => g.UpgradeStars is > 0).Select(g => g.GiftId).Distinct().ToArray();
         var entries = upgradeIds.Length == 0 ? [] : await LoadAsync(mongoDatabase, upgradeIds, includeCraft: false);
-        // Build uses the gift sticker as the only model if both pools are empty.
-        return upgradeIds.ToDictionary(id => id, id => Math.Max(1, Pool(entries, "model", id).Count));
+        return upgradeIds.ToDictionary(id => id, id =>
+        {
+            // A regular upgrade picks each attribute independently, with one fallback per empty pool.
+            var models = Math.Max(1, Pool(entries, "model", id).Count);
+            var patterns = Math.Max(1, Pool(entries, "pattern", id).Count);
+            var backdrops = Math.Max(1, Pool(entries, "backdrop", id).Count);
+            return (int)Math.Min(int.MaxValue, (long)models * patterns * backdrops);
+        });
     }
 
     /// <summary>
