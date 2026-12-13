@@ -1,17 +1,21 @@
+using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.TwoFactor;
+
+using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// This deployment has no Fragment or TON transaction provider.
+/// See https://core.telegram.org/method/payments.withdrawStarGift
 /// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class WithdrawStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestWithdrawStarGift, IBool>
+internal sealed class WithdrawStarGiftHandler(IStarGiftAccessService access, ITwoFactorService twoFactorService)
+    : RpcResultObjectHandler<RequestWithdrawStarGift, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestWithdrawStarGift obj)
+    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestWithdrawStarGift obj)
     {
-        throw new NotImplementedException();
+        await GetStarGiftWithdrawalUrlHandler.ValidateAsync(access, twoFactorService, input, obj.Stargift, obj.TmpPassword);
+        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
+        return null!;
     }
 }
-

@@ -1,15 +1,17 @@
+using MyTelegram.Schema.Payments;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.buyStarGiftOnchain" /> </c></para>
+/// This deployment has no Fragment or TON transaction provider.
+/// See https://core.telegram.org/method/payments.buyStarGiftOnchain
 /// </summary>
-/// <remarks>
-/// Access: [User ?] [Bot ?] [Anonymous ?]
-/// </remarks>
-internal sealed class BuyStarGiftOnchainHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestBuyStarGiftOnchain, MyTelegram.Schema.Payments.IStarGiftOnchainSalePayload>
+internal sealed class BuyStarGiftOnchainHandler
+    : RpcResultObjectHandler<RequestBuyStarGiftOnchain, IStarGiftOnchainSalePayload>
 {
-    protected override Task<MyTelegram.Schema.Payments.IStarGiftOnchainSalePayload> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestBuyStarGiftOnchain obj)
+    protected override Task<IStarGiftOnchainSalePayload> HandleCoreAsync(IRequestInput input, RequestBuyStarGiftOnchain obj)
     {
-        throw new NotImplementedException();
+        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
+        return null!;
     }
 }

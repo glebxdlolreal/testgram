@@ -212,6 +212,7 @@ public sealed class StarGiftOfferService(
         await MarkOfferAsync(offer, declined: false);
 
         // The buyer receives the gift in the chat with the seller.
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [unique!]);
         await SendAsync(input.ToRequestInfo(), input.UserId, offer.SenderUserId, new TMessageActionStarGiftUnique
         {
             FromOffer = true,
@@ -220,7 +221,8 @@ public sealed class StarGiftOfferService(
             Gift = UniqueStarGiftHelper.ToTl(unique!),
             FromId = new TPeerUser { UserId = input.UserId },
             ResaleAmount = Price(offer.Ton, offer.PriceAmount),
-            TransferStars = 0,
+            TransferStars = unique!.TransferStars,
+            CanCraftAt = UniqueStarGiftHelper.CanCraftAt(unique),
         }, randomId);
         return null;
     }

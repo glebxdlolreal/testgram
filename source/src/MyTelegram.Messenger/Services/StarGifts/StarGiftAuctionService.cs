@@ -32,6 +32,7 @@ public sealed class StarGiftAuctionService(
     IObjectMessageSender objectMessageSender,
     IUserConverterService userConverterService,
     ILogger<StarGiftAuctionService> logger,
+    IChatConverterService chatConverterService,
     IAppConfigHelper? appConfigHelper = null) : IStarGiftAuctionService, ITransientDependency
 {
     public const string AuctionsCollection = "star-gift-auctions";
@@ -130,6 +131,8 @@ public sealed class StarGiftAuctionService(
         var docs = await Acquired.Find(x => x.GiftId == giftId && x.UserId == input.UserId).SortBy(x => x.Round).ThenBy(x => x.Pos).ToListAsync();
         var userIds = docs.Where(d => d.PeerChannelId == 0).Select(d => d.PeerUserId > 0 ? d.PeerUserId : d.UserId).Distinct().ToList();
         var users = userIds.Count > 0 ? await userConverterService.GetUserListAsync(input, userIds) : [];
+        var channelIds = docs.Where(d => d.PeerChannelId > 0).Select(d => d.PeerChannelId).Distinct().ToList();
+        var chats = channelIds.Count > 0 ? await chatConverterService.GetChannelListAsync(input, channelIds) : [];
         return new TStarGiftAuctionAcquiredGifts
         {
             Gifts = new TVector<IStarGiftAuctionAcquiredGift>(docs.Select(d => (IStarGiftAuctionAcquiredGift)new TStarGiftAuctionAcquiredGift
@@ -142,11 +145,11 @@ public sealed class StarGiftAuctionService(
                 Round = d.Round,
                 Pos = d.Pos,
                 NameHidden = d.NameHidden,
-                Message = d.MessageText != null ? new TTextWithEntities { Text = d.MessageText, Entities = [] } : null,
+                Message = d.MessageText != null ? new TTextWithEntities { Text = d.MessageText, Entities = d.MessageEntities ?? [] } : null,
                 GiftNum = d.GiftNum,
             })),
             Users = new TVector<IUser>(users.Cast<IUser>()),
-            Chats = new TVector<IChat>(),
+            Chats = new TVector<IChat>(chats),
         };
     }
 
@@ -406,7 +409,7 @@ public sealed class StarGiftAuctionService(
         {
             GiftId = auction.GiftId, UserId = bid.UserId, Date = now, BidAmount = bid.Amount, Round = round, Pos = pos,
             GiftNum = giftNum, NameHidden = bid.NameHidden, MessageText = bid.MessageText,
-            PeerUserId = recipientUser, PeerChannelId = recipientChannel,
+            MessageEntities = bid.MessageEntities, PeerUserId = recipientUser, PeerChannelId = recipientChannel,
         });
 
         if (giftDoc == null) return;

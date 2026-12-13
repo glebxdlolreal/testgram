@@ -38,6 +38,9 @@ internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, I
             _ => (false, 0L)
         };
 
+        if (amount < 0 || obj.ResellAmount is TStarsAmount { Nanos: not 0 } || obj.ResellAmount is not (TStarsAmount or TStarsTonAmount))
+            StarGiftErrors.Throw(obj.ResellAmount is TStarsAmount { Nanos: not 0 } ? "INPUT_STARS_NANOS_INVALID" : "INPUT_STARS_AMOUNT_INVALID");
+
         var now = DateTime.UtcNow.ToTimestamp();
         if (amount > 0)
         {
@@ -69,7 +72,9 @@ internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, I
             update = update.Set(d => d.ResellStars, amount).Set(d => d.ResellTon, 0L).Set(d => d.ResaleTonOnly, false);
         }
 
-        await uniqueCol.UpdateOneAsync(d => d.Id == unique.Id, update);
+        var result = await uniqueCol.UpdateOneAsync(d => d.Id == unique.Id && !d.Burned &&
+            d.OwnerUserId == owner.UserId && d.OwnerChannelId == owner.ChannelId, update);
+        if (result.MatchedCount == 0) StarGiftErrors.OwnerInvalid();
         return new TUpdates { Chats = new TVector<IChat>(), Updates = new TVector<IUpdate>(), Users = new TVector<IUser>(), Date = now, Seq = 0 };
     }
 }

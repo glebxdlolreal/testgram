@@ -22,7 +22,15 @@ internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService acc
 {
     protected override async Task<MyTelegram.Schema.Payments.IStarGiftWithdrawalUrl> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGiftWithdrawalUrl obj)
     {
-        var (gift, _) = await access.ResolveSavedAsync(input, obj.Stargift);
+        await ValidateAsync(access, twoFactorService, input, obj.Stargift, obj.TmpPassword);
+        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
+        return null!;
+    }
+
+    internal static async Task ValidateAsync(IStarGiftAccessService access, ITwoFactorService twoFactorService,
+        IRequestInput input, IInputSavedStarGift giftRef, ReadOnlyMemory<byte> tmpPassword)
+    {
+        var (gift, _) = await access.ResolveSavedAsync(input, giftRef);
         if (!gift.IsUnique)
         {
             StarGiftErrors.NotUnique();
@@ -33,13 +41,10 @@ internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService acc
             RpcErrors.RpcErrors400.PasswordMissing.ThrowRpcError();
         }
 
-        if (obj.TmpPassword.IsEmpty ||
-            !await twoFactorService.ValidateTmpPasswordAsync(input.UserId, obj.TmpPassword))
+        if (tmpPassword.IsEmpty ||
+            !await twoFactorService.ValidateTmpPasswordAsync(input.UserId, tmpPassword))
         {
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
         }
-
-        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
-        return null!;
     }
 }

@@ -35,6 +35,7 @@ internal sealed class SendPaymentFormHandler(
     IStarsPurchaseGate starsPurchaseGate,
     IStarGiftPurchaseService starGiftPurchaseService,
     IStarGiftAuctionService starGiftAuctionService,
+    IStarGiftCollectibleService starGiftCollectibleService,
     IPaidMediaService paidMediaService,
     IBoostService boostService,
     IAppConfigHelper appConfigHelper,
@@ -67,13 +68,11 @@ internal sealed class SendPaymentFormHandler(
         if (obj.Invoice is TInputInvoiceMessage or TInputInvoiceSlug)
             return await HandleBotInvoicePaymentAsync(input, obj);
 
-        // Auction bid (XTR payment, no Stripe)
-        if (obj.Invoice is TInputInvoiceStarGiftAuctionBid auctionBid)
-            return await starGiftAuctionService.PlaceBidAsync(input, auctionBid);
-
-        // Star Gift sending (XTR payment, no Stripe)
-        if (obj.Invoice is TInputInvoiceStarGift starGiftInvoice)
-            return await starGiftPurchaseService.SendAsync(input, starGiftInvoice);
+        if (StarGiftCheckout.Handles(obj.Invoice))
+        {
+            var checkout = new StarGiftCheckout(mongoDatabase, starGiftPurchaseService, starGiftCollectibleService, starGiftAuctionService);
+            return await checkout.PayAsync(input, obj.FormId, obj.Invoice);
+        }
 
         // Premium gift via Stars is handled by SendStarsFormHandler (payments.sendStarsForm)
         // This handler only processes Stripe payments (USD/EUR)

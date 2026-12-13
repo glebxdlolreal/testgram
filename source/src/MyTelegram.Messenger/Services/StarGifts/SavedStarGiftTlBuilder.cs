@@ -42,6 +42,8 @@ public sealed class SavedStarGiftTlBuilder
                 .Find(Builders<UniqueStarGiftDocument>.Filter.In(d => d.Slug, slugs)).ToListAsync())
             .GroupBy(d => d.Slug).ToDictionary(g => g.Key, g => g.First());
 
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(db, uniques.Values);
+
         var userOwners = docs.Where(d => d.OwnerChannelId == 0).Select(d => d.OwnerUserId).Distinct().ToList();
         var channelOwners = docs.Where(d => d.OwnerChannelId > 0).Select(d => d.OwnerChannelId).Distinct().ToList();
         var f = Builders<StarGiftCollectionDocument>.Filter;
@@ -150,7 +152,8 @@ public sealed class SavedStarGiftTlBuilder
             UpgradeStars = !isUnique && doc.PrepaidUpgrade ? (doc.UpgradeStars ?? meta?.UpgradeStars) : null,
             PrepaidUpgradeHash = !viewerIsOwner && !doc.PrepaidUpgrade && upgradable ? doc.PrepaidUpgradeHash : null,
             // tdlib treats the presence of transfer_stars as "can be transferred"; 0 means free.
-            TransferStars = isUnique && viewerIsOwner && !unique!.Burned ? 0 : null,
+            TransferStars = isUnique && viewerIsOwner && !unique!.Burned ? unique.TransferStars : null,
+            CanCraftAt = viewerIsOwner && unique != null ? UniqueStarGiftHelper.CanCraftAt(unique) : null,
             DropOriginalDetailsStars = isUnique && viewerIsOwner && !unique!.OriginalDetailsDropped
                 ? meta?.DropOriginalDetailsStars ?? StarGiftLimits.DefaultDropOriginalDetailsStars
                 : null,

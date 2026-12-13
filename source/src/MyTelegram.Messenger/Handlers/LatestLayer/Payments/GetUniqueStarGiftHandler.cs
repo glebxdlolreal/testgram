@@ -75,6 +75,7 @@ internal sealed class GetUniqueStarGiftHandler(
             }
         }
 
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [doc]);
         return new TUniqueStarGift
         {
             Gift = UniqueStarGiftHelper.ToTl(doc!, themeAvailableOverride: themeAvailable),

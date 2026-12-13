@@ -1,40 +1,76 @@
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
 
 public static class UpgradeAttributeHelper
 {
-    public static async Task<TVector<IStarGiftAttribute>> GetAllAsync(IMongoDatabase db, StarGiftDocument gift)
+    public static async Task<TVector<IStarGiftAttribute>> GetAllAsync(IMongoDatabase db, StarGiftDocument gift) =>
+        Build(gift, await LoadAsync(db, [gift.GiftId]));
+
+    internal static async Task<List<UpgradeConfigEntry>> LoadAsync(IMongoDatabase db, long[] ids, bool includeCraft = true)
     {
-        var col = db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config");
-        // Pull both the gift-specific pool (GiftId == this gift) and the
-        // global default pool (GiftId absent or 0). The "GiftId missing"
-        // branch is needed because the original seed for the global pattern /
-        // backdrop / model variants didn't write the field at all.
-        var filter = Builders<UpgradeConfigEntry>.Filter.Or(
-            Builders<UpgradeConfigEntry>.Filter.Eq(e => e.GiftId, gift.GiftId),
-            Builders<UpgradeConfigEntry>.Filter.Eq(e => e.GiftId, 0L),
-            Builders<UpgradeConfigEntry>.Filter.Exists("GiftId", false));
-        var all = await col.Find(filter).ToListAsync();
+        var f = Builders<UpgradeConfigEntry>.Filter;
+        var all = await db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config")
+            .Find(f.In(e => e.GiftId, ids.Append(0L)) | f.Exists(e => e.GiftId, false)).ToListAsync();
+        if (!includeCraft) return all;
 
-        var models = ScopedRegularAttributes(all, "model", gift.GiftId);
-        var patterns = ScopedRegularAttributes(all, "pattern", gift.GiftId);
-        var backdrops = ScopedRegularAttributes(all, "backdrop", gift.GiftId);
+        var c = Builders<CraftAttributeConfigEntry>.Filter;
+        var extra = await db.GetCollection<CraftAttributeConfigEntry>("star-gift-craft-config")
+            .Find(c.Eq(e => e.Type, "model") & (c.In(e => e.GiftId, ids.Append(0L)) | c.Exists(e => e.GiftId, false)))
+            .ToListAsync();
+        all.AddRange(extra.Select(UniqueStarGiftHelper.ToUpgradeConfigEntry));
+        // The legacy global craft seed can contain placeholder ids without registered documents.
+        var global = all.Where(e => e.Crafted && e.GiftId == 0).Select(e => e.DocumentId ?? 0).ToArray();
+        if (global.Length > 0)
+        {
+            var documents = await db.GetCollection<BsonDocument>("eventflow-documentreadmodel")
+                .Find(Builders<BsonDocument>.Filter.In("DocumentId", global))
+                .Project(Builders<BsonDocument>.Projection.Include("DocumentId")).ToListAsync();
+            var registered = documents.Select(d => d["DocumentId"].ToInt64()).ToHashSet();
+            all.RemoveAll(e => e.Crafted && e.GiftId == 0 && !registered.Contains(e.DocumentId ?? 0));
+        }
+        return all;
+    }
 
+    // Apply only to the detached read result. A later import can enable crafting for existing NFTs.
+    internal static async Task ApplyCraftAvailabilityAsync(IMongoDatabase db, IEnumerable<UniqueStarGiftDocument> gifts,
+        List<UpgradeConfigEntry>? entries = null)
+    {
+        var groups = gifts.Where(g => UniqueStarGiftHelper.CanCraftAt(g).HasValue).GroupBy(g => g.GiftId).ToArray();
+        if (groups.Length == 0) return;
+        entries ??= await LoadAsync(db, groups.Select(g => g.Key).ToArray());
+        foreach (var group in groups)
+        {
+            if (Pool(entries, "model", group.Key, true).Count > 0) continue;
+            foreach (var gift in group) gift.CraftChancePermille = 0;
+        }
+    }
+
+    internal static List<UpgradeConfigEntry> Pool(List<UpgradeConfigEntry> entries, string type, long giftId, bool crafted = false)
+    {
+        var candidates = entries.Where(e => e.Type == type && e.Crafted == crafted &&
+            (type == "backdrop" ? e.BackdropId.HasValue : e.DocumentId is not null and not 0));
+        var scope = candidates.Any(e => e.GiftId == giftId) ? giftId : 0;
+        return candidates.Where(e => e.GiftId == scope).DistinctBy(e => e.DocumentId ?? e.BackdropId)
+            .OrderBy(e => e.DocumentId ?? e.BackdropId).ToList();
+    }
+
+    internal static TVector<IStarGiftAttribute> Build(StarGiftDocument gift, List<UpgradeConfigEntry> all)
+    {
+        var models = Pool(all, "model", gift.GiftId);
+        var patterns = Pool(all, "pattern", gift.GiftId);
+        var backdrops = Pool(all, "backdrop", gift.GiftId);
         var attrs = new TVector<IStarGiftAttribute>();
 
-        foreach (var e in models.Where(e => !e.Crafted))
+        foreach (var e in models)
             attrs.Add(new TStarGiftAttributeModel { Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
 
-        // Craft-only models are returned with the crafted flag so clients can filter them out of the
-        // upgrade preview and show only them in the crafting UI. Only models scoped to this gift type.
-        foreach (var e in models.Where(e => e.Crafted))
-            attrs.Add(new TStarGiftAttributeModel { Crafted = true, Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
-        var craftModels = await LoadGiftSpecificCraftModelsAsync(db, gift.GiftId);
+        var craftModels = Pool(all, "model", gift.GiftId, true);
         foreach (var e in craftModels)
             attrs.Add(new TStarGiftAttributeModel { Crafted = true, Name = e.Name, Document = MakeDoc(e), RarityPermille = e.RarityPermille, Rarity = UniqueStarGiftHelper.Rarity(e.RarityTier, e.RarityPermille) });
 
-        if (models.Count == 0 && craftModels.Count == 0)
+        if (models.Count == 0)
             attrs.Add(new TStarGiftAttributeModel { Name = gift.Title ?? "Gift", Document = MakeGiftDoc(gift), RarityPermille = 1000, Rarity = new TStarGiftAttributeRarity { Permille = 1000 } });
 
         foreach (var e in patterns)
@@ -85,55 +121,9 @@ public static class UpgradeAttributeHelper
         return result;
     }
 
-    private static T WeightedRandom<T>(List<T> items) where T : class
-    {
-        var total = items.Sum(GetRarityPermille);
-        if (total <= 0) return items[^1];
-        var r = Random.Shared.Next(total);
-        var acc = 0;
-        foreach (var e in items) { acc += GetRarityPermille(e); if (r < acc) return e; }
-        return items[^1];
-    }
-
-    private static int GetRarityPermille(object item) => item switch
-    {
-        UpgradeConfigEntry e => e.RarityPermille,
-        CraftAttributeConfigEntry e => e.RarityPermille,
-        TStarGiftAttributeModel e => e.RarityPermille,
-        TStarGiftAttributePattern e => e.RarityPermille,
-        TStarGiftAttributeBackdrop e => e.RarityPermille,
-        _ => 1
-    };
-
-    private static List<UpgradeConfigEntry> ScopedRegularAttributes(List<UpgradeConfigEntry> all, string type, long giftId)
-    {
-        var specific = all.Where(e => e.Type == type && e.GiftId == giftId).ToList();
-        return specific.Count > 0
-            ? specific
-            : all.Where(e => e.Type == type && e.GiftId == 0).ToList();
-    }
-
-    private static async Task<List<CraftAttributeConfigEntry>> LoadGiftSpecificCraftModelsAsync(IMongoDatabase db, long giftId)
-    {
-        var col = db.GetCollection<CraftAttributeConfigEntry>("star-gift-craft-config");
-        var filter = Builders<CraftAttributeConfigEntry>.Filter.And(
-            Builders<CraftAttributeConfigEntry>.Filter.Eq(e => e.Type, "model"),
-            Builders<CraftAttributeConfigEntry>.Filter.Eq(e => e.GiftId, giftId));
-        return await col.Find(filter).ToListAsync();
-    }
-
     private static IDocument MakeDoc(UpgradeConfigEntry e) => StarGiftTlBuilder.StickerDocument(
         e.DocumentId ?? 0, e.DocumentAccessHash ?? 0, e.FileReference, e.DocumentDate ?? 0, e.MimeType,
         e.DocumentSize ?? 0, e.DcId ?? 2, e.StickerAlt);
-
-    private static IDocument MakeDoc(CraftAttributeConfigEntry e) => new TDocument
-    {
-        Id = e.DocumentId ?? 0, AccessHash = e.DocumentAccessHash ?? 0,
-        FileReference = e.FileReference ?? [], Date = e.DocumentDate ?? 0,
-        MimeType = e.MimeType ?? "application/x-tgsticker",
-        Size = e.DocumentSize ?? 0, DcId = e.DcId ?? 2,
-        Attributes = [new TDocumentAttributeSticker { Alt = "🎁", Stickerset = new TInputStickerSetEmpty() }],
-    };
 
     private static IDocument MakeGiftDoc(StarGiftDocument gift) => StarGiftTlBuilder.Sticker(gift);
 }

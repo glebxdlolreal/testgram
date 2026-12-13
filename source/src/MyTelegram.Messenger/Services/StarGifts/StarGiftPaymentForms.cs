@@ -45,6 +45,7 @@ public static class StarGiftPaymentForms
         // Android can toggle original details after fetching the form without changing the price.
         TInputInvoiceStarGiftUpgrade u => $"upgrade:{SavedKey(u.Stargift)}",
         TInputInvoiceStarGiftPrepaidUpgrade p => $"prepaid:{PeerKey(p.Peer)}:{p.Hash}",
+        TInputInvoiceStarGiftAuctionBid b => $"bid:{b.GiftId}:{b.BidAmount}:{b.UpdateBid}:{PeerKey(b.Peer)}",
         TInputInvoiceStarGiftTransfer t => $"transfer:{SavedKey(t.Stargift)}:{PeerKey(t.ToId)}",
         TInputInvoiceStarGiftResale r => $"resale:{r.Slug}:{r.Ton}:{PeerKey(r.ToId)}",
         TInputInvoiceStarGiftDropOriginalDetails d => $"drop:{SavedKey(d.Stargift)}",
@@ -68,7 +69,7 @@ public static class StarGiftPaymentForms
     }
 
     /// <summary>Consumes the form, failing with the documented errors; returns the quoted amount.</summary>
-    public static async Task ConsumeAsync(IMongoDatabase db, long userId, long formId, IInputInvoice invoice, long currentAmount)
+    public static async Task ConsumeAsync(IMongoDatabase db, long userId, long formId, IInputInvoice invoice, long currentAmount, string currency = "XTR")
     {
         if (formId == 0)
         {
@@ -82,12 +83,12 @@ public static class StarGiftPaymentForms
             RpcErrors.RpcErrors400.FormExpired.ThrowRpcError();
         }
 
-        if (form!.Amount != currentAmount)
+        if (form!.Amount != currentAmount || form.Currency != currency)
         {
             RpcErrors.RpcErrors406.StarsFormAmountMismatch.ThrowRpcError();
         }
 
-        var claimed = await col.UpdateOneAsync(d => d.FormId == formId && !d.Used,
+        var claimed = await col.UpdateOneAsync(d => d.FormId == formId && !d.Used && d.ExpiresAt > DateTime.UtcNow,
             Builders<StarGiftPaymentFormDocument>.Update.Set(d => d.Used, true));
         if (claimed.ModifiedCount == 0)
         {

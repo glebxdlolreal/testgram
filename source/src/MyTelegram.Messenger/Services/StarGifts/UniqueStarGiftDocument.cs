@@ -49,6 +49,7 @@ public class UniqueStarGiftDocument
     public int OfferMinStars { get; set; }
 
     // Transfer restrictions (from telelakel findings)
+    public long TransferStars { get; set; }
     public int? TransferLockedUntil { get; set; }  // Unix timestamp - can't transfer before this date
     public bool WasOnBlockchain { get; set; }      // If true, can't be used in first crafting slot
     public bool IsFromBlockchain { get; set; }     // Bot API 9.2+ - blockchain-assigned gift

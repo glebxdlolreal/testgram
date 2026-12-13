@@ -117,7 +117,7 @@ public static class UniqueStarGiftHelper
             OfferMinStars = doc.OfferMinStars > 0 && !doc.Burned && (doc.OwnerUserId > 0 || doc.OwnerChannelId > 0) ? doc.OfferMinStars : null,
             Burned = doc.Burned,
             Crafted = doc.Crafted,
-            CraftChancePermille = doc.Burned || doc.Crafted ? null : CraftChance(doc),
+            CraftChancePermille = doc.Burned || doc.Crafted || CraftChance(doc) is <= 0 or > 1000 ? null : CraftChance(doc),
         };
     }
 
@@ -131,7 +131,12 @@ public static class UniqueStarGiftHelper
     public const int DefaultCraftChancePermille = 250;
 
     public static int CraftChance(UniqueStarGiftDocument doc) =>
-        doc.CraftChancePermille is > 0 ? doc.CraftChancePermille.Value : DefaultCraftChancePermille;
+        doc.CraftChancePermille ?? DefaultCraftChancePermille;
+
+    // Zero means unavailable to Android and TDLib. A past timestamp enables immediate crafting.
+    public static int? CanCraftAt(UniqueStarGiftDocument doc) =>
+        !doc.Burned && !doc.Crafted && doc.OwnerUserId > 0 && doc.OwnerChannelId == 0 &&
+        CraftChance(doc) is > 0 and <= 1000 ? Math.Max(1, doc.Date) : null;
 
     public static IStarGiftAttributeRarity Rarity(string? tier, int permille) => tier?.ToLowerInvariant() switch
     {
@@ -219,37 +224,14 @@ public static class UniqueStarGiftHelper
     }
 
     // Generate random attributes from DB config, fallback to gift sticker if no config
-    public static async Task<UniqueGiftAttribute[]> GenerateAttributesAsync(IMongoDatabase db, StarGiftDocument gift, bool crafted = false)
+    public static async Task<UniqueGiftAttribute[]> GenerateAttributesAsync(IMongoDatabase db, StarGiftDocument gift, bool crafted = false,
+        IReadOnlyList<UniqueStarGiftDocument>? sources = null, IAppConfigHelper? config = null)
     {
-        // Upgrade config is seeded with PascalCase fields, craft config with
-        // snake_case fields; read them through their matching DTOs and normalize
-        // to UpgradeConfigEntry for the random picker.
-        List<UpgradeConfigEntry> all;
-        if (crafted)
-        {
-            var craftCol = db.GetCollection<CraftAttributeConfigEntry>("star-gift-craft-config");
-            var craftFilter = Builders<CraftAttributeConfigEntry>.Filter.Or(
-                Builders<CraftAttributeConfigEntry>.Filter.Eq(e => e.GiftId, gift.GiftId),
-                Builders<CraftAttributeConfigEntry>.Filter.Eq(e => e.GiftId, 0L),
-                Builders<CraftAttributeConfigEntry>.Filter.Exists("gift_id", false));
-            all = (await craftCol.Find(craftFilter).ToListAsync()).Select(ToUpgradeConfigEntry).ToList();
-        }
-        else
-        {
-            var col = db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config");
-            var filter = Builders<UpgradeConfigEntry>.Filter.Or(
-                Builders<UpgradeConfigEntry>.Filter.Eq(e => e.GiftId, gift.GiftId),
-                Builders<UpgradeConfigEntry>.Filter.Eq(e => e.GiftId, 0L),
-                Builders<UpgradeConfigEntry>.Filter.Exists("GiftId", false));
-            all = await col.Find(filter).ToListAsync();
-        }
-
-        var models    = all.Where(e => e.Type == "model"   && e.GiftId == gift.GiftId && (crafted || !e.Crafted)).ToList();
-        if (models.Count == 0) models = all.Where(e => e.Type == "model" && e.GiftId == 0 && (crafted || !e.Crafted)).ToList();
-        var patterns  = all.Where(e => e.Type == "pattern" && e.GiftId == gift.GiftId).ToList();
-        if (patterns.Count == 0) patterns = all.Where(e => e.Type == "pattern" && e.GiftId == 0).ToList();
-        var backdrops = all.Where(e => e.Type == "backdrop" && e.GiftId == gift.GiftId).ToList();
-        if (backdrops.Count == 0) backdrops = all.Where(e => e.Type == "backdrop" && e.GiftId == 0).ToList();
+        var all = await UpgradeAttributeHelper.LoadAsync(db, [gift.GiftId], crafted);
+        var models = UpgradeAttributeHelper.Pool(all, "model", gift.GiftId, crafted);
+        var patterns = UpgradeAttributeHelper.Pool(all, "pattern", gift.GiftId);
+        var backdrops = UpgradeAttributeHelper.Pool(all, "backdrop", gift.GiftId);
+        if (crafted && models.Count == 0) StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
 
         // Fallback: use gift sticker as model/pattern if no config
         UniqueGiftAttribute Pick(List<UpgradeConfigEntry> list, string type)
@@ -259,7 +241,7 @@ public static class UniqueStarGiftHelper
                 {
                     Type = type, Name = gift.Title ?? "Gift",
                     RarityPermille = 100,
-                    Crafted = crafted,
+                    Crafted = crafted && type == "model",
                     DocumentId = gift.DocumentId, DocumentAccessHash = gift.DocumentAccessHash,
                     FileReference = gift.FileReference, DocumentDate = gift.DocumentDate,
                     MimeType = gift.MimeType, DocumentSize = gift.DocumentSize, DcId = gift.DcId,
@@ -269,7 +251,7 @@ public static class UniqueStarGiftHelper
             {
                 Type = type, Name = e.Name, RarityPermille = e.RarityPermille,
                 RarityTier = e.RarityTier, StickerAlt = e.StickerAlt,
-                Crafted = crafted,
+                Crafted = crafted && type == "model",
                 DocumentId = e.DocumentId, DocumentAccessHash = e.DocumentAccessHash,
                 FileReference = e.FileReference, DocumentDate = e.DocumentDate,
                 MimeType = e.MimeType, DocumentSize = e.DocumentSize, DcId = e.DcId,
@@ -290,12 +272,51 @@ public static class UniqueStarGiftHelper
             };
         }
 
-        return [Pick(models, "model"), Pick(patterns, "pattern"), PickBackdrop()];
+        if (!crafted || sources == null) return [Pick(models, "model"), Pick(patterns, "pattern"), PickBackdrop()];
+
+        var odds = InheritanceOdds(sources.Count, config);
+        var pattern = Inherit("pattern", patterns, Random.Shared.Next(1000));
+        var backdrop = Inherit("backdrop", backdrops, Random.Shared.Next(1000));
+        return [Pick(models, "model"), pattern ?? Pick(patterns, "pattern"), backdrop ?? PickBackdrop()];
+
+        UniqueGiftAttribute? Inherit(string type, List<UpgradeConfigEntry> pool, int roll)
+        {
+            var groups = sources.Select(g => g.Attributes.FirstOrDefault(a => a.Type == type))
+                .OfType<UniqueGiftAttribute>().GroupBy(a => type == "pattern" ? a.DocumentId : a.BackdropId)
+                .Where(g => g.Key.HasValue).ToArray();
+            foreach (var group in groups)
+            {
+                roll -= odds[group.Count() - 1];
+                if (roll < 0) return group.First();
+            }
+            // A fresh draw excludes the source values whenever a different variant exists.
+            var alternatives = pool.Where(e => groups.All(g => g.Key != (type == "pattern" ? e.DocumentId : e.BackdropId))).ToList();
+            if (alternatives.Count > 0)
+            {
+                pool.Clear();
+                pool.AddRange(alternatives);
+            }
+            return pool.Count == 0 ? groups.FirstOrDefault()?.First() : null;
+        }
+    }
+
+    private static int[] InheritanceOdds(int count, IAppConfigHelper? config)
+    {
+        if (config?.GetAppConfig() is TJsonObject obj &&
+            obj.Value.OfType<TJsonObjectValue>().FirstOrDefault(v => v.Key == "stargifts_craft_attribute_permilles")?.Value is TJsonArray rows &&
+            rows.Value.ElementAtOrDefault(count - 1) is TJsonArray row && row.Value.Count == count &&
+            row.Value.All(v => v is TJsonNumber { Value: >= 0 and <= 1000 }))
+            return row.Value.OfType<TJsonNumber>().Select(n => (int)n.Value).ToArray();
+        return count switch
+        {
+            1 => [100], 2 => [80, 400], 3 => [70, 350, 700], _ => [60, 300, 600, 1000]
+        };
     }
 
 
-    private static UpgradeConfigEntry ToUpgradeConfigEntry(CraftAttributeConfigEntry e) => new()
+    internal static UpgradeConfigEntry ToUpgradeConfigEntry(CraftAttributeConfigEntry e) => new()
     {
+        Crafted = true,
         Type = e.Type,
         GiftId = e.GiftId,
         Name = e.Name,

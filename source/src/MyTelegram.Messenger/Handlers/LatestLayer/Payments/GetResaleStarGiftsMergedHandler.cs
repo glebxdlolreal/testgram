@@ -1,15 +1,14 @@
+using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Schema.Payments;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-/// <summary>
-/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getResaleStarGiftsMerged" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ?] [Bot ?] [Anonymous ?]
-/// </remarks>
-internal sealed class GetResaleStarGiftsMergedHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetResaleStarGiftsMerged, MyTelegram.Schema.Payments.IResaleStarGifts>
+/// <summary>See <a href="https://core.telegram.org/method/payments.getResaleStarGiftsMerged"/></summary>
+internal sealed class GetResaleStarGiftsMergedHandler(IStarGiftResaleService service)
+    : RpcResultObjectHandler<RequestGetResaleStarGiftsMerged, IResaleStarGifts>
 {
-    protected override Task<MyTelegram.Schema.Payments.IResaleStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetResaleStarGiftsMerged obj)
+    protected override Task<IResaleStarGifts> HandleCoreAsync(IRequestInput input, RequestGetResaleStarGiftsMerged obj)
     {
-        throw new NotImplementedException();
+        return service.SearchAsync(input, obj);
     }
 }

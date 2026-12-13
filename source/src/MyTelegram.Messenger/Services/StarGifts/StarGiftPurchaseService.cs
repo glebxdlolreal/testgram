@@ -177,18 +177,25 @@ public sealed class StarGiftPurchaseService(
             .Aggregate()
             .Match(Builders<UniqueStarGiftDocument>.Filter.In(d => d.GiftId, ids) &
                    Builders<UniqueStarGiftDocument>.Filter.Gt(d => d.ResellStars, 0L) &
+                   Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.ResaleTonOnly, true) &
                    Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.Burned, true))
             .Group(d => d.GiftId, g => new { GiftId = g.Key, Count = g.Count(), Min = g.Min(x => x.ResellStars) })
             .ToListAsync();
         var resaleById = resale.ToDictionary(r => r.GiftId);
 
+        var upgradeIds = gifts.Where(g => g.UpgradeStars is > 0).Select(g => g.GiftId).ToArray();
+        var entries = upgradeIds.Length == 0 ? [] : await UpgradeAttributeHelper.LoadAsync(mongoDatabase, upgradeIds, includeCraft: false);
+        var keys = gifts.Where(g => g.LimitedPerUser && g.PerUserTotal > 0).Select(g => PerUserCounterId(g.GiftId, userId)).ToArray();
+        var counts = keys.Length == 0 ? [] : (await mongoDatabase.GetCollection<BsonDocument>("counters")
+            .Find(Builders<BsonDocument>.Filter.In("_id", keys)).ToListAsync()).ToDictionary(d => d["_id"].AsString, d => d["seq"].ToInt32());
         var result = new Dictionary<long, StarGiftTlExtras>();
         foreach (var gift in gifts)
         {
             resaleById.TryGetValue(gift.GiftId, out var r);
-            var variants = gift.UpgradeStars is > 0 ? await UpgradeAttributeHelper.CountVariantsAsync(mongoDatabase, gift) : 0;
+            var variants = gift.UpgradeStars is > 0 ? Math.Max(1, UpgradeAttributeHelper.Pool(entries, "model", gift.GiftId).Count) : 0;
+            var bought = counts.GetValueOrDefault(PerUserCounterId(gift.GiftId, userId));
             result[gift.GiftId] = new StarGiftTlExtras(
-                await PerUserRemainsAsync(userId, gift),
+                gift.LimitedPerUser && gift.PerUserTotal is > 0 ? Math.Max(0, gift.PerUserTotal.Value - bought) : null,
                 r == null ? null : (long)r.Count,
                 r?.Min,
                 variants > 0 ? variants : null);

@@ -9,6 +9,7 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 // snake_case mapping silently broke deserialization, so every upgrade fell
 // through to the fallback branch in UpgradeAttributeHelper and produced
 // model=<gift's own sticker>, pattern=<gift's own sticker>, backdrop=Default.
+[BsonIgnoreExtraElements]
 public class UpgradeConfigEntry
 {
     public string Type { get; set; } = "";
@@ -35,10 +36,15 @@ public class UpgradeConfigEntry
     // driver mapping refuses to convert int32→byte, so we adapt manually.
     [BsonElement("FileReference")]
     [BsonIgnoreIfNull]
-    public BsonArray? FileReferenceBson
+    public BsonValue? FileReferenceBson
     {
         get => FileReference == null ? null : new BsonArray(FileReference.Select(b => new BsonInt32(b)));
-        set => FileReference = value?.Select(v => (byte)v.AsInt32).ToArray();
+        set => FileReference = value switch
+        {
+            BsonBinaryData data => data.Bytes,
+            BsonArray bytes => bytes.Select(v => (byte)v.ToInt32()).ToArray(),
+            _ => null
+        };
     }
 
     public int? DocumentDate { get; set; }

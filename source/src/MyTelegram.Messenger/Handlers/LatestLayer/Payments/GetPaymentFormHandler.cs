@@ -118,11 +118,10 @@ internal sealed class GetPaymentFormHandler(
                 await starGiftCollectibleService.DropOriginalDetailsPriceAsync(input, dropForm.Stargift));
         }
 
-        if (obj.Invoice is TInputInvoiceStarGiftTransfer)
+        if (obj.Invoice is TInputInvoiceStarGiftTransfer transfer)
         {
-            // Collectibles here transfer for free (transfer_stars = 0); the form exists for clients
-            // that always go through it.
-            return await GiftFormAsync(input, obj.Invoice, "Transfer", 0);
+            return await GiftFormAsync(input, obj.Invoice, "Transfer",
+                await starGiftCollectibleService.TransferPriceAsync(input, transfer.Stargift));
         }
 
         if (obj.Invoice is TInputInvoiceStarGiftAuctionBid auctionBid)

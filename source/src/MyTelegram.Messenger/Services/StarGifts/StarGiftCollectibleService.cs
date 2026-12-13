@@ -23,10 +23,11 @@ public interface IStarGiftCollectibleService
     Task<long> DropOriginalDetailsPriceAsync(IRequestInput input, IInputSavedStarGift inputGift);
     Task<IUpdates> DropOriginalDetailsAsync(IRequestInput input, IInputSavedStarGift inputGift);
 
-    Task<IUpdates?> TransferAsync(IRequestInput input, IInputSavedStarGift inputGift, IInputPeer toPeer, bool viaPaymentForm);
+    Task<long> TransferPriceAsync(IRequestInput input, IInputSavedStarGift inputGift);
+    Task<IUpdates?> TransferAsync(IRequestInput input, IInputSavedStarGift inputGift, IInputPeer toPeer, bool viaPaymentForm, long? quotedFee = null);
 
     Task<(UniqueStarGiftDocument Gift, long Price, bool Ton)> ResalePriceAsync(IRequestInput input, string slug, bool ton);
-    Task<IUpdates?> BuyResaleAsync(IRequestInput input, string slug, bool ton, IInputPeer toPeer);
+    Task<IUpdates?> BuyResaleAsync(IRequestInput input, string slug, bool ton, IInputPeer toPeer, long quotedPrice, bool quotedTon);
 
     Task<IUpdates?> CraftAsync(IRequestInput input, IList<IInputSavedStarGift> inputGifts);
 
@@ -115,7 +116,8 @@ public sealed class StarGiftCollectibleService(
 
         // Claim the gift so the same gift cannot be upgraded twice concurrently.
         var claimed = await Saved.FindOneAndDeleteAsync(Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Id, gift.Id) &
-                                                        Builders<SavedStarGiftDocument>.Filter.Eq(d => d.IsUnique, false));
+                                                        Builders<SavedStarGiftDocument>.Filter.Ne(d => d.Converted, true) &
+                                                        Builders<SavedStarGiftDocument>.Filter.Ne(d => d.IsUnique, true));
         if (claimed == null)
         {
             if (charged > 0) await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, charged);
@@ -158,6 +160,7 @@ public sealed class StarGiftCollectibleService(
             MimeType = type.MimeType,
             DocumentSize = type.DocumentSize,
             DcId = type.DcId,
+            TransferStars = Math.Max(0, type.TransferStars),
             CraftChancePermille = UniqueStarGiftHelper.DefaultCraftChancePermille,
             OfferMinStars = (int)Math.Min(int.MaxValue, Math.Max(StarGiftLimits.GetResaleStarsMin(appConfigHelper), type.Stars)),
             ThemeAvailable = theme.ThemeAvailable,
@@ -222,13 +225,15 @@ public sealed class StarGiftCollectibleService(
         var counterpart = gift.FromUserId > 0 && gift.FromUserId != owner.UserId && !PeerKindHelper.IsSystemUserId(gift.FromUserId)
             ? gift.FromUserId
             : owner.UserId;
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [unique]);
         var action = new TMessageActionStarGiftUnique
         {
             Upgrade = true,
             Saved = upgraded.Saved,
             PrepaidUpgrade = gift.PrepaidUpgrade,
             Gift = UniqueStarGiftHelper.ToTl(unique),
-            TransferStars = 0,
+            TransferStars = unique.TransferStars,
+            CanCraftAt = UniqueStarGiftHelper.CanCraftAt(unique),
             DropOriginalDetailsStars = keepOriginalDetails ? type.DropOriginalDetailsStars ?? StarGiftLimits.DefaultDropOriginalDetailsStars : null,
         };
         await SendFromCallerAsync(input, viaPaymentForm, counterpart, messageRandomId, action);
@@ -283,7 +288,9 @@ public sealed class StarGiftCollectibleService(
 
         var separate = gift.FromUserId != input.UserId;
         var updated = await Saved.FindOneAndUpdateAsync(
-            Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Id, gift.Id) & Builders<SavedStarGiftDocument>.Filter.Eq(d => d.PrepaidUpgrade, false),
+            Builders<SavedStarGiftDocument>.Filter.Eq(d => d.Id, gift.Id) &
+            Builders<SavedStarGiftDocument>.Filter.Ne(d => d.Converted, true) &
+            Builders<SavedStarGiftDocument>.Filter.Ne(d => d.PrepaidUpgrade, true),
             Builders<SavedStarGiftDocument>.Update
                 .Set(d => d.PrepaidUpgrade, true)
                 .Set(d => d.UpgradeSeparate, separate)
@@ -374,7 +381,8 @@ public sealed class StarGiftCollectibleService(
 
     // ---------------------------------------------------------------- transfer
 
-    public async Task<IUpdates?> TransferAsync(IRequestInput input, IInputSavedStarGift inputGift, IInputPeer toPeer, bool viaPaymentForm)
+    private async Task<(SavedStarGiftDocument Gift, StarGiftOwner Owner, UniqueStarGiftDocument Unique)> ResolveTransferAsync(
+        IRequestInput input, IInputSavedStarGift inputGift)
     {
         var (gift, owner) = await access.ResolveSavedAsync(input, inputGift);
         if (!gift.IsUnique || gift.UniqueSlug == null)
@@ -393,7 +401,15 @@ public sealed class StarGiftCollectibleService(
             StarGiftErrors.NotOwner();
         }
 
+        return (gift, owner, unique);
+    }
 
+    public async Task<long> TransferPriceAsync(IRequestInput input, IInputSavedStarGift inputGift) =>
+        (await ResolveTransferAsync(input, inputGift)).Unique.TransferStars;
+
+    public async Task<IUpdates?> TransferAsync(IRequestInput input, IInputSavedStarGift inputGift, IInputPeer toPeer, bool viaPaymentForm, long? quotedFee = null)
+    {
+        var (gift, owner, unique) = await ResolveTransferAsync(input, inputGift);
         var recipient = await ResolveCollectibleRecipientAsync(input, toPeer, unique);
         if ((recipient.PeerType == PeerType.User && recipient.PeerId == owner.UserId && !owner.IsChannel) ||
             (recipient.PeerType == PeerType.Channel && recipient.PeerId == owner.ChannelId))
@@ -401,15 +417,39 @@ public sealed class StarGiftCollectibleService(
             RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         }
 
-        var randomId = await MoveCollectibleAsync(unique, gift, owner, recipient, input.UserId, resaleStars: null);
+        var fee = unique.TransferStars;
+        if (viaPaymentForm && fee != quotedFee) RpcErrors.RpcErrors406.StarsFormAmountMismatch.ThrowRpcError();
+        if (fee > 0)
+        {
+            if (!viaPaymentForm) RpcErrors.RpcErrors400.PaymentRequired.ThrowRpcError();
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, fee);
+        }
 
+        long randomId;
+        try
+        {
+            randomId = await MoveCollectibleAsync(unique, gift, owner, recipient, input.UserId, resaleStars: null);
+        }
+        catch
+        {
+            if (fee > 0) await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, fee);
+            throw;
+        }
+
+        if (fee > 0)
+            await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -fee, gift: true,
+                title: unique.Title, stargiftSlug: unique.Slug, peerUserId: unique.OwnerUserId > 0 ? unique.OwnerUserId : null,
+                peerChannelId: unique.OwnerChannelId > 0 ? unique.OwnerChannelId : null);
+
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [unique]);
         var action = new TMessageActionStarGiftUnique
         {
             Transferred = true,
             Saved = true,
             Gift = UniqueStarGiftHelper.ToTl(unique),
             FromId = owner.IsChannel ? new TPeerChannel { ChannelId = owner.ChannelId } : new TPeerUser { UserId = input.UserId },
-            TransferStars = 0,
+            TransferStars = unique.TransferStars,
+            CanCraftAt = UniqueStarGiftHelper.CanCraftAt(unique),
         };
 
         if (recipient.PeerType == PeerType.Channel)
@@ -467,14 +507,21 @@ public sealed class StarGiftCollectibleService(
     /// owner. Returns the random_id the delivering message must use.
     /// </summary>
     private async Task<long> MoveCollectibleAsync(UniqueStarGiftDocument unique, SavedStarGiftDocument? oldGift, StarGiftOwner oldOwner,
-        Peer recipient, long fromUserId, long? resaleStars)
+        Peer recipient, long fromUserId, long? resaleStars, bool listed = false)
     {
         var newUserId = recipient.PeerType == PeerType.User ? recipient.PeerId : 0;
         var newChannelId = recipient.PeerType == PeerType.Channel ? recipient.PeerId : 0;
         var now = Now;
 
-        var moved = await Uniques.UpdateOneAsync(
-            d => d.Id == unique.Id && d.OwnerUserId == unique.OwnerUserId && d.OwnerChannelId == unique.OwnerChannelId && !d.Burned,
+        var filter = Builders<UniqueStarGiftDocument>.Filter.Where(d => d.Id == unique.Id &&
+            d.OwnerUserId == unique.OwnerUserId && d.OwnerChannelId == unique.OwnerChannelId && !d.Burned);
+        if (listed)
+        {
+            filter &= resaleStars.HasValue
+                ? Builders<UniqueStarGiftDocument>.Filter.Where(d => d.ResellStars == unique.ResellStars && !d.ResaleTonOnly)
+                : Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.ResellTon, unique.ResellTon);
+        }
+        var moved = await Uniques.UpdateOneAsync(filter,
             Builders<UniqueStarGiftDocument>.Update
                 .Set(d => d.OwnerUserId, newUserId)
                 .Set(d => d.OwnerChannelId, newChannelId)
@@ -575,10 +622,11 @@ public sealed class StarGiftCollectibleService(
         return (unique, price, useTon);
     }
 
-    public async Task<IUpdates?> BuyResaleAsync(IRequestInput input, string slug, bool ton, IInputPeer toPeer)
+    public async Task<IUpdates?> BuyResaleAsync(IRequestInput input, string slug, bool ton, IInputPeer toPeer, long quotedPrice, bool quotedTon)
     {
         var (unique, price, useTon) = await ResalePriceAsync(input, slug, ton);
         var recipient = await ResolveCollectibleRecipientAsync(input, toPeer, unique);
+        if (price != quotedPrice || useTon != quotedTon) RpcErrors.RpcErrors406.StarsFormAmountMismatch.ThrowRpcError();
         var sellerUserId = unique.OwnerUserId;
         var sellerChannelId = unique.OwnerChannelId;
         var oldOwner = new StarGiftOwner(sellerUserId, sellerChannelId, true);
@@ -595,7 +643,7 @@ public sealed class StarGiftCollectibleService(
         long randomId;
         try
         {
-            randomId = await MoveCollectibleAsync(unique, oldGift, oldOwner, recipient, input.UserId, useTon ? null : price);
+            randomId = await MoveCollectibleAsync(unique, oldGift, oldOwner, recipient, input.UserId, useTon ? null : price, listed: true);
         }
         catch
         {
@@ -627,14 +675,14 @@ public sealed class StarGiftCollectibleService(
         }
         else
         {
-            await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price, gift: true, stargiftResale: true,
+            var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price, gift: true, stargiftResale: true,
                 title: title, stargiftSlug: slug,
                 peerUserId: sellerUserId > 0 ? sellerUserId : null, peerChannelId: sellerChannelId > 0 ? sellerChannelId : null);
             if (sellerUserId > 0)
             {
                 await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, sellerUserId, sellerShare);
                 await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, sellerUserId, sellerShare, gift: true, stargiftResale: true,
-                    title: title, stargiftSlug: slug, peerUserId: input.UserId);
+                    title: title, stargiftSlug: slug, peerUserId: input.UserId, transactionId: transactionId);
             }
             else
             {
@@ -686,6 +734,7 @@ public sealed class StarGiftCollectibleService(
                 })]);
         }
 
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [unique]);
         var buyerAction = new TMessageActionStarGiftUnique
         {
             Gift = giftTl,
@@ -693,7 +742,8 @@ public sealed class StarGiftCollectibleService(
             Saved = true,
             FromId = sellerChannelId > 0 ? new TPeerChannel { ChannelId = sellerChannelId } : new TPeerUser { UserId = sellerUserId },
             ResaleAmount = Amount(price),
-            TransferStars = 0,
+            TransferStars = unique.TransferStars,
+            CanCraftAt = UniqueStarGiftHelper.CanCraftAt(unique),
         };
 
         if (recipient.PeerType == PeerType.Channel)
@@ -711,7 +761,10 @@ public sealed class StarGiftCollectibleService(
 
     // ------------------------------------------------------------------ crafting
 
-    public async Task<IUpdates?> CraftAsync(IRequestInput input, IList<IInputSavedStarGift> inputGifts)
+    public Task<IUpdates?> CraftAsync(IRequestInput input, IList<IInputSavedStarGift> inputGifts) =>
+        CraftAsync(input, inputGifts, Random.Shared.Next(1000));
+
+    internal async Task<IUpdates?> CraftAsync(IRequestInput input, IList<IInputSavedStarGift> inputGifts, int roll)
     {
         if (inputGifts.Count is < 1 or > 4)
         {
@@ -739,6 +792,8 @@ public sealed class StarGiftCollectibleService(
                 StarGiftErrors.Throw("STARGIFT_ALREADY_CRAFTED");
             }
 
+            if (!UniqueStarGiftHelper.CanCraftAt(unique).HasValue || unique.GiftId != gift.GiftId)
+                StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
 
             if (parts.Any(p => p.Unique.Id == unique.Id))
             {
@@ -748,7 +803,9 @@ public sealed class StarGiftCollectibleService(
             parts.Add((gift, unique));
         }
 
-        if (parts.Any(p => p.Unique.GiftId != parts[0].Unique.GiftId) || parts[0].Unique.WasOnBlockchain)
+        if (parts.Any(p => p.Unique.GiftId != parts[0].Unique.GiftId) ||
+            ((parts[0].Unique.WasOnBlockchain || parts[0].Unique.IsFromBlockchain) &&
+             !(appConfigHelper?.GetBoolValue("stargifts_craft_minted_first_source", false) ?? false)))
         {
             StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
         }
@@ -761,14 +818,35 @@ public sealed class StarGiftCollectibleService(
 
         // The success rate is the sum of the inputs' craft_chance_permille.
         var chance = Math.Min(1000, parts.Sum(p => UniqueStarGiftHelper.CraftChance(p.Unique)));
-        var succeeded = Random.Shared.Next(1000) < chance;
+        var succeeded = roll < chance;
         var owner0 = new StarGiftOwner(input.UserId, 0, true);
+
+        // Validate the configured reward before consuming any source, even for a losing roll.
+        var attributes = await UniqueStarGiftHelper.GenerateAttributesAsync(mongoDatabase, type!, true,
+            parts.Select(p => p.Unique).ToArray(), appConfigHelper);
+        var claimed = new List<ObjectId>();
+        try
+        {
+            foreach (var (_, unique) in parts.OrderBy(p => p.Unique.Id))
+            {
+                var result = await Uniques.UpdateOneAsync(d => d.Id == unique.Id && !d.Burned && !d.Crafted &&
+                    d.OwnerUserId == input.UserId && d.OwnerChannelId == 0, Builders<UniqueStarGiftDocument>.Update.Set(d => d.Burned, true));
+                if (result.ModifiedCount != 1) StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
+                claimed.Add(unique.Id);
+            }
+        }
+        catch
+        {
+            if (claimed.Count != 0) await Uniques.UpdateManyAsync(d => claimed.Contains(d.Id),
+                Builders<UniqueStarGiftDocument>.Update.Set(d => d.Burned, false));
+            throw;
+        }
 
         // Every input burns, whatever the outcome.
         foreach (var (gift, unique) in parts)
         {
             await Uniques.UpdateOneAsync(d => d.Id == unique.Id, Builders<UniqueStarGiftDocument>.Update
-                .Set(d => d.Burned, true)
+                .Set(d => d.ResaleTonOnly, false)
                 .Set(d => d.ResellStars, 0L)
                 .Set(d => d.ResellTon, 0L)
                 .Set(d => d.Until, null)
@@ -793,7 +871,9 @@ public sealed class StarGiftCollectibleService(
 
         // The first gift's identity (id, slug, number) is reused for the crafted collectible.
         var first = parts[0].Unique;
-        first.Attributes = await UniqueStarGiftHelper.GenerateAttributesAsync(mongoDatabase, type, crafted: true);
+        first.Attributes = attributes;
+        first.ResaleTonOnly = false;
+        first.Until = null;
         first.Burned = false;
         first.Crafted = true;
         first.Date = now;
@@ -836,7 +916,7 @@ public sealed class StarGiftCollectibleService(
             Craft = true,
             Saved = true,
             Gift = UniqueStarGiftHelper.ToTl(first),
-            TransferStars = 0,
+            TransferStars = first.TransferStars,
         });
         return null;
     }

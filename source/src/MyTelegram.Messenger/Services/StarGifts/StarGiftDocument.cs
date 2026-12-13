@@ -12,6 +12,7 @@ public class StarGiftDocument
 
     public long Stars { get; set; }
     public long ConvertStars { get; set; }
+    public long TransferStars { get; set; }
     public long? UpgradeStars { get; set; }
     [BsonIgnoreIfNull]
     public List<StarGiftUpgradePriceStep>? UpgradePrices { get; set; }

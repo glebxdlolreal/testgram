@@ -135,7 +135,7 @@ public class AppConfigHashTests
         ((TJsonBool)map["onchain_stargift_offers_enabled"]).Value.ShouldBeFalse();
         ((TJsonBool)map["stars_resale_ton_topup_enabled"]).Value.ShouldBeFalse();
         ((TJsonBool)map["stars_spend_topup_invoice_disabled"]).Value.ShouldBeTrue();
-        ((TJsonNumber)map["stargifts_merged_resale_collections_limit"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["stargifts_merged_resale_collections_limit"]).Value.ShouldBe(5);
         ((TJsonString)map["stargifts_stars_resale"]).Value.ShouldBe("default");
         ((TJsonString)map["stargifts_ton_resale"]).Value.ShouldBe("default");
 

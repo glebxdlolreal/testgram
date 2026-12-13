@@ -1,17 +1,17 @@
+using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// This deployment has no Fragment or TON transaction provider.
+/// See https://core.telegram.org/method/payments.displayStarGift
 /// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class DisplayStarGiftHandler : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestDisplayStarGift, IBool>
+internal sealed class DisplayStarGiftHandler
+    : RpcResultObjectHandler<RequestDisplayStarGift, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestDisplayStarGift obj)
+    protected override Task<IBool> HandleCoreAsync(IRequestInput input, RequestDisplayStarGift obj)
     {
-        throw new NotImplementedException();
+        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
+        return null!;
     }
 }
-

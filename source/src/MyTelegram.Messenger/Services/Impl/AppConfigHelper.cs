@@ -247,9 +247,6 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         SetConfig(target, "stars_spend_topup_invoice_disabled", new TJsonBool { Value = true });
         // - StarGiftCollectibleService rejects minted/blockchain gifts as craft sources.
         SetConfig(target, "stargifts_craft_minted_first_source", new TJsonBool { Value = false });
-        // - Unimplemented Layer 237 surfaces: merged resale collections, extra bot usernames, ephemeral welcome
-        //   messages and community linking.
-        SetConfig(target, "stargifts_merged_resale_collections_limit", new TJsonNumber { Value = 0 });
         SetConfig(target, "bot_additional_usernames_limit", new TJsonNumber { Value = 0 });
         SetConfig(target, "ephemeral_welcome_messages_max", new TJsonNumber { Value = 0 });
         SetConfig(target, "community_peers_limit", new TJsonNumber { Value = 0 });

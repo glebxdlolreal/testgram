@@ -7,6 +7,7 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 /// Stored in MongoDB collection "star-gift-craft-config"
 /// Defines attributes available for crafted gifts with rarity tiers
 /// </summary>
+[BsonIgnoreExtraElements]
 public class CraftAttributeConfigEntry
 {
     [BsonElement("type")]
@@ -36,10 +37,15 @@ public class CraftAttributeConfigEntry
 
     [BsonElement("file_reference")]
     [BsonIgnoreIfNull]
-    public BsonArray? FileReferenceBson
+    public BsonValue? FileReferenceBson
     {
         get => FileReference == null ? null : new BsonArray(FileReference.Select(b => new BsonInt32(b)));
-        set => FileReference = value?.Select(v => (byte)v.AsInt32).ToArray();
+        set => FileReference = value switch
+        {
+            BsonBinaryData data => data.Bytes,
+            BsonArray bytes => bytes.Select(v => (byte)v.ToInt32()).ToArray(),
+            _ => null
+        };
     }
 
     [BsonElement("document_date")]

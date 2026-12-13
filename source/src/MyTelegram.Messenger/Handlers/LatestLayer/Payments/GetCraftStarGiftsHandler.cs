@@ -12,78 +12,39 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase) : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetCraftStarGifts, MyTelegram.Schema.Payments.ISavedStarGifts>, IObjectHandler
+internal sealed class GetCraftStarGiftsHandler(IMongoDatabase mongoDatabase, IUserConverterService userConverterService,
+    IChatConverterService chatConverterService) : RpcResultObjectHandler<RequestGetCraftStarGifts, ISavedStarGifts>
 {
-    protected override async Task<MyTelegram.Schema.Payments.ISavedStarGifts> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetCraftStarGifts obj)
+    protected override async Task<ISavedStarGifts> HandleCoreAsync(IRequestInput input, RequestGetCraftStarGifts obj)
     {
-        if (obj.GiftId == 0)
+        if (obj.GiftId == 0 || !await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts").Find(d => d.GiftId == obj.GiftId).AnyAsync())
             RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
-        var savedCol = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-        var uniqueCol = mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts");
-
-        var uniqueFilter =
-            Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, input.UserId) &
-            Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.OwnerChannelId, 0L) &
-            Builders<UniqueStarGiftDocument>.Filter.Eq(d => d.GiftId, obj.GiftId) &
-            Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.Burned, true) &
-            Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.Crafted, true);
-
-        var total = (int)await uniqueCol.CountDocumentsAsync(uniqueFilter);
-        var skip = int.TryParse(obj.Offset, out var parsedOffset) ? parsedOffset : 0;
-        var limit = obj.Limit > 0 ? obj.Limit : 100;
-
-        var uniqueDocs = await uniqueCol.Find(uniqueFilter)
-            .Sort(Builders<UniqueStarGiftDocument>.Sort.Descending(d => d.Date))
-            .Skip(skip)
-            .Limit(limit)
-            .ToListAsync();
-
-        var slugs = uniqueDocs.Select(d => d.Slug).ToList();
-        var savedBySlug = slugs.Count > 0
-            ? (await savedCol.Find(
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.OwnerUserId, input.UserId) &
-                    Builders<SavedStarGiftDocument>.Filter.Eq(d => d.IsUnique, true) &
-                    Builders<SavedStarGiftDocument>.Filter.In(d => d.UniqueSlug, slugs))
-                .ToListAsync())
-                .Where(d => d.UniqueSlug != null)
-                .ToDictionary(d => d.UniqueSlug!)
-            : new Dictionary<string, SavedStarGiftDocument>();
-
+        var docs = await mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts")
+            .Find(d => d.OwnerUserId == input.UserId && d.OwnerChannelId == 0 && d.GiftId == obj.GiftId && d.IsUnique && !d.Converted)
+            .SortByDescending(d => d.Date).ThenBy(d => d.Id).ToListAsync();
+        var builder = await SavedStarGiftTlBuilder.CreateAsync(mongoDatabase, docs);
+        var eligible = docs.Where(d => builder.GetUnique(d) is { } u && u.OwnerUserId == input.UserId &&
+            u.GiftId == obj.GiftId && UniqueStarGiftHelper.CanCraftAt(u).HasValue).DistinctBy(d => d.UniqueSlug).ToList();
+        var skip = int.TryParse(obj.Offset, out var offset) && offset > 0 ? offset : 0;
+        var limit = obj.Limit > 0 ? Math.Min(obj.Limit, 100) : 100;
         var gifts = new TVector<ISavedStarGift>();
-        foreach (var uniqueDoc in uniqueDocs)
-        {
-            savedBySlug.TryGetValue(uniqueDoc.Slug, out var saved);
-            gifts.Add(new TSavedStarGift
-            {
-                Gift = UniqueStarGiftHelper.ToTl(
-                    uniqueDoc,
-                    documentId => CollectibleEmojiStatusHelper.DocumentExists(mongoDatabase, documentId)),
-                FromId = uniqueDoc.FromUserId != 0 && saved?.NameHidden != true ? new TPeerUser { UserId = uniqueDoc.FromUserId } : null,
-                Date = saved?.Date ?? uniqueDoc.Date,
-                Message = !string.IsNullOrEmpty(saved?.MessageText)
-                    ? new TTextWithEntities
-                    {
-                        Text = saved.MessageText,
-                        Entities = saved.MessageEntities ?? new TVector<IMessageEntity>(),
-                    }
-                    : null,
-                MsgId = saved != null ? await SavedStarGiftMsgIdHelper.ResolveAsync(mongoDatabase, saved) : null,
-                TransferStars = 0,
-                Unsaved = saved?.Saved == false,
-                NameHidden = saved?.NameHidden ?? uniqueDoc.NameHidden,
-                PinnedToTop = saved?.PinnedToTop ?? false,
-                GiftNum = saved?.GiftNum ?? uniqueDoc.Num,
-            });
-        }
+        foreach (var doc in eligible.Skip(skip).Take(limit)) gifts.Add(await builder.BuildAsync(doc, true));
+
+        var users = builder.UserIds.Count > 0
+            ? await userConverterService.GetUserListAsync(input, builder.UserIds.ToList())
+            : [];
+        var chats = builder.ChannelIds.Count > 0
+            ? await chatConverterService.GetChannelListAsync(input, builder.ChannelIds.ToList())
+            : [];
 
         return new TSavedStarGifts
         {
-            Count = total,
+            Count = eligible.Count,
+            NextOffset = skip + gifts.Count < eligible.Count ? (skip + gifts.Count).ToString() : null,
             Gifts = gifts,
-            NextOffset = skip + uniqueDocs.Count < total ? (skip + uniqueDocs.Count).ToString() : null,
-            Chats = new TVector<IChat>(),
-            Users = new TVector<IUser>(),
+            Chats = new TVector<IChat>(chats.Cast<IChat>()),
+            Users = new TVector<IUser>(users.Cast<IUser>()),
         };
     }
 }

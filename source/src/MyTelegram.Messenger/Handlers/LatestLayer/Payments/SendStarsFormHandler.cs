@@ -72,78 +72,16 @@ internal sealed class SendStarsFormHandler(
             return await HandlePremiumGiftStarsAsync(input, premiumStars);
         }
 
-        if (obj.Invoice is TInputInvoiceStarGift or TInputInvoiceStarGiftUpgrade or TInputInvoiceStarGiftPrepaidUpgrade
-            or TInputInvoiceStarGiftDropOriginalDetails or TInputInvoiceStarGiftTransfer or TInputInvoiceStarGiftResale
-            or TInputInvoiceStarGiftAuctionBid)
+        if (StarGiftCheckout.Handles(obj.Invoice))
         {
-            return await PayStarGiftInvoiceAsync(input, obj);
+            var checkout = new StarGiftCheckout(mongoDatabase, starGiftPurchaseService, starGiftCollectibleService, starGiftAuctionService);
+            return await checkout.PayAsync(input, obj.FormId, obj.Invoice);
         }
 
         // Nothing above matched, so this is an invoice type this server cannot settle. Report it as an
         // RPC error rather than letting an internal exception reach the client.
         RpcErrors.RpcErrors400.BotInvoiceInvalid.ThrowRpcError();
         return null!;
-    }
-
-    /// <summary>
-    /// Gift invoices: the form issued by getPaymentForm is consumed for the current price, then the
-    /// purchase is settled by the gift services. A null result means the RPC answer is produced by
-    /// the gift service message (wrapped in payments.paymentResult), which clients read the new
-    /// collectible from. See https://corefork.telegram.org/api/gifts
-    /// </summary>
-    private async Task<IPaymentResult> PayStarGiftInvoiceAsync(IRequestInput input, RequestSendStarsForm obj)
-    {
-        long price;
-        switch (obj.Invoice)
-        {
-            case TInputInvoiceStarGift g:
-            {
-                var recipient = await starGiftPurchaseService.ResolveRecipientAsync(input, g.Peer);
-                price = starGiftPurchaseService.PriceOf(await starGiftPurchaseService.ValidateAsync(input, g, recipient), g);
-                break;
-            }
-            case TInputInvoiceStarGiftUpgrade u:
-                price = await starGiftCollectibleService.UpgradePriceAsync(input, u.Stargift);
-                break;
-            case TInputInvoiceStarGiftPrepaidUpgrade p:
-                price = await starGiftCollectibleService.PrepaidUpgradePriceAsync(input, p.Peer, p.Hash);
-                break;
-            case TInputInvoiceStarGiftDropOriginalDetails d:
-                price = await starGiftCollectibleService.DropOriginalDetailsPriceAsync(input, d.Stargift);
-                break;
-            case TInputInvoiceStarGiftResale r:
-                price = (await starGiftCollectibleService.ResalePriceAsync(input, r.Slug, r.Ton)).Price;
-                break;
-            case TInputInvoiceStarGiftAuctionBid bid:
-                price = await starGiftAuctionService.BidPriceAsync(input, bid);
-                break;
-            default:
-                price = 0;
-                break;
-        }
-
-        await StarGiftPaymentForms.ConsumeAsync(mongoDatabase, input.UserId, obj.FormId, obj.Invoice, price);
-        try
-        {
-            IUpdates? updates = obj.Invoice switch
-            {
-                TInputInvoiceStarGift g => (await starGiftPurchaseService.SendAsync(input, g) as TPaymentResult)?.Updates,
-                TInputInvoiceStarGiftUpgrade u => await starGiftCollectibleService.UpgradeAsync(input, u.Stargift, u.KeepOriginalDetails, viaPaymentForm: true),
-                TInputInvoiceStarGiftPrepaidUpgrade p => await starGiftCollectibleService.PrepayUpgradeAsync(input, p.Peer, p.Hash),
-                TInputInvoiceStarGiftDropOriginalDetails d => await starGiftCollectibleService.DropOriginalDetailsAsync(input, d.Stargift),
-                TInputInvoiceStarGiftTransfer t => await starGiftCollectibleService.TransferAsync(input, t.Stargift, t.ToId, viaPaymentForm: true),
-                TInputInvoiceStarGiftResale r => await starGiftCollectibleService.BuyResaleAsync(input, r.Slug, r.Ton, r.ToId),
-                TInputInvoiceStarGiftAuctionBid bid => (await starGiftAuctionService.PlaceBidAsync(input, bid) as TPaymentResult)?.Updates,
-                _ => null
-            };
-
-            return updates == null ? null! : new TPaymentResult { Updates = updates };
-        }
-        catch
-        {
-            await StarGiftPaymentForms.ReleaseAsync(mongoDatabase, obj.FormId);
-            throw;
-        }
     }
 
     /// <summary>
