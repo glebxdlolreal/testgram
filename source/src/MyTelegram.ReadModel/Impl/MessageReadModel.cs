@@ -124,6 +124,7 @@ public class MessageReadModel : IMessageReadModel,
     public long? TodoId { get; private set; }
     public ReadOnlyMemory<byte>? EncryptedData { get; private set; }
     public long? PaidMessageStars { get; private set; }
+    public StoredRichMessage? RichMessage { get; private set; }
     public ISuggestedPost? SuggestedPost { get; private set; }
     public bool PaidSuggestedPostStars { get; private set; }
     public bool PaidSuggestedPostTon { get; private set; }
@@ -184,6 +185,7 @@ public class MessageReadModel : IMessageReadModel,
         MessageType = messageItem.MessageType;
         MessageId = messageItem.MessageId;
         Message = messageItem.Message;
+        RichMessage = messageItem.RichMessage;
         Entities2 = messageItem.Entities;
         Date = messageItem.Date;
         SenderMessageId = messageItem.MessageId;
@@ -281,6 +283,7 @@ public class MessageReadModel : IMessageReadModel,
         MessageType = messageItem.MessageType;
         MessageId = messageItem.MessageId;
         Message = messageItem.Message;
+        RichMessage = messageItem.RichMessage;
         Entities2 = messageItem.Entities;
         Date = messageItem.Date;
         SenderMessageId = domainEvent.AggregateEvent.SenderMessageId;
@@ -304,6 +307,7 @@ public class MessageReadModel : IMessageReadModel,
         ReplyMarkup2 = messageItem.ReplyMarkup;
         ReplyTo = messageItem.InputReplyTo;
         ReplyToMsgId = messageItem.InputReplyTo.ToReplyToMsgId();
+        TopMsgId = messageItem.TopMsgId;
         ForumTopic = messageItem.ForumTopic;
         //RandomId = messageItem.RandomId;
         if (messageItem.BatchId.HasValue)
@@ -339,6 +343,7 @@ public class MessageReadModel : IMessageReadModel,
     {
         var item = domainEvent.AggregateEvent.NewMessageItem;
         Message = item.Message;
+        RichMessage = item.RichMessage;
         Entities2 = item.Entities;
         EditDate = item.EditDate;
         EditHide = item.EditHide;
@@ -383,6 +388,7 @@ public class MessageReadModel : IMessageReadModel,
 
         var item = domainEvent.AggregateEvent.NewMessageItem;
         Message = item.Message;
+        RichMessage = item.RichMessage;
         Entities2 = item.Entities;
         EditDate = item.EditDate;
         EditHide = item.EditHide;

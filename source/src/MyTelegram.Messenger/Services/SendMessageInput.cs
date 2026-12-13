@@ -103,6 +103,8 @@ public record SendMessageInput
     /// </summary>
     public int? Date { get; }
 
+    public MyTelegram.Messenger.Services.Bots.BotForumRoots? BotForumRoots { get; init; }
+
     public bool ClearDraft { get; }
     public TVector<IMessageEntity>? Entities { get; }
     public IInputReplyTo? InputReplyTo { get; }
@@ -139,6 +141,7 @@ public record SendMessageInput
     public int? TtlPeriod { get; }
     public Peer? SavedPeerId { get; }
     public int? MessageId { get; }
+    public StoredRichMessage? RichMessage { get; init; }
     public ISuggestedPost? SuggestedPost { get; }
 
     /// <summary>

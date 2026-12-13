@@ -69,7 +69,8 @@ ISagaIsStartedBy<MessageAggregate, MessageId, OutboxMessageEditedEventV2>,
                     // With message encryption on, the text travels only encrypted, once per owner: the
                     // recipient's copy needs its own ciphertext or it keeps showing the old text.
                     textChanged ? newItem.InboxMessageEncryptedData : null,
-                    sourceEditVersion: newItem.EditVersion
+                    sourceEditVersion: newItem.EditVersion,
+                    richMessage: newItem.RichMessage
                 );
                 Publish(command);
             }

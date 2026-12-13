@@ -36,7 +36,8 @@ public class MessageAppService(
     IBoostService boostService,
     ISlowModeTracker slowModeTracker,
     IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null,
-    IAppConfigHelper? appConfigHelper = null)
+    IAppConfigHelper? appConfigHelper = null,
+    MyTelegram.Messenger.Services.Bots.IBotForumMessageRouter? botForums = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
     public void CheckBotPermission(long requestUserId, Peer toPeer)
@@ -1060,7 +1061,10 @@ public class MessageAppService(
         }
 
         await ClearTodoItemIdIfNotChecklistAsync(input, ownerPeerId, replyToMsgId);
-        var topMsgId = await ResolveThreadRootAsync(input, ownerPeerId);
+        var botTopic = input.BotForumRoots ?? (botForums == null ? null : await botForums.ResolveMessageAsync(input));
+        var topMsgId = botTopic?.Local ?? await ResolveThreadRootAsync(input, ownerPeerId);
+        if (botTopic != null && input.InputReplyTo is TInputReplyToMessage replyToTopic)
+            replyToTopic.TopMsgId = botTopic.Local;
 
         // Reply to group: ToPeerId=input.ToPeerId,SenderUserId=input.UserId
         // Reply to user:  ToPeerId=Input.UserId,OwnerPeerId=input.ToPeerId,MessageId=replyToMsgId
@@ -1280,7 +1284,8 @@ public class MessageAppService(
             // A bot's inputKeyboardButtonUrlAuth is input-only; clients get keyboardButtonUrlAuth.
             ReplyMarkup: await urlAuthService.NormalizeAsync(input.SenderUserId, input.ReplyMarkup),
             TopMsgId: topMsgId,
-            ForumTopic: topMsgId.HasValue && channelReadModel?.Forum == true,
+            ForumTopic: botTopic != null || (topMsgId.HasValue && channelReadModel?.Forum == true),
+            PrivateTopicPeerRoot: botTopic?.Remote,
             PostAuthor: postAuthor,
             SendAs: sendAs,
             Effect: input.Effect,
@@ -1307,6 +1312,7 @@ public class MessageAppService(
                         ? new Peer(PeerType.User, input.SenderUserId)
                         : null),
             PaidMessageStars: input.PaidMessageStars,
+            RichMessage: input.RichMessage,
             SuggestedPost: input.SuggestedPost,
             PaidSuggestedPostStars: post && input.PaidSuggestedPostStars,
             PaidSuggestedPostTon: post && input.PaidSuggestedPostTon,

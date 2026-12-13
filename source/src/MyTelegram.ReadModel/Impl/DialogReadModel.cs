@@ -381,7 +381,7 @@ public class DialogReadModel : IDialogReadModel,
 
         if (domainEvent.AggregateEvent.ClearDraft)
         {
-            Draft = null;
+            Draft = Draft?.AiStyle is { } style ? Draft.ForStyle(style, Draft.Date) : null;
         }
 
         return Task.CompletedTask;

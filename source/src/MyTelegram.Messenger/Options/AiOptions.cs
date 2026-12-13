@@ -22,4 +22,6 @@ public class AiOptions
 
     /// <summary>Maximum allowed input text length in UTF-16 code units.</summary>
     public int MaxInputLength { get; set; } = 4096;
+
+    public int MaxSummaryLength { get; set; } = 24000;
 }

@@ -7,7 +7,7 @@ public class DraftConverterService(ILayeredService<IDraftMessageConverter> draft
     public IDraftMessage ToDraftMessage(IDraftReadModel draftReadModel)
     {
         var draftMessage = draftMessageLayeredService.GetConverter(Layers.LayerLatest).ToDraftMessage(draftReadModel);
-        draftMessage.Media = messageMediaResponseService.ToLayeredData(draftReadModel.Draft.Media2, Layers.LayerLatest);
+        if (draftMessage is TDraftMessage full) full.Media = messageMediaResponseService.ToLayeredData(draftReadModel.Draft.Media2, Layers.LayerLatest);
 
         return draftMessage;
     }

@@ -304,7 +304,8 @@ public record GetMessagesQuery(
     // messages.search with from_id pointing to a channel (e.g. monoforum broadcast channel or SendAs).
     long FilterSenderChannelId = 0,
     bool SortByPtsAscending = false,
-    bool UrlOnly = false
+    bool UrlOnly = false,
+    bool GeneralBotTopic = false
 )
     : IQuery<IReadOnlyCollection<IMessageReadModel>>
 {

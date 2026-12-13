@@ -59,7 +59,11 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
             return;
         }
 
-        Emit(new DraftClearedEvent(requestInfo, ownerPeerId, peer, topics));
+        if (_state.Draft?.AiStyle is { } style && topics.RemoveAll(t => t.IsChatLevel) > 0 && !_state.Draft.StyleOnly)
+        {
+            EmitDraftWithStyle(requestInfo, ownerPeerId, peer, Draft.ForStyle(style, DateTime.UtcNow.ToTimestamp()));
+        }
+        if (topics.Count > 0) Emit(new DraftClearedEvent(requestInfo, ownerPeerId, peer, topics));
     }
 
     public void ClearHistory(RequestInfo requestInfo,
@@ -367,10 +371,25 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
         Draft draft
     )
     {
-        Emit(new DraftSavedEvent(requestInfo,
-            ownerPeerId,
-            peer,
-            draft));
+        if (DraftTopicKey.IsChatLevel(DraftTopicKey.Create(draft)))
+            draft = draft with { AiStyle = _state.Draft?.AiStyle };
+        Emit(new DraftSavedEvent(requestInfo, ownerPeerId, peer, draft));
+    }
+
+    private void EmitDraftWithStyle(RequestInfo requestInfo, long ownerPeerId, Peer peer, Draft draft) =>
+        Emit(new DraftSavedEvent(requestInfo, ownerPeerId, peer, draft));
+
+    [DisableAutoGeneration]
+    public void SetChatStyle(RequestInfo requestInfo, long ownerPeerId, Peer peer, byte[]? style, int date)
+    {
+        var draft = _state.Draft;
+        if ((draft?.AiStyle ?? []).AsSpan().SequenceEqual(style ?? [])) return;
+        if (draft is { StyleOnly: false })
+            Emit(new DraftSavedEvent(requestInfo, ownerPeerId, peer, draft with { AiStyle = style }));
+        else if (style != null)
+            Emit(new DraftSavedEvent(requestInfo, ownerPeerId, peer, Draft.ForStyle(style, date)));
+        else
+            Emit(new DraftClearedEvent(requestInfo, ownerPeerId, peer, [DraftTopic.ChatLevel]));
     }
 
     [DoNotInheritRequestCommand]

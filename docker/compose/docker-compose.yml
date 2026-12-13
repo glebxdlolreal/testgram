@@ -743,6 +743,7 @@ services:
       App__Ai__ApiKey: ${App__Ai__ApiKey:-}
       App__Ai__TimeoutSeconds: ${App__Ai__TimeoutSeconds:-30}
       App__Ai__MaxInputLength: ${App__Ai__MaxInputLength:-4096}
+      App__Ai__MaxSummaryLength: ${App__Ai__MaxSummaryLength:-24000}
       # OAuth login providers (Google / Apple JWKS JWT verification)
       App__OAuth__GoogleClientIds__0: ${App__OAuth__GoogleClientIds__0:-}
       App__OAuth__AppleClientIds__0: ${App__OAuth__AppleClientIds__0:-}
@@ -947,6 +948,7 @@ services:
       App__Ai__ApiKey: ${App__Ai__ApiKey:-}
       App__Ai__TimeoutSeconds: ${App__Ai__TimeoutSeconds:-30}
       App__Ai__MaxInputLength: ${App__Ai__MaxInputLength:-4096}
+      App__Ai__MaxSummaryLength: ${App__Ai__MaxSummaryLength:-24000}
       # OAuth login providers (Google / Apple JWKS JWT verification)
       App__OAuth__GoogleClientIds__0: ${App__OAuth__GoogleClientIds__0:-}
       App__OAuth__AppleClientIds__0: ${App__OAuth__AppleClientIds__0:-}

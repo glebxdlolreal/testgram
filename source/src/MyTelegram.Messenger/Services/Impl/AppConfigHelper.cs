@@ -254,7 +254,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         SetConfig(target, "ephemeral_welcome_messages_max", new TJsonNumber { Value = 0 });
         SetConfig(target, "community_peers_limit", new TJsonNumber { Value = 0 });
         SetConfig(target, "community_bot_peers_limit", new TJsonNumber { Value = 0 });
-        SetConfig(target, "aicompose_tone_examples_num", new TJsonNumber { Value = 0 });
+        SetConfig(target, "rich_message_posting", new TJsonString { Value = "enabled" });
         // - Omit inline/bot usernames that are not seeded on this server (only @gif and @PremiumBot exist).
         RemoveConfig(target, "old_wallet_bot_username");
         RemoveConfig(target, "weather_search_username");

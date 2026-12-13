@@ -390,6 +390,20 @@ public partial class BotFatherBotService(
                 await ClearStateAsync(fromUserId);
                 await EditMessageAsync(input, fromUserId, msgId, await EditBotTextAsync(bot), EditBotMarkup(username));
                 break;
+            case "forum_settings":
+            case "forum_enable":
+            case "forum_disable":
+            case "forum_allow":
+            case "forum_disallow":
+                var botId = BotUserIdOf(bot);
+                await BotForumSettings.SetAsync(mongoDatabase, fromUserId, botId,
+                    action == "forum_enable" ? true : action == "forum_disable" ? false : null,
+                    action == "forum_allow" ? true : action == "forum_disallow" ? false : null, null);
+                var forum = await BotForumSettings.GetAsync(mongoDatabase, botId);
+                await EditMessageAsync(input, fromUserId, msgId, $"Threaded mode is {(forum.View ? "enabled" : "disabled")} for @{username}.",
+                    BackToSettings(username, Btn(forum.View ? "Disable threaded mode" : "Enable threaded mode", $"{(forum.View ? "forum_disable" : "forum_enable")}:{username}"),
+                        Btn(forum.Manage ? "Disallow users to create new threads" : "Allow users to create new threads", $"{(forum.Manage ? "forum_disallow" : "forum_allow")}:{username}")));
+                break;
             case "bot_settings":
                 await ClearStateAsync(fromUserId);
                 await EditMessageAsync(input, fromUserId, msgId, $"Settings for @{username}.", SettingsMarkup(username));
@@ -1202,6 +1216,7 @@ public partial class BotFatherBotService(
         InlineRow(Btn("Edit Privacy Policy", $"edit_field:privpol:{username}"), Btn("« Back to Bot", $"bot_select:{username}")));
 
     private static TReplyInlineMarkup SettingsMarkup(string username) => InlineRows(
+        InlineRow(Btn("Threaded Mode", $"forum_settings:{username}")),
         InlineRow(Btn("Inline Mode", $"inline_mode:{username}")),
         InlineRow(Btn("Secretary Mode", $"business_mode:{username}")),
         InlineRow(Btn("Allow Groups?", $"groups:{username}"), Btn("Group Privacy", $"privacy:{username}")),

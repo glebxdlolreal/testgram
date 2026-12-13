@@ -48,6 +48,7 @@ public sealed class ForumTopicsTrack2Tests
     public async Task All7CanonicalMessagesForumTopicHandlers_DelegateToForumTopicService()
     {
         var svc = new Mock<IForumTopicService>();
+        var botForums = Mock.Of<MyTelegram.Messenger.Services.Bots.IBotForumService>();
         svc.Setup(x => x.ResolvePeerToChannelIdAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputPeer>()))
             .ReturnsAsync(ChannelIdValue);
         svc.Setup(x => x.CreateForumTopicAsync(It.IsAny<IRequestInput>(), ChannelIdValue, "News", 0x6FB9F0, null, 111L, null, false))
@@ -67,21 +68,21 @@ public sealed class ForumTopicsTrack2Tests
 
         var peer = new TInputPeerChannel { ChannelId = ChannelIdValue, AccessHash = 1 };
 
-        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.CreateForumTopicHandler(svc.Object)
+        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.CreateForumTopicHandler(svc.Object, botForums)
             .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestCreateForumTopic { Peer = peer, Title = "News", IconColor = 0x6FB9F0, RandomId = 111L }));
 
-        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.EditForumTopicHandler(svc.Object)
+        Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.EditForumTopicHandler(svc.Object, botForums)
             .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestEditForumTopic { Peer = peer, TopicId = 10, Title = "Renamed", Closed = true }));
 
-        var topics = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetForumTopicsHandler(svc.Object)
+        var topics = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetForumTopicsHandler(svc.Object, botForums)
             .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestGetForumTopics { Peer = peer, Q = "q", Limit = 20 }));
         topics.Pts.ShouldBe(42);
 
-        var byId = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetForumTopicsByIDHandler(svc.Object)
+        var byId = Unwrap<TForumTopics>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.GetForumTopicsByIDHandler(svc.Object, botForums)
             .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestGetForumTopicsByID { Peer = peer, Topics = [10] }));
         byId.Pts.ShouldBe(42);
 
-        var deleted = Unwrap<TAffectedHistory>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.DeleteTopicHistoryHandler(svc.Object)
+        var deleted = Unwrap<TAffectedHistory>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.DeleteTopicHistoryHandler(svc.Object, botForums)
             .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestDeleteTopicHistory { Peer = peer, TopMsgId = 10 }));
         deleted.Pts.ShouldBe(43);
 

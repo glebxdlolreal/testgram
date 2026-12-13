@@ -78,7 +78,7 @@ public class AppConfigHashTests
         var map = entries.ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal);
 
         // AI compose tones (saved tones are enabled; no generated examples)
-        ((TJsonNumber)map["aicompose_tone_examples_num"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["aicompose_tone_examples_num"]).Value.ShouldBe(3);
         ((TJsonNumber)map["aicompose_tone_prompt_length_max"]).Value.ShouldBe(1024);
         ((TJsonNumber)map["aicompose_tone_saved_limit_default"]).Value.ShouldBe(5);
         ((TJsonNumber)map["aicompose_tone_saved_limit_premium"]).Value.ShouldBe(20);
@@ -104,7 +104,7 @@ public class AppConfigHashTests
         ((TJsonNumber)map["rich_message_max_depth"]).Value.ShouldBe(16);
         ((TJsonNumber)map["rich_message_max_media"]).Value.ShouldBe(50);
         ((TJsonNumber)map["rich_message_max_table_cols"]).Value.ShouldBe(20);
-        ((TJsonString)map["rich_message_posting"]).Value.ShouldBe("disabled");
+        ((TJsonString)map["rich_message_posting"]).Value.ShouldBe("enabled");
         ((TJsonNumber)map["community_peers_limit"]).Value.ShouldBe(0);
         ((TJsonNumber)map["community_bot_peers_limit"]).Value.ShouldBe(0);
         ((TJsonNumber)map["ephemeral_welcome_messages_max"]).Value.ShouldBe(0);
@@ -662,15 +662,14 @@ public class AppConfigHashTests
         var aiTextService = new Mock<IAiTextService>();
         aiTextService.SetupGet(a => a.IsEnabled).Returns(true);
         var summarizeHandler = new SummarizeTextHandler(
-            Mock.Of<IQueryProcessor>(), Mock.Of<IPeerHelper>(), Mock.Of<IChannelAppService>(),
-            aiTextService.Object, null, null, helper);
+            Mock.Of<IAiMessageAccess>(), aiTextService.Object, Mock.Of<MyTelegram.Messenger.Converters.ConverterServices.IMessageConverterService>(), helper, Mock.Of<MyTelegram.Messenger.Services.Translation.ITranslationCache>());
         var reqInput = new Mock<IRequestInput>(MockBehavior.Loose);
         var sumMethod = typeof(SummarizeTextHandler).GetMethod("HandleCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var sumEx = await Should.ThrowAsync<RpcException>(() =>
             (Task<ITextWithEntities>)sumMethod.Invoke(summarizeHandler, [reqInput.Object, new MyTelegram.Schema.Messages.RequestSummarizeText { Peer = new TInputPeerSelf(), Id = 1 }])!);
         sumEx.Message.ShouldBe("FEATURE_DISABLED");
 
-        var composeHandler = new ComposeMessageWithAIHandler(aiTextService.Object, Mock.Of<IAiComposeTones>(), helper);
+        var composeHandler = new ComposeMessageWithAIHandler(aiTextService.Object, Mock.Of<IAiComposeTones>(), helper, Mock.Of<IAiEditorQuota>());
         var composeMethod = typeof(ComposeMessageWithAIHandler).GetMethod("HandleCoreAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var composeEx = await Should.ThrowAsync<RpcException>(() =>
             (Task<MyTelegram.Schema.Messages.IComposedMessageWithAI>)composeMethod.Invoke(composeHandler, [reqInput.Object, new MyTelegram.Schema.Messages.RequestComposeMessageWithAI

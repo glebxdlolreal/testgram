@@ -12,13 +12,14 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// See <a href="https://corefork.telegram.org/method/messages.createForumTopic" />
 /// </summary>
 internal sealed class CreateForumTopicHandler(
-    IForumTopicService forumTopicService)
+    IForumTopicService forumTopicService, MyTelegram.Messenger.Services.Bots.IBotForumService botForums)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestCreateForumTopic, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
         IRequestInput input,
         MyTelegram.Schema.Messages.RequestCreateForumTopic obj)
     {
+        if (obj.Peer is TInputPeerUser or TInputPeerUserFromMessage) return await botForums.CreateAsync(input, obj);
         var channelId = await forumTopicService.ResolvePeerToChannelIdAsync(input, obj.Peer);
         return await forumTopicService.CreateForumTopicAsync(
             input,

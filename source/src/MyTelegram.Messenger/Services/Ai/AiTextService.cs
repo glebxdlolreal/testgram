@@ -16,12 +16,12 @@ public interface IAiTextService
     /// <summary>True when AI is enabled and configured with a non-empty base URL and API key.</summary>
     bool IsEnabled { get; }
 
-    Task<MyTelegram.Schema.Messages.IComposedMessageWithAI> ComposeAsync(
-        string text,
-        bool proofread,
-        bool emojify,
-        string? translateToLang,
-        string? tone,
+    Task<IReadOnlyList<TAiComposeToneDefault>> GetDefaultTonesAsync(CancellationToken cancellationToken = default);
+    Task<IAiComposeToneExample> GetDefaultExampleAsync(string tone, int index, CancellationToken cancellationToken = default);
+
+    Task<Schema.Messages.IComposedMessageWithAI> ComposeAsync(ITextWithEntities text, AiEdit edit,
+        CancellationToken cancellationToken = default);
+    Task<TRichMessage> ComposeRichAsync(string content, string format, bool rtl, bool noAutolink, AiEdit edit,
         CancellationToken cancellationToken = default);
 
     Task<MyTelegram.Schema.ITextWithEntities> SummarizeAsync(
@@ -84,25 +84,80 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         }
     }
 
-    public async Task<MyTelegram.Schema.Messages.IComposedMessageWithAI> ComposeAsync(
-        string text,
-        bool proofread,
-        bool emojify,
-        string? translateToLang,
-        string? tone,
+    public async Task<IReadOnlyList<TAiComposeToneDefault>> GetDefaultTonesAsync(CancellationToken cancellationToken = default)
+    {
+        var body = await GetJsonAsync("/api/styles", cancellationToken);
+        return ReadRich(body, root => AiToneCatalog.Read(root.GetProperty("styles")));
+    }
+
+    public async Task<IAiComposeToneExample> GetDefaultExampleAsync(string tone, int index, CancellationToken cancellationToken = default)
+    {
+        var body = await GetJsonAsync($"/api/tones/{Uri.EscapeDataString(tone)}/example?num={index}", cancellationToken);
+        return ReadRich(body, root =>
+        {
+            var example = root.GetProperty("example");
+            return new TAiComposeToneExample { From = ReadText(example.GetProperty("from")), To = ReadText(example.GetProperty("to")) };
+        });
+    }
+
+    private static TTextWithEntities ReadText(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.String) return new TTextWithEntities { Text = value.GetString()!, Entities = [] };
+        var text = value.GetProperty("text").GetString() ?? throw new JsonException("Missing example text");
+        return new TTextWithEntities { Text = text, Entities = value.TryGetProperty("entities", out var entities) ? ParseEntities(entities, text) : [] };
+    }
+
+    private Task<string> GetJsonAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!IsEnabled) FeatureDisabledError.ThrowRpcError();
+        return SendJsonAsync(_options.CurrentValue, path, null, cancellationToken);
+    }
+
+    public async Task<Schema.Messages.IComposedMessageWithAI> ComposeAsync(ITextWithEntities text, AiEdit edit,
         CancellationToken cancellationToken = default)
     {
-        var config = EnsureEnabledAndValidateText(text);
+        var config = EnsureEnabledAndValidateText(text.Text);
+        if (text.Entities.Count != 0)
+        {
+            var formatter = new AiFormattedText();
+            var rich = await ComposeRichAsync(formatter.Encode(text), "html", false, false, edit, cancellationToken);
+            return formatter.Decode(rich, edit.ProofreadOnly);
+        }
+        var json = edit.TranslateToLang is { } language
+            ? await PostJsonAsync(config, "/api/translate/ai", new { text = text.Text, to_lang = language,
+                edit.Tone, edit.Emojify, edit.Proofread, edit.SingleUsePrompt }, cancellationToken)
+            : await PostJsonAsync(config, "/api/compose", new { text = text.Text, edit.Proofread,
+                edit.Emojify, edit.TranslateToLang, edit.Tone, edit.SingleUsePrompt }, cancellationToken);
+        var result = ParseComposeResponse(json);
+        if (!edit.ProofreadOnly) result.DiffText = null;
+        return result;
+    }
 
-        var payload = new ComposeApiRequest(
-            Text: text,
-            Proofread: proofread,
-            Emojify: emojify,
-            TranslateToLang: string.IsNullOrWhiteSpace(translateToLang) ? null : translateToLang.Trim(),
-            Tone: string.IsNullOrWhiteSpace(tone) ? null : tone.Trim());
+    public async Task<TRichMessage> ComposeRichAsync(string content, string format, bool rtl, bool noAutolink,
+        AiEdit edit, CancellationToken cancellationToken = default)
+    {
+        var config = EnsureEnabledAndValidateText(content, rich: true);
+        var body = edit.TranslateToLang is { } language
+            ? await PostJsonAsync(config, "/api/translate/ai/rich", new { content, format, to_lang = language,
+                rtl, noautolink = noAutolink, edit.Tone, edit.Emojify, edit.Proofread, edit.SingleUsePrompt }, cancellationToken)
+            : await PostJsonAsync(config, "/api/compose/rich", new { content, format, rtl, noautolink = noAutolink,
+                edit.Proofread, edit.Emojify, edit.TranslateToLang, edit.Tone, edit.SingleUsePrompt }, cancellationToken);
+        return ReadRich(body, root => AiRichResponse.Read(root.GetProperty("rich_message")));
+    }
 
-        var responseBody = await PostJsonAsync(config, "/api/compose", payload, cancellationToken);
-        return ParseComposeResponse(responseBody);
+    private T ReadRich<T>(string body, Func<JsonElement,T> read)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            EnsureStatusOk(doc.RootElement, "rich");
+            return read(doc.RootElement);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or NullReferenceException or FormatException)
+        {
+            _logger.LogWarning("Malformed rich response from AI provider ({Type})", ex.GetType().Name);
+            throw new RpcException(AiRequestFailedError);
+        }
     }
 
     public async Task<MyTelegram.Schema.ITextWithEntities> SummarizeAsync(
@@ -111,18 +166,18 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         string? tone,
         CancellationToken cancellationToken = default)
     {
-        var config = EnsureEnabledAndValidateText(text);
+        var config = EnsureEnabledAndValidateText(text, summary: true);
 
         var payload = new SummarizeApiRequest(
             Text: text,
-            ToLang: string.IsNullOrWhiteSpace(toLang) ? null : toLang.Trim(),
+            ToLang: string.IsNullOrWhiteSpace(toLang) ? SummaryLanguage.Detect(text) ?? "und" : toLang.Trim(),
             Tone: string.IsNullOrWhiteSpace(tone) ? null : tone.Trim());
 
         var responseBody = await PostJsonAsync(config, "/api/summarize", payload, cancellationToken);
         return ParseSummarizeResponse(responseBody);
     }
 
-    private AiOptions EnsureEnabledAndValidateText(string text)
+    private AiOptions EnsureEnabledAndValidateText(string text, bool summary = false, bool rich = false)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -130,7 +185,8 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         }
 
         var config = _options.CurrentValue;
-        var maxLength = config.MaxInputLength > 0 ? config.MaxInputLength : 4096;
+        var maxLength = summary ? Math.Clamp(config.MaxSummaryLength, 1, 24000)
+            : rich ? 131072 : config.MaxInputLength > 0 ? config.MaxInputLength : 4096;
         if (text.Length > maxLength)
         {
             RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
@@ -144,22 +200,20 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         return config;
     }
 
-    private async Task<string> PostJsonAsync<TRequest>(
-        AiOptions config,
-        string endpointPath,
-        TRequest payload,
-        CancellationToken cancellationToken)
+    private Task<string> PostJsonAsync<T>(AiOptions config, string endpointPath, T payload, CancellationToken cancellationToken) =>
+        SendJsonAsync(config, endpointPath, System.Text.Json.JsonSerializer.Serialize(payload, RequestJsonOptions), cancellationToken);
+
+    private async Task<string> SendJsonAsync(AiOptions config, string endpointPath, string? json, CancellationToken cancellationToken)
     {
         var timeoutSeconds = Math.Clamp(config.TimeoutSeconds, 1, 120);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
 
         var url = $"{config.BaseUrl.TrimEnd('/')}{endpointPath}";
-        var json = System.Text.Json.JsonSerializer.Serialize(payload, RequestJsonOptions);
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        using var request = new HttpRequestMessage(json == null ? HttpMethod.Get : HttpMethod.Post, url)
         {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
+            Content = json == null ? null : new StringContent(json, Encoding.UTF8, "application/json")
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.ApiKey.Trim());
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -171,7 +225,7 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
 
             if (!response.IsSuccessStatusCode)
             {
-                HandleHttpFailure(response.StatusCode, endpointPath, body);
+                HandleHttpFailure(response, endpointPath, body);
             }
 
             return body;
@@ -183,7 +237,7 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning("AI request to {Endpoint} timed out after {TimeoutSeconds}s", endpointPath, timeoutSeconds);
-            AiTimeoutError.ThrowRpcError();
+            TimeoutError(endpointPath).ThrowRpcError();
             return string.Empty;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -194,23 +248,59 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         }
     }
 
-    private void HandleHttpFailure(HttpStatusCode statusCode, string endpointPath, string body)
+    private static RpcError TimeoutError(string path) => (path.StartsWith("/api/compose", StringComparison.Ordinal) || path.StartsWith("/api/translate/ai", StringComparison.Ordinal))
+        ? new RpcError(500, "AICOMPOSE_TIMEOUT") : AiTimeoutError;
+
+    private void HandleHttpFailure(HttpResponseMessage response, string endpointPath, string body)
     {
-        var preview = body.Length > 300 ? body[..300] : body;
-        if (statusCode == HttpStatusCode.TooManyRequests)
+        var status = response.StatusCode;
+        _logger.LogWarning("AI provider returned {Status} for {Endpoint}", (int)status, endpointPath);
+        try
         {
-            _logger.LogWarning("AI service rate-limited {Endpoint}: {Status} {Body}", endpointPath, (int)statusCode, preview);
-            AiQuotaExceededError.ThrowRpcError();
+            using var json = JsonDocument.Parse(body);
+            ThrowTelegramError(json.RootElement);
         }
-
-        if (statusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout)
+        catch (JsonException) { }
+        if (status == HttpStatusCode.TooManyRequests)
         {
-            _logger.LogWarning("AI service timed out on {Endpoint}: {Status} {Body}", endpointPath, (int)statusCode, preview);
-            AiTimeoutError.ThrowRpcError();
+            var retry = response.Headers.RetryAfter;
+            var seconds = retry?.Delta?.TotalSeconds ?? (retry?.Date - DateTimeOffset.UtcNow)?.TotalSeconds;
+            if (!seconds.HasValue)
+            {
+                try
+                {
+                    using var json = JsonDocument.Parse(body);
+                    if (json.RootElement.ValueKind == JsonValueKind.Object && TryGetInt32(json.RootElement, "retry_after", out var n))
+                        seconds = n;
+                }
+                catch (JsonException) { }
+            }
+            RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError((int)Math.Clamp(Math.Ceiling(seconds ?? 1), 1, int.MaxValue));
         }
-
-        _logger.LogError("AI service returned {Status} for {Endpoint}: {Body}", (int)statusCode, endpointPath, preview);
+        if (status is HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout)
+            TimeoutError(endpointPath).ThrowRpcError();
         AiRequestFailedError.ThrowRpcError();
+    }
+
+    // The provider forwards Pyrogram's human-readable exception in `error`. MTProto clients match
+    // the original numeric code and identifier (the bracketed prefix), including unknown future RPCs.
+    private static void ThrowTelegramError(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !TryGetString(root, "error", out var error)) return;
+        var match = System.Text.RegularExpressions.Regex.Match(error,
+            @"^(?:Telegram says:\s*)?\[(?<code>[1-5][0-9]{2}) (?<name>[A-Z][A-Z0-9_]{0,127})\](?:\s|$)");
+        if (!match.Success) return;
+        var name = match.Groups["name"].Value;
+        if (name == "FLOOD_WAIT_X")
+        {
+            if (!TryGetInt32(root, "retry_after", out var seconds))
+            {
+                var delay = System.Text.RegularExpressions.Regex.Match(error, @"(?i)wait of (\d{1,10}) seconds?");
+                if (!delay.Success || !int.TryParse(delay.Groups[1].Value, out seconds)) seconds = 1;
+            }
+            name = $"FLOOD_WAIT_{Math.Max(1, seconds)}";
+        }
+        new RpcError(int.Parse(match.Groups["code"].Value), name).ThrowRpcError();
     }
 
     internal MyTelegram.Schema.Messages.TComposedMessageWithAI ParseComposeResponse(string json)
@@ -315,6 +405,7 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
             AiRequestFailedError.ThrowRpcError();
         }
 
+        ThrowTelegramError(root);
         if (root.TryGetProperty("status", out var statusElement) && statusElement.ValueKind == JsonValueKind.String)
         {
             var status = statusElement.GetString();
@@ -637,13 +728,6 @@ public sealed class AiTextService : IAiTextService, ISingletonDependency
         value = false;
         return false;
     }
-
-    private sealed record ComposeApiRequest(
-        [property: JsonPropertyName("text")] string Text,
-        [property: JsonPropertyName("proofread")] bool Proofread,
-        [property: JsonPropertyName("emojify")] bool Emojify,
-        [property: JsonPropertyName("translate_to_lang")] string? TranslateToLang,
-        [property: JsonPropertyName("tone")] string? Tone);
 
     private sealed record SummarizeApiRequest(
         [property: JsonPropertyName("text")] string Text,

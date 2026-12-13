@@ -20,7 +20,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// would make a draft whose target has since been deleted impossible to save at all — clients retry
 /// the same request on every keystroke and cannot recover from it.</para>
 /// </remarks>
-internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerHelper, IMessageEffectAppService messageEffectAppService, IMessageEntityService messageEntityService, IQueryProcessor queryProcessor, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSaveDraft, IBool>
+internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerHelper, IMessageEffectAppService messageEffectAppService, IMessageEntityService messageEntityService, IQueryProcessor queryProcessor, IAppConfigHelper? appConfigHelper = null, Services.Ai.IRichMessageService? richMessages = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSaveDraft, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSaveDraft obj)
     {
@@ -47,7 +47,7 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
         // (DraftMessageManager.cpp), Android builds a draftMessageEmpty and sends the same request
         // (MediaDataController.saveDraft). Storing it as a draft instead leaves the other devices
         // holding an empty draftMessage where they expect draftMessageEmpty.
-        if (string.IsNullOrEmpty(obj.Message) && obj.Media == null && !hasReplyTarget && obj.SuggestedPost == null)
+        if (string.IsNullOrEmpty(obj.Message) && obj.Media == null && !hasReplyTarget && obj.SuggestedPost == null && obj.RichMessage == null)
         {
             await commandBus.PublishAsync(new ClearDraftsCommand(dialogId, input.ToRequestInfo(), input.UserId, peer,
                 [new DraftTopic(topMsgId, savedPeerId)]));
@@ -87,7 +87,8 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
             media2: obj.Media,
             replyTo: obj.ReplyTo,
             suggestedPost: sanitizedSuggestedPost,
-            savedPeerId: savedPeerId);
+            savedPeerId: savedPeerId,
+            richMessage: obj.RichMessage == null ? null : (await richMessages!.ResolveAsync(input, obj.RichMessage)).ToBytes());
 
         await commandBus.PublishAsync(new SaveDraftCommand(dialogId, input.ToRequestInfo(), input.UserId, peer, draft));
 

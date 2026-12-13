@@ -117,6 +117,18 @@ public class MessageAggregateNoForwardsTests : TestsFor<MessageAggregate>
     }
 
     [Fact]
+    public async Task Incoming_topic_root_keeps_the_recipients_local_id_for_future_replies()
+    {
+        var item = CreateServiceMessageItem(new TMessageActionTopicCreate { Title = "Topic" }, MessageActionType.None)
+            with { TopMsgId = 42, ForumTopic = true, PrivateTopicPeerRoot = 10 };
+        var readModel = new MessageReadModel();
+        await readModel.ApplyAsync(Mock<IReadModelContext>(), ADomainEvent<MessageAggregate, MessageId, InboxMessageCreatedEvent>(
+            new InboxMessageCreatedEvent(A<RequestInfo>(), item, 10), MessageId.Create(2010001, 42), 1), CancellationToken.None);
+        readModel.ForumTopic.ShouldBeTrue();
+        readModel.TopMsgId.ShouldBe(42);
+    }
+
+    [Fact]
     public async Task MessageReadModel_ApplyAsync_Marks_Expired_True_Without_EditDate()
     {
         var item = CreateServiceMessageItem(new TMessageActionNoForwardsRequest

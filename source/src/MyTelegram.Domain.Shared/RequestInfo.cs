@@ -31,7 +31,8 @@ public record RequestInfo(
     DeviceType DeviceType = DeviceType.Desktop,
     bool AddRequestIdToCache = true,
     bool IsSubRequest = false,
-    long? BusinessBotId = null
+    long? BusinessBotId = null,
+    int? TopicHistoryOffset = null
     ) : IRequestWithAccessHashKeyId
 {
     public static RequestInfo Empty { get; } = new(string.Empty, 0, 0, 0, 0, 0, 0, Guid.Empty, 0, 0);

@@ -212,6 +212,7 @@ public class MessageConverterService(
 
                     if (m is TMessage message)
                     {
+                        ApplyAiFields(message, readModel.RichMessage);
                         ApplyFactCheck(message, factChecks, readModel);
                     }
 
@@ -457,6 +458,8 @@ public class MessageConverterService(
                         m.Message = DecryptMessage(item.OwnerPeer.PeerId, item.MessageId, item.EncryptedData);
                     }
 
+                    if (m is TMessage rich) ApplyAiFields(rich, item.RichMessage);
+
                     if (item.ToPeer.PeerType == PeerType.Channel && !item.Post)
                     {
                         ApplyFromRank(m, LoadFromRanks([(item.ToPeer.PeerId, item.SenderUserId)]),
@@ -475,6 +478,21 @@ public class MessageConverterService(
                     return m;
                 }
         }
+    }
+
+    private void ApplyAiFields(TMessage message, StoredRichMessage? stored)
+    {
+        if (appConfigHelper?.GetBoolValue("summarize_enabled", false) == true)
+            message.SummaryFromLanguage = Services.Ai.SummaryLanguage.Hint(message.Message);
+        if (stored == null) return;
+        var data = stored.Data;
+        if (stored.EncryptionOwnerId is { } owner)
+        {
+            if (!TryDecryptMessage(owner, message.Id, data, out var encoded))
+                Services.Ai.AiTextService.AiRequestFailedError.ThrowRpcError();
+            data = Convert.FromBase64String(encoded);
+        }
+        message.RichMessage = data.ToTObject<IRichMessage>();
     }
 
     private static bool IsBotUserId(long userId) =>

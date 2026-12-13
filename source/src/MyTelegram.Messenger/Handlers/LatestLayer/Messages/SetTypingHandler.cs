@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Emoji;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -26,12 +27,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSender messageSender, IBlockCacheAppService blockCacheAppService, IChannelAppService channelAppService, IEmojiInteractionMsgIdMapper emojiInteractionMsgIdMapper) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetTyping, IBool>
+internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSender messageSender, IBlockCacheAppService blockCacheAppService, IChannelAppService channelAppService, IEmojiInteractionMsgIdMapper emojiInteractionMsgIdMapper, ILiveDraftService liveDrafts) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetTyping, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestSetTyping obj)
     {
         var userId = input.UserId;
         var peer = peerHelper.GetPeer(obj.Peer, userId);
+        if (LiveDraftService.IsLive(obj.Action) && peer.PeerType != PeerType.User) RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
         IUpdate? update = null;
         switch (peer.PeerType)
         {
@@ -59,9 +61,11 @@ internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSen
                     return new TBoolTrue();
                 }
 
+                var prepared = await liveDrafts.PrepareAsync(input, obj, peer);
                 update = new TUpdateUserTyping
                 {
-                    Action = action,
+                    Action = LiveDraftService.IsLive(obj.Action) ? prepared.Action : action,
+                    TopMsgId = prepared.Topic,
                     UserId = userId
                 };
 
@@ -117,6 +121,7 @@ internal sealed class SetTypingHandler(IPeerHelper peerHelper, IObjectMessageSen
             return new TBoolTrue();
         }
 
+        await liveDrafts.CheckRateAsync(input, peer);
         var updateShort = new TUpdateShort
         {
             Date = CurrentDate,

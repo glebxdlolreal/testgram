@@ -202,11 +202,10 @@ public class DeleteMessagesEventHandler(
         IDomainEvent<DeleteMessagesSaga4, DeleteMessagesSaga4Id, DeleteSelfMessagesCompletedSagaEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var r = new TAffectedMessages
-        {
-            Pts = domainEvent.AggregateEvent.Pts,
-            PtsCount = domainEvent.AggregateEvent.PtsCount
-        };
+        var completed = domainEvent.AggregateEvent;
+        IObject r = completed.RequestInfo.TopicHistoryOffset is { } offset
+            ? new TAffectedHistory { Pts = completed.Pts, PtsCount = completed.PtsCount, Offset = offset }
+            : new TAffectedMessages { Pts = completed.Pts, PtsCount = completed.PtsCount };
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo,
             r,
             domainEvent.AggregateEvent.RequestInfo.UserId, domainEvent.AggregateEvent.Pts);

@@ -332,7 +332,8 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         bool invertMedia,
         List<string>? hashtags,
         ReadOnlyMemory<byte>? encryptedData = null,
-        int sourceEditVersion = 0)
+        int sourceEditVersion = 0,
+        StoredRichMessage? richMessage = null)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
 
@@ -359,6 +360,7 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
             {
                 Message = isMessageEdited ? (encryptedData != null ? string.Empty : newMessage!) : oldMessageItem.Message,
                 Entities = newEntities,
+            RichMessage = richMessage ?? (isMessageEdited ? null : oldMessageItem.RichMessage),
                 Media = newMedia,
                 HasUrl = resolvedHasUrl,
                 ReplyMarkup = replyMarkup,
@@ -387,7 +389,8 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         bool invertMedia,
         List<string>? hashtags,
         ReadOnlyMemory<byte>? encryptedData = null,
-        ReadOnlyMemory<byte>? inboxMessageEncryptedData = null
+        ReadOnlyMemory<byte>? inboxMessageEncryptedData = null,
+        StoredRichMessage? richMessage = null
         )
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
@@ -431,6 +434,7 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         {
             Message = isMessageEdited ? (encryptedData != null ? string.Empty : newMessage!) : oldMessageItem.Message,
             Entities = newEntities,
+            RichMessage = richMessage ?? (isMessageEdited ? null : oldMessageItem.RichMessage),
             Media = newMedia,
             HasUrl = resolvedHasUrl,
             ReplyMarkup = replyMarkup,

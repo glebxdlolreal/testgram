@@ -20,7 +20,7 @@ internal sealed class GetRepliesHandler(
     IMessageAppService messageAppService,
     IQueryProcessor queryProcessor,
     IChannelAppService channelAppService,
-    IGetHistoryConverterService getHistoryConverterService)
+    IGetHistoryConverterService getHistoryConverterService, IAccessHashHelper2 hashes, IFromMessagePeerResolver contexts, Services.Bots.IBotForumDirectory forums)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetReplies, MyTelegram.Schema.Messages.IMessages>
 {
     /// <summary>Upper bound on one thread page, matching messages.getHistory and the search handlers.</summary>
@@ -29,6 +29,9 @@ internal sealed class GetRepliesHandler(
     protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, RequestGetReplies obj)
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+
+        if (peer.PeerType == PeerType.User)
+            await Services.Ai.AiMessageAccess.ResolvePeerAsync(input, obj.Peer, peerHelper, hashes, contexts);
 
         // A reply thread lives inside a channel/supergroup and is readable only by members, exactly
         // like messages.getHistory. GetPeer validates no access hash and channel ids are sequential,
@@ -63,10 +66,15 @@ internal sealed class GetRepliesHandler(
         // value meant "no limit at all" and returned the whole thread in one response.
         var limit = obj.Limit is <= 0 or > MaxRepliesLimit ? MaxRepliesLimit : obj.Limit;
 
+        var generalBotTopic = peer.PeerType == PeerType.User && obj.MsgId == 1 &&
+            (peerHelper.IsBotUser(input.UserId) || peerHelper.IsBotUser(peer.PeerId));
+        if (generalBotTopic) await forums.GetAsync(input, obj.Peer);
         var getMessageOutput = await messageAppService.GetRepliesAsync(new GetRepliesInput
         {
             ReplyToMsgId = obj.MsgId,
-            OwnerPeerId = peer.PeerId,
+            OwnerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId,
+            Peer = peer.PeerType is PeerType.User or PeerType.Chat ? peer : null,
+            GeneralBotTopic = generalBotTopic,
             AddOffset = obj.AddOffset,
             Limit = limit,
             OffsetId = obj.OffsetId,

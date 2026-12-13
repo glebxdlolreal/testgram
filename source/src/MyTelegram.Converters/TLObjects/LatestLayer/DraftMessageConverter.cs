@@ -4,14 +4,19 @@ internal sealed class DraftMessageConverter(IObjectMapper objectMapper) : IDraft
 {
     public int Layer => Layers.LayerLatest;
 
-    public TDraftMessage ToDraftMessage(IDraftReadModel draftReadModel)
+    public IDraftMessage ToDraftMessage(IDraftReadModel draftReadModel)
     {
-        return objectMapper.Map<IDraftReadModel, TDraftMessage>(draftReadModel);
+        return ToDraftMessage(draftReadModel.Draft);
     }
 
-    public TDraftMessage ToDraftMessage(Draft draft)
+    public IDraftMessage ToDraftMessage(Draft draft)
     {
-        return objectMapper.Map<Draft, TDraftMessage>(draft);
+        var style = draft.AiStyle.ToTObject<IInputAiComposeStyle>();
+        if (draft.StyleOnly) return new TDraftMessageEmpty { Date = draft.Date, AiStyle = style };
+        var result = objectMapper.Map<Draft, TDraftMessage>(draft);
+        result.RichMessage = draft.RichMessage.ToTObject<IRichMessage>();
+        result.AiStyle = style;
+        return result;
 
     }
 }

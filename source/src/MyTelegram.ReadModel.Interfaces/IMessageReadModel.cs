@@ -13,6 +13,7 @@ public interface IMessageReadModel : IReadModel, IReactionItem
     byte[]? Media { get; }
     IMessageMedia? Media2 { get; }
     string Message { get; }
+    StoredRichMessage? RichMessage { get; }
     string? MessageActionData { get; }
     IMessageAction? MessageAction { get; }
     MessageActionType MessageActionType { get; }

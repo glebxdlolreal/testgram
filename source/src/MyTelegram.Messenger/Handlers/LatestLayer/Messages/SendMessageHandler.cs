@@ -91,11 +91,11 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, IWebPageScraperService? webPageScraperService = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
+internal sealed class SendMessageHandler(IMessageAppService messageAppService, IPeerHelper peerHelper, IChannelAppService channelAppService, IOptions<MyTelegramMessengerServerOptions> options, IQueryProcessor queryProcessor, IConnectionMultiplexer redis, IMongoDatabase mongoDatabase, IBotFatherBotService botFatherBotService, IPremiumBotService premiumBotService, IObjectMessageSender objectMessageSender, IPrivacyAppService privacyAppService, IMessageEffectAppService messageEffectAppService, ILogger<SendMessageHandler> logger, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, IWebPageScraperService? webPageScraperService = null, IAppConfigHelper? appConfigHelper = null, Services.Ai.IRichMessageService? richMessages = null) : RpcResultObjectHandler<RequestSendMessage, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendMessage obj)
     {
-        if (string.IsNullOrWhiteSpace(obj.Message))
+        if (string.IsNullOrWhiteSpace(obj.Message) && obj.RichMessage == null)
             RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
 
         var fastMsgLimit = MessageLengthHelper.GetFastPathMessageLimit(appConfigHelper);
@@ -201,7 +201,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
                 input.UserId, toPeer.PeerId, obj.AllowPaidStars);
         }
 
-        if (isMonoforum && string.IsNullOrEmpty(obj.Message) && media == null)
+        if (isMonoforum && string.IsNullOrEmpty(obj.Message) && media == null && obj.RichMessage == null)
         {
             RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
         }
@@ -261,7 +261,10 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         }
 
         var messageType = media != null || !string.IsNullOrEmpty(previewUrl) ? MessageType.Url : MessageType.Text;
-        var sendMessageInput = new SendMessageInput(input.ToRequestInfo(), input.UserId, toPeer, obj.Message, obj.RandomId, obj.Entities, obj.ReplyTo, obj.ClearDraft, media: media, messageType: messageType, replyMarkup: obj.ReplyMarkup, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, ttlPeriod: ttlPeriod, savedPeerId: savedPeerId, suggestedPost: sanitizedSuggestedPost, noForwards: obj.Noforwards);
+        var sendMessageInput = new SendMessageInput(input.ToRequestInfo(), input.UserId, toPeer, obj.Message, obj.RandomId, obj.Entities, obj.ReplyTo, obj.ClearDraft, media: media, messageType: messageType, replyMarkup: obj.ReplyMarkup, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, silent: obj.Silent, scheduleDate: obj.ScheduleDate, scheduleRepeatPeriod: obj.ScheduleRepeatPeriod, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, ttlPeriod: ttlPeriod, savedPeerId: savedPeerId, suggestedPost: sanitizedSuggestedPost, noForwards: obj.Noforwards)
+        {
+            RichMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage)
+        };
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip).
         await botBroadcastLimiter.CheckAsync(input.UserId, 1, obj.AllowPaidFloodskip);
         await messageAppService.SendMessageAsync([sendMessageInput]);

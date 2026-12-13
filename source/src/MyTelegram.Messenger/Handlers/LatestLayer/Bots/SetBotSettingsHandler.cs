@@ -1,3 +1,6 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Bots;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
@@ -6,10 +9,28 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// <remarks>
 /// Access: [User ?] [Bot ?] [Anonymous ?]
 /// </remarks>
-internal sealed class SetBotSettingsHandler : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestSetBotSettings, MyTelegram.Schema.IUser>
+internal sealed class SetBotSettingsHandler(IMongoDatabase database, IAccessHashHelper2 hashes, IFromMessagePeerResolver contexts,
+    IUserConverterService users) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestSetBotSettings, MyTelegram.Schema.IUser>
 {
-    protected override Task<MyTelegram.Schema.IUser> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestSetBotSettings obj)
+    protected override async Task<MyTelegram.Schema.IUser> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestSetBotSettings obj)
     {
-        throw new NotImplementedException();
+        long botId;
+        switch (obj.Bot)
+        {
+            case TInputUser bot:
+                await hashes.CheckAccessHashAsync(input, bot);
+                botId = bot.UserId;
+                break;
+            case TInputUserFromMessage bot:
+                botId = await contexts.ResolveUserIdAsync(input, bot.Peer, bot.MsgId, bot.UserId);
+                break;
+            default:
+                RpcErrors.RpcErrors400.UserBotInvalid.ThrowRpcError();
+                return null!;
+        }
+        if ((obj.CalculateFlags() & ~((1 << 0) | (1 << 11) | (1 << 12) | (1 << 13))) != 0)
+            new RpcError(400, "BOT_SETTINGS_INVALID").ThrowRpcError();
+        await BotForumSettings.SetAsync(database, input.UserId, botId, obj.ForumView, obj.ForumCanManageTopics, obj.ForumSidebar);
+        return await users.GetUserAsync(input, botId);
     }
 }

@@ -96,7 +96,9 @@ public record MessageItem
     /// </summary>
     int? FromBoostsApplied = null,
     int EditVersion = 0,
-    bool HasUrl = false
+    bool HasUrl = false,
+    StoredRichMessage? RichMessage = null,
+    int? PrivateTopicPeerRoot = null
 //int? DefaultHistoryTtl = null,
 //int? Ttl = null
 );

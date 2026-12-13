@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Translation;
+using MyTelegram.Messenger.Services;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -41,19 +43,26 @@ public sealed class AiTextServiceTests
             ["App:AccessHashSecretKey"] = "test-tone-hash-secret"
         }).Build();
         var hashes = new AccessHashHelper2(settings, Mock.Of<IPeerHelper>());
+        var ai = new Mock<IAiTextService>();
+        ai.Setup(x => x.GetDefaultTonesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([new TAiComposeToneDefault { Tone = "formal", Title = "Formal", EmojiId = AiToneCatalog.DefaultIcon }]);
         var service = new AiComposeTones(mongo.Database, config, Mock.Of<IUserAppService>(),
-            Mock.Of<IUserConverterService>(), hashes);
+            Mock.Of<IUserConverterService>(), hashes, ai.Object, Mock.Of<ITranslationCache>(), Mock.Of<IObjectMessageSender>());
         var owner = CreateRequestInput();
         var viewer = CreateRequestInput(PeerUserId, sessionKey: 3002);
         var created = (TAiComposeTone)await service.CreateAsync(owner, new RequestCreateTone { Title = "Calm", Prompt = "Keep it calm" });
         var ownerRef = new TInputAiComposeToneID { Id = created.Id, AccessHash = created.AccessHash };
         (await service.PromptAsync(owner, ownerRef)).ShouldBe("Keep it calm");
+        created.EmojiId.ShouldBe(AiToneCatalog.DefaultIcon);
+        (await Should.ThrowAsync<RpcException>(() => service.SaveAsync(owner, ownerRef, false))).RpcError.Message.ShouldBe("AICOMPOSE_TONE_CREATOR");
+        (await Should.ThrowAsync<RpcException>(() => service.UpdateAsync(owner, new RequestUpdateTone { Tone = ownerRef, Title = "Calm" }))).RpcError.Message.ShouldBe("AICOMPOSE_CHANGES_EMPTY");
         await Should.ThrowAsync<RpcException>(() => service.PromptAsync(viewer, ownerRef));
 
         var shared = new TInputAiComposeToneSlug { Slug = created.Slug };
         await service.SaveAsync(viewer, shared, false);
         var saved = (TTones)await service.GetAsync(viewer, null, 0);
-        var tone = saved.Tones.Single().ShouldBeOfType<TAiComposeTone>();
+        saved.Tones.OfType<TAiComposeToneDefault>().Single().Tone.ShouldBe("formal");
+        var tone = saved.Tones.OfType<TAiComposeTone>().Single();
+        tone.InstallsCount.ShouldBe(1);
         tone.Prompt.ShouldBeNull();
         var viewerRef = new TInputAiComposeToneID { Id = tone.Id, AccessHash = tone.AccessHash };
         (await service.PromptAsync(viewer, viewerRef)).ShouldBe("Keep it calm");
@@ -66,6 +75,8 @@ public sealed class AiTextServiceTests
         mock.Setup(x => x.CurrentValue).Returns(value);
         return mock.Object;
     }
+
+    private static TTextWithEntities Text(string value) => new() { Text = value, Entities = [] };
 
     private static T Unwrap<T>(IObject? result) => (T)(result is TRpcResult rpc ? rpc.Result : result!);
 
@@ -98,7 +109,7 @@ public sealed class AiTextServiceTests
 
         service.IsEnabled.ShouldBeFalse();
         var ex = await Should.ThrowAsync<RpcException>(() =>
-            service.ComposeAsync("hello", proofread: true, emojify: false, translateToLang: null, tone: null));
+            service.ComposeAsync(Text("hello"), new AiEdit(true, false, null, null, null)));
         ex.RpcError.ErrorCode.ShouldBe(400);
         ex.RpcError.Message.ShouldBe("FEATURE_DISABLED");
         called.ShouldBeFalse();
@@ -199,11 +210,7 @@ public sealed class AiTextServiceTests
             handler);
 
         var composed = (await service.ComposeAsync(
-                "bold oldword tail",
-                proofread: true,
-                emojify: true,
-                translateToLang: "en",
-                tone: "formal"))
+                Text("bold oldword tail"), new AiEdit(true, false, null, null, null)))
             .ShouldBeOfType<TComposedMessageWithAI>();
 
         capturedRequest.ShouldNotBeNull();
@@ -217,9 +224,9 @@ public sealed class AiTextServiceTests
             var root = reqJson.RootElement;
             root.GetProperty("text").GetString().ShouldBe("bold oldword tail");
             root.GetProperty("proofread").GetBoolean().ShouldBeTrue();
-            root.GetProperty("emojify").GetBoolean().ShouldBeTrue();
-            root.GetProperty("translate_to_lang").GetString().ShouldBe("en");
-            root.GetProperty("tone").GetString().ShouldBe("formal");
+            root.GetProperty("emojify").GetBoolean().ShouldBeFalse();
+            root.GetProperty("translate_to_lang").GetString().ShouldBeNull();
+            root.GetProperty("tone").GetString().ShouldBeNull();
         }
 
         composed.ResultText.Text.ShouldBe(resultText);
@@ -326,6 +333,63 @@ public sealed class AiTextServiceTests
         summary.Entities.ShouldHaveSingleItem().ShouldBeOfType<TMessageEntityBold>();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ai_translation_uses_the_dedicated_endpoint_and_preserves_modifiers(bool rich)
+    {
+        var requests = 0;
+        var handler = new DelegateHttpMessageHandler(async (req, ct) =>
+        {
+            requests++;
+            req.RequestUri!.AbsolutePath.ShouldBe(rich ? "/api/translate/ai/rich" : "/api/translate/ai");
+            using var json = JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
+            var root = json.RootElement;
+            root.GetProperty("to_lang").GetString().ShouldBe("en");
+            root.GetProperty("emojify").GetBoolean().ShouldBeTrue();
+            root.GetProperty("proofread").GetBoolean().ShouldBeTrue();
+            root.GetProperty("single_use_prompt").GetString().ShouldBe("Be brief");
+            root.GetProperty(rich ? "content" : "text").GetString().ShouldBe("Salut");
+            if (rich)
+            {
+                root.GetProperty("rtl").GetBoolean().ShouldBeTrue();
+                root.GetProperty("noautolink").GetBoolean().ShouldBeTrue();
+                root.GetProperty("format").GetString().ShouldBe("markdown");
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(rich
+                ? """{"status":"ok","rich_message":{"blocks":[{"_":"types.PageBlockParagraph","text":{"_":"types.TextPlain","text":"Hello"}}]}}"""
+                : """{"status":"ok","result":"Hello","entities":[]}""") };
+        });
+        var ai = new AiTextService(OptionsOf(new AiOptions { Enabled = true, ApiKey = "k" }), NullLogger<AiTextService>.Instance, handler);
+        var edit = new AiEdit(true, true, "en", null, "Be brief");
+        if (rich) (await ai.ComposeRichAsync("Salut", "markdown", true, true, edit)).Blocks.Count.ShouldBe(1);
+        else (await ai.ComposeAsync(Text("Salut"), edit)).ResultText.Text.ShouldBe("Hello");
+        requests.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(400, "AICOMPOSE_TONE_INVALID", 400)]
+    [InlineData(400, "INPUT_TEXT_TOO_LONG", 400)]
+    [InlineData(403, "CHAT_WRITE_FORBIDDEN", 403)]
+    [InlineData(429, "FLOOD_WAIT_14", 420)]
+    [InlineData(502, "RPC_CALL_FAIL", 500)]
+    public async Task Provider_errors_retain_the_MTProto_status_and_identifier_without_another_call(int http, string name, int code)
+    {
+        var sent = 0;
+        var response = System.Text.Json.JsonSerializer.Serialize(new { status = "error", error = $"Telegram says: [{code} {name}] - {name} (caused by \"aicompose.GetToneExample\")", code = "TELEGRAM_RPC_ERROR" });
+        var handler = new DelegateHttpMessageHandler((req, _) =>
+        {
+            req.Method.ShouldBe(HttpMethod.Get);
+            req.RequestUri!.PathAndQuery.ShouldBe("/api/tones/viking/example?num=0");
+            sent++;
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)http) { Content = new StringContent(response) });
+        });
+        var service = new AiTextService(OptionsOf(new AiOptions { Enabled = true, ApiKey = "k" }), NullLogger<AiTextService>.Instance, handler);
+        var error = await Should.ThrowAsync<RpcException>(() => service.GetDefaultExampleAsync("viking", 0));
+        error.RpcError.ShouldBe(new RpcError(code, name));
+        sent.ShouldBe(1);
+    }
+
     [Fact]
     public async Task ComposeAsync_HandlesNonOkStatusAndHttpErrorsHonestly()
     {
@@ -341,7 +405,7 @@ public sealed class AiTextServiceTests
             nonOkHandler);
 
         var ex1 = await Should.ThrowAsync<RpcException>(() =>
-            service1.ComposeAsync("hello", true, false, null, null));
+            service1.ComposeAsync(Text("hello"), new AiEdit(true, false, null, null, null)));
         ex1.RpcError.Message.ShouldBe("AI_REQUEST_FAILED");
 
         var rateLimitedHandler = new DelegateHttpMessageHandler((_, _) =>
@@ -357,7 +421,7 @@ public sealed class AiTextServiceTests
 
         var ex2 = await Should.ThrowAsync<RpcException>(() =>
             service2.SummarizeAsync("hello", null, null));
-        ex2.RpcError.Message.ShouldBe("AI_QUOTA_EXCEEDED");
+        ex2.RpcError.Message.ShouldBe("FLOOD_WAIT_1");
     }
 
     [Fact]
@@ -371,10 +435,14 @@ public sealed class AiTextServiceTests
         {
             ResultText = new TTextWithEntities { Text = "Fixed!", Entities = [] }
         };
-        aiService.Setup(x => x.ComposeAsync("fix me", true, false, "en", "casual", It.IsAny<CancellationToken>()))
+        aiService.Setup(x => x.ComposeAsync(It.Is<ITextWithEntities>(t => t.Text == "fix me"), new AiEdit(true, false, "en", "formal", null), It.IsAny<CancellationToken>()))
             .ReturnsAsync(expected);
 
-        var handler = new ComposeMessageWithAIHandler(aiService.Object, Mock.Of<IAiComposeTones>());
+        var quota = new Mock<IAiEditorQuota>();
+        quota.Setup(x => x.RunAsync(It.IsAny<IRequestInput>(), It.IsAny<Func<Task<IComposedMessageWithAI>>>()))
+            .Returns((IRequestInput _, Func<Task<IComposedMessageWithAI>> compose) => compose());
+        using var config = new AppConfigHelper();
+        var handler = new ComposeMessageWithAIHandler(aiService.Object, Mock.Of<IAiComposeTones>(), config, quota.Object);
 
         // Empty text throws INPUT_TEXT_EMPTY
         var emptyEx = await Should.ThrowAsync<RpcException>(() =>
@@ -402,7 +470,7 @@ public sealed class AiTextServiceTests
             Proofread = true,
             Emojify = false,
             TranslateToLang = "en",
-            Tone = new TInputAiComposeToneDefault { Tone = "casual" }
+            Tone = new TInputAiComposeToneDefault { Tone = "formal" }
         }));
         result.ShouldBeSameAs(expected);
     }
@@ -419,11 +487,10 @@ public sealed class AiTextServiceTests
         channelAppService.Setup(x => x.GetAsync((long?)ChannelId)).ReturnsAsync(privateChannel.Object);
         channelAppService.Setup(x => x.HasReadAccessAsync(CallerUserId, privateChannel.Object)).ReturnsAsync(false);
 
-        var handler = new SummarizeTextHandler(
-            queryProcessor.Object,
-            new PeerHelper(),
-            channelAppService.Object,
-            aiService.Object);
+        var access = new AiMessageAccess(new PeerHelper(), Mock.Of<IAccessHashHelper2>(),
+            Mock.Of<IFromMessagePeerResolver>(), channelAppService.Object, queryProcessor.Object);
+        var handler = new SummarizeTextHandler(access, aiService.Object, Mock.Of<IMessageConverterService>(),
+            Mock.Of<IAppConfigHelper>(), Mock.Of<ITranslationCache>());
 
         // No read access to private channel -> CHANNEL_PRIVATE
         var deniedEx = await Should.ThrowAsync<RpcException>(() =>
@@ -436,8 +503,8 @@ public sealed class AiTextServiceTests
 
         // Grant read access, missing message -> MSG_ID_INVALID
         channelAppService.Setup(x => x.HasReadAccessAsync(CallerUserId, privateChannel.Object)).ReturnsAsync(true);
-        queryProcessor.Setup(x => x.ProcessAsync(It.IsAny<GetMessageByPeerIdAndMessageIdQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IMessageReadModel?)null);
+        queryProcessor.Setup(x => x.ProcessAsync(It.IsAny<GetMessagesByIdListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
 
         var missingEx = await Should.ThrowAsync<RpcException>(() =>
             handler.HandleAsync(CreateRequestInput(), new RequestSummarizeText
@@ -450,9 +517,12 @@ public sealed class AiTextServiceTests
         // Empty message text -> MESSAGE_EMPTY
         var emptyMsg = new Mock<IMessageReadModel>();
         emptyMsg.SetupGet(x => x.ToPeerId).Returns(ChannelId);
+        emptyMsg.SetupGet(x => x.OwnerPeerId).Returns(ChannelId);
+        emptyMsg.SetupGet(x => x.ToPeerType).Returns(PeerType.Channel);
+        emptyMsg.SetupGet(x => x.MessageId).Returns(10);
         emptyMsg.SetupGet(x => x.Message).Returns("   ");
-        queryProcessor.Setup(x => x.ProcessAsync(It.IsAny<GetMessageByPeerIdAndMessageIdQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(emptyMsg.Object);
+        queryProcessor.Setup(x => x.ProcessAsync(It.IsAny<GetMessagesByIdListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([emptyMsg.Object]);
 
         var emptyMsgEx = await Should.ThrowAsync<RpcException>(() =>
             handler.HandleAsync(CreateRequestInput(), new RequestSummarizeText
@@ -467,12 +537,14 @@ public sealed class AiTextServiceTests
         privateMsg.SetupGet(x => x.OwnerPeerId).Returns(CallerUserId);
         privateMsg.SetupGet(x => x.ToPeerId).Returns(PeerUserId);
         privateMsg.SetupGet(x => x.SenderPeerId).Returns(CallerUserId);
+        privateMsg.SetupGet(x => x.ToPeerType).Returns(PeerType.User);
+        privateMsg.SetupGet(x => x.MessageId).Returns(42);
         privateMsg.SetupGet(x => x.Message).Returns("Detailed quarterly report text");
 
         queryProcessor.Setup(x => x.ProcessAsync(
-                It.Is<GetMessageByPeerIdAndMessageIdQuery>(q => q.OwnerPeerId == CallerUserId && q.MessageId == 42),
+                It.Is<GetMessagesByIdListQuery>(q => q.MessageIdList.Contains(MyTelegram.Domain.Aggregates.Messaging.MessageId.Create(CallerUserId, 42, false).Value)),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(privateMsg.Object);
+            .ReturnsAsync([privateMsg.Object]);
 
         var expectedSummary = new TTextWithEntities { Text = "Short report", Entities = [] };
         aiService.Setup(x => x.SummarizeAsync("Detailed quarterly report text", "en", "brief", It.IsAny<CancellationToken>()))
@@ -511,7 +583,7 @@ public sealed class AiTextServiceTests
             NullLogger<AiTextService>.Instance,
             noDiffHandler);
 
-        var res = (await service1.ComposeAsync("raw", proofread: false, emojify: false, null, "friendly"))
+        var res = (await service1.ComposeAsync(Text("raw"), new AiEdit(false, false, null, "formal", null)))
             .ShouldBeOfType<TComposedMessageWithAI>();
         res.ResultText.Text.ShouldBe("Clean output");
         res.DiffText.ShouldBeNull();
@@ -551,28 +623,27 @@ public sealed class AiTextServiceTests
         msg.SetupGet(x => x.MessageId).Returns(77);
         msg.SetupGet(x => x.ToPeerId).Returns(CallerUserId);
         msg.SetupGet(x => x.SenderPeerId).Returns(CallerUserId);
+        msg.SetupGet(x => x.ToPeerType).Returns(PeerType.User);
         msg.SetupGet(x => x.Message).Returns(string.Empty);
         msg.SetupGet(x => x.EncryptedData).Returns(encryptedPayload);
 
         queryProcessor.Setup(x => x.ProcessAsync(
-                It.Is<GetMessageByPeerIdAndMessageIdQuery>(q => q.OwnerPeerId == CallerUserId && q.MessageId == 77),
+                It.Is<GetMessagesByIdListQuery>(q => q.MessageIdList.Contains(MyTelegram.Domain.Aggregates.Messaging.MessageId.Create(CallerUserId, 77, false).Value)),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(msg.Object);
+            .ReturnsAsync([msg.Object]);
 
-        converterService.Setup(x => x.DecryptMessage(CallerUserId, 77, It.IsAny<ReadOnlyMemory<byte>?>()))
-            .Returns("Decrypted saved message text");
+        var plaintext = "Decrypted saved message text";
+        converterService.Setup(x => x.TryDecryptMessage(CallerUserId, 77, It.IsAny<ReadOnlyMemory<byte>?>(), out plaintext))
+            .Returns(true);
 
         var expectedSummary = new TTextWithEntities { Text = "Краткое резюме", Entities = [] };
         aiService.Setup(x => x.SummarizeAsync("Decrypted saved message text", "ru", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(expectedSummary);
 
-        var handler = new SummarizeTextHandler(
-            queryProcessor.Object,
-            new PeerHelper(),
-            channelAppService.Object,
-            aiService.Object,
-            accessHashHelper: null,
-            messageConverterService: converterService.Object);
+        var access = new AiMessageAccess(new PeerHelper(), Mock.Of<IAccessHashHelper2>(),
+            Mock.Of<IFromMessagePeerResolver>(), channelAppService.Object, queryProcessor.Object);
+        var handler = new SummarizeTextHandler(access, aiService.Object, converterService.Object,
+            Mock.Of<IAppConfigHelper>(), Mock.Of<ITranslationCache>());
 
         var raw = await handler.HandleAsync(CreateRequestInput(), new RequestSummarizeText
         {
@@ -583,8 +654,43 @@ public sealed class AiTextServiceTests
 
         var result = Unwrap<TTextWithEntities>(raw);
         result.Text.ShouldBe("Краткое резюме");
-        converterService.Verify(x => x.DecryptMessage(CallerUserId, 77, It.IsAny<ReadOnlyMemory<byte>?>()), Times.Once);
+        converterService.Verify(x => x.TryDecryptMessage(CallerUserId, 77, It.IsAny<ReadOnlyMemory<byte>?>(), out plaintext), Times.Once);
     }
+
+    [Fact]
+    public async Task FormattedEditPreservesLocalEmojiAndUtf16Diff()
+    {
+        var input = Text("😀 teh cat");
+        input.Entities = [new TMessageEntityCustomEmoji { Offset = 0, Length = 2, DocumentId = 42 },
+            new TMessageEntityBold { Offset = 3, Length = 3 }];
+        var http = new DelegateHttpMessageHandler(async (request, ct) =>
+        {
+            request.RequestUri!.AbsolutePath.ShouldBe("/api/compose/rich");
+            using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var html = payload.RootElement.GetProperty("content").GetString()!;
+            var url = System.Text.RegularExpressions.Regex.Match(html, "href=\"([^\"]+)").Groups[1].Value;
+            object Plain(string text) => new { _ = "types.TextPlain", text };
+            var blocks = new[] { new { _ = "types.PageBlockParagraph", text = new { _ = "types.TextConcat", texts = new object[] {
+                new { _ = "types.TextUrl", url, text = Plain("😀") }, Plain(" "),
+                new { _ = "types.TextBold", text = new { _ = "types.TextDiff", text = JsonSerializer.Serialize(Plain("the")), old_text = JsonSerializer.Serialize(Plain("teh")) } }, Plain(" cat")
+            } } } };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
+                { status = "ok", rich_message = new { blocks } })) };
+        });
+        var service = new AiTextService(OptionsOf(new AiOptions { Enabled = true, ApiKey = "test" }), NullLogger<AiTextService>.Instance, http);
+        var result = await service.ComposeAsync(input, new AiEdit(true, false, null, null, null));
+        result.ResultText.Text.ShouldBe("😀 the cat");
+        result.ResultText.Entities.OfType<TMessageEntityCustomEmoji>().Single().DocumentId.ShouldBe(42);
+        result.ResultText.Entities.OfType<TMessageEntityBold>().Single().Offset.ShouldBe(3);
+        result.DiffText!.Entities.OfType<TMessageEntityDiffReplace>().Single().OldText.ShouldBe("teh");
+        (await service.ComposeAsync(input, new AiEdit(true, true, null, null, null))).DiffText.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("The library will stay open later this week because students need more time to prepare for their examinations.", "en")]
+    [InlineData("Сегодня мы встретились в библиотеке, чтобы обсудить планы на следующую неделю и подготовиться к экзаменам.", "ru")]
+    public void SourceLanguageIsDetectedFromContent(string text, string language) =>
+        SummaryLanguage.Detect(text).ShouldBe(language);
 
     private sealed class DelegateHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) : HttpMessageHandler

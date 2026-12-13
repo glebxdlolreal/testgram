@@ -783,7 +783,7 @@ public class TakeoutApiHandlersTests
             msgService.Object,
             Mock.Of<IQueryProcessor>(),
             Mock.Of<IChannelAppService>(),
-            Mock.Of<IGetHistoryConverterService>());
+            Mock.Of<IGetHistoryConverterService>(), Mock.Of<IAccessHashHelper2>(), Mock.Of<IFromMessagePeerResolver>(), Mock.Of<MyTelegram.Messenger.Services.Bots.IBotForumDirectory>());
 
         var expectedHash = VectorHashHelper.ComputeHash([20L, 10L]);
         var res = await InvokeAsync<IMessages>(handler, SelfId, new RequestGetReplies

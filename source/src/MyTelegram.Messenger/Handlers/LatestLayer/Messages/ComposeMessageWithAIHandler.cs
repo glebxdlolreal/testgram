@@ -18,45 +18,15 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class ComposeMessageWithAIHandler(
     IAiTextService aiTextService,
-    IAiComposeTones tones, IAppConfigHelper? appConfigHelper = null)
+    IAiComposeTones tones, IAppConfigHelper config, IAiEditorQuota quota)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestComposeMessageWithAI, MyTelegram.Schema.Messages.IComposedMessageWithAI>
 {
-    private const int DefaultTonePromptLengthMax = 1024;
-
-    protected override async Task<MyTelegram.Schema.Messages.IComposedMessageWithAI> HandleCoreAsync(
-        IRequestInput input,
-        MyTelegram.Schema.Messages.RequestComposeMessageWithAI obj)
+    protected override async Task<Schema.Messages.IComposedMessageWithAI> HandleCoreAsync(IRequestInput input,
+        Schema.Messages.RequestComposeMessageWithAI obj)
     {
-        if (obj.Text == null || string.IsNullOrWhiteSpace(obj.Text.Text))
-        {
-            RpcErrors.RpcErrors400.InputTextEmpty.ThrowRpcError();
-        }
-
+        if (string.IsNullOrWhiteSpace(obj.Text?.Text)) RpcErrors.RpcErrors400.InputTextEmpty.ThrowRpcError();
         MessageEntityValidator.Validate(obj.Text!.Text, obj.Text.Entities);
-
-        if (obj.Tone is TInputAiComposeToneSingleUse { CustomPrompt: { Length: > 0 } customPrompt })
-        {
-            var promptLimit = appConfigHelper?.GetInt32Value("aicompose_tone_prompt_length_max", DefaultTonePromptLengthMax)
-                              ?? DefaultTonePromptLengthMax;
-            if (customPrompt.Length > promptLimit)
-            {
-                RpcErrors.RpcErrors400.InputTextTooLong.ThrowRpcError();
-            }
-        }
-
-        var tone = obj.Tone switch
-        {
-            TInputAiComposeToneDefault d => d.Tone,
-            TInputAiComposeToneSlug or TInputAiComposeToneID => await tones.PromptAsync(input, obj.Tone),
-            TInputAiComposeToneSingleUse su => su.CustomPrompt,
-            _ => null
-        };
-
-        return await aiTextService.ComposeAsync(
-            obj.Text.Text,
-            obj.Proofread,
-            obj.Emojify,
-            obj.TranslateToLang,
-            tone);
+        var edit = await AiEdit.ResolveAsync(input, obj.Proofread, obj.Emojify, obj.TranslateToLang, obj.Tone, tones, config);
+        return await quota.RunAsync(input, () => aiTextService.ComposeAsync(obj.Text, edit));
     }
 }

@@ -2,6 +2,6 @@
 
 public interface IDraftMessageConverter : ILayeredConverter
 {
-    TDraftMessage ToDraftMessage(IDraftReadModel draftReadModel);
-    TDraftMessage ToDraftMessage(Draft draft);
+    IDraftMessage ToDraftMessage(IDraftReadModel draftReadModel);
+    IDraftMessage ToDraftMessage(Draft draft);
 }

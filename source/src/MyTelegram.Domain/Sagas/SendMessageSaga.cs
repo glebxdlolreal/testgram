@@ -423,7 +423,15 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
 
         var replyTo = outMessageItem.InputReplyTo;
         var replyToMsgItems = outboxMessageItem.ReplyToMsgItems?.ToDictionary(k => k.UserId, v => v.MessageId) ?? new();
-        if (replyToMsgItems.TryGetValue(inboxOwnerUserId, out var replyToMsgId))
+        var hasReply = replyToMsgItems.TryGetValue(inboxOwnerUserId, out var replyToMsgId);
+        // A reply can arrive before the other mailbox's read model. The reserved remote root
+        // still addresses the correct topic when the individual target is unavailable.
+        if (!hasReply && outboxMessageItem.PrivateTopicPeerRoot is { } remoteRoot && replyTo is TInputReplyToMessage)
+        {
+            replyToMsgId = remoteRoot;
+            hasReply = true;
+        }
+        if (hasReply)
         {
             switch (replyTo)
             {
@@ -435,7 +443,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
                     {
                         Flags = inputReplyToMessage.Flags,
                         ReplyToMsgId = replyToMsgId,
-                        TopMsgId = inputReplyToMessage.TopMsgId,
+                        TopMsgId = outboxMessageItem.PrivateTopicPeerRoot ?? inputReplyToMessage.TopMsgId,
                         ReplyToPeerId = inputReplyToMessage.ReplyToPeerId,
                         QuoteText = inputReplyToMessage.QuoteText,
                         QuoteEntities = inputReplyToMessage.QuoteEntities,
@@ -450,7 +458,8 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
             }
         }
 
-        var inboxMessageId = await _idGenerator.NextIdAsync(IdType.MessageId, inboxOwnerUserId);
+        var inboxMessageId = outMessageItem.MessageAction is TMessageActionTopicCreate && outMessageItem.PrivateTopicPeerRoot.HasValue
+            ? outMessageItem.PrivateTopicPeerRoot.Value : await _idGenerator.NextIdAsync(IdType.MessageId, inboxOwnerUserId);
         var pts = await _idGenerator.NextIdAsync(IdType.Pts, inboxOwnerUserId);
         var aggregateId = MessageId.Create(inboxOwnerUserId, inboxMessageId);
         ReadOnlyMemory<byte>? encryptedData = null;
@@ -463,6 +472,8 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
             OwnerPeer = new Peer(PeerType.User, inboxOwnerUserId),
             ToPeer = toPeer,
             MessageId = inboxMessageId,
+            TopMsgId = outMessageItem.PrivateTopicPeerRoot ?? outMessageItem.TopMsgId,
+            PrivateTopicPeerRoot = outMessageItem.PrivateTopicPeerRoot.HasValue ? outMessageItem.TopMsgId : null,
             IsOut = false,
             InputReplyTo = replyTo,
             Pts = pts,

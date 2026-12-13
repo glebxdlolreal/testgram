@@ -111,7 +111,7 @@ internal static class MessageEntityValidator
     /// Schemes a <c>textUrl</c> may point at. Anything else (<c>javascript:</c>, <c>data:</c>) would
     /// be handed to the client's in-app browser, so it is refused here rather than in each client.
     /// </summary>
-    private static bool IsAllowedUrl(string url)
+    internal static bool IsAllowedUrl(string url)
     {
         var separator = url.IndexOf(':');
         if (separator < 0)

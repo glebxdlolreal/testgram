@@ -330,7 +330,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
         ToPeer = aggregateEvent.ToPeer;
         if (aggregateEvent.ClearDraft)
         {
-            Draft = null;
+            Draft = Draft?.AiStyle is { } style ? Draft.ForStyle(style, Draft.Date) : null;
         }
     }
 

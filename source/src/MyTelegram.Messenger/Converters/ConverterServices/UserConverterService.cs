@@ -83,6 +83,7 @@ public class UserConverterService(
                     : new IContactReadModel?[] { myContactReadModel, targetUserContactReadModel }.Where(p => p != null).Cast<IContactReadModel>().ToList());
         }
 
+        await BotForumSettings.ApplyAsync(mongoDatabase, [user]);
         return user;
     }
 
@@ -293,8 +294,10 @@ public class UserConverterService(
             ? blockCacheAppService.GetBlockedByUserIds(request.UserId, [userReadModel.UserId]) ?? []
             : [];
 
-        return ToUserCore(request, userReadModel, photos, contactReadModel, targetUserContactReadModel,
+        var user = ToUserCore(request, userReadModel, photos, contactReadModel, targetUserContactReadModel,
             privacyReadModels, blockedByOwnerIds: blockedByOwnerIds);
+        BotForumSettings.Apply(mongoDatabase, [user]);
+        return user;
     }
 
     public async Task<List<TUser>> ToUserListAsync(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IUserReadModel> userReadModels, IReadOnlyCollection<IPhotoReadModel>? photoReadModels = null,
@@ -360,6 +363,7 @@ public class UserConverterService(
             users.Add(user);
         }
 
+        await BotForumSettings.ApplyAsync(mongoDatabase, users);
         return users;
     }
 
@@ -402,6 +406,7 @@ public class UserConverterService(
             users.Add(user);
         }
 
+        BotForumSettings.Apply(mongoDatabase, users);
         return users;
     }
 

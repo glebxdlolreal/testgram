@@ -39,7 +39,7 @@ internal static class BusinessConnectionRightsMap
             RequestSendMedia r => new(p => p.Reply, r.Peer, true),
             RequestSendMultiMedia r => new(p => p.Reply, r.Peer, true),
             RequestEditMessage r => new(p => p.Reply, r.Peer),
-            RequestSetTyping r => new(p => p.Reply, r.Peer),
+            RequestSetTyping r => new(p => p.Reply, r.Peer, NeedsRecentIncomingMessage: true),
             RequestUpdatePinnedMessage r => new(p => p.Reply, r.Peer),
             MyTelegram.Schema.Messages.RequestSendReaction r => new(p => p.Reply, r.Peer),
             MyTelegram.Schema.Messages.RequestReadHistory r => new(p => p.ReadMessages, r.Peer),

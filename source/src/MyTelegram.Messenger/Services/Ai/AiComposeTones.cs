@@ -14,11 +14,14 @@ public interface IAiComposeTones
     Task<IAiComposeTone> UpdateAsync(IRequestInput input, RequestUpdateTone request);
     Task<IBool> SaveAsync(IRequestInput input, IInputAiComposeTone reference, bool remove);
     Task<IBool> DeleteAsync(IRequestInput input, IInputAiComposeTone reference);
+    Task<IAiComposeToneExample> ExampleAsync(IRequestInput input, IInputAiComposeTone reference, int index);
+    Task<TAiComposeTone?> PreviewAsync(string slug);
     Task<string> PromptAsync(IRequestInput input, IInputAiComposeTone reference);
 }
 
 internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config, IUserAppService users,
-    IUserConverterService converter, IAccessHashHelper2 hashes) : IAiComposeTones, ITransientDependency
+    IUserConverterService converter, IAccessHashHelper2 hashes, IAiTextService ai,
+    ITranslationCache cache, IObjectMessageSender updates) : IAiComposeTones, ITransientDependency
 {
     private readonly IMongoCollection<BsonDocument> accounts = db.GetCollection<BsonDocument>("ai_compose_tones");
     private static readonly FilterDefinitionBuilder<BsonDocument> F = Builders<BsonDocument>.Filter;
@@ -32,11 +35,14 @@ internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config,
         var tone = new BsonDocument
         {
             ["Id"] = id, ["Slug"] = Guid.NewGuid().ToString("N"), ["Title"] = request.Title,
-            ["Prompt"] = request.Prompt, ["EmojiId"] = request.EmojiId, ["DisplayAuthor"] = request.DisplayAuthor,
+            ["Prompt"] = request.Prompt, ["EmojiId"] = request.EmojiId == 0 ? AiToneCatalog.DefaultIcon : request.EmojiId, ["DisplayAuthor"] = request.DisplayAuthor,
             ["Owner"] = input.UserId
         };
         await AddAsync(input.UserId, tone);
-        return WithAccessHash(input, ToTl(tone, input.UserId));
+        await NotifyAsync([input.UserId]);
+        var created = ToTl(tone, input.UserId);
+        created.InstallsCount = 0;
+        return WithAccessHash(input, created);
     }
 
     private void Validate(string? title, string? prompt)
@@ -99,10 +105,12 @@ internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config,
         TVector<IAiComposeTone> tones = [];
         if (reference != null)
         {
-            tones.Add(ToTl(await ResolveAsync(input, reference), input.UserId));
+            tones.Add(reference is TInputAiComposeToneDefault builtin ? ((await ai.GetDefaultTonesAsync()).FirstOrDefault(t => t.Tone == builtin.Tone) ?? throw new RpcException(Invalid))
+                : ToTl(await ResolveAsync(input, reference), input.UserId));
         }
         else
         {
+            foreach (var builtin in await ai.GetDefaultTonesAsync()) tones.Add(builtin);
             var entries = Entries(await accounts.Find(F.Eq("_id", input.UserId)).FirstOrDefaultAsync()).Reverse().ToList();
             var ids = entries.Where(e => !e.Contains("Owner")).Select(e => e["Id"].ToInt64()).ToArray();
             var installed = new Dictionary<long, BsonDocument>();
@@ -117,6 +125,16 @@ internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config,
                 var tone = entry.Contains("Owner") ? entry : installed.GetValueOrDefault(entry["Id"].ToInt64());
                 if (tone != null) tones.Add(ToTl(tone, input.UserId));
             }
+        }
+        var custom = tones.OfType<TAiComposeTone>().ToList();
+        if (custom.Count > 0)
+        {
+            var ids = custom.Select(t => t.Id).ToHashSet();
+            var rows = await accounts.Find(F.In("Entries.Id", ids))
+                .Project(Builders<BsonDocument>.Projection.Include("Entries.Id").Include("Entries.Owner")).ToListAsync();
+            var counts = rows.SelectMany(Entries).Where(e => !e.Contains("Owner") && ids.Contains(e["Id"].ToInt64()))
+                .GroupBy(e => e["Id"].ToInt64()).ToDictionary(g => g.Key, g => g.Count());
+            foreach (var tone in custom) tone.InstallsCount = counts.GetValueOrDefault(tone.Id);
         }
         // Hash the ordered visible fields before stamping session-specific access hashes.
         var version = BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(tones.ToBytes()!));
@@ -148,13 +166,12 @@ internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config,
     public async Task<IBool> SaveAsync(IRequestInput input, IInputAiComposeTone reference, bool remove)
     {
         var tone = await ResolveAsync(input, reference);
-        if (tone["Owner"].ToInt64() != input.UserId)
-        {
-            if (remove)
-                await accounts.UpdateOneAsync(F.Eq("_id", input.UserId), U.PullFilter("Entries", F.Eq("Id", tone["Id"])));
-            else
-                await AddAsync(input.UserId, new BsonDocument("Id", tone["Id"]));
-        }
+        if (tone["Owner"].ToInt64() == input.UserId) new RpcError(400, "AICOMPOSE_TONE_CREATOR").ThrowRpcError();
+        if (remove)
+            await accounts.UpdateOneAsync(F.Eq("_id", input.UserId), U.PullFilter("Entries", F.Eq("Id", tone["Id"])));
+        else
+            await AddAsync(input.UserId, new BsonDocument("Id", tone["Id"]));
+        await NotifyAsync((await ViewersAsync(tone["Id"])).Append(input.UserId));
         return new TBoolTrue();
     }
 
@@ -168,16 +185,65 @@ internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config,
         if (request.Prompt != null) updates.Add(U.Set("Entries.$.Prompt", request.Prompt));
         if (request.EmojiId is { } icon) updates.Add(U.Set("Entries.$.EmojiId", icon));
         if (request.DisplayAuthor is { } display) updates.Add(U.Set("Entries.$.DisplayAuthor", display));
-        if (updates.Count > 0)
-            await accounts.UpdateOneAsync(F.Eq("_id", input.UserId) & F.Eq("Entries.Id", tone["Id"]), U.Combine(updates));
-        return WithAccessHash(input, ToTl(await ResolveAsync(input, request.Tone), input.UserId));
+        if (updates.Count == 0) new RpcError(400, "AICOMPOSE_CHANGES_EMPTY").ThrowRpcError();
+        var result = await accounts.UpdateOneAsync(F.Eq("_id", input.UserId) & F.Eq("Entries.Id", tone["Id"]), U.Combine(updates));
+        if (result.MatchedCount == 0) Invalid.ThrowRpcError();
+        if (result.ModifiedCount == 0) new RpcError(400, "AICOMPOSE_CHANGES_EMPTY").ThrowRpcError();
+        await NotifyAsync(await ViewersAsync(tone["Id"]));
+        return ((TTones)await GetAsync(input, request.Tone, 0)).Tones.Single();
     }
 
     public async Task<IBool> DeleteAsync(IRequestInput input, IInputAiComposeTone reference)
     {
         var tone = await ResolveAsync(input, reference);
         if (tone["Owner"].ToInt64() != input.UserId) Invalid.ThrowRpcError();
+        var viewers = await ViewersAsync(tone["Id"]);
         await accounts.UpdateManyAsync(F.Eq("Entries.Id", tone["Id"]), U.PullFilter("Entries", F.Eq("Id", tone["Id"])));
+        await NotifyAsync(viewers);
         return new TBoolTrue();
+    }
+
+    private async Task<List<long>> ViewersAsync(BsonValue id) =>
+        (await accounts.Find(F.Eq("Entries.Id", id)).Project(Builders<BsonDocument>.Projection.Include("_id"))
+            .ToListAsync()).Select(r => r["_id"].ToInt64()).ToList();
+
+    private async Task NotifyAsync(IEnumerable<long> userIds)
+    {
+        var update = new TUpdateShort { Update = new TUpdateAiComposeTones(), Date = DateTime.UtcNow.ToTimestamp() };
+        foreach (var id in userIds.Distinct()) await updates.PushMessageToPeerAsync(id.ToUserPeer(), update);
+    }
+
+    public async Task<TAiComposeTone?> PreviewAsync(string slug)
+    {
+        var match = F.Eq("Slug", slug) & F.Exists("Owner");
+        var row = await accounts.Find(F.ElemMatch("Entries", match))
+            .Project(Builders<BsonDocument>.Projection.ElemMatch("Entries", match)).FirstOrDefaultAsync();
+        return row == null ? null : ToTl(Entries(row).Single(), 0);
+    }
+
+    private static readonly string[] Samples =
+    [
+        "Can we meet tomorrow to talk about the project?",
+        "Thanks for your help today. I really appreciate it.",
+        "The train is running late, so I will be there in ten minutes."
+    ];
+
+    public async Task<IAiComposeToneExample> ExampleAsync(IRequestInput input, IInputAiComposeTone reference, int index)
+    {
+        if ((uint)index >= Samples.Length) Invalid.ThrowRpcError();
+        if (reference is TInputAiComposeToneDefault builtin)
+            return await ai.GetDefaultExampleAsync(builtin.Tone, index);
+        var prompt = await PromptAsync(input, reference);
+        var original = new TTextWithEntities { Text = Samples[index], Entities = [] };
+        var key = cache.BuildKey(original.Text, null, "ai-local-tone-example", prompt, true);
+        var cached = await cache.GetAsync(key);
+        ITextWithEntities transformed;
+        if (cached != null) transformed = new TTextWithEntities { Text = cached.Text, Entities = cached.Entities };
+        else
+        {
+            transformed = (await ai.ComposeAsync(original, new AiEdit(false, false, null, null, prompt))).ResultText;
+            await cache.SetAsync(key, new TranslatedText(transformed.Text, transformed.Entities));
+        }
+        return new TAiComposeToneExample { From = original, To = transformed };
     }
 }

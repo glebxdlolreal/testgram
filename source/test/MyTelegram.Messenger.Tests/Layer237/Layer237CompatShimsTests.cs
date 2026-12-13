@@ -670,8 +670,8 @@ public class Layer237CompatShimsTests
     {
         var observedTones = new List<string?>();
         var aiService = new Mock<IAiTextService>();
-        aiService.Setup(s => s.ComposeAsync("hello", false, false, null, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Callback<string, bool, bool, string?, string?, CancellationToken>((_, _, _, _, tone, _) => observedTones.Add(tone))
+        aiService.Setup(s => s.ComposeAsync(It.IsAny<ITextWithEntities>(), It.IsAny<AiEdit>(), It.IsAny<CancellationToken>()))
+            .Callback<ITextWithEntities, AiEdit, CancellationToken>((_, edit, _) => observedTones.Add(edit.Tone ?? edit.SingleUsePrompt))
             .ReturnsAsync(new TComposedMessageWithAI
             {
                 ResultText = new TTextWithEntities { Text = "Hello!", Entities = [] }
@@ -680,7 +680,11 @@ public class Layer237CompatShimsTests
         var savedTones = new Mock<IAiComposeTones>();
         savedTones.Setup(s => s.PromptAsync(It.IsAny<IRequestInput>(), It.IsAny<TInputAiComposeToneSlug>())).ReturnsAsync("write like a pirate");
         savedTones.Setup(s => s.PromptAsync(It.IsAny<IRequestInput>(), It.IsAny<TInputAiComposeToneID>())).ReturnsAsync("keep it brief");
-        var handler = new ComposeMessageWithAIHandler(aiService.Object, savedTones.Object);
+        var quota = new Mock<IAiEditorQuota>();
+        quota.Setup(x => x.RunAsync(It.IsAny<IRequestInput>(), It.IsAny<Func<Task<IComposedMessageWithAI>>>()))
+            .Returns((IRequestInput _, Func<Task<IComposedMessageWithAI>> compose) => compose());
+        using var config = new MyTelegram.Messenger.Services.Impl.AppConfigHelper();
+        var handler = new ComposeMessageWithAIHandler(aiService.Object, savedTones.Object, config, quota.Object);
         var text = new TTextWithEntities { Text = "hello", Entities = [] };
 
         IInputAiComposeTone?[] tones =
@@ -697,6 +701,7 @@ public class Layer237CompatShimsTests
             await handler.HandleAsync(CreateInput(UserId), new RequestComposeMessageWithAI
             {
                 Text = text,
+                Proofread = tone == null,
                 Tone = tone
             });
         }

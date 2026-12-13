@@ -484,7 +484,7 @@ public class BlockApiTests
             pushes,
             blocks,
             Mock.Of<IChannelAppService>(),
-            Mock.Of<IEmojiInteractionMsgIdMapper>());
+            Mock.Of<IEmojiInteractionMsgIdMapper>(), Mock.Of<MyTelegram.Messenger.Services.Bots.ILiveDraftService>());
 
         // Blocked user B typing to A -> 403 USER_IS_BLOCKED.
         var ex = await Should.ThrowAsync<RpcException>(() =>

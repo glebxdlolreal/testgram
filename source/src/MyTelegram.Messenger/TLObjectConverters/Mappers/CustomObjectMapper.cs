@@ -76,10 +76,11 @@ public class CustomObjectMapper : ILayeredMapper,
             0,
             source.Limit,
             null,
-            null,
+            source.Peer,
             source.SelfUserId,
             0,
             source.ReplyToMsgId,
+            GeneralBotTopic: source.GeneralBotTopic,
             // A thread page is bounded exactly like a history page: messages.getReplies carries
             // max_id/min_id and offset_date. See https://corefork.telegram.org/api/threads
             MinDate: source.MinDate,

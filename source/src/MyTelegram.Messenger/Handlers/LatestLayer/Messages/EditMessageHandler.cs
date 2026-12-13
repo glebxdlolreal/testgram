@@ -80,7 +80,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
     IPaidMediaService paidMediaService,
     IChannelAppService? channelAppService = null,
     IAppConfigHelper? appConfigHelper = null,
-    IWebPageScraperService? webPageScraperService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
+    IWebPageScraperService? webPageScraperService = null, Services.Ai.IRichMessageService? richMessages = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessage, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestEditMessage obj)
     {
@@ -345,7 +345,7 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         var messageTextEdited = obj.Message != null;
         if (obj.Message != null)
         {
-            if (obj.Message.Length == 0 && !hasEffectiveMedia)
+            if (obj.Message.Length == 0 && !hasEffectiveMedia && obj.RichMessage == null)
             {
                 RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
             }
@@ -392,7 +392,8 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         var hashtags = messageTextEdited
             ? (string.IsNullOrEmpty(obj.Message) ? [] : messageAppService.GetHashtags(obj.Message))
             : messageReadModel.Hashtags;
-        var command = new EditOutboxMessageCommand(MessageId.Create(ownerPeerId, obj.Id, obj.QuickReplyShortcutId.HasValue), input.ToRequestInfo(), obj.Id, message, CurrentDate, entities, media, obj.ReplyMarkup, obj.InvertMedia, hashtags, encryptedData, inboxMessageEncryptedData);
+        var command = new EditOutboxMessageCommand(MessageId.Create(ownerPeerId, obj.Id, obj.QuickReplyShortcutId.HasValue), input.ToRequestInfo(), obj.Id, message, CurrentDate, entities, media, obj.ReplyMarkup, obj.InvertMedia, hashtags, encryptedData, inboxMessageEncryptedData,
+            richMessage: obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage));
         await commandBus.PublishAsync(command);
 
         // Create admin log for channel message edit
@@ -533,12 +534,14 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         }
 
         var item = document.Item;
+        if (obj.RichMessage != null || obj.Message != null)
+            item = item with { RichMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage) };
         if (obj.Message != null)
         {
             if (obj.Message.Length == 0)
             {
                 var effectiveScheduledMedia = media ?? item.Media;
-                if (effectiveScheduledMedia is null or TMessageMediaEmpty)
+                if (item.RichMessage == null && effectiveScheduledMedia is (null or TMessageMediaEmpty))
                 {
                     RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
                 }

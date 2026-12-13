@@ -25,6 +25,18 @@ namespace MyTelegram.Messenger.Tests.Drafts;
 /// </summary>
 public class DraftUpdateTests
 {
+    [Fact]
+    public void Dialog_events_round_trip_style_and_legacy_draft_payloads()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(MyTelegram.Draft.ForStyle([1, 2, 3], 42));
+        var stored = System.Text.Json.JsonSerializer.Deserialize<Draft>(json)!;
+        Assert.Equal(new byte[] { 1, 2, 3 }, stored.AiStyle);
+        Assert.True(stored.StyleOnly);
+        var old = System.Text.Json.JsonSerializer.Deserialize<Draft>("""{"Message":"existing","Date":42}""")!;
+        Assert.Equal("existing", old.Message);
+        Assert.Null(old.AiStyle);
+    }
+
     private const long OwnerUserId = 2_000_001;
     private const long AuthKeyId = 777;
     private static readonly Peer UserPeer = new(PeerType.User, 3_000_002);

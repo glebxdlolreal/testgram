@@ -333,6 +333,7 @@ public class ScheduledMessageStore(
             noForwards: item.NoForwards,
             fromScheduled: true)
         {
+            RichMessage = item.RichMessage,
             PaidSuggestedPostStars = item.PaidSuggestedPostStars,
             PaidSuggestedPostTon = item.PaidSuggestedPostTon
         };

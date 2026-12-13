@@ -1,17 +1,15 @@
+using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetRichMessageHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetRichMessage, MyTelegram.Schema.Messages.IMessages>, IObjectHandler
+/// <summary>Fetch the full rich message. See https://core.telegram.org/method/messages.getRichMessage</summary>
+internal sealed class GetRichMessageHandler(IAiMessageAccess access, IMessageAppService messages, IGetHistoryConverterService converter)
+    : RpcResultObjectHandler<RequestGetRichMessage, IMessages>
 {
-    protected override Task<MyTelegram.Schema.Messages.IMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetRichMessage obj)
+    protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, RequestGetRichMessage obj)
     {
-        throw new NotImplementedException();
+        var (peer, rows) = await access.ReadAsync(input, obj.Peer, [obj.Id]);
+        var output = await messages.GetMessagesAsync(new GetMessagesInput(input.UserId, rows[0].OwnerPeerId, [obj.Id], peer));
+        return converter.ToMessages(input, output);
     }
 }
-

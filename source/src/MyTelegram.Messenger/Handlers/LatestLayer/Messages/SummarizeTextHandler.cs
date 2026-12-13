@@ -1,119 +1,27 @@
-using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>
-/// Summarize the text of an existing message using AI.
-/// Possible errors
-/// Code Type Description
-/// 400 CHANNEL_INVALID The provided channel is invalid.
-/// 400 CHANNEL_PRIVATE You haven't joined this channel/supergroup.
-/// 400 FEATURE_DISABLED AI summarization is disabled or not configured on this server.
-/// 400 MESSAGE_EMPTY The specified message has no text to summarize.
-/// 400 MSG_ID_INVALID Invalid message ID provided.
-/// 400 PEER_ID_INVALID The provided peer id is invalid.
-/// <para><c>See <a href="https://corefork.telegram.org/method/messages.summarizeText"/> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ✔] [Bot ✖] [Anonymous ✖]
-/// </remarks>
-internal sealed class SummarizeTextHandler(
-    IQueryProcessor queryProcessor,
-    IPeerHelper peerHelper,
-    IChannelAppService channelAppService,
-    IAiTextService aiTextService,
-    IAccessHashHelper2? accessHashHelper = null,
-    IMessageConverterService? messageConverterService = null,
-    IAppConfigHelper? appConfigHelper = null)
-    : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSummarizeText, MyTelegram.Schema.ITextWithEntities>
+/// <summary>Summarize a message visible to the caller. See https://core.telegram.org/method/messages.summarizeText</summary>
+internal sealed class SummarizeTextHandler(IAiMessageAccess access, IAiTextService ai,
+    IMessageConverterService converter, IAppConfigHelper config, ITranslationCache cache)
+    : RpcResultObjectHandler<RequestSummarizeText, ITextWithEntities>
 {
-    protected override async Task<MyTelegram.Schema.ITextWithEntities> HandleCoreAsync(
-        IRequestInput input,
-        MyTelegram.Schema.Messages.RequestSummarizeText obj)
+    protected override async Task<ITextWithEntities> HandleCoreAsync(IRequestInput input, RequestSummarizeText obj)
     {
-        if (appConfigHelper != null && !appConfigHelper.GetBoolValue("summarize_enabled", true))
-        {
-            AiTextService.FeatureDisabledError.ThrowRpcError();
-        }
-
-        if (obj.Peer == null)
-        {
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-        }
-
-        if (accessHashHelper != null)
-        {
-            await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
-        }
-
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        if (peer == null || peer.PeerType == PeerType.Empty)
-        {
-            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
-        }
-
-        if (obj.Id <= 0)
-        {
-            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
-        }
-
-        if (peer!.PeerType == PeerType.Channel)
-        {
-            var channelReadModel = await channelAppService.GetAsync((long?)peer.PeerId);
-            if (channelReadModel == null)
-            {
-                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-            }
-
-            if (!await channelAppService.HasReadAccessAsync(input.UserId, channelReadModel!))
-            {
-                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
-            }
-        }
-
-        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
-        var messageReadModel = await queryProcessor.ProcessAsync(
-            new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.Id));
-
-        if (messageReadModel == null || !BelongsToPeer(messageReadModel, peer, input.UserId))
-        {
-            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
-        }
-
-        var messageText = messageReadModel!.Message;
-        if (string.IsNullOrWhiteSpace(messageText) &&
-            messageReadModel.EncryptedData is { Length: > 0 } &&
-            messageConverterService != null)
-        {
-            messageText = messageConverterService.DecryptMessage(
-                messageReadModel.OwnerPeerId,
-                messageReadModel.MessageId,
-                messageReadModel.EncryptedData);
-        }
-
-        if (string.IsNullOrWhiteSpace(messageText))
-        {
-            RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
-        }
-
-        return await aiTextService.SummarizeAsync(messageText, obj.ToLang, obj.Tone);
-    }
-
-    private static bool BelongsToPeer(IMessageReadModel message, Peer peer, long selfUserId)
-    {
-        return peer.PeerType switch
-        {
-            PeerType.Channel => message.ToPeerId == 0 || message.ToPeerId == peer.PeerId,
-            PeerType.Chat => message.ToPeerId == 0 || message.ToPeerId == peer.PeerId,
-            PeerType.Self => (message.ToPeerId == 0 && message.SenderPeerId == 0) ||
-                             (message.ToPeerId == selfUserId &&
-                              (message.SenderPeerId == selfUserId || message.SenderUserId == selfUserId)),
-            PeerType.User => (message.ToPeerId == 0 && message.SenderPeerId == 0) ||
-                             message.ToPeerId == peer.PeerId ||
-                             message.SenderPeerId == peer.PeerId ||
-                             message.SenderUserId == peer.PeerId,
-            _ => false
-        };
+        if (!config.GetBoolValue("summarize_enabled", true)) AiTextService.FeatureDisabledError.ThrowRpcError();
+        var (_, rows) = await access.ReadAsync(input, obj.Peer, [obj.Id]);
+        var message = rows[0];
+        var text = message.Message;
+        if (message.EncryptedData is { Length: > 0 } encrypted &&
+            !converter.TryDecryptMessage(message.OwnerPeerId, message.MessageId, encrypted, out text))
+            AiTextService.AiRequestFailedError.ThrowRpcError();
+        if (string.IsNullOrWhiteSpace(text)) RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
+        var language = string.IsNullOrWhiteSpace(obj.ToLang) ? SummaryLanguage.Detect(text) : obj.ToLang.Trim();
+        var key = cache.BuildKey(text, null, "summary:" + language, obj.Tone, true);
+        if (await cache.GetAsync(key) is { } hit) return new TTextWithEntities { Text = hit.Text, Entities = hit.Entities };
+        var result = await ai.SummarizeAsync(text, language, obj.Tone);
+        await cache.SetAsync(key, new TranslatedText(result.Text, result.Entities));
+        return result;
     }
 }

@@ -44,7 +44,8 @@ public sealed partial class TelegramLinkWebPageResolver(
     IBotAppStore botAppStore,
     IBusinessChatLinkStore businessChatLinkStore,
     IStarGiftCollectionService starGiftCollectionService,
-    ILogger<TelegramLinkWebPageResolver> logger)
+    ILogger<TelegramLinkWebPageResolver> logger,
+    Ai.IAiComposeTones? aiTones = null)
     : ITelegramLinkWebPageResolver, ITransientDependency
 {
     private const int MaxDescriptionLength = 1024;
@@ -282,10 +283,14 @@ public sealed partial class TelegramLinkWebPageResolver(
             return null;
         }
 
-        // 16. /addstyle/{slug} — AI compose tones have no server-side persistence yet; never fabricate stubs.
+        // 16. Shared AI compose tone.
         if (s0.Equals("addstyle", StringComparison.OrdinalIgnoreCase))
         {
-            return null;
+            if (segments.Length != 2 || aiTones == null || await aiTones.PreviewAsync(segments[1]) is not { } tone)
+                return null;
+            var preview = CreateBaseWebPage(link, "telegram_aicomposetone", DefaultSiteName, tone.Title, null);
+            if (tone.EmojiId is { } icon) preview.Attributes = [new TWebPageAttributeAiComposeTone { EmojiId = icon }];
+            return preview;
         }
 
         // 17. Other reserved non-previewable internal routes (login, confirmphone, proxy, socks, invoice, $slug, etc.)
