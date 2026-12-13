@@ -173,13 +173,19 @@ public sealed class StarGiftPurchaseService(
     public async Task<Dictionary<long, StarGiftTlExtras>> ExtrasAsync(long userId, IReadOnlyCollection<StarGiftDocument> gifts)
     {
         var ids = gifts.Select(g => g.GiftId).ToList();
+        // The catalogue shares one TL flag for count and floor. Quote TON in Stars for
+        // display only, leaving the actual listing currency and checkout amount intact.
+        var starsPerNanoton = UniqueStarGiftHelper.StarsPerNanoton(appConfigHelper);
         var resale = await mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
             .Aggregate()
-            .Match(Builders<UniqueStarGiftDocument>.Filter.In(d => d.GiftId, ids) &
-                   Builders<UniqueStarGiftDocument>.Filter.Gt(d => d.ResellStars, 0L) &
-                   Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.ResaleTonOnly, true) &
-                   Builders<UniqueStarGiftDocument>.Filter.Ne(d => d.Burned, true))
-            .Group(d => d.GiftId, g => new { GiftId = g.Key, Count = g.Count(), Min = g.Min(x => x.ResellStars) })
+            .Match(StarGiftResaleService.Listings(ids))
+            .Group(d => d.GiftId, g => new
+            {
+                GiftId = g.Key,
+                Count = g.Count(),
+                Min = g.Min(x => x.ResellStars > 0 && !x.ResaleTonOnly
+                    ? x.ResellStars : (long)Math.Ceiling(x.ResellTon * starsPerNanoton))
+            })
             .ToListAsync();
         var resaleById = resale.ToDictionary(r => r.GiftId);
 

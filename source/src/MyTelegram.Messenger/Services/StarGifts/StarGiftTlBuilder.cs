@@ -7,7 +7,7 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 /// </summary>
 /// <param name="PerUserRemains">How many more gifts of this type the caller may still buy.</param>
 /// <param name="ResaleCount">Collectibles of this type currently listed for resale.</param>
-/// <param name="ResellMinStars">Cheapest Stars resale listing of this type.</param>
+/// <param name="ResellMinStars">Lowest resale price expressed in Stars.</param>
 /// <param name="UpgradeVariants">Number of collectible variants for this gift type.</param>
 public sealed record StarGiftTlExtras(
     int? PerUserRemains = null,

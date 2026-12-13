@@ -4,10 +4,20 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 
 public static class UniqueStarGiftHelper
 {
+    internal static double StarsPerNanoton(IAppConfigHelper? appConfigHelper)
+    {
+        var starsRate = appConfigHelper?.GetInt64Value("stars_usd_sell_rate_x1000", UniqueStarGiftHelper.StarsUsdSellRateX1000) ?? 0;
+        var tonRate = appConfigHelper?.GetDoubleValue("ton_usd_rate", StarGiftOfferService.TonUsdRate) ?? 0;
+        if (starsRate <= 0) starsRate = UniqueStarGiftHelper.StarsUsdSellRateX1000;
+        if (tonRate <= 0) tonRate = StarGiftOfferService.TonUsdRate;
+        return tonRate * 100_000 / starsRate / 1_000_000_000;
+    }
+
     public static TStarGiftUnique ToTl(
         UniqueStarGiftDocument doc,
         Func<long, bool>? documentExists = null,
-        bool? themeAvailableOverride = null)
+        bool? themeAvailableOverride = null,
+        IAppConfigHelper? appConfigHelper = null)
     {
         var attrs = new TVector<IStarGiftAttribute>();
         var sourceAttributes = EnsureRenderableAttributeSet(doc.Attributes);
@@ -67,18 +77,16 @@ public static class UniqueStarGiftHelper
             });
         }
 
-        // Build Layer 206 resale-amount vector. A unique gift may be listed
-        // simultaneously in Stars and/or TON; the vector may contain 0, 1 or 2
-        // entries. When ResaleTonOnly is set we emit only the TON amount.
+        // TDLib expects Stars first and nanotons second, including on TON-only sales.
+        var tonOnly = doc.ResellTon > 0 && (doc.ResaleTonOnly || doc.ResellStars <= 0);
         TVector<IStarsAmount>? resellAmount = null;
-        if (doc.ResellStars > 0 || doc.ResellTon > 0)
+        if (!doc.Burned && (tonOnly || doc.ResellStars > 0 && !doc.ResaleTonOnly))
         {
-            resellAmount = new TVector<IStarsAmount>();
-            if (doc.ResellStars > 0 && !doc.ResaleTonOnly)
-                resellAmount.Add(new TStarsAmount { Amount = doc.ResellStars, Nanos = 0 });
-            if (doc.ResellTon > 0)
-                resellAmount.Add(new TStarsTonAmount { Amount = doc.ResellTon });
-            if (resellAmount.Count == 0) resellAmount = null;
+            var rate = StarsPerNanoton(appConfigHelper);
+            resellAmount = [
+                new TStarsAmount { Amount = tonOnly ? (long)Math.Ceiling(doc.ResellTon * rate) : doc.ResellStars, Nanos = 0 },
+                new TStarsTonAmount { Amount = doc.ResellTon > 0 ? doc.ResellTon : (long)Math.Ceiling(doc.ResellStars / rate) }
+            ];
         }
 
         var valueStars = doc.LastResaleStars is > 0 ? doc.LastResaleStars.Value : doc.InitialSaleStars;
@@ -108,8 +116,8 @@ public static class UniqueStarGiftHelper
             Attributes = attrs,
             AvailabilityIssued = doc.AvailabilityIssued,
             AvailabilityTotal = doc.AvailabilityTotal,
-            ResellAmount = doc.Burned ? null : resellAmount,
-            ResaleTonOnly = doc.ResaleTonOnly && resellAmount != null,
+            ResellAmount = resellAmount,
+            ResaleTonOnly = tonOnly && resellAmount != null,
             // value_* is a fiat estimate: the last price paid, converted with stars_usd_sell_rate_x1000.
             ValueAmount = valueStars > 0 ? StarsToUsdCents(valueStars) : null,
             ValueCurrency = valueStars > 0 ? "USD" : null,

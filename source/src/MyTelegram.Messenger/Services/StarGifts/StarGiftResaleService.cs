@@ -12,6 +12,15 @@ public interface IStarGiftResaleService
 public sealed class StarGiftResaleService(IMongoDatabase mongoDatabase, IUserConverterService userConverterService,
     IChatConverterService chatConverterService, IAppConfigHelper appConfigHelper) : IStarGiftResaleService, ITransientDependency
 {
+    internal static FilterDefinition<UniqueStarGiftDocument> Listings(IEnumerable<long> ids, bool starsOnly = false, bool tonOnly = false)
+    {
+        var f = Builders<UniqueStarGiftDocument>.Filter;
+        var stars = f.Gt(d => d.ResellStars, 0L) & f.Ne(d => d.ResaleTonOnly, true);
+        var ton = f.Gt(d => d.ResellTon, 0L);
+        return f.In(d => d.GiftId, ids) & f.Ne(d => d.Burned, true) &
+            (starsOnly ? stars : tonOnly ? ton : stars | ton);
+    }
+
     public async Task<IResaleStarGifts> SearchAsync(IRequestInput input, RequestGetResaleStarGiftsMerged obj, bool forCraft = false, bool merged = true)
     {
         var ids = obj.GiftIds.Distinct().Order().ToArray();
@@ -23,11 +32,7 @@ public sealed class StarGiftResaleService(IMongoDatabase mongoDatabase, IUserCon
             .Find(Builders<StarGiftDocument>.Filter.In(d => d.GiftId, ids)).SortBy(d => d.GiftId).ToListAsync();
         if (types.Count != ids.Length) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
-        var f = Builders<UniqueStarGiftDocument>.Filter;
-        var stars = f.Gt(d => d.ResellStars, 0L) & f.Ne(d => d.ResaleTonOnly, true);
-        var ton = f.Gt(d => d.ResellTon, 0L);
-        var filter = f.In(d => d.GiftId, ids) & f.Ne(d => d.Burned, true) &
-            (obj.StarsOnly ? stars : obj.TonOnly ? ton : stars | ton);
+        var filter = Listings(ids, obj.StarsOnly, obj.TonOnly);
         var query = obj.Query?.Trim();
         var candidates = await mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts").Find(filter).ToListAsync();
         var includeAttributes = obj.AttributesHash.HasValue && string.IsNullOrEmpty(obj.Offset);
@@ -108,7 +113,7 @@ public sealed class StarGiftResaleService(IMongoDatabase mongoDatabase, IUserCon
         return new TResaleStarGifts
         {
             Count = matching.Count,
-            Gifts = new TVector<IStarGift>(page.Select(d => (IStarGift)UniqueStarGiftHelper.ToTl(d))),
+            Gifts = new TVector<IStarGift>(page.Select(d => (IStarGift)UniqueStarGiftHelper.ToTl(d, appConfigHelper: appConfigHelper))),
             NextOffset = skip + page.Count < matching.Count ? (skip + page.Count).ToString() : null,
             Attributes = attributes,
             AttributesHash = attributesHash,

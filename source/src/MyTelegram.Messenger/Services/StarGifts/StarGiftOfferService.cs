@@ -32,7 +32,7 @@ public sealed class StarGiftOfferService(
     IAppConfigHelper? appConfigHelper = null) : IStarGiftOfferService, ITransientDependency
 {
     /// <summary><c>ton_usd_rate</c> from the client configuration.</summary>
-    private const double TonUsdRate = 3.5293105384415675;
+    internal const double TonUsdRate = 3.5293105384415675;
 
     private IMongoCollection<StarGiftOfferDocument> Offers => mongoDatabase.GetCollection<StarGiftOfferDocument>("star-gift-offers");
     private IMongoCollection<UniqueStarGiftDocument> Uniques => mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts");

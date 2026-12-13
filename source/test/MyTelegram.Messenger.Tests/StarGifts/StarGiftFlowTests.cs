@@ -89,6 +89,35 @@ public class StarGiftFlowTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Catalogue_includes_TON_only_and_mixed_collections_without_double_counting()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var db = mongo.Database;
+        var ton = Gift(1);
+        ton.ResellStars = 0;
+        ton.ResaleTonOnly = true;
+        ton.ResellTon = 1_000_000_000;
+        var both = Gift(2, 8);
+        both.ResellTon = 2_000_000_000;
+        var legacy = Gift(3, 8);
+        legacy.ResellStars = 0;
+        legacy.ResellTon = 1_000_000_000;
+        var burned = Gift(4);
+        burned.Burned = true;
+        await Seed(db, ton, both, legacy, burned);
+        var purchases = new StarGiftPurchaseService(db, null!, null!, null!, null!, null!, null!);
+        var extras = await purchases.ExtrasAsync(Owner, [new() { GiftId = 7 }, new() { GiftId = 8 }]);
+        var listing = UniqueStarGiftHelper.ToTl(legacy).ToBytes()!.AsMemory().ToTObject<TStarGiftUnique>();
+        listing.ResaleTonOnly.ShouldBeTrue();
+        listing.ResellAmount![0].ShouldBeOfType<TStarsAmount>().Amount.ShouldBe(251L);
+        listing.ResellAmount[1].ShouldBeOfType<TStarsTonAmount>().Amount.ShouldBe(legacy.ResellTon);
+        extras[7].ResaleCount.ShouldBe(1L);
+        extras[7].ResellMinStars.ShouldBe(251L);
+        extras[8].ResaleCount.ShouldBe(2L);
+        extras[8].ResellMinStars.ShouldBe(152L);
+    }
+
+    [RequiresMongoDbFact]
     public async Task Merged_search_paginates_filtered_results_and_reuses_the_attribute_hash()
     {
         using var mongo = EmbeddedMongoServer.Start();
