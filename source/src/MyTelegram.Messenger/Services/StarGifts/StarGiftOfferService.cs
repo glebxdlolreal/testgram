@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
@@ -22,7 +23,7 @@ public interface IStarGiftOfferService
 public sealed class StarGiftOfferService(
     IMongoDatabase mongoDatabase,
     IPeerHelper peerHelper,
-    IQueryProcessor queryProcessor,
+    IPaidMessagesPolicyService paidMessagesPolicy,
     IMessageAppService messageAppService,
     IObjectMessageSender objectMessageSender,
     IStarGiftCollectibleService collectibles,
@@ -89,9 +90,8 @@ public sealed class StarGiftOfferService(
             return Empty();
         }
 
-        // Paid messages: the offer is a message to the owner and costs what any message would.
-        var gps = await queryProcessor.ProcessAsync(new GetGlobalPrivacySettingsQuery(unique.OwnerUserId));
-        var messagePrice = gps?.NoncontactPeersPaidStars ?? 0;
+        // Match the sender-specific price advertised by users.getFullUser before reserving funds.
+        var messagePrice = await paidMessagesPolicy.GetRequiredStarsToSendAsync(input.UserId, unique.OwnerUserId) ?? 0;
         if (messagePrice > 0 && (obj.AllowPaidStars ?? 0) < messagePrice)
         {
             RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)messagePrice);
