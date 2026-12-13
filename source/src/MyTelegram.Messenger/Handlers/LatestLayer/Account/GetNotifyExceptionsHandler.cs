@@ -16,7 +16,6 @@ internal sealed class GetNotifyExceptionsHandler(
     IPeerTopicNotifySettingsStore topicNotifySettingsStore,
     ILayeredService<IPeerNotifySettingsConverter> notifySettingsConverter,
     IUserAppService userAppService,
-    IChannelAppService channelAppService,
     IPhotoAppService photoAppService,
     IUserConverterService userConverterService,
     IChatConverterService chatConverterService)
@@ -150,10 +149,7 @@ internal sealed class GetNotifyExceptionsHandler(
         var chats = new List<IChat>();
         if (channelIds.Count > 0)
         {
-            var channelModels = await channelAppService.GetListAsync(channelIds.ToList());
-            var photos = await photoAppService.GetPhotosAsync(channelModels);
-            var tlChats = chatConverterService.ToChannelList(input, channelModels, photos, null);
-            chats.AddRange(tlChats);
+            chats.AddRange(await chatConverterService.GetChannelListAsync(input, channelIds.ToList()));
         }
 
         return new TUpdates

@@ -13,7 +13,6 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 internal sealed class GetAutoSaveSettingsHandler(
     IUserMediaSettingsStore mediaSettingsStore,
     IUserAppService userAppService,
-    IChannelAppService channelAppService,
     IPhotoAppService photoAppService,
     IUserConverterService userConverterService,
     IChatConverterService chatConverterService)
@@ -66,9 +65,7 @@ internal sealed class GetAutoSaveSettingsHandler(
         var chats = new TVector<IChat>();
         if (channelIds.Count > 0)
         {
-            var channelModels = await channelAppService.GetListAsync(channelIds.ToList());
-            var photos = await photoAppService.GetPhotosAsync(channelModels);
-            var tlChats = chatConverterService.ToChannelList(input, channelModels, photos, null);
+            var tlChats = await chatConverterService.GetChannelListAsync(input, channelIds.ToList());
             foreach (var c in tlChats) chats.Add(c);
         }
 

@@ -90,7 +90,10 @@ internal sealed class GetParticipantHandler(
         var userId = channelMemberReadModel?.UserId ?? input.UserId;
         var user = await userConverterService.GetUserAsync(input, userId, false, false);
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-        var r = chatConverterService.ToChannelParticipant(input, channelReadModel, photoReadModel, channelMemberReadModel!, user);
-        return r;
+        var viewerMembership = userId == input.UserId
+            ? channelMemberReadModel
+            : await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
+        return chatConverterService.ToChannelParticipant(input, channelReadModel, photoReadModel,
+            channelMemberReadModel!, viewerMembership, user);
     }
 }

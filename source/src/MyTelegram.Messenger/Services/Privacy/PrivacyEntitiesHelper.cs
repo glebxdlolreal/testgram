@@ -9,7 +9,6 @@ public interface IPrivacyEntitiesHelper
 
 public sealed class PrivacyEntitiesHelper(
     IUserAppService userAppService,
-    IChannelAppService channelAppService,
     IPhotoAppService photoAppService,
     IUserConverterService userConverterService,
     IChatConverterService chatConverterService) : IPrivacyEntitiesHelper, ITransientDependency
@@ -52,9 +51,7 @@ public sealed class PrivacyEntitiesHelper(
         var chats = new TVector<IChat>();
         if (chatIds.Count > 0)
         {
-            var channelModels = await channelAppService.GetListAsync(chatIds.ToList());
-            var photos = await photoAppService.GetPhotosAsync(channelModels);
-            var tlChats = chatConverterService.ToChannelList(input, channelModels, photos, null);
+            var tlChats = await chatConverterService.GetChannelListAsync(input, chatIds.ToList());
             foreach (var c in tlChats) chats.Add(c);
         }
 

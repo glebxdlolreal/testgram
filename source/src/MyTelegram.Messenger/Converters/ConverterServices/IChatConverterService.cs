@@ -25,7 +25,7 @@ public interface IChatConverterService
         IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
         IChannelMemberReadModel channelMemberReadModel,
-        //IChatPhoto chatPhoto,
+        IChannelMemberReadModel? viewerMembership,
         IUser user
     );
 

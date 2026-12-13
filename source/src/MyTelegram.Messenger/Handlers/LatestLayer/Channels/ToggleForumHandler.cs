@@ -88,7 +88,7 @@ internal sealed class ToggleForumHandler(
         await AdminLogHelper.LogToggleForum(mongoDatabase, channelId, input.UserId, obj.Enabled);
         await channelUpdateNotifier.NotifyChannelChangedAsync(input, channelId);
 
-        var channel = await chatConverterService.GetChannelAsync(input, channelId, false, null);
+        var channel = await chatConverterService.GetChannelAsync(input, channelId, true, null);
         if (channel is TChannel tChannel)
         {
             tChannel.Forum = obj.Enabled;

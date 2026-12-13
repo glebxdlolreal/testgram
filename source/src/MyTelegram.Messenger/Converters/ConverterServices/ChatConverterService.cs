@@ -74,25 +74,20 @@ public class ChatConverterService(
         List<long> channelIds,
         IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels = null)
     {
-        var channels = new List<IChat>();
+        if (channelIds.Count == 0)
+        {
+            return [];
+        }
+
         var channelReadModels = await channelAppService.GetListAsync(channelIds);
         var photoReadModels = await photoAppService.GetPhotosAsync(channelReadModels);
-        var channelMembers = channelMemberReadModels?.ToDictionary(k => k.ChannelId) ?? [];
-        var photos = photoReadModels.ToDictionary(k => k.PhotoId);
+        // Auxiliary responses also refresh the client's cached channel. Null means not loaded.
+        channelMemberReadModels ??= await queryProcessor.ProcessAsync(
+            new GetChannelMemberListByChannelIdListQuery(request.UserId, channelIds));
         await botVerificationCache.EnsureFreshAsync();
         await channelBoostLevelCache.EnsureFreshAsync();
 
-        foreach (var channelReadModel in channelReadModels)
-        {
-            photos.TryGetValue(channelReadModel.PhotoId ?? 0, out var photoReadModel);
-            channelMembers.TryGetValue(channelReadModel.ChannelId, out var channelMemberReadModel);
-
-            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
-
-            channels.Add(channel);
-        }
-
-        return channels;
+        return ToChannelList(request, channelReadModels, photoReadModels, channelMemberReadModels);
     }
 
     public async Task<IChatFull> GetChannelFullAsync(IRequestWithAccessHashKeyId request, long channelId,
@@ -116,11 +111,12 @@ public class ChatConverterService(
         IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
         IChannelMemberReadModel channelMemberReadModel,
+        IChannelMemberReadModel? viewerMembership,
         IUser user
     )
     {
         var participant = ToChannelParticipantCore(request, channelReadModel, channelMemberReadModel);
-        var channel = ToChannel(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
+        var channel = ToChannel(request, channelReadModel, photoReadModel, viewerMembership, null);
         return new TChannelParticipant
         {
             Chats = new TVector<IChat>(channel),
@@ -143,20 +139,13 @@ public class ChatConverterService(
         var channels = new List<IChat>();
         var channelMembers = channelMemberReadModels?.ToDictionary(k => k.ChannelId) ?? [];
         var photos = photoReadModels.ToDictionary(k => k.PhotoId);
-        var shouldCheckJoinedChannelList = joinedChannelIds != null;
         foreach (var channelReadModel in channelReadModels)
         {
             photos.TryGetValue(channelReadModel.PhotoId ?? 0, out var photoReadModel);
             channelMembers.TryGetValue(channelReadModel.ChannelId, out var channelMemberReadModel);
 
-            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, null);
-            if (channel is TChannel chat)
-            {
-                if (shouldCheckJoinedChannelList)
-                {
-                    chat.Left = !joinedChannelIds!.Contains(channelReadModel.ChannelId);
-                }
-            }
+            var channel = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel,
+                !joinedChannelIds?.Contains(channelReadModel.ChannelId));
 
             channels.Add(channel);
         }

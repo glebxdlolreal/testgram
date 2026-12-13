@@ -274,14 +274,12 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
 
         // 3. GetNotifyExceptionsHandler returns topic exception in TUpdates
         var chatConverter = new Mock<IChatConverterService>();
-        chatConverter.Setup(x => x.ToChannelList(
-                It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IReadOnlyCollection<IChannelReadModel>>(),
-                It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>(),
-                It.IsAny<IReadOnlyCollection<long>?>()))
-            .Returns(new List<IChat>());
+        chatConverter.Setup(x => x.GetChannelListAsync(
+                It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<List<long>>(), null))
+            .ReturnsAsync(new List<IChat>());
         var exceptionsHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.GetNotifyExceptionsHandler",
             fixture.Server.Database, peerHelper.Object, topicStore, layeredNotify.Object,
-            new Mock<IUserAppService>().Object, new Mock<IChannelAppService>().Object,
+            new Mock<IUserAppService>().Object,
             new Mock<IPhotoAppService>().Object, new Mock<IUserConverterService>().Object,
             chatConverter.Object);
         var excObj = await InvokeAsync(exceptionsHandler, CreateInput(uid), new RequestGetNotifyExceptions());
@@ -339,7 +337,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
                 It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
             .ReturnsAsync(new List<TUser>());
         var getAutoSave = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.GetAutoSaveSettingsHandler",
-            store, new Mock<IUserAppService>().Object, new Mock<IChannelAppService>().Object,
+            store, new Mock<IUserAppService>().Object,
             new Mock<IPhotoAppService>().Object, userConverter.Object,
             new Mock<IChatConverterService>().Object);
         var delExceptions = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.DeleteAutoSaveExceptionsHandler",
