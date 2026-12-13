@@ -4,22 +4,21 @@ namespace MyTelegram.Messenger.Services.Ai;
 
 internal static class AiToneCatalog
 {
-    // The Telegram client catalogue has this order. /api/styles is an alphabetically keyed map.
-    private static readonly string[] Order = ["formal", "short", "tribal", "corp", "biblical", "viking", "zen", "markupper", "voice"];
+    // Only these built-ins are global. The provider's source tag alone does not imply visibility.
+    private static readonly string[] Builtins = ["formal", "short", "tribal", "corp", "biblical", "viking", "zen", "markupper", "voice"];
     internal const long DefaultIcon = 5152120481972748289L;
 
     internal static IReadOnlyList<TAiComposeToneDefault> Read(JsonElement styles)
     {
-        var tones = new Dictionary<string, TAiComposeToneDefault>(StringComparer.Ordinal);
-        foreach (var entry in styles.EnumerateObject())
+        var tones = new List<TAiComposeToneDefault>();
+        foreach (var name in Builtins)
         {
-            var value = entry.Value;
-            if (value.GetProperty("source").GetString() != "telegram") continue;
+            if (!styles.TryGetProperty(name, out var value) || value.GetProperty("source").GetString() != "telegram") continue;
             var title = value.GetProperty("name").GetString();
             if (string.IsNullOrWhiteSpace(title) || !long.TryParse(value.GetProperty("emoji_id").ToString(), out var id) || id <= 0)
                 throw new JsonException("Invalid catalogue entry");
-            tones.Add(entry.Name, new TAiComposeToneDefault { Tone = entry.Name, Title = title, EmojiId = id });
+            tones.Add(new TAiComposeToneDefault { Tone = name, Title = title, EmojiId = id });
         }
-        return Order.Where(tones.ContainsKey).Concat(tones.Keys.Except(Order).Order(StringComparer.Ordinal)).Select(name => tones[name]).ToList();
+        return tones;
     }
 }

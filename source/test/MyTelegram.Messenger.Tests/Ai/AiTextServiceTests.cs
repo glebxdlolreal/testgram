@@ -8,6 +8,8 @@ using EventFlow.Queries;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
+using MongoDB.Driver;
 using Moq;
 using MyTelegram.Core;
 using MyTelegram.Messenger.Converters.ConverterServices;
@@ -33,6 +35,20 @@ public sealed class AiTextServiceTests
     private const long PeerUserId = 2002;
     private const long ChannelId = 1_000_000_001L;
 
+    [Fact]
+    public void GlobalCatalogOnlyIncludesKnownTelegramDefaultsInClientOrder()
+    {
+        using var styles = JsonDocument.Parse("""
+            {
+                "zen": {"source":"telegram","name":"Zen","emoji_id":1},
+                "shared": {"source":"telegram","name":"Shared","emoji_id":2},
+                "short": {"source":"custom","name":"Custom","emoji_id":3},
+                "formal": {"source":"telegram","name":"Formal","emoji_id":4}
+            }
+            """);
+        AiToneCatalog.Read(styles.RootElement).Select(t => t.Tone).ShouldBe(["formal", "zen"]);
+    }
+
     [RequiresMongoDbFact]
     public async Task SavedToneIdRoundTripsWithTheViewersAccessHash()
     {
@@ -57,16 +73,30 @@ public sealed class AiTextServiceTests
         (await Should.ThrowAsync<RpcException>(() => service.UpdateAsync(owner, new RequestUpdateTone { Tone = ownerRef, Title = "Calm" }))).RpcError.Message.ShouldBe("AICOMPOSE_CHANGES_EMPTY");
         await Should.ThrowAsync<RpcException>(() => service.PromptAsync(viewer, ownerRef));
 
+        var initial = (TTones)await service.GetAsync(viewer, null, 0);
+        initial.Tones.OfType<TAiComposeTone>().ShouldBeEmpty();
         var shared = new TInputAiComposeToneSlug { Slug = created.Slug };
+        await service.CreateAsync(owner, new RequestCreateTone { Title = "Private", Prompt = "Not shared" });
+        (await service.GetAsync(viewer, null, initial.Hash)).ShouldBeOfType<TTonesNotModified>();
         await service.SaveAsync(viewer, shared, false);
         var saved = (TTones)await service.GetAsync(viewer, null, 0);
         saved.Tones.OfType<TAiComposeToneDefault>().Single().Tone.ShouldBe("formal");
         var tone = saved.Tones.OfType<TAiComposeTone>().Single();
+        tone.Id.ShouldBe(created.Id);
         tone.InstallsCount.ShouldBe(1);
         tone.Prompt.ShouldBeNull();
         var viewerRef = new TInputAiComposeToneID { Id = tone.Id, AccessHash = tone.AccessHash };
         (await service.PromptAsync(viewer, viewerRef)).ShouldBe("Keep it calm");
         (await service.GetAsync(viewer, null, saved.Hash)).ShouldBeOfType<TTonesNotModified>();
+        await service.SaveAsync(viewer, viewerRef, true);
+        (await service.GetAsync(viewer, null, initial.Hash)).ShouldBeOfType<TTonesNotModified>();
+
+        // A copied owner record is not an explicit save (an Id-only reference).
+        var accounts = mongo.Database.GetCollection<BsonDocument>("ai_compose_tones");
+        var misplaced = await accounts.Find(new BsonDocument("_id", owner.UserId)).SingleAsync();
+        misplaced["_id"] = viewer.UserId;
+        await accounts.ReplaceOneAsync(new BsonDocument("_id", viewer.UserId), misplaced);
+        (await service.GetAsync(viewer, null, initial.Hash)).ShouldBeOfType<TTonesNotModified>();
     }
 
     private static IOptionsMonitor<AiOptions> OptionsOf(AiOptions value)

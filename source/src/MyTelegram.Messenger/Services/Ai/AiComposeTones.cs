@@ -111,7 +111,9 @@ internal sealed class AiComposeTones(IMongoDatabase db, IAppConfigHelper config,
         else
         {
             foreach (var builtin in await ai.GetDefaultTonesAsync()) tones.Add(builtin);
-            var entries = Entries(await accounts.Find(F.Eq("_id", input.UserId)).FirstOrDefaultAsync()).Reverse().ToList();
+            var entries = Entries(await accounts.Find(F.Eq("_id", input.UserId)).FirstOrDefaultAsync())
+                .Where(e => !e.TryGetValue("Owner", out var owner) || owner == input.UserId)
+                .Reverse().ToList();
             var ids = entries.Where(e => !e.Contains("Owner")).Select(e => e["Id"].ToInt64()).ToArray();
             var installed = new Dictionary<long, BsonDocument>();
             if (ids.Length > 0)
