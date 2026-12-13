@@ -19,6 +19,7 @@ public class UpdatesReadModel : IUpdatesReadModel,
     public UpdatesType UpdatesType { get; set; }
     //public PtsType PtsType { get; private set; }
     public int? MessageId { get; private set; }
+    public ChannelSendConfirmation? ChannelSend { get; private set; }
     public int Pts { get; private set; }
     public int Date { get; private set; }
     public long GlobalSeqNo { get; private set; }
@@ -66,6 +67,7 @@ public class UpdatesReadModel : IUpdatesReadModel,
         UpdatesType = domainEvent.AggregateEvent.UpdatesType;
         Pts = domainEvent.AggregateEvent.Pts;
         MessageId = domainEvent.AggregateEvent.MessageId;
+        ChannelSend = domainEvent.AggregateEvent.ChannelSend;
         Date = domainEvent.AggregateEvent.Date;
         GlobalSeqNo = domainEvent.AggregateEvent.GlobalSeqNo;
         Updates = domainEvent.AggregateEvent.Updates;

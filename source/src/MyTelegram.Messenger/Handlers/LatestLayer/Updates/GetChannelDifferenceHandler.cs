@@ -231,6 +231,7 @@ internal sealed class GetChannelDifferenceHandler(
                 };
             }
 
+            StoredUpdateNormalizer.RestoreChannelSends(input.UserId, updatesReadModels, allUpdateList);
             var r = differenceConverterService.ToChannelDifference(
                 input, dto, isChannelMember, allUpdateList, maxPts, isFinal: isFinal);
             if (updatesReadModels.Count > 0)

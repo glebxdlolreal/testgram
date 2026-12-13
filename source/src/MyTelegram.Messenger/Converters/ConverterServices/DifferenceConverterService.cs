@@ -47,14 +47,36 @@ public class DifferenceConverterService(
         // addressed through an input*FromMessage citation. See https://corefork.telegram.org/api/min
         minConstructorReducer.Reduce(request, output.MessageList, userList, channelList);
 
-        var layeredUpdates = updatesList.Select(p => updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, p, Layers.LayerLatest));
+        // In channelDifference clients apply updateMessageID from other_updates before
+        // inserting new_messages. TDLib discards updateNewChannelMessage in other_updates.
+        var confirmedIds = updatesList.OfType<TUpdateMessageID>().Select(u => u.Id).ToHashSet();
+        var otherUpdates = new List<IUpdate>();
+        var confirmedMessages = new List<IMessage>();
+        foreach (var update in updatesList)
+        {
+            if (update is TUpdateNewChannelMessage { Message: TMessage message } && confirmedIds.Contains(message.Id))
+            {
+                confirmedMessages.Add(message);
+                continue;
+            }
+
+            var layered = updatesResponseService.ToLayeredData(output.SelfUserId, request.AccessHashKeyId, update, Layers.LayerLatest);
+            if (layered != null)
+                otherUpdates.Add(layered);
+        }
+
+        if (confirmedMessages.Count > 0)
+        {
+            // A mixed page must contain each server ID once, in ascending order.
+            messageList = confirmedMessages.Concat(messageList).DistinctBy(m => m.Id).OrderBy(m => m.Id).ToList();
+        }
 
         return new TChannelDifference
         {
             Final = isFinal && output.Pts <= maxPts,
             Pts = maxPts,
             Users = new TVector<IUser>(userList ?? []),
-            OtherUpdates = new TVector<IUpdate>(layeredUpdates?.Where(u => u != null) ?? []),
+            OtherUpdates = new TVector<IUpdate>(otherUpdates),
             Timeout = timeout,
             Chats = new TVector<IChat>(channelList ?? []),
             NewMessages = new TVector<IMessage>(messageList ?? [])

@@ -14,7 +14,8 @@ public class UpdatesAggregate : MyInMemorySnapshotAggregateRoot<UpdatesAggregate
         long? onlySendToThisAuthKeyId,
         UpdatesType updatesType, int pts, int? messageId, int date, long globalSeqNo,
         IList<IUpdate>? updates,
-        List<long>? users, List<long>? chats)
+        List<long>? users, List<long>? chats,
+        ChannelSendConfirmation? channelSend = null)
     {
         Emit(new UpdatesCreatedEvent(ownerPeerId,
             excludeAuthKeyId,
@@ -28,7 +29,8 @@ public class UpdatesAggregate : MyInMemorySnapshotAggregateRoot<UpdatesAggregate
             globalSeqNo,
             updates,
             users,
-            chats
+            chats,
+            channelSend
         ));
     }
 

@@ -116,6 +116,7 @@ internal sealed class GetDifferenceHandler(
         var dto = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(input.UserId, input.UserId, clientPts, ptsLimit, messageIds, users, chats));
         var allUpdateList = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []).ToList();
         allUpdateList.AddRange(channelUpdatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []));
+        StoredUpdateNormalizer.RestoreChannelSends(input.UserId, channelUpdatesReadModels, allUpdateList);
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
         allUpdateList = StoredUpdateNormalizer.Normalize(allUpdateList).ToList();
 

@@ -1,8 +1,10 @@
+using EventFlow.Aggregates;
 using EventFlow.Queries;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using MyTelegram.Core;
 using MyTelegram.Converters.Responses;
+using MyTelegram.Domain.Aggregates.Updates;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Updates;
 using MyTelegram.Messenger.Services;
@@ -12,6 +14,7 @@ using MyTelegram.Messenger.Tests.SecretChat;
 using MyTelegram.Queries;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
+using MyTelegram.Schema.Extensions;
 using MyTelegram.Schema.Updates;
 
 namespace MyTelegram.Messenger.Tests.AntiSpam;
@@ -112,6 +115,102 @@ public sealed class ChannelDifferencePublicationTests
         Assert.Equal(Harness.GlobalSeq + 1, Assert.Single(h.Acks.Calls).GlobalSeqNo);
     }
 
+    [Fact]
+    public async Task Reply_caught_up_before_rpc_result_confirms_the_local_message_once()
+    {
+        var h = new Harness();
+        var row = await ReplyRowAsync(1001);
+        h.AddRow(row);
+
+        var result = Assert.IsType<TChannelDifference>((await h.Invoke(90)).ToBytes().ToTObject<IChannelDifference>());
+        var confirmation = Assert.IsType<TUpdateMessageID>(Assert.Single(result.OtherUpdates));
+        var outgoing = Assert.IsType<TMessage>(Assert.Single(result.NewMessages));
+        Assert.Equal(-9876543210123L, confirmation.RandomId);
+        Assert.Equal(43, confirmation.Id);
+        Assert.Equal(confirmation.Id, outgoing.Id);
+        Assert.True(outgoing.Out);
+        Assert.Equal(42, Assert.IsType<TMessageReplyHeader>(outgoing.ReplyTo).ReplyToMsgId);
+        Assert.Equal(101, result.Pts);
+        Assert.IsType<TChannelDifferenceEmpty>(await h.Invoke(result.Pts));
+
+        var stored = Assert.IsType<TUpdateNewChannelMessage>(Assert.Single(row.Updates!));
+        Assert.False(Assert.IsType<TMessage>(stored.Message).Out);
+    }
+
+    [Fact]
+    public async Task Mixed_page_keeps_one_outgoing_body_and_orders_messages_by_server_id()
+    {
+        var h = new Harness();
+        h.AddMessage(99, 44);
+        h.AddMessage(100, 43);
+        h.AddRow(await ReplyRowAsync(1001));
+
+        var result = Assert.IsType<TChannelDifference>(await h.Invoke(90));
+        Assert.Equal(new[] { 43, 44 }, result.NewMessages.Select(m => m.Id));
+        Assert.True(Assert.IsType<TMessage>(result.NewMessages.First()).Out);
+        Assert.IsType<TUpdateMessageID>(Assert.Single(result.OtherUpdates));
+    }
+
+    [Fact]
+    public async Task Channel_replay_never_acknowledges_someone_elses_message_or_a_filtered_reply()
+    {
+        var h = new Harness();
+        h.AddRow(await ReplyRowAsync(2002));
+        var result = Assert.IsType<TChannelDifference>(await h.Invoke(90));
+        var incoming = Assert.IsType<TUpdateNewChannelMessage>(Assert.Single(result.OtherUpdates));
+        Assert.False(Assert.IsType<TMessage>(incoming.Message).Out);
+
+        var sender = new Harness();
+        sender.AddRow(await ReplyRowAsync(1001));
+        var filtered = await sender.Invoke(90, filter: new TChannelMessagesFilter
+        {
+            Ranges = [new TMessageRange { MinId = 1, MaxId = 42 }]
+        });
+        Assert.Equal(101, Assert.IsType<TChannelDifferenceEmpty>(filtered).Pts);
+    }
+
+    [Fact]
+    public async Task Global_difference_matches_channel_and_id_and_preserves_channel_pts()
+    {
+        var fixture = new DifferenceFixture();
+        fixture.ChannelUpdates.Add(await ReplyRowAsync(2002, Harness.ChannelId + 1));
+        fixture.ChannelUpdates.Add(await ReplyRowAsync(3003));
+        await fixture.InvokeAsync(111);
+        var updates = fixture.Converter.UpdateList;
+        Assert.Equal(3, updates.Count);
+        Assert.Equal(-9876543210123L, Assert.IsType<TUpdateMessageID>(updates[0]).RandomId);
+        Assert.False(Assert.IsType<TMessage>(Assert.IsType<TUpdateNewChannelMessage>(updates[1]).Message).Out);
+        var own = Assert.IsType<TUpdateNewChannelMessage>(updates[2]);
+        Assert.True(Assert.IsType<TMessage>(own.Message).Out);
+        Assert.Equal(101, own.Pts);
+        Assert.Equal(1, own.PtsCount);
+    }
+
+    private static async Task<IUpdatesReadModel> ReplyRowAsync(long sender, long channelId = Harness.ChannelId)
+    {
+        var channel = new Peer(PeerType.Channel, channelId);
+        var item = new MessageItem(channel, channel, new Peer(PeerType.User, sender), sender, 43, "reply", 1700000000,
+            -9876543210123L, true, InputReplyTo: new TInputReplyToMessage { ReplyToMsgId = 42 });
+        var request = RequestInfo.Empty with { UserId = sender, ReqMsgId = 123 };
+        var confirmation = ChannelSendConfirmation.ForMessage(request, item);
+        var update = new TUpdateNewChannelMessage
+        {
+            Pts = 101, PtsCount = 1,
+            Message = new TMessage
+            {
+                Id = item.MessageId, Date = item.Date, Message = item.Message,
+                FromId = new TPeerUser { UserId = sender }, PeerId = new TPeerChannel { ChannelId = channelId },
+                ReplyTo = new TMessageReplyHeader { ReplyToMsgId = 42 }
+            }
+        };
+        var created = new UpdatesCreatedEvent(channelId, null, null, null, null, UpdatesType.Updates,
+            update.Pts, item.MessageId, item.Date, Harness.GlobalSeq, [update], [], [channelId], confirmation);
+        var row = new MyTelegram.ReadModel.MongoDB.UpdatesReadModel();
+        await row.ApplyAsync(null!, new DomainEvent<UpdatesAggregate, UpdatesId, UpdatesCreatedEvent>(
+            created, new Metadata(), DateTimeOffset.UtcNow, UpdatesId.New, 1), CancellationToken.None);
+        return row;
+    }
+
     private sealed class Harness : IQueryProcessor
     {
         public const long ChannelId = 800_000_000_123;
@@ -184,20 +283,22 @@ public sealed class ChannelDifferencePublicationTests
                 x.UpdatesType == UpdatesType.Updates && x.Updates == new List<IUpdate> { update }));
         }
 
-        public void AddMessage(int pts)
+        public void AddMessage(int pts, int messageId = 43)
         {
-            _messages.Add(Mock.Of<IMessageReadModel>(x => x.MessageId == 43 && x.Pts == pts));
+            _messages.Add(Mock.Of<IMessageReadModel>(x => x.MessageId == messageId && x.Pts == pts));
             _rows.Add(Mock.Of<IUpdatesReadModel>(x => x.Pts == pts && x.GlobalSeqNo == GlobalSeq + 1 &&
-                x.UpdatesType == UpdatesType.NewMessages && x.MessageId == 43));
+                x.UpdatesType == UpdatesType.NewMessages && x.MessageId == messageId));
         }
 
-        public async Task<IChannelDifference> Invoke(int pts, long authKey = 111)
+        public void AddRow(IUpdatesReadModel row) => _rows.Add(row);
+
+        public async Task<IChannelDifference> Invoke(int pts, long authKey = 111, IChannelMessagesFilter? filter = null)
         {
             var rpc = Assert.IsType<TRpcResult>(await _handler.HandleAsync(
                 SecretChatTestHarness.Input(1001, authKey, 222), new RequestGetChannelDifference
                 {
                     Channel = new TInputChannel { ChannelId = ChannelId, AccessHash = 123 },
-                    Filter = new TChannelMessagesFilterEmpty(), Pts = pts, Limit = 100
+                    Filter = filter ?? new TChannelMessagesFilterEmpty(), Pts = pts, Limit = 100
                 }));
             return Assert.IsAssignableFrom<IChannelDifference>(rpc.Result);
         }

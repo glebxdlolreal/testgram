@@ -888,6 +888,46 @@ public class MiscMessagesHandlersTests(MiscMessagesMongoFixture mongoFixture) : 
     // 13. SendMessageConverterService
     // ------------------------------------------------------------------
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Channel_text_correlates_only_sender_updates(bool reply)
+    {
+        var channel = new Peer(PeerType.Channel, GroupId);
+        var item = new MessageItem(channel, channel, new Peer(PeerType.User, SelfId), SelfId,
+            43, "hello", 1700000000, -1234567890123L, true, Pts: 101,
+            InputReplyTo: reply ? new TInputReplyToMessage { ReplyToMsgId = 42 } : null);
+        var request = RequestInfo.Empty with { UserId = SelfId, ReqMsgId = 123 };
+        var sent = new SendOutboxMessageCompletedSagaEvent(request, [item], null, false, false, []);
+        var messages = new Mock<IMessageConverterService>();
+        messages.Setup(m => m.ToMessage(It.IsAny<long>(), item, null, false))
+            .Returns((long viewer, MessageItem message, List<long>? _, bool _) => new TMessage
+            {
+                Id = message.MessageId, Message = message.Message, Date = message.Date, Out = viewer == SelfId,
+                PeerId = new TPeerChannel { ChannelId = GroupId }
+            });
+        var sender = new SendMessageConverterService(messages.Object, Mock.Of<IObjectMapper>(),
+            NullLogger<SendMessageConverterService>.Instance);
+        foreach (var response in new[] { sender.ToUpdates(sent), sender.ToSelfOtherDeviceUpdates(sent) })
+        {
+            var updates = Assert.IsType<TUpdates>(response).Updates;
+            var mapping = Assert.IsType<TUpdateMessageID>(updates.First());
+            Assert.Equal(item.RandomId, mapping.RandomId);
+            var body = Assert.Single(updates.OfType<TUpdateNewChannelMessage>());
+            Assert.Equal(item.MessageId, mapping.Id);
+            Assert.Equal(mapping.Id, body.Message.Id);
+            Assert.True(Assert.IsType<TMessage>(body.Message).Out);
+        }
+
+        var members = new UpdatesConverterService(messages.Object, null!, null!, null!);
+        var broadcast = Assert.IsType<TUpdates>(members.ToChannelMessageUpdates(-1, sent));
+        var incoming = Assert.IsType<TUpdateNewChannelMessage>(Assert.Single(broadcast.Updates));
+        Assert.False(Assert.IsType<TMessage>(incoming.Message).Out);
+        Assert.Null(ChannelSendConfirmation.ForMessage(request with { ReqMsgId = 0 }, item));
+        Assert.Null(ChannelSendConfirmation.ForMessage(request, item with { FromScheduled = true }));
+        Assert.Null(ChannelSendConfirmation.ForMessage(request, item with { SendMessageType = SendMessageType.MessageService }));
+    }
+
     [Fact]
     public void SendMessageConverterService_FixesMentionedFlag_AndHandlesAllPeerTypesWithoutThrowing()
     {

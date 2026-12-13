@@ -1315,7 +1315,7 @@ public class PaidMediaTests
         var ev = new MyTelegram.Domain.Aggregates.Updates.UpdatesCreatedEvent(
             BotId, null, null, null, null, UpdatesType.BotQtsUpdates,
             pts: 0, messageId: 3, date: 1_700_000_000, globalSeqNo: 100,
-            updates: [botUpdate], users: [BuyerId], chats: null);
+            updates: [botUpdate], users: [BuyerId], chats: null, channelSend: null);
         await rm.ApplyAsync(
             Mock.Of<global::EventFlow.ReadStores.IReadModelContext>(),
             new global::EventFlow.Aggregates.DomainEvent<MyTelegram.Domain.Aggregates.Updates.UpdatesAggregate,

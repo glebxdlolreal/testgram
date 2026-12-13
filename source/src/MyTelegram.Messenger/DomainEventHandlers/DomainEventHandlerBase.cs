@@ -186,7 +186,8 @@ public abstract class DomainEventHandlerBase(
         List<long>? users = null,
         List<long>? chats = null,
         UpdatesType updatesType = UpdatesType.Updates,
-        int? messageId = null
+        int? messageId = null,
+        ChannelSendConfirmation? channelSend = null
     )
     {
         var userIds = users;
@@ -278,7 +279,8 @@ public abstract class DomainEventHandlerBase(
             globalSeqNo,
             allUpdates,
             userIds,
-            chatIds
+            chatIds,
+            channelSend
         );
 
         try

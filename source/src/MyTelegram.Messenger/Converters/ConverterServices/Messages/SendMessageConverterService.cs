@@ -245,7 +245,15 @@ internal sealed class SendMessageConverterService(
                         Pts = maxPts,
                         StillUnreadCount = 0
                     };
-                    var updateList = new List<IUpdate> { updateReadChannelInbox };
+                    var updateList = new List<IUpdate>();
+                    if (aggregateEvent.MessageItems.Count == 1 &&
+                        ChannelSendConfirmation.ForMessage(aggregateEvent.RequestInfo, item) is { } send)
+                    {
+                        // Android reconciles pending local IDs before inserting a pushed message.
+                        updateList.Add(new TUpdateMessageID { Id = item.MessageId, RandomId = send.RandomId });
+                    }
+
+                    updateList.Add(updateReadChannelInbox);
                     if (item.MessageSubType == MessageSubType.ClearHistory)
                     {
                         updateList.Add(new TUpdateEditChannelMessage

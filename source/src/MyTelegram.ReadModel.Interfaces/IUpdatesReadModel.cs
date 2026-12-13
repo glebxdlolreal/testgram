@@ -16,6 +16,7 @@ public interface IUpdatesReadModel : IReadModel
     //PtsType PtsType { get; }
     UpdatesType UpdatesType { get; set; }
     int? MessageId { get; }
+    ChannelSendConfirmation? ChannelSend => null;
     int Pts { get; }
     int Date { get; }
     long GlobalSeqNo { get; }

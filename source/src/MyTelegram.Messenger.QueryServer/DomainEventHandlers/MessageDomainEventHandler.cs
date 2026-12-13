@@ -889,7 +889,10 @@ public partial class MessageDomainEventHandler(
             item.Pts,
             excludeAuthKeyId: null,
             excludeUserId: null,
-            messageId: item.MessageId
+            messageId: item.MessageId,
+            channelSend: aggregateEvent.MessageItems.Count == 1
+                ? ChannelSendConfirmation.ForMessage(aggregateEvent.RequestInfo, item)
+                : null
         );
         await UpdateSelfGlobalSeqNoAfterSendChannelMessageAsync(aggregateEvent.RequestInfo.UserId, globalSeqNo, aggregateEvent.RequestInfo.PermAuthKeyId);
         await AddRpcGlobalSeqNoForAuthKeyIdAsync(aggregateEvent.RequestInfo.ReqMsgId, item.SenderPeer.PeerId,
@@ -932,6 +935,10 @@ public partial class MessageDomainEventHandler(
 
             foreach (var mentionedUserId in aggregateEvent.MentionedUserIds)
             {
+                // The sender already receives the RPC result and a separate other-device push.
+                if (mentionedUserId == aggregateEvent.RequestInfo.UserId)
+                    continue;
+
                 var mentionedUpdates = updatesConverterService.ToChannelMessageUpdates(mentionedUserId, aggregateEvent, true);
                 SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, channelReadModel, photoReadModel);
                 SetChannelInfo(RequestInfo.Empty with { UserId = mentionedUserId }, mentionedUpdates, sendAsReadModel, sendAsPhotoReadModel);
