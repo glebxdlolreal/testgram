@@ -448,6 +448,7 @@ public class ChatConverterService(
         if (channelFull is TChannelFull tChannelFull)
         {
             tChannelFull.PaidMediaAllowed = channelReadModel.Broadcast && !channelReadModel.IsMonoforum;
+            tChannelFull.StargiftsAvailable = channelReadModel.Broadcast && !channelReadModel.IsMonoforum;
             tChannelFull.PaidReactionsAvailable = channelReadModel.PaidReactionsEnabled;
             if (!channelReadModel.IsMonoforum &&
                 (channelReadModel.CreatorId == request.UserId ||

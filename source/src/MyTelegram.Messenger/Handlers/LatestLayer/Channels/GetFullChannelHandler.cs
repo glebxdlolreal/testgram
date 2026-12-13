@@ -119,7 +119,7 @@ internal sealed class GetFullChannelHandler(
 
                 // Set pending requests for channel admin
                 await SetRecentRequestersAsync(input, layeredChannelFull, chatFull);
-                await SetStarGiftsInfoAsync(channelId, layeredChannelFull);
+                await SetStarGiftsCountAsync(channelId, layeredChannelFull);
                 await SetBoostsInfoAsync(input, channelReadModel, layeredChannelFull, chatFull);
                 await SetBotVerificationAsync(channelId, layeredChannelFull, chatFull);
                 await SetPinnedMsgIdAsync(channelId, layeredChannelFull);
@@ -274,8 +274,8 @@ internal sealed class GetFullChannelHandler(
         return readDoc != null && readDoc.Contains("maxReadId") ? readDoc["maxReadId"].AsInt32 : 0;
     }
 
-    private async Task SetStarGiftsInfoAsync(long channelId, TChannelFull channelFull)    {
-        if (channelFull is TChannelFull tFull) tFull.StargiftsAvailable = true;
+    private async Task SetStarGiftsCountAsync(long channelId, TChannelFull channelFull)
+    {
         var col = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
         var count = (int)await col.CountDocumentsAsync(
             Builders<SavedStarGiftDocument>.Filter.And(

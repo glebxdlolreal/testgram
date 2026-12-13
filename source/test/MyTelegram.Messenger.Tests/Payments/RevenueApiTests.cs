@@ -886,7 +886,7 @@ public class RevenueApiTests
     // =========================================================================
 
     [Fact]
-    public void ChannelFull_revenue_capabilities_match_broadcast_megagroup_and_monoforum_rules()
+    public void ChannelFull_revenue_and_gift_capabilities_match_broadcast_megagroup_and_monoforum_rules()
     {
         var channelFullConverter = new Mock<IChannelFullConverter>(MockBehavior.Loose);
         channelFullConverter.Setup(c => c.ToChannelFull(It.IsAny<IChannelFullReadModel>()))
@@ -934,24 +934,28 @@ public class RevenueApiTests
         broadcastFull.CanViewRevenue.ShouldBeTrue();
         broadcastFull.CanViewStarsRevenue.ShouldBeTrue();
         broadcastFull.CanViewStats.ShouldBeTrue();
+        broadcastFull.StargiftsAvailable.ShouldBeTrue();
 
         var megagroupFull = service.ToChannelFull(ownerReq, MockChannel(MegagroupId, broadcast: false), null, fullReadModel)
             .ShouldBeOfType<TChannelFull>();
         megagroupFull.CanViewRevenue.ShouldBeFalse();
         megagroupFull.CanViewStarsRevenue.ShouldBeTrue();
         megagroupFull.CanViewStats.ShouldBeTrue();
+        megagroupFull.StargiftsAvailable.ShouldBeFalse();
 
         var monoforumFull = service.ToChannelFull(ownerReq, MockChannel(MonoforumId, broadcast: false, isMonoforum: true), null, fullReadModel)
             .ShouldBeOfType<TChannelFull>();
         monoforumFull.CanViewRevenue.ShouldBeFalse();
         monoforumFull.CanViewStarsRevenue.ShouldBeFalse();
         monoforumFull.CanViewStats.ShouldBeFalse();
+        monoforumFull.StargiftsAvailable.ShouldBeFalse();
 
         var nonAdminFull = service.ToChannelFull(viewerReq, MockChannel(BroadcastId, broadcast: true), null, fullReadModel)
             .ShouldBeOfType<TChannelFull>();
         nonAdminFull.CanViewRevenue.ShouldBeFalse();
         nonAdminFull.CanViewStarsRevenue.ShouldBeFalse();
         nonAdminFull.CanViewStats.ShouldBeFalse();
+        nonAdminFull.StargiftsAvailable.ShouldBeTrue();
     }
 
     [Fact]
