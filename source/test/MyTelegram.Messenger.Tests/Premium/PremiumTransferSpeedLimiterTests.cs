@@ -15,6 +15,25 @@ public class PremiumTransferSpeedLimiterTests
     private const long UserId = 2010001;
     private const long Rate = 1000;
 
+    [Theory]
+    [InlineData(FileTransferDirection.Upload)]
+    [InlineData(FileTransferDirection.Download)]
+    public async Task Default_allowance_handles_multi_gigabyte_transfers_without_overflow(FileTransferDirection direction)
+    {
+        var options = new Mock<IOptionsMonitor<PremiumOptions>>();
+        options.SetupGet(o => o.CurrentValue).Returns(new PremiumOptions());
+        var limiter = new PremiumTransferSpeedLimiter(PremiumPricingAndLimitTests.Users(false).Object,
+            options.Object, new ManualClock());
+        const int partSize = 512 * 1024;
+        const long allowance = 20L << 30;
+        for (long offset = 0; offset < allowance; offset += partSize)
+        {
+            (await limiter.AcquireAsync(UserId, direction, partSize)).ShouldBe(0);
+        }
+
+        (await limiter.AcquireAsync(UserId, direction, partSize)).ShouldBe(1);
+    }
+
     [Fact]
     public async Task The_burst_goes_through_then_the_client_is_told_how_long_to_wait()
     {

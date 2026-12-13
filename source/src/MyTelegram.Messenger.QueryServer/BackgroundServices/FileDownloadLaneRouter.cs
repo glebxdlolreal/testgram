@@ -338,8 +338,7 @@ public sealed class FileDownloadLaneRouter(
             {
                 var eventData = rabbitMqSerializer.Deserialize<UploadDataReceivedEvent>(body);
                 if (await TryRejectUnsupportedUploadMediaAsync(eventData) ||
-                    await TryRerouteGroupCallStreamFileAsync(eventData) ||
-                    await TryThrottleAsync(eventData))
+                    await TryRerouteOrThrottleAsync(eventData))
                 {
                     return;
                 }
@@ -350,7 +349,7 @@ public sealed class FileDownloadLaneRouter(
             case nameof(DownloadDataReceivedEvent):
             {
                 var eventData = rabbitMqSerializer.Deserialize<DownloadDataReceivedEvent>(body);
-                if (await TryRerouteGroupCallStreamFileAsync(eventData) || await TryThrottleAsync(eventData))
+                if (await TryRerouteOrThrottleAsync(eventData))
                 {
                     return;
                 }
@@ -363,8 +362,7 @@ public sealed class FileDownloadLaneRouter(
         var uploadEvent = TryDeserialize<UploadDataReceivedEvent>(body);
         if (uploadEvent is not null &&
             (await TryRejectUnsupportedUploadMediaAsync(uploadEvent) ||
-             await TryRerouteGroupCallStreamFileAsync(uploadEvent) ||
-             await TryThrottleAsync(uploadEvent)))
+             await TryRerouteOrThrottleAsync(uploadEvent)))
         {
             return;
         }
@@ -376,7 +374,7 @@ public sealed class FileDownloadLaneRouter(
         }
 
         var downloadEvent = TryDeserialize<DownloadDataReceivedEvent>(body);
-        if (downloadEvent is not null && (await TryRerouteGroupCallStreamFileAsync(downloadEvent) || await TryThrottleAsync(downloadEvent)))
+        if (downloadEvent is not null && await TryRerouteOrThrottleAsync(downloadEvent))
         {
             return;
         }
@@ -447,9 +445,9 @@ public sealed class FileDownloadLaneRouter(
     /// file-server, and the client sends it again after X seconds, so nothing is lost or written twice.
     /// See https://corefork.telegram.org/api/files
     /// </summary>
-    private async Task<bool> TryThrottleAsync(DataReceivedEvent eventData)
+    private async Task<bool> TryThrottleAsync(DataReceivedEvent eventData, int? parsedLimit = null)
     {
-        var transfer = GetTransfer(eventData);
+        var transfer = GetTransfer(eventData, parsedLimit);
         if (transfer == null)
         {
             return false;
@@ -492,7 +490,7 @@ public sealed class FileDownloadLaneRouter(
     }
 
     /// <summary>The direction and size of a file part, or <c>null</c> for anything that is not one.</summary>
-    private (FileTransferDirection Direction, long Bytes)? GetTransfer(DataReceivedEvent eventData)
+    private (FileTransferDirection Direction, long Bytes)? GetTransfer(DataReceivedEvent eventData, int? parsedLimit)
     {
         switch (eventData.ObjectId)
         {
@@ -502,19 +500,8 @@ public sealed class FileDownloadLaneRouter(
                 return (FileTransferDirection.Upload, eventData.Data.Length);
             case ObjectIdConsts.GetFileObjectId:
             case ObjectIdConsts.GetFileObjectIdLayer143:
-                try
-                {
-                    if (eventData.Data.ToTObject<IObject>() is RequestGetFile { Limit: > 0 } request)
-                    {
-                        return (FileTransferDirection.Download, Math.Min(request.Limit, MaxGetFileLimit));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    logger.LogDebug(ex, "Failed to read the limit of upload.getFile, reqMsgId: {ReqMsgId}", eventData.ReqMsgId);
-                }
-
-                return (FileTransferDirection.Download, MaxGetFileLimit);
+                var limit = parsedLimit ?? ParseGetFile(eventData)?.Limit;
+                return (FileTransferDirection.Download, limit is > 0 and <= MaxGetFileLimit ? limit.Value : MaxGetFileLimit);
             default:
                 return null;
         }
@@ -534,7 +521,7 @@ public sealed class FileDownloadLaneRouter(
         }
     }
 
-    private async Task<bool> TryRerouteGroupCallStreamFileAsync(DataReceivedEvent eventData)
+    private async Task<bool> TryRerouteOrThrottleAsync(DataReceivedEvent eventData)
     {
         if (IsMessengerHandledUploadRpc(eventData.ObjectId))
         {
@@ -553,13 +540,14 @@ public sealed class FileDownloadLaneRouter(
 
         if (!IsGetFileObjectId(eventData.ObjectId))
         {
-            return false;
+            return await TryThrottleAsync(eventData);
         }
 
-        var reason = GetRerouteReason(eventData);
+        var request = ParseGetFile(eventData);
+        var reason = GetRerouteReason(eventData, request);
         if (reason == null)
         {
-            return false;
+            return await TryThrottleAsync(eventData, request?.Limit ?? MaxGetFileLimit);
         }
 
         await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
@@ -575,32 +563,26 @@ public sealed class FileDownloadLaneRouter(
         return true;
     }
 
-    /// <summary>
-    /// Why this <c>upload.getFile</c> must be answered by the messenger instead of the file-server, or
-    /// <c>null</c> to forward it as usual.
-    ///
-    /// <para>Two reasons. A group-call stream is served from here because the file-server knows nothing
-    /// about it. And a request whose <c>file_reference</c> this server did not issue has to be refused with
-    /// <c>FILE_REFERENCE_*</c>, which the file-server would never do — it ignores the field — leaving the
-    /// client with media it can neither download nor repair. Only the failures are diverted: a valid
-    /// request still goes straight to the file-server, because this repository cannot serve stored
-    /// documents at all. See https://corefork.telegram.org/api/file-references</para>
-    /// </summary>
-    private string? GetRerouteReason(DataReceivedEvent eventData)
+    private RequestGetFile? ParseGetFile(DataReceivedEvent eventData)
     {
-        RequestGetFile? request = null;
         try
         {
-            request = eventData.Data.ToTObject<IObject>() as RequestGetFile;
+            return eventData.Data.ToTObject<IObject>() as RequestGetFile;
         }
         catch (Exception ex)
         {
             logger.LogDebug(
                 ex,
-                "Failed to parse upload.getFile while checking direct file-server queue reroute, reqMsgId: {ReqMsgId}",
+                "Failed to parse upload.getFile, reqMsgId: {ReqMsgId}",
                 eventData.ReqMsgId);
+            return null;
         }
+    }
 
+    // The file-server ignores file_reference. Divert failures to messenger for a repairable
+    // RPC error, along with locations that only messenger can serve.
+    private string? GetRerouteReason(DataReceivedEvent eventData, RequestGetFile? request)
+    {
         if (request == null)
         {
             if (ContainsConstructorId(eventData.Data.Span, InputGroupCallStreamConstructorId))

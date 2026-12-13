@@ -187,5 +187,6 @@ public class PremiumSpeedLimitOptions
     public long DownloadBytesPerSecond { get; set; } = 1024 * 1024;
 
     /// <summary>How much an account may move at full speed before the cap applies, per direction.</summary>
-    public long BurstBytes { get; set; } = 512L * 1024 * 1024;
+    // Telegram describes FLOOD_PREMIUM_WAIT as applying after tens of GB, not individual files.
+    public long BurstBytes { get; set; } = 20L * 1024 * 1024 * 1024;
 }
