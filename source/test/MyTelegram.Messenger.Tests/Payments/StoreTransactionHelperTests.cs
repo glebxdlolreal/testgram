@@ -46,7 +46,8 @@ public class StoreTransactionHelperTests
         var checkout = new PremiumCardCheckout(
             mongo.Database,
             Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions()),
-            NullLogger<PremiumCardCheckout>.Instance);
+            NullLogger<PremiumCardCheckout>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.TwoFactor.ITwoFactorService>());
 
         var form = await checkout.CreateAsync(UserId, 29900, "RUB", "Telegram Premium (1 month)", doc =>
         {

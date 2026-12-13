@@ -894,7 +894,8 @@ public class StarsSubscriptionsTests
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftPurchaseService>(),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftCollectibleService>(),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>(),
-            Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>());
+            Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>(),
+            Mock.Of<MyTelegram.Messenger.Services.TwoFactor.ITwoFactorService>());
 
         var form = (TPaymentFormStars)Unwrap(await handler.HandleAsync(Input(), new RequestGetPaymentForm
         {

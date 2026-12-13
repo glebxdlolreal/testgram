@@ -11,9 +11,11 @@ using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.StarsSubscriptions;
 using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Queries;
@@ -210,10 +212,12 @@ public class Track3PaymentsStarRefTests
         stripe.Setup(s => s.ConfirmPaymentIntentAsync("sk_test_mock", "pi_123", "pm_apple_1", null))
             .ReturnsAsync(new StripePaymentIntentState("requires_action", 650, "USD", "https://hooks.stripe.com/3ds/123", "pm_apple_1"));
 
+        var twoFactor = new TwoFactorService(mongo.Database, null!);
         var checkout = new PremiumCardCheckout(
             mongo.Database,
             Microsoft.Extensions.Options.Options.Create(serverOpts),
             NullLogger<PremiumCardCheckout>.Instance,
+            twoFactor,
             stripe.Object);
 
         var form = await checkout.CreateAsync(
@@ -255,15 +259,136 @@ public class Track3PaymentsStarRefTests
             UserId, 1000, "USD", "Saved Card Invoice",
             doc => doc.PremiumKind = PremiumCardCheckout.KindThirdPartyBotInvoice);
         var intent2 = await checkout.FindAsync(form2.FormId, UserId);
-        var savedCharge = await checkout.ChargeAsync(
-            intent2,
-            new TInputPaymentCredentialsSaved { Id = "pm_saved_99", TmpPassword = ReadOnlyMemory<byte>.Empty });
+        var saved = new TInputPaymentCredentialsSaved { Id = "pm_saved_99" };
+        var rejected = await Should.ThrowAsync<RpcException>(() => checkout.ChargeAsync(intent2, saved));
+        rejected.RpcError.Message.ShouldBe("TMP_PASSWORD_INVALID");
+        saved.TmpPassword = (await twoFactor.CreateTmpPasswordAsync(OtherUserId, 60)).TmpPassword;
+        rejected = await Should.ThrowAsync<RpcException>(() => checkout.ChargeAsync(intent2, saved));
+        rejected.RpcError.Message.ShouldBe("TMP_PASSWORD_INVALID");
+        stripe.Verify(s => s.GetPaymentIntentAsync("sk_test_mock", "pi_456"), Times.Never);
+        saved.TmpPassword = (await twoFactor.CreateTmpPasswordAsync(UserId, 60)).TmpPassword;
+        var savedCharge = await checkout.ChargeAsync(intent2, saved);
 
         savedCharge.ShouldNotBeNull();
         savedCharge.Verified.ShouldBeTrue();
         savedCharge.VerificationUrl.ShouldBeNull();
         savedCharge.StripeCustomerId.ShouldBe("cus_99");
         stripe.Verify(s => s.ConfirmPaymentIntentAsync("sk_test_mock", "pi_456", "pm_saved_99", "cus_99"), Times.Once);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Stripe_form_offers_2fa_setup_then_only_the_callers_saved_cards()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var options = Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions
+        {
+            Stripe = new StripeConfig { SecretKey = "sk_test_mock", PublishableKey = "pk_test_mock" }
+        });
+        await BotInvoiceHelper.SaveAsync(mongo.Database, new BotInvoiceDocument
+        {
+            Slug = "order", Id = BotInvoiceHelper.MakeSlugId("order"), BotId = BotUserId
+        });
+        var cards = mongo.Database.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials");
+        await cards.InsertManyAsync([
+            new() { UserId = UserId, CustomerId = "cus_1", PaymentMethodId = "pm_1", Title = "Visa *4242" },
+            new() { UserId = OtherUserId, CustomerId = "cus_2", PaymentMethodId = "pm_2", Title = "Visa *1111" }
+        ]);
+        var twoFactor = new Mock<ITwoFactorService>();
+        var bot = new Mock<IPremiumBotService>();
+        bot.Setup(x => x.IsPremiumBotInvoice(It.IsAny<BotInvoiceDocument>())).Returns(true);
+        bot.Setup(x => x.BuildPaymentFormAsync(It.IsAny<IRequestInput>(), It.IsAny<BotInvoiceDocument>()))
+            .ReturnsAsync(() => new TPaymentForm { NativeProvider = "stripe" });
+        var handler = new GetPaymentFormHandler(mongo.Database, options, new PeerHelper(), Mock.Of<IQueryProcessor>(),
+            Mock.Of<IUserConverterService>(), NullLogger<GetPaymentFormHandler>.Instance,
+            Microsoft.Extensions.Options.Options.Create(new MyTelegram.Messenger.Options.PremiumOptions()),
+            Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IPremiumCardCheckout>(), bot.Object,
+            Mock.Of<IStarsPurchaseGate>(), Mock.Of<IPurchasePricing>(), Mock.Of<IStarsSubscriptionFormService>(),
+            Mock.Of<IStarGiftPurchaseService>(), Mock.Of<IStarGiftCollectibleService>(), Mock.Of<IStarGiftAuctionService>(),
+            Mock.Of<IPaidMediaService>(), twoFactor.Object);
+        Task<TPaymentForm> Form() => InvokeAsync<RequestGetPaymentForm, TPaymentForm>(handler, CreateInput(),
+            new RequestGetPaymentForm { Invoice = new TInputInvoiceSlug { Slug = "order" } });
+        var missing = await Form();
+        missing.PasswordMissing.ShouldBeTrue();
+        missing.CanSaveCredentials.ShouldBeFalse();
+        missing.SavedCredentials.ShouldBeNull();
+        twoFactor.Setup(x => x.HasPasswordAsync(UserId)).ReturnsAsync(true);
+        var enabled = await Form();
+        enabled.PasswordMissing.ShouldBeFalse();
+        enabled.CanSaveCredentials.ShouldBeTrue();
+        var card = enabled.SavedCredentials!.Single().ShouldBeOfType<TPaymentSavedCredentialsCard>();
+        card.Id.ShouldBe("pm_1");
+        card.Title.ShouldBe("Visa *4242");
+    }
+
+    [RequiresMongoDbTheory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Card_storage_requires_consent_and_success_even_after_3ds(bool save, bool redirect)
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var options = Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions
+        {
+            Stripe = new StripeConfig { SecretKey = "sk_test_mock", PublishableKey = "pk_test_mock" }
+        });
+        var stripe = new Mock<IStripeApiClient>();
+        var twoFactor = new Mock<ITwoFactorService>();
+        var checkout = new PremiumCardCheckout(mongo.Database, options, NullLogger<PremiumCardCheckout>.Instance,
+            twoFactor.Object, stripe.Object);
+        var input = CreateInput();
+        var getInfo = new GetSavedInfoHandler(mongo.Database);
+        Task<TSavedInfo> Info(long userId) => InvokeAsync<RequestGetSavedInfo, TSavedInfo>(
+            getInfo, CreateInput(userId), new RequestGetSavedInfo());
+        stripe.Setup(s => s.CreatePaymentIntentAsync("sk_test_mock", 500, "USD", "Order"))
+            .ReturnsAsync(("secret", "pi_order"));
+        var form = await checkout.CreateAsync(UserId, 500, "USD", "Order",
+            doc => doc.PremiumKind = PremiumCardCheckout.KindThirdPartyBotInvoice);
+        var intent = await checkout.FindAsync(form.FormId, UserId);
+        var credentials = new TInputPaymentCredentials { Save = save, Data = new TDataJSON { Data = "{\"id\":\"tok_order\"}" } };
+        if (save)
+        {
+            var error = await Should.ThrowAsync<RpcException>(() => checkout.ChargeAsync(intent, credentials));
+            error.RpcError.Message.ShouldBe("PASSWORD_MISSING");
+            twoFactor.Setup(x => x.HasPasswordAsync(UserId)).ReturnsAsync(true);
+        }
+
+        stripe.Setup(s => s.GetPaymentIntentAsync("sk_test_mock", "pi_order"))
+            .ReturnsAsync(new StripePaymentIntentState("requires_payment_method", 500, "USD"));
+        stripe.Setup(s => s.CreateCustomerAsync("sk_test_mock", It.IsAny<string>())).ReturnsAsync("cus_order");
+        stripe.Setup(s => s.CreatePaymentMethodFromTokenAsync("sk_test_mock", "tok_order")).ReturnsAsync("pm_order");
+        stripe.Setup(s => s.GetPaymentMethodTitleAsync("sk_test_mock", "pm_order")).ReturnsAsync("Visa *4242");
+        var paid = new StripePaymentIntentState("succeeded", 500, "USD", null, "pm_order", save ? "cus_order" : null);
+        stripe.Setup(s => s.ConfirmPaymentIntentAsync("sk_test_mock", "pi_order", "pm_order", null))
+            .ReturnsAsync(redirect ? paid with { Status = "requires_action", NextActionUrl = "https://example.org/verify" } : paid);
+        var result = await checkout.ChargeAsync(intent, credentials);
+        if (redirect)
+        {
+            result.Verified.ShouldBeFalse();
+            (await Info(UserId)).HasSavedCredentials.ShouldBeFalse();
+            stripe.Setup(s => s.GetPaymentIntentAsync("sk_test_mock", "pi_order")).ReturnsAsync(paid);
+            intent = await checkout.FindAsync(form.FormId, UserId);
+            credentials.Save = false;
+            result = await checkout.ChargeAsync(intent, credentials);
+        }
+
+        result.Verified.ShouldBeTrue();
+        stripe.Verify(s => s.ConfirmPaymentIntentAsync("sk_test_mock", "pi_order", "pm_order", null), Times.Once);
+        stripe.Verify(s => s.SaveCardForFutureUsageAsync("sk_test_mock", "pi_order", "cus_order"),
+            save ? Times.Once() : Times.Never());
+        (await Info(UserId)).HasSavedCredentials.ShouldBe(save);
+        (await Info(OtherUserId)).HasSavedCredentials.ShouldBeFalse();
+        if (save)
+        {
+            var card = await mongo.Database.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials")
+                .Find(x => x.UserId == UserId).SingleAsync();
+            card.CustomerId.ShouldBe("cus_order");
+            card.PaymentMethodId.ShouldBe("pm_order");
+            card.Title.ShouldBe("Visa *4242");
+            await InvokeAsync<RequestClearSavedInfo, TBoolTrue>(new ClearSavedInfoHandler(mongo.Database),
+                input, new RequestClearSavedInfo { Credentials = true });
+            (await Info(UserId)).HasSavedCredentials.ShouldBeFalse();
+        }
     }
 
     // --- 3. StoreReceiptVerifier (unconfigured honest failure, mocked Apple/Google HTTP, replay guard) ---

@@ -41,4 +41,9 @@ public class StripePaymentIntentDocument
     /// on a Stripe customer.
     /// </summary>
     public bool SaveCardForRenewal { get; set; }
+
+    // Bind consent to the exact Stripe method across the 3DS redirect, not to the retry payload.
+    public string? PendingCustomerId { get; set; }
+    public string? PendingPaymentMethodId { get; set; }
+    public bool SaveForCheckout { get; set; }
 }

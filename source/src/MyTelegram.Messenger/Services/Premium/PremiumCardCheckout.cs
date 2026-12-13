@@ -2,6 +2,7 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Services.Premium;
 
@@ -49,6 +50,7 @@ public sealed class PremiumCardCheckout(
     IMongoDatabase mongoDatabase,
     IOptions<MyTelegramMessengerServerOptions> options,
     ILogger<PremiumCardCheckout> logger,
+    ITwoFactorService twoFactorService,
     IStripeApiClient? stripeApiClient = null) : IPremiumCardCheckout, ITransientDependency
 {
     public const string CollectionName = "stripe-payment-intents";
@@ -155,15 +157,20 @@ public sealed class PremiumCardCheckout(
         {
             if (string.IsNullOrWhiteSpace(savedCred.Id))
             {
-                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                RpcErrors.RpcErrors400.PaymentCredentialsInvalid.ThrowRpcError();
+            }
+
+            if (!await twoFactorService.ValidateTmpPasswordAsync(intent.UserId, savedCred.TmpPassword))
+            {
+                RpcErrors.RpcErrors400.TmpPasswordInvalid.ThrowRpcError();
             }
 
             var savedDoc = await mongoDatabase.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials")
                 .Find(x => x.UserId == intent.UserId && x.PaymentMethodId == savedCred.Id)
                 .FirstOrDefaultAsync();
-            if (savedDoc == null)
+            if (string.IsNullOrWhiteSpace(savedDoc?.CustomerId))
             {
-                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                RpcErrors.RpcErrors400.PaymentCredentialsInvalid.ThrowRpcError();
             }
 
             paymentMethodId = savedDoc!.PaymentMethodId;
@@ -175,13 +182,37 @@ public sealed class PremiumCardCheckout(
             (tokenOrPmId, saveCard) = StripeApiClient.ExtractTokenFromCredentials(credentials);
             if (string.IsNullOrEmpty(tokenOrPmId))
             {
-                RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                RpcErrors.RpcErrors400.PaymentCredentialsInvalid.ThrowRpcError();
+            }
+            if (saveCard && !await twoFactorService.HasPasswordAsync(intent.UserId))
+            {
+                RpcErrors.RpcErrors400.PasswordMissing.ThrowRpcError();
             }
         }
 
         var secretKey = stripe.SecretKey!;
         var existingState = await _stripe.GetPaymentIntentAsync(secretKey, intent.PaymentIntentId);
-        if (existingState == null || !IsPaid(existingState.Status))
+        var settled = existingState;
+        if (IsRequiresAction(existingState.Status))
+        {
+            return BuildVerificationNeeded(intent, intent.PendingCustomerId, intent.PendingPaymentMethodId,
+                existingState.NextActionUrl);
+        }
+
+        if (IsPaid(existingState.Status))
+        {
+            // A completed redirect must not associate an unrelated method supplied on resubmission.
+            if (intent.PendingCustomerId != existingState.CustomerId ||
+                (intent.PendingPaymentMethodId != null && intent.PendingPaymentMethodId != existingState.PaymentMethodId) ||
+                (paymentMethodId != null && paymentMethodId != existingState.PaymentMethodId))
+            {
+                RpcErrors.RpcErrors400.PaymentCredentialsInvalid.ThrowRpcError();
+            }
+            customerId = existingState.CustomerId;
+            paymentMethodId = existingState.PaymentMethodId;
+            saveCard = intent.SaveForCheckout && await twoFactorService.HasPasswordAsync(intent.UserId);
+        }
+        else
         {
             try
             {
@@ -194,16 +225,7 @@ public sealed class PremiumCardCheckout(
                         intent.Currency ?? "USD");
                 }
 
-                StripePaymentIntentState confirmState;
-                if (paymentMethodId != null)
-                {
-                    confirmState = await _stripe.ConfirmPaymentIntentAsync(
-                        secretKey,
-                        intent.PaymentIntentId,
-                        paymentMethodId,
-                        customerId);
-                }
-                else
+                if (paymentMethodId == null)
                 {
                     if (intent.SaveCardForRenewal || saveCard)
                     {
@@ -212,28 +234,33 @@ public sealed class PremiumCardCheckout(
                     }
 
                     paymentMethodId = await _stripe.CreatePaymentMethodFromTokenAsync(secretKey, tokenOrPmId!);
-                    confirmState = await _stripe.ConfirmPaymentIntentAsync(
-                        secretKey,
-                        intent.PaymentIntentId,
-                        paymentMethodId);
                 }
 
+                var pending = Builders<StripePaymentIntentDocument>.Update
+                    .Set(x => x.PendingCustomerId, customerId)
+                    .Set(x => x.PendingPaymentMethodId, paymentMethodId)
+                    .Set(x => x.SaveForCheckout, saveCard);
+                var updated = await mongoDatabase.GetCollection<StripePaymentIntentDocument>(CollectionName)
+                    .UpdateOneAsync(x => x.Id == intent.Id && x.UserId == intent.UserId, pending);
+                if (updated.MatchedCount == 0)
+                {
+                    RpcErrors.RpcErrors400.FormExpired.ThrowRpcError();
+                }
+
+                var confirmState = await _stripe.ConfirmPaymentIntentAsync(secretKey, intent.PaymentIntentId,
+                    paymentMethodId, credentials is TInputPaymentCredentialsSaved ? customerId : null);
                 if (IsRequiresAction(confirmState.Status))
                 {
                     return BuildVerificationNeeded(intent, customerId, paymentMethodId, confirmState.NextActionUrl);
                 }
 
-                if (!IsPaid(confirmState.Status))
+                settled = confirmState;
+                if (!IsPaid(settled.Status))
                 {
-                    var refreshed = await _stripe.GetPaymentIntentAsync(secretKey, intent.PaymentIntentId);
-                    if (IsRequiresAction(refreshed.Status))
+                    settled = await _stripe.GetPaymentIntentAsync(secretKey, intent.PaymentIntentId);
+                    if (IsRequiresAction(settled.Status))
                     {
-                        return BuildVerificationNeeded(intent, customerId, paymentMethodId, refreshed.NextActionUrl);
-                    }
-
-                    if (!IsPaid(refreshed.Status))
-                    {
-                        RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+                        return BuildVerificationNeeded(intent, customerId, paymentMethodId, settled.NextActionUrl);
                     }
                 }
             }
@@ -244,12 +271,13 @@ public sealed class PremiumCardCheckout(
             }
         }
 
-        // Claimed once: a second submission of the same form finds nothing to delete.
-        var claimed = await mongoDatabase.GetCollection<StripePaymentIntentDocument>(CollectionName)
-            .DeleteOneAsync(x => x.Id == intent.Id);
-        if (claimed.DeletedCount == 0)
+        if (!IsPaid(settled.Status) ||
+            settled.Amount != StripeHelper.ToStripeAmount(intent.Amount + tipAmount, intent.Currency ?? "USD") ||
+            !string.Equals(settled.Currency, intent.Currency ?? "USD", StringComparison.OrdinalIgnoreCase) ||
+            (settled.PaymentMethodId != null && settled.PaymentMethodId != paymentMethodId) ||
+            (settled.CustomerId != null && settled.CustomerId != customerId))
         {
-            RpcErrors.RpcErrors400.FormExpired.ThrowRpcError();
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         }
 
         var credentialsTitle = savedTitle;
@@ -258,7 +286,15 @@ public sealed class PremiumCardCheckout(
             credentialsTitle = await _stripe.GetPaymentMethodTitleAsync(secretKey, paymentMethodId);
         }
 
-        if (saveCard && paymentMethodId != null && !string.IsNullOrEmpty(credentialsTitle))
+        // Claimed once: a second submission of the same form finds nothing to delete.
+        var claimed = await mongoDatabase.GetCollection<StripePaymentIntentDocument>(CollectionName)
+            .DeleteOneAsync(x => x.Id == intent.Id);
+        if (claimed.DeletedCount == 0)
+        {
+            RpcErrors.RpcErrors400.FormExpired.ThrowRpcError();
+        }
+
+        if (saveCard && customerId != null && paymentMethodId != null && !string.IsNullOrEmpty(credentialsTitle))
         {
             await SavePaymentCredentialAsync(intent.UserId, paymentMethodId, customerId, credentialsTitle);
         }
@@ -274,26 +310,22 @@ public sealed class PremiumCardCheckout(
             VerificationUrl: null);
     }
 
-    private async Task SavePaymentCredentialAsync(long userId, string paymentMethodId, string? customerId, string title)
+    private async Task SavePaymentCredentialAsync(long userId, string paymentMethodId, string customerId, string title)
     {
         try
         {
             var credCol = mongoDatabase.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials");
-            await credCol.ReplaceOneAsync(
+            await credCol.UpdateOneAsync(
                 x => x.UserId == userId && x.PaymentMethodId == paymentMethodId,
-                new SavedPaymentCredentialDocument
-                {
-                    UserId = userId,
-                    PaymentMethodId = paymentMethodId,
-                    CustomerId = customerId,
-                    Title = title,
-                    CreatedAt = DateTime.UtcNow
-                },
-                new ReplaceOptions { IsUpsert = true });
+                Builders<SavedPaymentCredentialDocument>.Update
+                    .Set(x => x.CustomerId, customerId)
+                    .Set(x => x.Title, title)
+                    .Set(x => x.CreatedAt, DateTime.UtcNow),
+                new UpdateOptions { IsUpsert = true });
         }
         catch (MongoWriteException ex) when (ex.WriteError?.Code == 11000)
         {
-            logger.LogWarning("Duplicate payment credential ignored: {PaymentMethodId}", paymentMethodId);
+            logger.LogWarning("Duplicate payment credential ignored for user {UserId}", userId);
         }
     }
 

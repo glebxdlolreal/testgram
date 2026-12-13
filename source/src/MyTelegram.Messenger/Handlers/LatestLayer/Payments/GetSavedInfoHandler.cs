@@ -3,13 +3,15 @@ using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
+/// <summary>Returns the caller's <see href="https://core.telegram.org/method/payments.getSavedInfo">saved payment information</see>.</summary>
 internal sealed class GetSavedInfoHandler(IMongoDatabase mongoDatabase)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetSavedInfo, MyTelegram.Schema.Payments.ISavedInfo>
 {
     protected override async Task<MyTelegram.Schema.Payments.ISavedInfo> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetSavedInfo obj)
     {
         var credentialsCol = mongoDatabase.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials");
-        var cards = await credentialsCol.Find(x => x.UserId == input.UserId).ToListAsync();
+        var hasCards = await credentialsCol
+            .Find(x => x.UserId == input.UserId && x.CustomerId != null && x.CustomerId != "").AnyAsync();
 
         var infoCol = mongoDatabase.GetCollection<SavedPaymentRequestedInfoDocument>("saved-payment-requested-info");
         var savedInfo = await infoCol.Find(x => x.UserId == input.UserId).FirstOrDefaultAsync();
@@ -23,7 +25,7 @@ internal sealed class GetSavedInfoHandler(IMongoDatabase mongoDatabase)
 
         return new MyTelegram.Schema.Payments.TSavedInfo
         {
-            HasSavedCredentials = cards.Count > 0,
+            HasSavedCredentials = hasCards,
             SavedInfo = requestedInfo,
         };
     }

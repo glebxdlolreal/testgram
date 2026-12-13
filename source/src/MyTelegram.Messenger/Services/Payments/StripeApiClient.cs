@@ -9,7 +9,8 @@ public sealed record StripePaymentIntentState(
     long Amount,
     string Currency,
     string? NextActionUrl = null,
-    string? PaymentMethodId = null);
+    string? PaymentMethodId = null,
+    string? CustomerId = null);
 
 /// <summary>
 /// Injectable Stripe REST API client supporting card tokens, Apple Pay / Google Pay tokens,
@@ -394,7 +395,9 @@ public sealed class StripeApiClient : IStripeApiClient, ITransientDependency
             }
         }
 
-        return new StripePaymentIntentState(status, amount, currency, nextActionUrl, paymentMethodId);
+        var customerId = root.TryGetProperty("customer", out var customer) && customer.ValueKind == JsonValueKind.String
+            ? customer.GetString() : null;
+        return new StripePaymentIntentState(status, amount, currency, nextActionUrl, paymentMethodId, customerId);
     }
 
     private static string ExtractErrorMessage(JsonElement root)

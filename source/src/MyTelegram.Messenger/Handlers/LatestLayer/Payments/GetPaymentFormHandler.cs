@@ -9,9 +9,11 @@ using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
+using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
+/// <summary>Builds the invoice form for <see href="https://core.telegram.org/method/payments.getPaymentForm"/>.</summary>
 internal sealed class GetPaymentFormHandler(
     IMongoDatabase mongoDatabase,
     IOptions<MyTelegramMessengerServerOptions> options,
@@ -30,10 +32,28 @@ internal sealed class GetPaymentFormHandler(
     IStarGiftCollectibleService starGiftCollectibleService,
     IStarGiftAuctionService starGiftAuctionService,
     IPaidMediaService paidMediaService,
+    ITwoFactorService twoFactorService,
     IGiveawayValidator? giveawayValidator = null)
     : RpcResultObjectHandler<RequestGetPaymentForm, IPaymentForm>
 {
     protected override async Task<IPaymentForm> HandleCoreAsync(IRequestInput input, RequestGetPaymentForm obj)
+    {
+        var form = await BuildFormAsync(input, obj);
+        if (form is TPaymentForm { NativeProvider: "stripe" } cardForm &&
+            !string.IsNullOrWhiteSpace(options.Value.Stripe.SecretKey))
+        {
+            cardForm.CanSaveCredentials = await twoFactorService.HasPasswordAsync(input.UserId);
+            cardForm.PasswordMissing = !cardForm.CanSaveCredentials;
+            if (cardForm.CanSaveCredentials)
+            {
+                cardForm.SavedCredentials = await GetSavedCredentialsAsync(input.UserId);
+            }
+        }
+
+        return form;
+    }
+
+    private async Task<IPaymentForm> BuildFormAsync(IRequestInput input, RequestGetPaymentForm obj)
     {
         logger.LogInformation("[GetPaymentForm] Invoice type: {Type}", obj.Invoice?.GetType().Name);
 
@@ -200,7 +220,8 @@ internal sealed class GetPaymentFormHandler(
     private async Task<TVector<IPaymentSavedCredentials>?> GetSavedCredentialsAsync(long userId)
     {
         var col = mongoDatabase.GetCollection<SavedPaymentCredentialDocument>("saved-payment-credentials");
-        var cards = await col.Find(x => x.UserId == userId).ToListAsync();
+        var cards = await col.Find(x => x.UserId == userId && x.CustomerId != null && x.CustomerId != "")
+            .SortByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).ToListAsync();
         if (cards.Count == 0) return null;
         return new TVector<IPaymentSavedCredentials>(
             cards.Select(c => (IPaymentSavedCredentials)new TPaymentSavedCredentialsCard
@@ -342,7 +363,6 @@ internal sealed class GetPaymentFormHandler(
                 Currency = prices.Currency,
                 Prices = [new TLabeledPrice { Label = description, Amount = amount }],
             },
-            SavedCredentials = await GetSavedCredentialsAsync(input.UserId),
             Users = new TVector<IUser>(),
         };
     }
@@ -536,7 +556,6 @@ internal sealed class GetPaymentFormHandler(
                 Currency = prices.Currency,
                 Prices = [new TLabeledPrice { Label = $"{stars} Telegram Stars", Amount = amountCents }],
             },
-            SavedCredentials = await GetSavedCredentialsAsync(input.UserId),
             Users = new TVector<IUser>(),
         };
     }
@@ -633,8 +652,6 @@ internal sealed class GetPaymentFormHandler(
                 NativeParams = new TDataJSON { Data = form.NativeParamsJson },
                 Url = string.Empty,
                 Invoice = invoice,
-                CanSaveCredentials = true,
-                SavedCredentials = await GetSavedCredentialsAsync(input.UserId),
                 Users = new TVector<IUser>(botTlUser),
             };
         }
