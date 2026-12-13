@@ -25,14 +25,21 @@ public sealed class StarGiftResaleService(IMongoDatabase mongoDatabase, IUserCon
     {
         var ids = obj.GiftIds.Distinct().Order().ToArray();
         var limitIds = merged ? appConfigHelper.GetInt32Value("stargifts_merged_resale_collections_limit", 5) : 1;
-        if (ids.Length == 0 || ids.Length > limitIds || ids.Contains(0L) || obj.StarsOnly && obj.TonOnly || obj.SortByNum && obj.SortByPrice)
+        if (ids.Length == 0 || ids.Length > limitIds || ids.Contains(0L) || obj.SortByNum && obj.SortByPrice)
             RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
         var types = await mongoDatabase.GetCollection<StarGiftDocument>("star-gifts")
             .Find(Builders<StarGiftDocument>.Filter.In(d => d.GiftId, ids)).SortBy(d => d.GiftId).ToListAsync();
         if (types.Count != ids.Length) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
-        var filter = Listings(ids, obj.StarsOnly, obj.TonOnly);
+        // Android sends only stars_only when the wallet is unavailable, even when both
+        // sources are configured as default. Keep local TON lots visible for browsing.
+        // When both flags are set they select the union of the two sources.
+        var includeTonByDefault = obj.StarsOnly && !obj.TonOnly && !forCraft &&
+            !appConfigHelper.GetBoolValue("wallet_available", false) &&
+            appConfigHelper.GetStringValue("stargifts_ton_resale", "") == "default";
+        var tonOnly = obj.TonOnly && !obj.StarsOnly;
+        var filter = Listings(ids, obj.StarsOnly && !obj.TonOnly && !includeTonByDefault, tonOnly);
         var query = obj.Query?.Trim();
         var candidates = await mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts").Find(filter).ToListAsync();
         var includeAttributes = obj.AttributesHash.HasValue && string.IsNullOrEmpty(obj.Offset);
@@ -70,9 +77,9 @@ public sealed class StarGiftResaleService(IMongoDatabase mongoDatabase, IUserCon
 
         // Default order: most recently (re)priced first.
         // Keep Stars and nanotons in separate price groups when both currencies are requested.
-        long Price(UniqueStarGiftDocument d) => obj.TonOnly || d.ResaleTonOnly || d.ResellStars <= 0 ? d.ResellTon : d.ResellStars;
+        long Price(UniqueStarGiftDocument d) => tonOnly || d.ResaleTonOnly || d.ResellStars <= 0 ? d.ResellTon : d.ResellStars;
         var ordered = obj.SortByPrice
-            ? matching.OrderBy(d => !obj.TonOnly && (d.ResaleTonOnly || d.ResellStars <= 0))
+            ? matching.OrderBy(d => !tonOnly && (d.ResaleTonOnly || d.ResellStars <= 0))
                 .ThenBy(d => obj.SortDesc ? -Price(d) : Price(d)).ThenBy(d => d.Num)
             : obj.SortByNum
                 ? matching.OrderBy(d => obj.SortDesc ? -(long)d.Num : d.Num)
