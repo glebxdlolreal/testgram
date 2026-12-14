@@ -94,7 +94,9 @@ public sealed class SavedStarGiftTlBuilder
 
         // The recipient always sees who sent the gift; name_hidden only hides it from profile viewers.
         IPeer? fromId = null;
-        if (viewerIsOwner || !doc.NameHidden)
+        var upgradedInPlace = isUnique && (doc.UpgradedFromMessageId > 0 || doc.UpgradedFromSenderMessageId > 0);
+        var showDeliveryDetails = !upgradedInPlace && (viewerIsOwner || !doc.NameHidden);
+        if (showDeliveryDetails)
         {
             if (doc.FromChannelId > 0)
             {
@@ -126,7 +128,7 @@ public sealed class SavedStarGiftTlBuilder
             }
         }
 
-        ITextWithEntities? message = !string.IsNullOrEmpty(doc.MessageText) && (viewerIsOwner || !doc.NameHidden)
+        ITextWithEntities? message = showDeliveryDetails && !string.IsNullOrEmpty(doc.MessageText)
             ? new TTextWithEntities { Text = doc.MessageText, Entities = doc.MessageEntities ?? new TVector<IMessageEntity>() }
             : null;
 
@@ -141,7 +143,7 @@ public sealed class SavedStarGiftTlBuilder
             Message = message,
             MsgId = msgId,
             SavedId = isChannel ? doc.RandomId : null,
-            NameHidden = doc.NameHidden,
+            NameHidden = !upgradedInPlace && doc.NameHidden,
             Unsaved = !doc.Saved,
             PinnedToTop = doc.PinnedToTop,
             CanUpgrade = upgradable,

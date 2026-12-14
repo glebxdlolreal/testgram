@@ -604,7 +604,7 @@ public class StarGiftFlowTests
         await db.GetCollection<StarGiftDocument>("star-gifts").InsertOneAsync(new()
             { GiftId = 7, Stars = 100, UpgradeStars = 50, Title = "Lake", DocumentId = 11 });
         await Saved(db).InsertOneAsync(new()
-            { OwnerUserId = Buyer, FromUserId = Owner, GiftId = 7, GiftNum = 42, PrepaidUpgradeHash = "gift", MessageId = 10 });
+            { OwnerUserId = Buyer, FromUserId = Owner, GiftId = 7, GiftNum = 42, PrepaidUpgradeHash = "gift", MessageId = 10, MessageText = "Hello" });
         var service = Service(db);
         var receiver = Mock.Of<IRequestInput>(i => i.UserId == Buyer);
         var to = new TInputPeerUser { UserId = Buyer };
@@ -616,9 +616,43 @@ public class StarGiftFlowTests
         var unique = await Uniques(db).Find(_ => true).SingleAsync();
         unique.Slug.ShouldBe("Lake-42");
         unique.TransferStars.ShouldBe(0);
+        var upgraded = await Saved(db).Find(doc => doc.IsUnique).SingleAsync();
+        upgraded.OwnerUserId.ShouldBe(Buyer);
+        upgraded.FromUserId.ShouldBe(0);
+        upgraded.MessageText.ShouldBeNull();
+        var builder = await SavedStarGiftTlBuilder.CreateAsync(db, [upgraded]);
+        var saved = await builder.BuildAsync(upgraded, true);
+        saved.FromId.ShouldBeNull();
+        var original = saved.Gift.ShouldBeOfType<TStarGiftUnique>().Attributes.OfType<TStarGiftAttributeOriginalDetails>().Single();
+        original.SenderId.ShouldBeOfType<TPeerUser>().UserId.ShouldBe(Owner);
+        original.Message.ShouldBeOfType<TTextWithEntities>().Text.ShouldBe("Hello");
         (await StarsBalanceHelper.GetBalanceAsync(db, Owner)).ShouldBe(50);
         (await StarsBalanceHelper.GetBalanceAsync(db, Buyer)).ShouldBe(0);
         CollectibleEmojiStatusHelper.ToEmojiStatus(unique).Slug.ShouldBe(unique.Slug);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Legacy_upgrade_does_not_report_a_transfer_but_a_received_collectible_does()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var db = mongo.Database;
+        await Seed(db, Gift(1));
+        var doc = await Saved(db).Find(_ => true).SingleAsync();
+        doc.FromUserId = Buyer;
+        doc.MessageText = "Hello";
+        doc.UpgradedFromMessageId = 10;
+        var builder = await SavedStarGiftTlBuilder.CreateAsync(db, [doc]);
+        foreach (var viewerIsOwner in new[] { true, false })
+        {
+            var upgraded = await builder.BuildAsync(doc, viewerIsOwner);
+            upgraded.FromId.ShouldBeNull();
+            upgraded.Message.ShouldBeNull();
+        }
+
+        doc.UpgradedFromMessageId = 0;
+        var transferred = await builder.BuildAsync(doc, true);
+        transferred.FromId.ShouldBeOfType<TPeerUser>().UserId.ShouldBe(Buyer);
+        transferred.Message.ShouldBeOfType<TTextWithEntities>().Text.ShouldBe("Hello");
     }
 
     [RequiresMongoDbFact]
