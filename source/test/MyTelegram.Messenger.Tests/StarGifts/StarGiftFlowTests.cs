@@ -217,6 +217,39 @@ public class StarGiftFlowTests
     }
 
     [RequiresMongoDbFact]
+    public async Task History_and_profile_follow_current_craft_models_and_ownership()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var db = mongo.Database;
+        var gift = Gift(1);
+        await Seed(db, gift);
+        var doc = await Saved(db).Find(_ => true).SingleAsync();
+        var original = new TMessageActionStarGiftUnique { Gift = UniqueStarGiftHelper.ToTl(gift), CanCraftAt = 1, TransferStars = 20 };
+        var message = new TMessageService { Action = original };
+        async Task Check(int? expected)
+        {
+            var builder = await SavedStarGiftTlBuilder.CreateAsync(db, [doc]);
+            var profile = await builder.BuildAsync(doc, true);
+            await GiftMessageCraftAvailability.ApplyAsync(db, [message]);
+            var action = message.Action.ShouldBeOfType<TMessageActionStarGiftUnique>();
+            action.CanCraftAt.ShouldBe(expected);
+            action.CanCraftAt.ShouldBe(profile.CanCraftAt);
+            action.Gift.ShouldBeOfType<TStarGiftUnique>().CraftChancePermille.ShouldBe(
+                profile.Gift.ShouldBeOfType<TStarGiftUnique>().CraftChancePermille);
+            action.TransferStars.ShouldBe(20);
+        }
+        await Check(null);
+        await db.GetCollection<CraftAttributeConfigEntry>("star-gift-craft-config").InsertOneAsync(new()
+            { Type = "model", GiftId = 7, DocumentId = 654, RarityPermille = 1000 });
+        await Check(100);
+        await Uniques(db).UpdateOneAsync(g => g.UniqueId == 1, Builders<UniqueStarGiftDocument>.Update.Set(g => g.OwnerUserId, Buyer));
+        await GiftMessageCraftAvailability.ApplyAsync(db, [message]);
+        message.Action.ShouldBeOfType<TMessageActionStarGiftUnique>().CanCraftAt.ShouldBeNull();
+        original.CanCraftAt.ShouldBe(1);
+        new TMessageActionStarGiftUnique { Gift = original.Gift }.WithoutCooldowns().CanCraftAt.ShouldBeNull();
+    }
+
+    [RequiresMongoDbFact]
     public async Task Craft_list_and_history_expose_immediate_availability_only_for_eligible_gifts()
     {
         using var mongo = EmbeddedMongoServer.Start();

@@ -1,3 +1,4 @@
+using MongoDB.Driver;
 using MyTelegram.Messenger.Services.SecretChat;
 using MyTelegram.Schema.Updates;
 
@@ -33,7 +34,8 @@ internal sealed class GetDifferenceHandler(
     IDifferenceConverterService differenceConverterService,
     ISecretChatMessageStore secretChatMessageStore,
     IChannelAppService? channelAppService = null,
-    ICommandBus? commandBus = null)
+    ICommandBus? commandBus = null,
+    IMongoDatabase? mongoDatabase = null)
     : RpcResultObjectHandler<RequestGetDifference, IDifference>
 {
     protected override async Task<IDifference> HandleCoreAsync(IRequestInput input, RequestGetDifference obj)
@@ -119,6 +121,7 @@ internal sealed class GetDifferenceHandler(
         StoredUpdateNormalizer.RestoreChannelSends(input.UserId, channelUpdatesReadModels, allUpdateList);
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
         allUpdateList = StoredUpdateNormalizer.Normalize(allUpdateList).ToList();
+        if (mongoDatabase != null) await StoredUpdateNormalizer.RefreshCraftAsync(mongoDatabase, allUpdateList);
 
         // Include deleted channels referenced by updateChannel (e.g. from ChannelDeletedEvent) so
         // ChatConverterService emits TChannelForbidden and offline clients purge them cleanly.

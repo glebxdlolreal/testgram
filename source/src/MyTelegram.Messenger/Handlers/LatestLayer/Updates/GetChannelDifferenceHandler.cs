@@ -1,3 +1,4 @@
+using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Updates;
@@ -41,7 +42,8 @@ internal sealed class GetChannelDifferenceHandler(
     IChatConverterService? chatConverterService = null,
     IUserConverterService? userConverterService = null,
     IMessageConverterService? messageConverterService = null,
-    ICommandBus? commandBus = null)
+    ICommandBus? commandBus = null,
+    IMongoDatabase? mongoDatabase = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Updates.RequestGetChannelDifference, MyTelegram.Schema.Updates.IChannelDifference>
 {
     private readonly ILogger<GetChannelDifferenceHandler> _logger = logger;
@@ -193,6 +195,7 @@ internal sealed class GetChannelDifferenceHandler(
                 updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? [])).ToList();
 
             await RestoreServiceMessagesAsync(input.UserId, channelId, allUpdateList);
+            if (mongoDatabase != null) await StoredUpdateNormalizer.RefreshCraftAsync(mongoDatabase, allUpdateList);
             if (messagesFilter != null)
             {
                 allUpdateList = FilterUpdatesByRanges(allUpdateList, messagesFilter);

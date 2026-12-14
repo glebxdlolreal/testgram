@@ -708,6 +708,7 @@ public sealed class StarGiftCollectibleService(
         }
 
         IStarsAmount Amount(long amount) => useTon ? new TStarsTonAmount { Amount = amount } : new TStarsAmount { Amount = amount, Nanos = 0 };
+        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [unique]);
         var giftTl = UniqueStarGiftHelper.ToTl(unique);
 
         // The seller learns about the sale from the service notifications chat.
@@ -734,7 +735,6 @@ public sealed class StarGiftCollectibleService(
                 })]);
         }
 
-        await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [unique]);
         var buyerAction = new TMessageActionStarGiftUnique
         {
             Gift = giftTl,

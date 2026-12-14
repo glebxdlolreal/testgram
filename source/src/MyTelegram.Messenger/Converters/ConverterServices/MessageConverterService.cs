@@ -3,6 +3,7 @@ using System.Text;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.Mentions;
 using MyTelegram.Messenger.Services.PaidMedia;
 
@@ -41,7 +42,10 @@ public class MessageConverterService(
             };
         }
 
-        return ToMessage(selfUserId, readModel, media, userReactionReadModels);
+        var message = ToMessage(selfUserId, readModel, media, userReactionReadModels);
+        if (message is TMessageService { Action: TMessageActionStarGiftUnique })
+            GiftMessageCraftAvailability.ApplyAsync(mongoDatabase, [message]).GetAwaiter().GetResult();
+        return message;
     }
 
     private IMessage ToMessage(
@@ -316,6 +320,7 @@ public class MessageConverterService(
                 fromRanks, mentionReadStates, paidMediaDocs, adminChannelIds));
         }
 
+        GiftMessageCraftAvailability.ApplyAsync(mongoDatabase, messages).GetAwaiter().GetResult();
         return messages;
     }
 

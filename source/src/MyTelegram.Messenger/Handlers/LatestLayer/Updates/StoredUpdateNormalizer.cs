@@ -1,3 +1,6 @@
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Updates;
 
 /// <summary>
@@ -59,18 +62,23 @@ internal static class StoredUpdateNormalizer
                 }
             }
 
-            var message = update switch
-            {
-                TUpdateNewChannelMessage u => u.Message as TMessageService,
-                TUpdateEditChannelMessage u => u.Message as TMessageService,
-                TUpdateNewMessage u => u.Message as TMessageService,
-                TUpdateEditMessage u => u.Message as TMessageService,
-                _ => null
-            };
+            var message = ServiceMessage(update);
             if (message?.Action is TMessageActionStarGiftUnique gift)
                 message.Action = gift.WithoutCooldowns();
 
             yield return update;
         }
     }
+
+    public static Task RefreshCraftAsync(IMongoDatabase db, IEnumerable<IUpdate> updates) =>
+        GiftMessageCraftAvailability.ApplyAsync(db, updates.Select(ServiceMessage).OfType<TMessageService>());
+
+    private static TMessageService? ServiceMessage(IUpdate update) => update switch
+        {
+            TUpdateNewChannelMessage u => u.Message as TMessageService,
+            TUpdateEditChannelMessage u => u.Message as TMessageService,
+            TUpdateNewMessage u => u.Message as TMessageService,
+            TUpdateEditMessage u => u.Message as TMessageService,
+            _ => null
+        };
 }
