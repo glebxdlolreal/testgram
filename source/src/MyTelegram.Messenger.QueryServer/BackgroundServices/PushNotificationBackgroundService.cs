@@ -25,12 +25,12 @@ public sealed class PushNotificationBackgroundService(
     private readonly Channel<LayeredPushMessageCreatedIntegrationEvent> _channel =
         Channel.CreateBounded<LayeredPushMessageCreatedIntegrationEvent>(new BoundedChannelOptions(MaxQueuedItems)
         {
-            FullMode = BoundedChannelFullMode.DropOldest,
+            FullMode = BoundedChannelFullMode.Wait,
             SingleReader = false,
             SingleWriter = false
         });
 
-    private long _droppedCount;
+    private long _overflowCount;
 
     public bool TryEnqueue(LayeredPushMessageCreatedIntegrationEvent eventData)
     {
@@ -39,10 +39,10 @@ public sealed class PushNotificationBackgroundService(
             return true;
         }
 
-        var dropped = Interlocked.Increment(ref _droppedCount);
+        var dropped = Interlocked.Increment(ref _overflowCount);
         if (dropped % 100 == 1)
         {
-            logger.LogWarning("Push notification background queue rejected event (total dropped: {Dropped})", dropped);
+            logger.LogWarning("Push notification background queue rejected event (total overflows: {Dropped})", dropped);
         }
 
         return false;

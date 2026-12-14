@@ -73,7 +73,7 @@ public class WnsPushSender : IPushWnsSender, ITransientDependency
         {
             if (!cfg.Enabled)
             {
-                return PushSendOutcome.Delivered;
+                return PushSendOutcome.MissingConfiguration;
             }
 
             packageSid = cfg.PackageSid;
@@ -82,8 +82,8 @@ public class WnsPushSender : IPushWnsSender, ITransientDependency
 
         if (!IsValidWnsChannelUri(device.Token, out var channelUri))
         {
-            _logger.LogWarning("Rejected invalid WNS channel URI for permAuthKeyId={PermAuthKeyId}", device.PermAuthKeyId);
-            return PushSendOutcome.TokenInvalidated;
+            _logger.LogWarning("Wns push failed");
+            return PushSendOutcome.PermanentFailure;
         }
 
         try
@@ -101,22 +101,22 @@ public class WnsPushSender : IPushWnsSender, ITransientDependency
             req.Headers.TryAddWithoutValidation("X-WNS-Type", "wns/raw");
             req.Headers.TryAddWithoutValidation("X-WNS-Cache-Policy", "cache");
 
-            using var resp = await _http.SendAsync(req, cts.Token);
+            using var resp = await PushHttp.SendAsync(_http, req, cts.Token);
             var respText = await resp.Content.ReadAsStringAsync(cts.Token);
             if (!resp.IsSuccessStatusCode)
             {
                 var status = (int)resp.StatusCode;
-                _logger.LogWarning("WNS push failed: {Status} {Body} host={Host}", status, respText, channelUri.Host);
+            _logger.LogWarning("Wns push failed");
                 return status is 404 or 410
                     ? PushSendOutcome.TokenInvalidated
-                    : PushSendOutcome.TransientFailure;
+                    : PushHttp.Failure(resp);
             }
 
             return PushSendOutcome.Delivered;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "WNS push error for host={Host}", channelUri.Host);
+            _logger.LogWarning("Wns push failed");
             return PushSendOutcome.TransientFailure;
         }
     }

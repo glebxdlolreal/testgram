@@ -95,8 +95,8 @@ public class Track3StoriesTests
 
         var pushedStories = new List<int>();
         var updatesSender = new Mock<IStoryUpdatesSender>();
-        updatesSender.Setup(s => s.PushStoryUpdateAsync(It.IsAny<StoryDocument>(), It.IsAny<IUpdates>(), It.IsAny<long?>()))
-            .Callback<StoryDocument, IUpdates, long?>((doc, _, _) => pushedStories.Add(doc.StoryId))
+        updatesSender.Setup(s => s.PushStoryUpdateAsync(It.IsAny<StoryDocument>(), It.IsAny<IUpdates>(), It.IsAny<long?>(), It.IsAny<bool>()))
+            .Callback<StoryDocument, IUpdates, long?, bool>((doc, _, _, _) => pushedStories.Add(doc.StoryId))
             .Returns(Task.CompletedTask);
 
         var processor = new StoryArchiveProcessor(

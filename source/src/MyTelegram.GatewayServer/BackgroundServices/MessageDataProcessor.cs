@@ -5,7 +5,7 @@ namespace MyTelegram.GatewayServer.BackgroundServices;
 public class MessageDataProcessor(
     IEventBus eventBus,
     IClientDataSender clientDataSender,
-    MtProtoLayerProxy? layerProxy = null)
+    MtProtoLayerProxy? layerProxy = null, PushConnectionStore? pushConnections = null)
     : IDataProcessor<UnencryptedMessage>,
         IDataProcessor<EncryptedMessage>, ITransientDependency
 {
@@ -27,6 +27,8 @@ public class MessageDataProcessor(
                 }
 
                 await eventBus.PublishAsync(result.Message).ConfigureAwait(false);
+                if (pushConnections != null && result.PushSessionId != 0)
+                    await pushConnections.TrackAsync(data.ConnectionId, data.AuthKeyId, result.PushSessionId);
             }
             else
             {

@@ -9,7 +9,7 @@ public interface IStoryUpdatesSender
     /// Delivers a story update to everyone who can see the story: the owner's contacts for user
     /// stories (privacy-filtered), or the channel's subscribers for channel stories.
     /// </summary>
-    Task PushStoryUpdateAsync(StoryDocument story, IUpdates updates, long? excludeUserId = null);
+    Task PushStoryUpdateAsync(StoryDocument story, IUpdates updates, long? excludeUserId = null, bool published = false);
 
     /// <summary>Delivers an update to a single user's own sessions.</summary>
     Task PushToUserAsync(long userId, IUpdates updates, long? excludeAuthKeyId = null);
@@ -31,14 +31,15 @@ public class StoryUpdatesSender(
     private readonly IMongoCollection<CloseFriendDocument> _closeFriendCollection =
         mongoDatabase.GetCollection<CloseFriendDocument>("close_friends");
 
-    public async Task PushStoryUpdateAsync(StoryDocument story, IUpdates updates, long? excludeUserId = null)
+    public async Task PushStoryUpdateAsync(StoryDocument story, IUpdates updates, long? excludeUserId = null, bool published = false)
     {
+        var notification = StoryPush(updates, published);
         if (story.OwnerPeerType == StoryHelper.PeerTypeChannel)
         {
             await objectMessageSender.PushMessageToPeerAsync(
                 new Peer(PeerType.Channel, story.OwnerPeerId),
                 updates,
-                excludeUserId: excludeUserId);
+                excludeUserId: excludeUserId, pushData: notification);
             return;
         }
 
@@ -56,7 +57,8 @@ public class StoryUpdatesSender(
                 continue;
             }
 
-            await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), updates);
+            await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), updates,
+                pushData: userId == story.OwnerPeerId && published ? null : notification);
         }
     }
 
@@ -65,7 +67,39 @@ public class StoryUpdatesSender(
         return objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, userId),
             updates,
-            excludeAuthKeyId: excludeAuthKeyId);
+            excludeAuthKeyId: excludeAuthKeyId, pushData: StoryPush(updates, false));
+    }
+
+    internal static PushData? StoryPush(IUpdates updates, bool published)
+    {
+        if (updates is not TUpdates { Updates.Count: > 0 } batch) return null;
+        var custom = new PushNotificationCustomData();
+        IPeer peer;
+        string key;
+        switch (batch.Updates[0])
+        {
+            case TUpdateReadStories read:
+                peer = read.Peer;
+                key = PushNotificationTypes.ReadStories;
+                custom.MaxId = read.MaxId;
+                break;
+            case TUpdateStory { Story: TStoryItemDeleted } removed:
+                peer = removed.Peer;
+                key = PushNotificationTypes.StoryDeleted;
+                custom.Messages = string.Join(",", batch.Updates.OfType<TUpdateStory>().Select(u => u.Story)
+                    .OfType<TStoryItemDeleted>().Select(story => story.Id));
+                break;
+            case TUpdateStory { Story: TStoryItem item } added when published:
+                peer = added.Peer;
+                key = PushNotificationTypes.StoryNotext;
+                custom.MsgId = item.Id;
+                break;
+            default:
+                return null;
+        }
+        custom.FromId = (peer as TPeerUser)?.UserId;
+        custom.ChannelId = (peer as TPeerChannel)?.ChannelId;
+        return new PushData(key, [], 0, custom, published ? "default" : null);
     }
 
     /// <summary>

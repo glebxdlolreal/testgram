@@ -98,7 +98,7 @@ internal sealed class GetChannelDifferenceHandler(
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
 
-            if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, membershipCheckChannel!))
+            if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, membershipCheckChannel!))
             {
                 return null!;
             }
@@ -117,6 +117,9 @@ internal sealed class GetChannelDifferenceHandler(
             {
                 RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
             }
+
+            if (!isChannelMember && mongoDatabase != null && input.PermAuthKeyId != 0)
+                await ChannelWatch.RegisterAsync(mongoDatabase, input, channelId);
 
             // An unpublished native reservation must not be acknowledged as a readable cursor.
             if (await channelPtsAllocator.GetReadablePtsCeilingAsync(channelId) != null)
@@ -149,7 +152,8 @@ internal sealed class GetChannelDifferenceHandler(
                     input, membershipCheckChannel, channelMemberReadModel, currentChannelPts, limit);
             }
 
-            var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, channelId, pts, 0, limit));
+            var rows = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, channelId, pts, 0, limit + 1, input.PermAuthKeyId));
+            var updatesReadModels = rows.Take(limit).ToList();
             var messageIds = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.NewMessages).Select(p => p.MessageId ?? 0).ToList();
             if (messagesFilter != null)
             {
@@ -201,6 +205,24 @@ internal sealed class GetChannelDifferenceHandler(
                 allUpdateList = FilterUpdatesByRanges(allUpdateList, messagesFilter);
             }
 
+            if (channelMemberReadModel is { IsBot: true } && channelReadModel != null)
+            {
+                static int? EmbeddedId(IUpdate update) => update switch
+                {
+                    TUpdateNewChannelMessage added => added.Message.Id,
+                    TUpdateEditChannelMessage edit => edit.Message.Id,
+                    _ => null
+                };
+                var ids = allUpdateList.Select(EmbeddedId).OfType<int>().Distinct().ToList();
+                if (ids.Count != 0)
+                {
+                    var messages = await queryProcessor.ProcessAsync(new GetMessagesByOwnerAndMessageIdListQuery(channelId, ids));
+                    var allowed = await botGroupPrivacyFilter.FilterForBotAsync(input.UserId, channelReadModel, channelMemberReadModel, messages);
+                    var visible = allowed.Select(m => m.MessageId).ToHashSet();
+                    allUpdateList.RemoveAll(update => EmbeddedId(update) is int id && !visible.Contains(id));
+                }
+            }
+
             // Monoforum topic isolation: non-admins only receive messages and edits for their own topic.
             if (channelReadModel?.IsMonoforum == true &&
                 !await MonoforumAccessHelper.CanManageAllTopicsAsync(channelReadModel, input.UserId, channelAppService))
@@ -222,7 +244,7 @@ internal sealed class GetChannelDifferenceHandler(
                 };
             }
 
-            var isFinal = updatesReadModels.Count < limit;
+            var isFinal = rows.Count <= limit;
             if (dto.MessageList.Count == 0 && allUpdateList.Count == 0)
             {
                 var emptyPts = updatesReadModels.Count > 0 && maxPts > obj.Pts
@@ -237,37 +259,7 @@ internal sealed class GetChannelDifferenceHandler(
             StoredUpdateNormalizer.RestoreChannelSends(input.UserId, updatesReadModels, allUpdateList);
             var r = differenceConverterService.ToChannelDifference(
                 input, dto, isChannelMember, allUpdateList, maxPts, isFinal: isFinal);
-            if (updatesReadModels.Count > 0)
-            {
-                var channelMaxGlobalSeqNo = updatesReadModels.Max(p => p.GlobalSeqNo);
-                await ackCacheService.AddRpcPtsToCacheAsync(input.ReqMsgId, 0, channelMaxGlobalSeqNo, new Peer(PeerType.Channel, channelId), true);
-
-                // session-server:1.49.237+ no longer publishes ACK callbacks, so advance the per-auth-key
-                // GlobalSeqNo cursor monotonically whenever this channel difference delivered newer updates.
-                if (commandBus != null && input.PermAuthKeyId != 0 && channelMaxGlobalSeqNo > 0)
-                {
-                    var currentCursor = await queryProcessor.ProcessAsync(
-                        new GetPtsByPermAuthKeyIdQuery(input.UserId, input.PermAuthKeyId));
-                    if (channelMaxGlobalSeqNo > (currentCursor?.GlobalSeqNo ?? 0))
-                    {
-                        try
-                        {
-                            await commandBus.PublishAsync(new UpdatePtsForAuthKeyIdCommand(
-                                PtsId.Create(input.UserId, input.PermAuthKeyId),
-                                input.UserId,
-                                input.PermAuthKeyId,
-                                0,
-                                0,
-                                channelMaxGlobalSeqNo));
-                        }
-                        catch (global::EventFlow.Exceptions.OptimisticConcurrencyException)
-                        {
-                            // Another concurrent request already advanced the cursor.
-                        }
-                    }
-                }
-            }
-
+            // A channel PTS never acknowledges the device stream.
             return r;
         }
 
@@ -334,6 +326,12 @@ internal sealed class GetChannelDifferenceHandler(
             Limit = historyLimit
         });
 
+        if (history != null && channelMember is { IsBot: true })
+            history.MessageList = await botGroupPrivacyFilter.FilterForBotAsync(input.UserId, channel, channelMember, history.MessageList);
+        if (history != null && channel.IsMonoforum &&
+            !await MonoforumAccessHelper.CanManageAllTopicsAsync(channel, input.UserId, channelAppService))
+            history.MessageList = history.MessageList.Where(m => m.SavedPeerId?.PeerId == input.UserId).ToList();
+
         var messages = history != null && messageConverterService != null
             ? messageConverterService.ToMessageList(
                 input.UserId,
@@ -365,10 +363,17 @@ internal sealed class GetChannelDifferenceHandler(
             ? history.MessageList.Max(m => m.MessageId)
             : channel.TopMessageId;
 
+        var stored = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(
+            DialogId.Create(input.UserId, PeerType.Channel, channel.ChannelId).Value));
         var dialog = new TDialog
         {
             Peer = new TPeerChannel { ChannelId = channel.ChannelId },
             TopMessage = topMessageId,
+            ReadInboxMaxId = stored?.ReadInboxMaxId ?? 0,
+            ReadOutboxMaxId = stored?.ReadOutboxMaxId ?? 0,
+            UnreadCount = stored?.UnreadCount ?? 0,
+            UnreadMentionsCount = stored?.UnreadMentionsCount ?? 0,
+            UnreadReactionsCount = stored?.UnreadReactionsCount ?? 0,
             Pts = currentChannelPts,
             NotifySettings = new TPeerNotifySettings()
         };

@@ -49,12 +49,11 @@ public class DifferenceConverterService(
 
         // In channelDifference clients apply updateMessageID from other_updates before
         // inserting new_messages. TDLib discards updateNewChannelMessage in other_updates.
-        var confirmedIds = updatesList.OfType<TUpdateMessageID>().Select(u => u.Id).ToHashSet();
         var otherUpdates = new List<IUpdate>();
         var confirmedMessages = new List<IMessage>();
         foreach (var update in updatesList)
         {
-            if (update is TUpdateNewChannelMessage { Message: TMessage message } && confirmedIds.Contains(message.Id))
+            if (update is TUpdateNewChannelMessage { Message: { } message })
             {
                 confirmedMessages.Add(message);
                 continue;
@@ -106,7 +105,7 @@ public class DifferenceConverterService(
         // reduced to min. See https://corefork.telegram.org/api/min
         minConstructorReducer.Reduce(request, output.MessageList, userList, channelList);
 
-        var qts = pts?.Qts ?? 0;
+        var qts = secretChatQts;
         var unreadCount = pts?.UnreadCount ?? 0;
         if (unreadCount < 0)
         {
@@ -118,6 +117,15 @@ public class DifferenceConverterService(
             .Where(u => u != null && !IsInvalidUpdate(u))
             .ToList();
 
+        // Inbox entries can be journaled as complete updates or as message IDs. Clients
+        // apply updateMessageID first, then insert new_messages from both representations.
+        var embedded = filteredUpdates.OfType<TUpdateNewMessage>().Select(update => update.Message).ToList();
+        if (embedded.Count > 0)
+        {
+            messageList = messageList.Concat(embedded).DistinctBy(message => message.Id).OrderBy(message => message.Id).ToList();
+            filteredUpdates.RemoveAll(update => update is TUpdateNewMessage);
+        }
+
         var now = DateTime.UtcNow.ToTimestamp();
 
         // The slice form tells the client "there is more, ask again". Encrypted messages can be cut off
@@ -125,7 +133,7 @@ public class DifferenceConverterService(
         // and once a second non-encrypted stream (the device-scoped secret-chat handshake replay) is
         // unioned, updateList.Count == limit is unreliable as a truncation signal (overshoot), so the
         // caller passes an explicit flag for it.
-        if (updateList.Count == limit || encryptedMessagesTruncated || updatesTruncated)
+        if (encryptedMessagesTruncated || updatesTruncated)
         {
             var sliceState = BuildState(pts, cachedPts, qts, unreadCount, now, secretChatQts,
                 clampQtsToSecretChat: encryptedMessagesTruncated);
@@ -224,12 +232,7 @@ public class DifferenceConverterService(
             state.UnreadCount = 0;
         }
 
-        if (secretChatQts > 0)
-        {
-            state.Qts = clampQtsToSecretChat
-                ? secretChatQts
-                : Math.Max(state.Qts, secretChatQts);
-        }
+        state.Qts = secretChatQts;
 
         return state;
     }

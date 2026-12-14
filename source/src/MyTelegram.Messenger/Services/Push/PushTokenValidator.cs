@@ -28,7 +28,7 @@ public sealed class PushTokenValidator : IPushTokenValidator, ISingletonDependen
     /// Token types accepted by the server. Type 7 is used by Telegram Android's native internal
     /// push-session registration: the client sends the MTProto pushSessionId as the token.
     /// </summary>
-    private static readonly HashSet<int> SupportedTokenTypes = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+    private static readonly HashSet<int> SupportedTokenTypes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 
     /// <summary>Web Push token type: the token is a JSON subscription object.</summary>
     private const int WebPushTokenType = 10;
@@ -48,6 +48,10 @@ public sealed class PushTokenValidator : IPushTokenValidator, ISingletonDependen
             return RpcErrors.RpcErrors400.TokenTypeInvalid;
         }
 
+        if (tokenType == 4 && !ValidEndpoint(token) || tokenType == 7 &&
+            (!ulong.TryParse(token, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) || id == 0))
+            return RpcErrors.RpcErrors400.TokenInvalid;
+
         if (tokenType == WebPushTokenType)
         {
             return ValidateWebPushToken(token);
@@ -55,6 +59,10 @@ public sealed class PushTokenValidator : IPushTokenValidator, ISingletonDependen
 
         return null;
     }
+
+    private static bool ValidEndpoint(string? endpoint) =>
+        Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+        uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
 
     private static RpcError? ValidateWebPushToken(string token)
     {
@@ -74,7 +82,7 @@ public sealed class PushTokenValidator : IPushTokenValidator, ISingletonDependen
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("endpoint", out var endpoint) ||
             endpoint.ValueKind != JsonValueKind.String ||
-            string.IsNullOrWhiteSpace(endpoint.GetString()))
+            !ValidEndpoint(endpoint.GetString()))
         {
             return RpcErrors.RpcErrors400.WebpushTokenInvalid;
         }
@@ -85,7 +93,7 @@ public sealed class PushTokenValidator : IPushTokenValidator, ISingletonDependen
         if (!hasKeys ||
             !keys.TryGetProperty("auth", out var auth) ||
             auth.ValueKind != JsonValueKind.String ||
-            !TryDecodeBase64Url(auth.GetString(), out _))
+            !TryDecodeBase64Url(auth.GetString(), out var bytes) || bytes.Length != 16)
         {
             return RpcErrors.RpcErrors400.WebpushAuthInvalid;
         }

@@ -80,7 +80,7 @@ internal sealed class ReadStoriesHandler(
         };
 
         // The read marker is per account, so the caller's other sessions need it too.
-        await storyUpdatesSender.PushToUserAsync(input.UserId, updates, input.AuthKeyId);
+        await storyUpdatesSender.PushToUserAsync(input.UserId, updates, input.PermAuthKeyId);
 
         return new TVector<int>(readIds);
     }

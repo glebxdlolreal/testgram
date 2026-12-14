@@ -70,7 +70,7 @@ public class PushDispatcher : IPushDispatcher, ITransientDependency
                     {
                         return await _fcm.SendAsync(device, base64Payload);
                     }
-                    return LogUnsupported(device);
+                    return PushSendOutcome.MissingConfiguration;
 
                 case PushTokenType.Apns:
                 case PushTokenType.ApnsVoip:
@@ -78,46 +78,49 @@ public class PushDispatcher : IPushDispatcher, ITransientDependency
                     {
                         return await _apns.SendAsync(device, base64Payload, isSilent);
                     }
-                    return LogUnsupported(device);
+                    return PushSendOutcome.MissingConfiguration;
 
                 case PushTokenType.WebPush:
                     if (cfg.WebPush.Enabled)
                     {
                         return await _webPush.SendAsync(device, base64Payload);
                     }
-                    return LogUnsupported(device);
+                    return PushSendOutcome.MissingConfiguration;
 
                 case PushTokenType.Huawei:
                     if (_hms != null && cfg.Hms.Enabled)
                     {
                         return await _hms.SendAsync(device, base64Payload);
                     }
-                    return LogUnsupported(device);
+                    return _hms == null ? PushSendOutcome.Unsupported : PushSendOutcome.MissingConfiguration;
 
                 case PushTokenType.Wns:
                     if (_wns != null && (cfg.Wns.Enabled || await HasPerAppWnsAsync(device.PermAuthKeyId)))
                     {
                         return await _wns.SendAsync(device, base64Payload);
                     }
-                    return LogUnsupported(device);
+                    return _wns == null ? PushSendOutcome.Unsupported : PushSendOutcome.MissingConfiguration;
 
                 case PushTokenType.InternalPush:
                     if (_internalPush != null && cfg.Internal.Enabled)
                     {
                         return await _internalPush.SendAsync(device, base64Payload);
                     }
-                    return LogUnsupported(device);
+                    return _internalPush == null ? PushSendOutcome.Unsupported : PushSendOutcome.ProviderDisabled;
 
+                case PushTokenType.SimplePush:
+                    return cfg.SimplePushEnabled
+                        ? await PushHttp.PutVersionAsync(PushHttp.SubscriptionClient, device.Token)
+                        : PushSendOutcome.ProviderDisabled;
                 default:
-                    // Legacy/discontinued token types (MPNS, Ubuntu, BlackBerry, Tizen).
-                    return LogUnsupported(device);
+                    return PushSendOutcome.Unsupported;
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Push dispatcher error type={Type} token={Token}",
-                device.TokenType, Mask(device.Token));
-            return PushSendOutcome.TransientFailure;
+            _logger.LogWarning("Push dispatcher failed for type {Type} with {Error}", device.TokenType, ex.GetType().Name);
+            return ex is HttpRequestException or OperationCanceledException
+                ? PushSendOutcome.TransientFailure : PushSendOutcome.PermanentFailure;
         }
     }
 
@@ -142,14 +145,4 @@ public class PushDispatcher : IPushDispatcher, ITransientDependency
         var creds = await _appCredentialsProvider.GetForDeviceAsync(permAuthKeyId);
         return creds?.Wns != null;
     }
-
-    private PushSendOutcome LogUnsupported(IPushDeviceReadModel device)
-    {
-        _logger.LogDebug("Push token type {Type} is not enabled or supported; skip push to permAuthKeyId={PermAuthKeyId}",
-            device.TokenType, device.PermAuthKeyId);
-        return PushSendOutcome.Delivered;
-    }
-
-    private static string Mask(string token) =>
-        string.IsNullOrEmpty(token) ? "" : token[..Math.Min(8, token.Length)] + "***";
 }

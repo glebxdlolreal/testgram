@@ -2,12 +2,7 @@ using MyTelegram.ReadModel;
 
 namespace MyTelegram.QueryHandlers.InMemory.Device;
 
-/// <summary>
-/// Returns all registered push devices addressable to a recipient account, matching either the
-/// device owner (<c>UserId</c>) or any of the device's multi-account identifiers (<c>OtherUids</c>).
-/// Used by the push dispatcher to deliver <see href="https://corefork.telegram.org/api/push-updates">PUSH notifications</see>
-/// to every account active on a client (multi-account routing).
-/// </summary>
+// OtherUids is client-supplied metadata and grants no delivery rights.
 public class GetPushDevicesForRecipientQueryHandler(IQueryOnlyReadModelStore<PushDeviceReadModel> store)
     : IQueryHandler<GetPushDevicesForRecipientQuery, IReadOnlyCollection<IPushDeviceReadModel>>
 {
@@ -17,7 +12,7 @@ public class GetPushDevicesForRecipientQueryHandler(IQueryOnlyReadModelStore<Pus
     {
         var recipientUserId = query.RecipientUserId;
         return await store.FindAsync(
-            p => p.UserId == recipientUserId || (p.OtherUids != null && p.OtherUids.Contains(recipientUserId)),
+            p => p.UserId == recipientUserId,
             cancellationToken: cancellationToken);
     }
 }

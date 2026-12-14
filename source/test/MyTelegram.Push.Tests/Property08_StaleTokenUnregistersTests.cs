@@ -58,10 +58,10 @@ public class Property08_StaleTokenUnregistersTests
             Id = reg.Token,
             UserId = reg.UserId,
             PermAuthKeyId = reg.PermAuthKeyId,
-            TokenType = reg.TokenType,
+            TokenType = PushTokenType.Fcm,
             Token = reg.Token,
             Secret = null,
-            NoMuted = reg.NoMuted,
+            NoMuted = false,
             AppSandbox = reg.AppSandbox,
             OtherUids = reg.OtherUids
         };

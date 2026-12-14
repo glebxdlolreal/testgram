@@ -1,12 +1,3 @@
-// Feature: push-updates, Property 33: Routing by OtherUids picks a device for any member.
-// For any set of devices registered with arbitrary owner UserId and OtherUids, the recipient
-// push-devices query (GetPushDevicesForRecipientQueryHandler) returns a device if and only if the
-// recipient belongs to OtherUids ∪ {UserId}. This biconditional is asserted over arbitrary
-// recipients that are guaranteed members (each device owner, each OtherUid) as well as recipients
-// that are guaranteed non-members.
-//
-// Validates: Requirements 10.2
-
 using System.Linq.Expressions;
 using EventFlow.Aggregates;
 using EventFlow.ReadStores;
@@ -25,7 +16,7 @@ namespace MyTelegram.Push.Tests;
 public class Property33_OtherUidsRoutingTests
 {
     [Property(MaxTest = 20, Arbitrary = new[] { typeof(PushArbitraries) })]
-    public void Recipient_query_returns_device_iff_recipient_in_otherUids_union_owner(DeviceSet deviceSet)
+    public void Recipient_query_returns_device_iff_recipient_is_owner(DeviceSet deviceSet)
     {
         // Arrange: materialise each generated fixture into a real (event-sourced) read model and feed
         // it to the production InMemory query handler via an in-memory read-model store.
@@ -55,11 +46,9 @@ public class Property33_OtherUidsRoutingTests
             // tokens are handled correctly.
             var returned = new HashSet<InMemoryPushDeviceReadModel>(result.Cast<InMemoryPushDeviceReadModel>());
 
-            // Biconditional (Req 10.2): a device is returned IFF the recipient is in OtherUids ∪ {UserId}.
             foreach (var device in devices)
             {
-                var isMember = device.UserId == recipient ||
-                               (device.OtherUids ?? Array.Empty<long>()).Contains(recipient);
+                var isMember = device.UserId == recipient;
                 returned.Contains(device).ShouldBe(
                     isMember,
                     $"recipient={recipient}, owner={device.UserId}, " +
@@ -99,7 +88,6 @@ public class Property33_OtherUidsRoutingTests
 
     /// <summary>
     /// Minimal in-memory <see cref="IQueryOnlyReadModelStore{T}"/> that evaluates the handler's LINQ
-    /// predicate against a fixed list. Only <see cref="FindAsync"/> (the overload used by the
     /// production handler) is implemented; the rest are unused by this test.
     /// </summary>
     private sealed class InMemoryQueryOnlyStore<TReadModel> : IQueryOnlyReadModelStore<TReadModel>

@@ -27,11 +27,11 @@ public static class PushGen
     public static Gen<long> PooledUserId =>
         Gen.Choose(1, 20).Select(i => (long)i);
 
-    /// <summary>Supported token type (Requirement 1.3): one of {1,2,3,5,6,7,8,9,10,11,12,13}.</summary>
+    /// <summary>Supported token type (Requirement 1.3): one of {1,2,3,4,5,6,7,8,9,10,11,12,13}.</summary>
     public static Gen<int> SupportedTokenType =>
         Gen.Elements(PushTokenTypes.Supported.ToArray());
 
-    /// <summary>Token type guaranteed to be OUTSIDE the supported set (e.g. 0, 4, 14, negatives).</summary>
+    /// <summary>Token type guaranteed to be OUTSIDE the supported set (e.g. 0, 14, negatives).</summary>
     public static Gen<int> UnsupportedTokenType =>
         Gen.Choose(-5, 40).Where(i => !PushTokenTypes.IsSupported(i));
 
@@ -105,7 +105,7 @@ public static class PushGen
         (from userId in PooledUserId
          from authKeyId in PositiveId
          from tokenType in SupportedTokenType
-         from token in (tokenType == 10 ? ValidWebPushTokenJson : NonEmptyToken)
+         from token in (tokenType == 10 ? ValidWebPushTokenJson : tokenType == 4 ? Gen.Constant("https://example.org/push") : tokenType == 7 ? Gen.Constant("1234567890") : NonEmptyToken)
          from secret in OptionalSecret
          from noMuted in Arb.Generate<bool>()
          from appSandbox in Arb.Generate<bool>()

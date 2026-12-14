@@ -11,7 +11,7 @@
 public record PushData(string LocKey, string[] LocArgs, long UserId, PushNotificationCustomData? Custom, string? Sound);
 public record PushNotificationCreatedEvent(PushData Data);
 
-public class PushNotificationCustomData
+public record PushNotificationCustomData
 {
     /// <summary>
     /// For notifications about media, base64url-encoded TL-serialization of the corresponding Photo / Document object

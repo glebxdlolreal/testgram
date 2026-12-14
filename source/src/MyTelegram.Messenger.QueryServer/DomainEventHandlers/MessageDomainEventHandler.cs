@@ -496,7 +496,7 @@ public partial class MessageDomainEventHandler(
         PushData? pushData = null;
         if (item.OwnerPeer.PeerType == PeerType.User && item.ToPeer.PeerType == PeerType.User)
         {
-            pushData = await pushDataBuilder.BuildForPersonalMessageAsync(item);
+            pushData = await pushDataBuilder.BuildForPersonalMessageAsync(item, aggregateEvent.MessageItems);
         }
 
         await PushUpdatesToPeerAsync(item.OwnerPeer,
@@ -926,15 +926,27 @@ public partial class MessageDomainEventHandler(
             );
         }
 
-        // notify mentioned users
-        if (aggregateEvent.MentionedUserIds?.Count > 0)
+        var channelPush = item.MessageActionType == MessageActionType.None
+            ? await pushDataBuilder.BuildForChannelMessageAsync(item, channelReadModel.Title, aggregateEvent.MessageItems)
+            : null;
+        if (channelPush?.Custom is { } common)
+            channelPush = channelPush with { Custom = common with { Mention = false } };
+
+        // Private topic visibility takes precedence over mentions. Resolve only the
+        // explicitly named peers and never broadcast a private topic to the channel.
+        if (!channelReadModel.IsMonoforum && aggregateEvent.MentionedUserIds?.Count > 0)
         {
             // Channel mentions are high-priority notifications; build a per-mention push so each
             // mentioned user's offline devices ring.
-            PushData? mentionPush = await pushDataBuilder.BuildForChannelMessageAsync(item, channelReadModel.Title);
+            var mentionedIds = aggregateEvent.MentionedUserIds.Distinct().ToList();
+            var members = await queryProcessor.ProcessAsync(new GetChannelMembersByChannelIdQuery(
+                item.ToPeer.PeerId, mentionedIds, 0, mentionedIds.Count));
+            var mentionPush = channelPush?.Custom is { } custom
+                ? channelPush with { Custom = custom with { Mention = true } } : null;
 
-            foreach (var mentionedUserId in aggregateEvent.MentionedUserIds)
+            foreach (var member in members.Where(member => !member.Left && !member.Kicked))
             {
+                var mentionedUserId = member.UserId;
                 // The sender already receives the RPC result and a separate other-device push.
                 if (mentionedUserId == aggregateEvent.RequestInfo.UserId)
                     continue;
@@ -953,7 +965,7 @@ public partial class MessageDomainEventHandler(
                 }
 
                 // Stamp the push with the actual recipient so the dispatcher targets the right devices.
-                var targetedPush = mentionPush is null ? null : mentionPush with { UserId = mentionedUserId };
+                var targetedPush = member.IsBot || mentionPush is null ? null : mentionPush with { UserId = mentionedUserId };
                 await PushUpdatesToPeerAsync(
                     mentionedUserId.ToUserPeer(),
                     mentionedUpdates,
@@ -999,6 +1011,7 @@ public partial class MessageDomainEventHandler(
                 await PushUpdatesToPeerAsync(
                     recipientUserId.ToUserPeer(),
                     recipientUpdates,
+                    pushData: channelPush,
                     updatesType: updatesType,
                     skipSaveUpdates: true);
             }
@@ -1046,6 +1059,7 @@ public partial class MessageDomainEventHandler(
 
             await PushUpdatesToPeerAsync(adminUserId.ToUserPeer(),
                 adminUpdates,
+                pushData: channelPush,
                 updatesType: updatesType,
                 skipSaveUpdates: true
             );
@@ -1070,6 +1084,7 @@ public partial class MessageDomainEventHandler(
                 pts: item.Pts,
                 updatesType: updatesType,
                 skipSaveUpdates: true,
+                pushData: channelPush,
                 excludeUserIds: excludedMemberIds.Count > 0 ? excludedMemberIds : null
             )
             ;

@@ -16,7 +16,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class RegisterDeviceHandler(ICommandBus commandBus, IPushTokenValidator pushTokenValidator) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestRegisterDevice, IBool>
+internal sealed class RegisterDeviceHandler(ICommandBus commandBus, IPushTokenValidator pushTokenValidator, PushRegistrationService registrations, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestRegisterDevice, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestRegisterDevice obj)
     {
@@ -25,8 +25,10 @@ internal sealed class RegisterDeviceHandler(ICommandBus commandBus, IPushTokenVa
         var error = pushTokenValidator.Validate(obj.TokenType, obj.Token);
         if (error != null)
         {
-            throw new RpcException(error.Value);
+            error.Value.ThrowRpcError();
         }
+
+        if (obj.Secret is { Length: not (0 or 256) }) RpcErrors.RpcErrors400.TokenInvalid.ThrowRpcError();
 
         // Ignore the caller-supplied other_uids entirely. It lists sibling accounts a multi-account
         // client claims share this device, but the client asserts them without proof, and honouring them
@@ -40,10 +42,21 @@ internal sealed class RegisterDeviceHandler(ICommandBus commandBus, IPushTokenVa
         var command = new RegisterDeviceCommand(PushDeviceId.Create(obj.Token, input.UserId), input.ToRequestInfo(), input.UserId, input.PermAuthKeyId, obj.TokenType, obj.Token, obj.NoMuted, obj.AppSandbox, obj.Secret, otherUids);
         await commandBus.PublishAsync(command);
 
+        await registrations.RemoveAsync(input, [input.PermAuthKeyId], obj.TokenType, obj.Token);
+
         // Migrate away from the pre-account-scoped row for this token so its last owner does not keep
         // receiving a duplicate push. A no-op once the legacy row is gone.
         var legacyCleanup = new UnRegisterDeviceCommand(PushDeviceId.CreateLegacy(obj.Token), input.ToRequestInfo(), obj.TokenType, obj.Token, otherUids);
         await commandBus.PublishAsync(legacyCleanup);
+
+        // The native session server consumes this event separately from the durable
+        // registration. Re-announce on retries too, since the connection can change.
+        if (obj.TokenType == 7)
+        {
+            var sessionId = unchecked((long)ulong.Parse(obj.Token, System.Globalization.CultureInfo.InvariantCulture));
+            await eventBus.PublishAsync(new MyTelegram.Core.DeviceRegisteredEvent(input.AuthKeyId,
+                input.PermAuthKeyId, sessionId), input.PermAuthKeyId);
+        }
 
         return new TBoolTrue();
     }

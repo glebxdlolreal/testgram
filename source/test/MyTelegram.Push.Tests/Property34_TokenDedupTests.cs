@@ -62,10 +62,10 @@ public class Property34_TokenDedupTests
                 Id = d.Token,
                 UserId = recipient,
                 PermAuthKeyId = i + 1,
-                TokenType = d.TokenType,
+                TokenType = PushTokenType.Fcm,
                 Token = d.Token,
                 Secret = null,
-                NoMuted = d.NoMuted,
+                NoMuted = false,
                 AppSandbox = d.AppSandbox,
                 OtherUids = d.OtherUids
             })

@@ -9,6 +9,8 @@ public class GetChannelUpdatesByGlobalSeqNoQueryHandler(IQueryOnlyReadModelStore
         return await store.FindAsync(p =>
             query.ChannelIdList.Contains(p.OwnerPeerId) &&
             p.GlobalSeqNo > query.MinGlobalSeqNo &&
+            (p.OnlySendToThisAuthKeyId == null || p.OnlySendToThisAuthKeyId == query.PermAuthKeyId) &&
+            (p.ExcludeAuthKeyId == null || p.ExcludeAuthKeyId != query.PermAuthKeyId) &&
             (p.OnlySendToUserId == null || p.OnlySendToUserId == query.SelfUserId) &&
             (p.ExcludeUserId == null || p.ExcludeUserId != query.SelfUserId),
             0,

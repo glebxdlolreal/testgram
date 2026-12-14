@@ -16,7 +16,13 @@ public enum PushSendOutcome
     TransientFailure,
 
     /// <summary>The provider reported the token as no longer valid (APNs 410, FCM 404 UNREGISTERED).</summary>
-    TokenInvalidated
+    TokenInvalidated,
+    ProviderDisabled,
+    MissingConfiguration,
+    Unsupported,
+    Queued,
+    NoConnection,
+    PermanentFailure
 }
 
 /// <summary>
@@ -27,7 +33,7 @@ public enum PushSendOutcome
 public interface IPushDispatcher
 {
     /// <summary>
-    /// Sends <paramref name="base64Payload"/> (the value of the provider "p"/data field) to the
+    /// Sends <paramref name="base64Payload"/> (JSON for Web Push, encoded data for native providers) to the
     /// given device and returns the delivery <see cref="PushSendOutcome"/> so the caller can react
     /// to stale tokens. Does not throw on transient failures.
     /// </summary>
@@ -43,6 +49,7 @@ public static class PushTokenType
     public const int Apns = 1;        // APNS (device token for apple push)
     public const int Fcm = 2;         // FCM (firebase token for google firebase)
     public const int Mpns = 3;        // MPNS (channel URI for microsoft push)
+    public const int SimplePush = 4;
     public const int Ubuntu = 5;      // Ubuntu phone
     public const int BlackBerry = 6;  // BlackBerry
     public const int InternalPush = 7; // Android native MTProto push-session registration

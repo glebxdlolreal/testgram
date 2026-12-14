@@ -80,7 +80,7 @@ public class Property25_ExcludeAuthKeyIdTests
                     UserId = recipient,
                     // Distinct PermAuthKeyId per device so the exclude filter targets exactly one.
                     PermAuthKeyId = 1000L + i,
-                    TokenType = PushTokenTypes.Supported[i % PushTokenTypes.Supported.Count],
+                    TokenType = PushTokenType.Fcm,
                     Token = token,
                     // Plaintext fallback: this property isolates the exclude filter from the
                     // (separately tested) MTProto encryption path.

@@ -56,7 +56,7 @@ public static class PushPayloadEncryptor
             {
                 writer.WritePropertyName("custom");
                 writer.WriteStartObject();
-                WriteCustom(writer, custom);
+                WriteCustom(writer, custom, data.LocKey);
                 writer.WriteEndObject();
             }
             if (!string.IsNullOrEmpty(data.Sound))
@@ -69,7 +69,7 @@ public static class PushPayloadEncryptor
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static void WriteCustom(Utf8JsonWriter writer, PushNotificationCustomData c)
+    private static void WriteCustom(Utf8JsonWriter writer, PushNotificationCustomData c, string key)
     {
         // Only non-null fields are emitted; numeric ids are written as JSON numbers so the
         // Android client's custom.getLong/getInt helpers work without string parsing.
@@ -80,7 +80,7 @@ public static class PushPayloadEncryptor
         if (c.EncryptionId.HasValue) writer.WriteNumber("encryption_id", c.EncryptionId.Value);
         if (c.RandomId.HasValue) writer.WriteNumber("random_id", c.RandomId.Value);
         if (c.ContactId.HasValue) writer.WriteNumber("contact_id", c.ContactId.Value);
-        if (c.MsgId.HasValue) writer.WriteNumber("msg_id", c.MsgId.Value);
+        if (c.MsgId.HasValue) writer.WriteNumber(key == PushNotificationTypes.StoryNotext ? "story_id" : "msg_id", c.MsgId.Value);
         if (c.ChannelId.HasValue) writer.WriteNumber("channel_id", c.ChannelId.Value);
         if (c.ChatId.HasValue) writer.WriteNumber("chat_id", c.ChatId.Value);
         if (c.FromId.HasValue) writer.WriteNumber("from_id", c.FromId.Value);
@@ -92,7 +92,7 @@ public static class PushPayloadEncryptor
         if (c.Schedule.HasValue) writer.WriteNumber("schedule", c.Schedule.Value ? 1 : 0);
         if (c.EditDate.HasValue) writer.WriteNumber("edit_date", c.EditDate.Value);
         if (c.TopMsgId.HasValue) writer.WriteNumber("top_msg_id", c.TopMsgId.Value);
-        if (c.Messages is { } msgs) writer.WriteString("messages", msgs);
+        if (c.Messages is { } msgs) writer.WriteString(key == PushNotificationTypes.StoryDeleted ? "story_id" : "messages", msgs);
         if (c.MaxId.HasValue) writer.WriteNumber("max_id", c.MaxId.Value);
         if (c.ReportDeliveryUntilDate.HasValue) writer.WriteNumber("report_delivery_until_date", c.ReportDeliveryUntilDate.Value);
         if (c.Dc.HasValue) writer.WriteNumber("dc", c.Dc.Value);

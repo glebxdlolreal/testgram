@@ -141,7 +141,7 @@ public class BotUpdatesSender(
         try
         {
             globalSeqNo = await idGenerator.NextLongIdAsync(IdType.GlobalSeqNo);
-            await commandBus.PublishAsync(new CreateUpdatesCommand(
+            var result = await commandBus.PublishAsync(new CreateUpdatesCommand(
                 UpdatesId.New,
                 botId,
                 null,
@@ -156,10 +156,12 @@ public class BotUpdatesSender(
                 [update],
                 updates.Users.Select(p => p.Id).ToList(),
                 updates.Chats.Select(p => p.Id).ToList()), default);
+            if (!result.IsSuccess) throw new InvalidOperationException("Failed to persist bot update");
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Could not store qts {Qts} update for bot {BotId}", qts, botId);
+            throw;
         }
 
         await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, botId), updates, qts: qts,

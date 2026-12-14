@@ -78,7 +78,7 @@ public sealed class Property38_NonSuccessStatusNoThrowTests : IDisposable
                 }
             }
         });
-        _sender = new WebPushSender(options, NullLogger<WebPushSender>.Instance);
+        _sender = new WebPushSender(options, NullLogger<WebPushSender>.Instance, new HttpClient());
     }
 
     // Property 38: A non-success HTTP status does not throw
@@ -97,9 +97,9 @@ public sealed class Property38_NonSuccessStatusNoThrowTests : IDisposable
             NoMuted = true
         };
 
-        // Serve exactly one request with the requested status while the sender is in flight. The
+        // Serve the full retry budget with the requested status while the sender is in flight. The
         // SendAsync call must return normally (no exception escapes) for every non-2xx status.
-        var serve = ServeOnce(_listener, status.Code);
+        var serve = ServeAttempts(_listener, status.Code);
         var outcome = _sender
             .SendAsync(device, "cGF5bG9hZA") // arbitrary base64url payload
             .GetAwaiter().GetResult();
@@ -107,13 +107,19 @@ public sealed class Property38_NonSuccessStatusNoThrowTests : IDisposable
 
         var expected = status.Code is 404 or 410
             ? PushSendOutcome.TokenInvalidated
-            : PushSendOutcome.TransientFailure;
+            : status.Code is 408 or 429 or >= 500 ? PushSendOutcome.TransientFailure : PushSendOutcome.PermanentFailure;
 
         outcome.ShouldBe(expected, $"status={status.Code}");
         outcome.ShouldNotBe(PushSendOutcome.Delivered, $"status={status.Code}");
     }
 
     /// <summary>Accepts one pending request and replies with <paramref name="statusCode"/>.</summary>
+    private static async Task ServeAttempts(HttpListener listener, int code)
+    {
+        var attempts = code is 408 or 429 or >= 500 ? 3 : 1;
+        for (var i = 0; i < attempts; i++) await ServeOnce(listener, code).WaitAsync(TimeSpan.FromSeconds(6));
+    }
+
     private static async Task ServeOnce(HttpListener listener, int statusCode)
     {
         var context = await listener.GetContextAsync();

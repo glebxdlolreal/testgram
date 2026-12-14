@@ -1078,7 +1078,7 @@ public class SuggestedPostTests
 
         var handler = new SuggestedPostDomainEventHandler(
             objectMessageSender.Object,
-            Mock.Of<ICommandBus>(),
+            UpdateTestBus.Create(),
             idGenerator.Object,
             Mock.Of<IAckCacheService>(),
             ptsHelper.Object,

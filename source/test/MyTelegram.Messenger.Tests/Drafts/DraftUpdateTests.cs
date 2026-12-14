@@ -190,7 +190,7 @@ public class DraftUpdateTests
             layeredService.Setup(p => p.GetConverter(It.IsAny<int>())).Returns(draftMessageConverter.Object);
 
             _handler = new DraftDomainEventHandler(objectMessageSender.Object,
-                new Mock<ICommandBus>(MockBehavior.Loose).Object,
+                UpdateTestBus.Create(),
                 idGenerator.Object,
                 new Mock<IAckCacheService>(MockBehavior.Loose).Object,
                 userConverterService.Object,

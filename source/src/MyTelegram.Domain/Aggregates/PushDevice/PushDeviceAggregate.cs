@@ -64,7 +64,7 @@ public class PushDeviceAggregate : AggregateRoot<PushDeviceAggregate, PushDevice
         // Idempotency (Req 1.4): if the device is already registered with identical parameters
         // and less than 24h has elapsed since the last registration, skip emitting a duplicate
         // event so the resulting read model state matches a single registration.
-        if (_state.IsRegistered &&
+        if (_state.IsRegistered && _state.PermAuthKeyId == permAuthKeyId &&
             IsSameRegistration(userId, tokenType, token, noMuted, appSandbox, secret, otherUids))
         {
             var now = DateTimeOffset.FromUnixTimeMilliseconds(requestInfo.Date);
@@ -99,7 +99,9 @@ public class PushDeviceAggregate : AggregateRoot<PushDeviceAggregate, PushDevice
     {
         // Req 3.3: unregistering a token that has no registered device is a no-op that leaves
         // state unchanged. The handler still returns boolTrue; we must not throw here.
-        if (IsNew || !_state.IsRegistered)
+        if (IsNew || !_state.IsRegistered || _state.TokenType != tokenType || _state.Token != token ||
+            (requestInfo.UserId != 0 && requestInfo.UserId != _state.UserId) ||
+            (requestInfo.PermAuthKeyId != 0 && requestInfo.PermAuthKeyId != _state.PermAuthKeyId))
         {
             return;
         }

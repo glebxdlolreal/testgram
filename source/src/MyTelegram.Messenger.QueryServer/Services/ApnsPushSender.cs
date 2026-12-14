@@ -53,27 +53,26 @@ public class ApnsPushSender : IPushApnsSender, ITransientDependency
     public async Task<PushSendOutcome> SendAsync(IPushDeviceReadModel device, string base64Payload, bool isSilent)
     {
         var cfg = _options.Value.Push.Apns;
-        if (!cfg.Enabled)
+        if (!cfg.Enabled || string.IsNullOrWhiteSpace(cfg.BundleId))
         {
-            return PushSendOutcome.Delivered;
+            return PushSendOutcome.MissingConfiguration;
         }
 
         var providerJwt = await GetProviderJwtAsync(cfg);
         using var req = BuildRequest(device, base64Payload, cfg, providerJwt, isSilent);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(5, cfg.PushTimeoutSec)));
-        using var resp = await _http.SendAsync(req, cts.Token);
+        using var resp = await PushHttp.SendAsync(_http, req, cts.Token);
         var respText = await resp.Content.ReadAsStringAsync(cts.Token);
         if (!resp.IsSuccessStatusCode)
         {
             var isVoip = device.TokenType == PushTokenType.ApnsVoip;
-            _logger.LogWarning("APNs push failed: {Status} {Body} sandbox={Sandbox} voip={Voip} token={Token}",
-                (int)resp.StatusCode, respText, device.AppSandbox, isVoip, Mask(device.Token));
+            _logger.LogWarning("Apns push failed");
             // 410 Unregistered => the device token is no longer valid; signal the caller to drop it.
             // Any other non-2xx is a transient failure (logged above) and never throws.
             return (int)resp.StatusCode == 410
                 ? PushSendOutcome.TokenInvalidated
-                : PushSendOutcome.TransientFailure;
+                : PushHttp.Failure(resp);
         }
 
         return PushSendOutcome.Delivered;
@@ -89,7 +88,7 @@ public class ApnsPushSender : IPushApnsSender, ITransientDependency
         var isVoip = device.TokenType == PushTokenType.ApnsVoip;
         // Sandbox vs production host is chosen by the AppSandbox flag the client set at registration.
         var host = device.AppSandbox ? "api.development.push.apple.com" : "api.push.apple.com";
-        var topic = !string.IsNullOrEmpty(cfg.BundleId) ? cfg.BundleId : device.Token;
+        var topic = cfg.BundleId;
         if (isVoip && !string.IsNullOrEmpty(cfg.BundleId))
         {
             topic = cfg.BundleId + ".voip";

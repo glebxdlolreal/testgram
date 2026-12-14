@@ -6,7 +6,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class LogOutHandler(IOptionsMonitor<MyTelegramMessengerServerOptions> options, ICacheManager<FutureAuthTokenCacheItem> cacheManager, IRandomHelper randomHelper, IHashHelper hashHelper, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestLogOut, MyTelegram.Schema.Auth.ILoggedOut>
+internal sealed class LogOutHandler(IOptionsMonitor<MyTelegramMessengerServerOptions> options, ICacheManager<FutureAuthTokenCacheItem> cacheManager, IRandomHelper randomHelper, IHashHelper hashHelper, IEventBus eventBus, MyTelegram.Messenger.Services.Push.PushRegistrationService? registrations = null) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestLogOut, MyTelegram.Schema.Auth.ILoggedOut>
 {
     private readonly int _futureAuthTokenExpirationDays = 7;
     protected override async Task<ILoggedOut> HandleCoreAsync(IRequestInput input, RequestLogOut obj)
@@ -23,6 +23,7 @@ internal sealed class LogOutHandler(IOptionsMonitor<MyTelegramMessengerServerOpt
         }
 
         await eventBus.PublishAsync(new UserLoggedOutEvent(input.UserId, input.AuthKeyId, input.PermAuthKeyId));
+        if (registrations != null) await registrations.RemoveAsync(input, [input.PermAuthKeyId]);
         return r;
     }
 }

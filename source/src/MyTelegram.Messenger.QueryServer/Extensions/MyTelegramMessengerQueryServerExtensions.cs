@@ -39,6 +39,7 @@ public static class MyTelegramMessengerQueryServerExtensions
         // DomainEventHandlerBase already publishes with a PushData payload, and dispatch it to
         // FCM/APNS/Web-Push/HMS/WNS/Internal. See https://corefork.telegram.org/api/push-updates
         services.AddSubscription<LayeredPushMessageCreatedIntegrationEvent, PushNotificationEventHandler>();
+        services.AddSubscription<PushNotificationCreatedEvent, PushNotificationEventHandler>();
         // MessengerEventHandler already refreshes the Redis online marker on MessengerQueryDataReceivedEvent
         // asynchronously; only UserIsOnlineEvent needs PushSessionActivityHandler here.
         services.AddSubscription<UserIsOnlineEvent, PushSessionActivityHandler>();

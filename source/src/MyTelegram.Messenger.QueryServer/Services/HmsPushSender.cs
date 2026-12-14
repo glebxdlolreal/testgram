@@ -43,7 +43,7 @@ public class HmsPushSender : IPushHmsSender, ITransientDependency
         var cfg = _options.Value.Push.Hms;
         if (!cfg.Enabled)
         {
-            return PushSendOutcome.Delivered;
+            return PushSendOutcome.MissingConfiguration;
         }
 
         try
@@ -62,7 +62,7 @@ public class HmsPushSender : IPushHmsSender, ITransientDependency
                     token = new[] { device.Token },
                     android = new
                     {
-                        urgency = device.NoMuted ? "HIGH" : "NORMAL"
+                        urgency = "NORMAL"
                     }
                 }
             });
@@ -73,48 +73,21 @@ public class HmsPushSender : IPushHmsSender, ITransientDependency
             };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
 
-            using var resp = await _http.SendAsync(req, cts.Token);
+            using var resp = await PushHttp.SendAsync(_http, req, cts.Token);
             var respText = await resp.Content.ReadAsStringAsync(cts.Token);
-            if (!resp.IsSuccessStatusCode)
+            if (!resp.IsSuccessStatusCode) return PushHttp.Failure(resp);
+            using var doc = JsonDocument.Parse(respText);
+            if (!doc.RootElement.TryGetProperty("code", out var code)) return PushSendOutcome.TransientFailure;
+            return code.GetString() switch
             {
-                _logger.LogWarning("HMS push HTTP error: {Status} {Body} token={Token}",
-                    (int)resp.StatusCode, respText, Mask(device.Token));
-                return PushSendOutcome.TransientFailure;
-            }
-
-            // HMS returns HTTP 200 with a JSON status code ("80000000" = success, "80300007" = invalid token).
-            if (!string.IsNullOrWhiteSpace(respText))
-            {
-                try
-                {
-                    using var doc = JsonDocument.Parse(respText);
-                    if (doc.RootElement.TryGetProperty("code", out var codeEl))
-                    {
-                        var code = codeEl.GetString();
-                        if (string.Equals(code, InvalidTokenCode, StringComparison.Ordinal))
-                        {
-                            return PushSendOutcome.TokenInvalidated;
-                        }
-
-                        if (!string.IsNullOrEmpty(code) && !string.Equals(code, "80000000", StringComparison.Ordinal))
-                        {
-                            _logger.LogWarning("HMS push rejected: code={Code} body={Body} token={Token}",
-                                code, respText, Mask(device.Token));
-                            return PushSendOutcome.TransientFailure;
-                        }
-                    }
-                }
-                catch (JsonException)
-                {
-                    // Non-JSON 200 response: treat as delivered.
-                }
-            }
-
-            return PushSendOutcome.Delivered;
+                "80000000" => PushSendOutcome.Delivered,
+                InvalidTokenCode => PushSendOutcome.TokenInvalidated,
+                _ => PushSendOutcome.PermanentFailure
+            };
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "HMS push error for token={Token}", Mask(device.Token));
+            _logger.LogWarning("Hms push failed");
             return PushSendOutcome.TransientFailure;
         }
     }

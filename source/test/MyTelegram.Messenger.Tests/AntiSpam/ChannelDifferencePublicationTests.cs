@@ -89,7 +89,7 @@ public sealed class ChannelDifferencePublicationTests
         Assert.Equal(100, recovered.Pts);
         Assert.False(recovered.Final);
         Assert.Empty(recovered.NewMessages);
-        Assert.Equal(Harness.GlobalSeq, Assert.Single(h.Acks.Calls).GlobalSeqNo);
+        Assert.Empty(h.Acks.Calls);
 
         // A different/offline session quoting its old cursor must still recover the durable delete.
         var offline = Assert.IsType<TChannelDifference>(await h.Invoke(90, 777));
@@ -100,7 +100,7 @@ public sealed class ChannelDifferencePublicationTests
     }
 
     [Fact]
-    public async Task Published_rows_pass_real_converter_with_matching_payload_pts_and_64_bit_ack()
+    public async Task Published_rows_pass_real_converter_with_matching_payload_pts_without_device_ack()
     {
         var h = new Harness();
         h.AddDeletion();
@@ -112,7 +112,7 @@ public sealed class ChannelDifferencePublicationTests
         Assert.True(result.Final);
         Assert.Equal(43, Assert.IsType<TMessageEmpty>(Assert.Single(result.NewMessages)).Id);
         Assert.Equal(100, Assert.IsType<TUpdateDeleteChannelMessages>(Assert.Single(result.OtherUpdates)).Pts);
-        Assert.Equal(Harness.GlobalSeq + 1, Assert.Single(h.Acks.Calls).GlobalSeqNo);
+        Assert.Empty(h.Acks.Calls);
     }
 
     [Fact]
@@ -157,8 +157,8 @@ public sealed class ChannelDifferencePublicationTests
         var h = new Harness();
         h.AddRow(await ReplyRowAsync(2002));
         var result = Assert.IsType<TChannelDifference>(await h.Invoke(90));
-        var incoming = Assert.IsType<TUpdateNewChannelMessage>(Assert.Single(result.OtherUpdates));
-        Assert.False(Assert.IsType<TMessage>(incoming.Message).Out);
+        var incoming = Assert.IsType<TMessage>(Assert.Single(result.NewMessages));
+        Assert.False(incoming.Out);
 
         var sender = new Harness();
         sender.AddRow(await ReplyRowAsync(1001));
@@ -233,7 +233,7 @@ public sealed class ChannelDifferencePublicationTests
                 .ReturnsAsync(channel);
             channels.Setup(x => x.GetAsync(It.Is<long>(id => id == ChannelId)))
                 .ReturnsAsync(channel);
-            channels.Setup(x => x.SendRpcErrorIfNotChannelMemberAsync(
+            channels.Setup(x => x.SendRpcErrorIfNoReadAccessAsync(
                     It.IsAny<IRequestInput>(), channel))
                 .ReturnsAsync(false);
             var allocator = new Mock<IChannelPtsAllocator>(MockBehavior.Strict);

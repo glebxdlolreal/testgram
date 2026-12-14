@@ -132,6 +132,14 @@ public class MongoDbIndexesCreator(
         // These were previously declared only in QueryServerMongoDbIndexesCreator, which nothing ever
         // invokes - CreateAllIndexesAsync is called from the data seeder alone, and the seeder resolves
         // THIS creator - so the collection ran unindexed.
+        var watches = database.GetCollection<BsonDocument>("channel_difference_watches");
+        await watches.Indexes.CreateManyAsync([
+            new CreateIndexModel<BsonDocument>(new BsonDocument("Expires", 1), new CreateIndexOptions { ExpireAfter = TimeSpan.Zero }),
+            new CreateIndexModel<BsonDocument>(new BsonDocument { { "ChannelId", 1 }, { "Expires", 1 } })
+        ]);
+        await CreateCompoundIndexAsync<PushDeviceReadModel>("idx_push_owner_key", p => p.UserId, p => p.PermAuthKeyId);
+        await CreateCompoundIndexAsync<UpdatesReadModel>("idx_updates_owner_type_qts",
+            p => p.OwnerPeerId, p => p.UpdatesType, p => p.MessageId);
         await CreateIndexAsync<UpdatesReadModel>(p => p.OwnerPeerId);
         await CreateIndexAsync<UpdatesReadModel>(p => p.ChannelId);
         await CreateIndexAsync<UpdatesReadModel>(p => p.Pts);

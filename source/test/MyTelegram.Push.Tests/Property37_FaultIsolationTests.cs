@@ -67,10 +67,10 @@ public class Property37_FaultIsolationTests
                     Id = token,
                     UserId = recipient,
                     PermAuthKeyId = i + 1,
-                    TokenType = src.TokenType,
+                    TokenType = PushTokenType.Fcm,
                     Token = token,
                     Secret = null,
-                    NoMuted = src.NoMuted,
+                    NoMuted = false,
                     AppSandbox = src.AppSandbox,
                     OtherUids = src.OtherUids
                 };

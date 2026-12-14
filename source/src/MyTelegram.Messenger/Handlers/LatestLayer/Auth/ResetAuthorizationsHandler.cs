@@ -8,7 +8,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ResetAuthorizationsHandler(IQueryProcessor queryProcessor, ICommandBus commandBus, IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestResetAuthorizations, IBool>
+internal sealed class ResetAuthorizationsHandler(IQueryProcessor queryProcessor, ICommandBus commandBus, IEventBus eventBus, MyTelegram.Messenger.Services.Push.PushRegistrationService? registrations = null) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestResetAuthorizations, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestResetAuthorizations obj)
     {
@@ -25,6 +25,7 @@ internal sealed class ResetAuthorizationsHandler(IQueryProcessor queryProcessor,
         }
 
         await eventBus.PublishAsync(new SessionRevokedEvent(input.PermAuthKeyId, input.UserId, revokedPermAuthKeyIds));
+        if (registrations != null) await registrations.RemoveAsync(input, revokedPermAuthKeyIds);
         return new TBoolTrue();
     }
 }

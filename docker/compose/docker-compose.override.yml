@@ -15,6 +15,8 @@ services:
   # the versioned image and :latest), so redeploying a freshly built image no longer requires
   # bumping a pinned version here.
   messenger-query-server:
+    environment:
+      App__Push__SimplePushEnabled: ${App__Push__SimplePushEnabled:-False}
     image: ${MyTelegramRegistry}/mytelegram-messenger-query-server:latest
 
   messenger-command-server:

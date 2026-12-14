@@ -16,27 +16,8 @@ namespace MyTelegram.Messenger.QueryServer.EventHandlers;
 /// Consumes <see cref="LayeredPushMessageCreatedIntegrationEvent"/> and delivers the embedded
 /// <see cref="PushData"/> as a real PUSH notification to every registered device of the target
 /// user, decryptable by official clients per <see href="https://corefork.telegram.org/api/push-updates">PUSH updates</see>.
-/// <para>
-/// This is the missing link: <c>DomainEventHandlerBase</c> already publishes these events with a
-/// <c>PushData</c> payload, but until now nothing delivered them to FCM/APNS/Web-Push. Devices are
-/// resolved via <see cref="GetPushDevicesForRecipientQuery"/> so multi-account clients
-/// (<c>other_uids</c>) receive notifications addressed to any of their accounts; the sender's auth
-/// key and any currently-online auth keys are skipped (matches upstream Telegram: an active MTProto
-/// session gets the update directly, so the push is redundant).
-/// </para>
-/// <para>
-/// Per-device behaviour (Req 3.4, 4.7, 7.1, 7.3, 9.2, 10.1, 10.2, 10.3, 12.1):
-/// <list type="bullet">
-/// <item>devices are de-duplicated by <c>Token</c> so at most one push is sent per unique token;</item>
-/// <item>when the device's auth key has an active passcode lock and this is a new-message
-///   notification, the payload is rewritten to <c>LOCKED_MESSAGE</c> with no message text in
-///   <c>loc_args</c>;</item>
-/// <item>the recipient account id is stamped into <c>user_id</c>;</item>
-/// <item>when a provider reports the token as invalidated, an <see cref="UnRegisterDeviceCommand"/>
-///   is published to remove the stale device;</item>
-/// <item>each device is delivered inside its own try/catch so one failure never blocks the rest.</item>
-/// </list>
-/// </para>
+/// A token belongs to one authenticated account. A type 7 socket shares the main
+/// connection's key and is therefore eligible even while that key appears online.
 /// </summary>
 public class PushNotificationEventHandler(
     IQueryProcessor queryProcessor,
@@ -49,8 +30,9 @@ public class PushNotificationEventHandler(
     IOptions<MyTelegramMessengerServerOptions> options,
     ILogger<PushNotificationEventHandler> logger,
     IReactionsNotifySettingsStore? reactionsNotifySettingsStore = null,
-    IPushNotificationBackgroundQueue? backgroundQueue = null)
-    : IEventHandler<LayeredPushMessageCreatedIntegrationEvent>, ITransientDependency
+    IPushNotificationBackgroundQueue? backgroundQueue = null,
+    PushPolicy? policy = null, ChannelWatchNotifier? watches = null)
+    : IEventHandler<LayeredPushMessageCreatedIntegrationEvent>, IEventHandler<PushNotificationCreatedEvent>, ITransientDependency
 {
     /// <summary>
     /// loc_key prefixes that denote an incoming-message notification carrying message text in
@@ -58,21 +40,32 @@ public class PushNotificationEventHandler(
     /// </summary>
     private static readonly string[] NewMessageLocKeyPrefixes = ["MESSAGE_", "CHAT_MESSAGE_", "CHANNEL_MESSAGE_"];
 
-    public Task HandleEventAsync(LayeredPushMessageCreatedIntegrationEvent eventData)
+    // session-server can resolve channel recipients. Only accept addressed channel events
+    // here, as personal and explicitly targeted updates already reach our other subscription.
+    public Task HandleEventAsync(PushNotificationCreatedEvent notification)
     {
+        var push = notification.Data;
+        if (push.UserId <= 0 || push.Custom?.ChannelId is not > 0) return Task.CompletedTask;
+        return HandleEventAsync(new LayeredPushMessageCreatedIntegrationEvent(PeerType.User, push.UserId,
+            ReadOnlyMemory<byte>.Empty, null, null, push.UserId, null, 0, null, push, null));
+    }
+
+    public async Task HandleEventAsync(LayeredPushMessageCreatedIntegrationEvent eventData)
+    {
+        if (watches != null) await watches.NotifyAsync(eventData);
         var cfg = options.Value.Push;
         if (!cfg.Enabled || eventData.PushData is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         if (backgroundQueue != null)
         {
-            backgroundQueue.TryEnqueue(eventData);
-            return Task.CompletedTask;
+            if (backgroundQueue.TryEnqueue(eventData)) return;
+            PushHttp.Overflows.Add(1);
         }
 
-        return DeliverAsync(eventData);
+        await DeliverAsync(eventData);
     }
 
     public async Task DeliverAsync(LayeredPushMessageCreatedIntegrationEvent eventData)
@@ -84,16 +77,18 @@ public class PushNotificationEventHandler(
         }
 
         var recipientUserId = ResolveUserId(eventData);
-        if (recipientUserId == 0)
+        if (recipientUserId == 0 || eventData.ExcludeUserId == recipientUserId || eventData.ExcludeUserIds?.Contains(recipientUserId) == true)
         {
             return;
         }
 
+        var hideReaction = false;
+        var silentReaction = false;
         // Respect per-user reaction notification settings (account.setReactionsNotifySettings).
         if (reactionsNotifySettingsStore is not null && !string.IsNullOrEmpty(eventData.PushData.LocKey))
         {
-            var isStoryReaction = eventData.PushData.LocKey.Contains("STORY_REACT", StringComparison.OrdinalIgnoreCase);
-            var isMessageReaction = !isStoryReaction &&
+            var isStoryReaction = eventData.PushData.LocKey.StartsWith("REACT_STORY", StringComparison.Ordinal);
+            var isMessageReaction = !isStoryReaction && eventData.PushData.LocKey != PushNotificationTypes.ReadReaction &&
                                     eventData.PushData.LocKey.Contains("REACT", StringComparison.OrdinalIgnoreCase);
             if (isStoryReaction || isMessageReaction)
             {
@@ -101,14 +96,21 @@ public class PushNotificationEventHandler(
                 {
                     var rxSettings = await reactionsNotifySettingsStore.GetAsync(recipientUserId);
                     var allowedFrom = isStoryReaction ? rxSettings.StoriesNotifyFrom : rxSettings.MessagesNotifyFrom;
-                    if (string.IsNullOrEmpty(allowedFrom))
+                    if (allowedFrom is not ("All" or "Contacts")) return;
+                    if (allowedFrom == "Contacts")
                     {
-                        return;
+                        var actor = eventData.PushData.Custom?.ChatFromId ?? eventData.PushData.Custom?.FromId;
+                        if (actor is not > 0 || !(await queryProcessor.ProcessAsync(
+                                new GetContactUserIdListByTargetUserIdListQuery(recipientUserId, [actor.Value]))).Contains(actor.Value))
+                            return;
                     }
+                    hideReaction = !rxSettings.ShowPreviews;
+                    silentReaction = rxSettings.SoundType == "None";
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "Failed to read reactions notify settings for user {UserId}", recipientUserId);
+                    return;
                 }
             }
         }
@@ -116,8 +118,6 @@ public class PushNotificationEventHandler(
         IReadOnlyCollection<IPushDeviceReadModel> devices;
         try
         {
-            // Multi-account routing (Req 10.2): a device is addressable to the recipient when it is
-            // owned by them or lists them in OtherUids.
             devices = await queryProcessor.ProcessAsync(new GetPushDevicesForRecipientQuery(recipientUserId));
         }
         catch (Exception ex)
@@ -135,6 +135,15 @@ public class PushNotificationEventHandler(
         var pushData = eventData.PushData with { UserId = recipientUserId };
         var isNewMessage = IsNewMessageNotification(pushData.LocKey);
 
+        var story = pushData.LocKey == PushNotificationTypes.StoryNotext;
+        var sensitive = story || isNewMessage || pushData.LocKey.Contains("REACT_", StringComparison.Ordinal);
+        var active = policy == null ? null : await policy.ActiveKeysAsync(recipientUserId);
+        var preferences = sensitive && policy != null ? await policy.ResolveAsync(pushData, isNewMessage) : new PushPreferences();
+        if (preferences.AlreadyRead)
+        {
+            PushHttp.Skips.Add(1);
+            return;
+        }
         // Deduplicate by Token: never send more than one push per unique device token (Req 10.3).
         var sentTokens = new HashSet<string>(StringComparer.Ordinal);
 
@@ -155,39 +164,43 @@ public class PushNotificationEventHandler(
                 continue;
             }
 
-            // Skip devices with an active MTProto session: the update reaches them directly and a
-            // push would be redundant (Req 7.1, battery-friendly, same as upstream).
-            if (await onlineFilter.IsOnlineAsync(device.PermAuthKeyId))
-            {
-                continue;
-            }
-
-            // At most one push per unique token (Req 10.3). Reserve the token only for devices that
-            // actually pass the exclude/online filters so an excluded device never "consumes" it.
-            if (string.IsNullOrEmpty(device.Token) || !sentTokens.Add(device.Token))
-            {
-                continue;
-            }
-
             try
             {
-                // Hide message text when the device is passcode-locked (Req 9.2). Only applies to
-                // new-message notifications; service/cancel pushes (deletes, read-history, ...) and
-                // calls pass through unchanged.
-                var deviceData = pushData;
-                if (isNewMessage && await deviceLockStore.IsLockedAsync(device.PermAuthKeyId))
+                if (device.UserId != recipientUserId || active?.Contains(device.PermAuthKeyId) == false ||
+                    (device.TokenType == PushTokenType.ApnsVoip && pushData.Custom?.CallId == null) ||
+                    (device.TokenType != PushTokenType.InternalPush && await onlineFilter.IsOnlineAsync(device.PermAuthKeyId)))
                 {
-                    deviceData = pushData with
+                    PushHttp.Skips.Add(1);
+                    continue;
+                }
+                var isSilent = string.IsNullOrEmpty(pushData.Sound) || pushData.Custom?.Silent == true ||
+                               silentReaction || preferences.Silent(device.TokenType, story);
+                if (device.NoMuted && isSilent && sensitive || string.IsNullOrEmpty(device.Token) || !sentTokens.Add(device.Token))
+                {
+                    PushHttp.Skips.Add(1);
+                    continue;
+                }
+                var deviceData = isSilent ? pushData with { Sound = null,
+                    Custom = pushData.Custom is { } custom ? custom with { Silent = true } : null } : pushData;
+                if (story && (preferences.HideStoryAuthor || preferences.HidePreview || await deviceLockStore.IsLockedAsync(device.PermAuthKeyId)))
+                {
+                    deviceData = deviceData with { LocKey = PushNotificationTypes.StoryHiddenAuthor, LocArgs = [], Custom = null };
+                }
+                else if (sensitive && (hideReaction || preferences.HidePreview || await deviceLockStore.IsLockedAsync(device.PermAuthKeyId)))
+                {
+                    deviceData = deviceData with
                     {
                         LocKey = PushNotificationTypes.LockedMessage,
-                        LocArgs = []
+                        LocArgs = [],
+                        Custom = deviceData.Custom is { } c ? c with { Attachb64 = null, Updates = null } : null
                     };
                 }
-
-                var payload = PushPayloadEncryptor.EncryptForDevice(device.Secret, deviceData, mtpHelper, authKeyIdHelper);
-                var isSilent = string.IsNullOrEmpty(deviceData.Sound) || deviceData.Custom?.Silent == true;
+                var payload = device.TokenType is PushTokenType.InternalPush or PushTokenType.SimplePush ? string.Empty :
+                    device.TokenType == PushTokenType.WebPush ? PushPayloadEncryptor.BuildJson(deviceData) :
+                    PushPayloadEncryptor.EncryptForDevice(device.Secret, deviceData, mtpHelper, authKeyIdHelper);
                 var outcome = await dispatcher.SendAsync(device, payload, isSilent);
 
+                PushHttp.Outcomes.Add(1, new KeyValuePair<string, object?>("outcome", outcome.ToString()));
                 if (outcome == PushSendOutcome.TokenInvalidated)
                 {
                     // The provider reported the token as no longer valid (APNs 410, FCM 404
@@ -198,15 +211,16 @@ public class PushNotificationEventHandler(
                 }
                 else
                 {
-                    logger.LogInformation("Push delivered: user={UserId} type={TokenType} locKey={LocKey} outcome={Outcome}",
+                    logger.LogInformation("Push outcome: user={UserId} type={TokenType} locKey={LocKey} outcome={Outcome}",
                         recipientUserId, device.TokenType, deviceData.LocKey, outcome);
                 }
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 // Fault isolation (Req 12.1): a failure on one device must not stop delivery to the
                 // remaining devices of the same recipient.
-                logger.LogWarning(ex, "Push delivery failed: user={UserId} type={TokenType} locKey={LocKey}",
+                PushHttp.Outcomes.Add(1, new KeyValuePair<string, object?>("outcome", "Exception"));
+                logger.LogWarning("Push delivery failed: user={UserId} type={TokenType} locKey={LocKey}",
                     recipientUserId, device.TokenType, pushData.LocKey);
             }
         }
@@ -220,7 +234,7 @@ public class PushNotificationEventHandler(
 
         var command = new UnRegisterDeviceCommand(
             PushDeviceId.Create(device.Token, device.UserId),
-            RequestInfo.Empty,
+            RequestInfo.Empty with { UserId = device.UserId, PermAuthKeyId = device.PermAuthKeyId },
             device.TokenType,
             device.Token,
             otherUids);

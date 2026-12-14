@@ -11,19 +11,33 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ReportMessagesDeliveryHandler(IPushDeliveryReceiptStore deliveryReceiptStore)
+internal sealed class ReportMessagesDeliveryHandler(IPushDeliveryReceiptStore deliveryReceiptStore, IPeerHelper peerHelper,
+    IQueryProcessor queries, IChannelAppService channels, IAccessHashHelper2 hashes)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReportMessagesDelivery, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestReportMessagesDelivery obj)
     {
-        if (obj.Push && obj.Id is { Count: > 0 })
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer == null || peer.PeerId <= 0) RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        var ids = obj.Id.Distinct().ToList();
+        var channel = peer!.PeerType == PeerType.Channel;
+        var ownTopicOnly = false;
+        if (channel)
         {
-            var peerId = obj.Peer.ToPeer(input.UserId).PeerId;
-            foreach (var messageId in obj.Id)
-            {
-                await deliveryReceiptStore.MarkDeliveredAsync(peerId, messageId);
-            }
+            var target = await channels.GetAsync((long?)peer.PeerId);
+            if (target == null) RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+            if (await channels.SendRpcErrorIfNotChannelMemberAsync(input, target!)) return null!;
+            ownTopicOnly = target!.IsMonoforum &&
+                !await MonoforumAccessHelper.CanManageAllTopicsAsync(target, input.UserId, channels);
         }
+        var owner = channel ? peer.PeerId : input.UserId;
+        var messages = await queries.ProcessAsync(new GetMessagesByOwnerAndMessageIdListQuery(owner, ids));
+        if (messages.Count != ids.Count || messages.Any(row => row.OwnerPeerId != owner || row.ToPeerId != peer.PeerId ||
+                row.ToPeerType != peer.PeerType || (!channel && row.Out) ||
+                (ownTopicOnly && !MonoforumAccessHelper.IsOwnTopic(row.SavedPeerId, input.UserId))))
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        foreach (var id in ids) await deliveryReceiptStore.MarkDeliveredAsync(input.UserId, peer, id);
 
         return new TBoolTrue();
     }

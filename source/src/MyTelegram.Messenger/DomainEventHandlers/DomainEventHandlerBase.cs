@@ -103,6 +103,33 @@ public abstract class DomainEventHandlerBase(
         );
     }
 
+    private static PushData? CancellationPush(long userId, IUpdates updates)
+    {
+        var update = updates switch
+        {
+            TUpdateShort single => single.Update,
+            TUpdates { Updates.Count: 1 } batch => batch.Updates[0],
+            _ => null
+        };
+        var custom = update switch
+        {
+            TUpdateReadChannelInbox channel => new PushNotificationCustomData { ChannelId = channel.ChannelId, MaxId = channel.MaxId },
+            TUpdateReadHistoryInbox read => new PushNotificationCustomData
+            {
+                MaxId = read.MaxId,
+                FromId = (read.Peer as TPeerUser)?.UserId,
+                ChatId = (read.Peer as TPeerChat)?.ChatId,
+                ChannelId = (read.Peer as TPeerChannel)?.ChannelId
+            },
+            TUpdateDeleteMessages deleted => new PushNotificationCustomData { Messages = string.Join(",", deleted.Messages) },
+            TUpdateDeleteChannelMessages deleted => new PushNotificationCustomData
+                { ChannelId = deleted.ChannelId, Messages = string.Join(",", deleted.Messages) },
+            _ => null
+        };
+        return custom == null ? null : new PushData(custom.MaxId.HasValue ? PushNotificationTypes.ReadHistory :
+            PushNotificationTypes.MessageDeleted, [], userId, custom, null);
+    }
+
     protected async Task PushUpdatesToPeerAsync(
         Peer toPeer,
         IUpdates updates,
@@ -150,6 +177,9 @@ public abstract class DomainEventHandlerBase(
             );
         }
 
+        if (pushData == null && toPeer.PeerType == PeerType.User)
+            pushData = CancellationPush(toPeer.PeerId, updates);
+
         await objectMessageSender.PushMessageToPeerAsync(
             toPeer,
             updates,
@@ -194,6 +224,11 @@ public abstract class DomainEventHandlerBase(
         var chatIds = chats;
         var date = DateTime.UtcNow.ToTimestamp();
         IUpdate[]? allUpdates = null;
+        if (updates is TUpdatesCombined combined)
+        {
+            updates = new TUpdates { Updates = combined.Updates, Users = combined.Users, Chats = combined.Chats,
+                Date = combined.Date, Seq = combined.Seq };
+        }
         switch (updates)
         {
             case TUpdates updates1:
@@ -283,24 +318,9 @@ public abstract class DomainEventHandlerBase(
             channelSend
         );
 
-        try
-        {
-            await commandBus.PublishAsync(command);
-        }
-        catch (DuplicateOperationException)
-        {
-            // Safe to ignore duplicate replay
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Trace.TraceWarning(
-                "SavePushUpdatesAsync failed for ownerPeerId={0}, pts={1}, globalSeqNo={2}: {3}",
-                ownerPeerId,
-                pts,
-                globalSeqNo,
-                ex.Message);
-        }
-
+        // A failed write cannot acknowledge this fresh allocation.
+        var result = await commandBus.PublishAsync(command);
+        if (!result.IsSuccess) throw new InvalidOperationException("Failed to persist the update before publication");
         return globalSeqNo;
     }
 
@@ -450,21 +470,6 @@ public abstract class DomainEventHandlerBase(
             globalSeqNo
         );
         _ = PublishBackgroundCommandWithRetryAsync(updateGlobalSeqNoCommand);
-
-        if (permAuthKeyId != 0)
-        {
-            // session-server:1.49.237+ no longer sends ACK callbacks back to Messenger, so advance
-            // the sending device's PtsForAuthKeyId GlobalSeqNo directly while leaving other devices'
-            // cursors untouched so offline devices still receive the channel update via getDifference.
-            var updateAuthKeySeqNoCommand = new UpdatePtsForAuthKeyIdCommand(
-                PtsId.Create(userId, permAuthKeyId),
-                userId,
-                permAuthKeyId,
-                pts: 0,
-                changedUnreadCount: 0,
-                globalSeqNo: globalSeqNo);
-            _ = PublishBackgroundCommandWithRetryAsync(updateAuthKeySeqNoCommand);
-        }
 
         return Task.CompletedTask;
     }

@@ -11,8 +11,7 @@ namespace MyTelegram.Messenger.Services.Push;
 /// <para>
 /// The lock is stored as a Redis key per <c>permAuthKeyId</c> with a TTL equal to the requested period.
 /// A period of <c>0</c> clears the lock immediately. If Redis is unavailable, <see cref="IsLockedAsync"/>
-/// fails open and reports "not locked" — an extra (un-hidden) push is the safe fallback for availability,
-/// matching the conservative posture of <see cref="IPushOnlineFilter"/>.
+/// hides previews until lock state is available again.
 /// </para>
 /// </summary>
 public interface IDeviceLockStore
@@ -62,8 +61,8 @@ public sealed class DeviceLockStore(IConnectionMultiplexer redis, ILogger<Device
         catch (Exception ex)
         {
             // Fail open: if Redis is unreachable, assume not locked (show the message text).
-            logger.LogDebug(ex, "Lock-check failed for permAuthKeyId={PermAuthKeyId}; assuming not locked", permAuthKeyId);
-            return false;
+            logger.LogDebug(ex, "Lock-check failed for permAuthKeyId={PermAuthKeyId}; hiding previews", permAuthKeyId);
+            return true;
         }
     }
 

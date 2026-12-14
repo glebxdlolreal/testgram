@@ -8,10 +8,7 @@ namespace MyTelegram.Messenger.Services.Push;
 /// client, as reported via <c>messages.reportMessagesDelivery</c> (see
 /// <a href="https://corefork.telegram.org/api/push-updates">Handling PUSH-notifications</a>).
 /// <para>
-/// The receipt is stored as a Redis key per <c>(peerId, messageId)</c> with a TTL equal to the reporting
-/// window, providing an idempotent record of delivery that can be used to de-duplicate notifications.
-/// If Redis is unavailable the store fails open and reports the receipt as "newly marked" so that the RPC
-/// still succeeds — matching the conservative posture of the other Redis-backed push stores.
+/// Delivery reports are scoped to the recipient, peer and message for 24 hours.
 /// </para>
 /// </summary>
 public interface IPushDeliveryReceiptStore
@@ -22,6 +19,7 @@ public interface IPushDeliveryReceiptStore
     /// or <c>false</c> when a receipt already existed within the reporting window.
     /// </summary>
     Task<bool> MarkDeliveredAsync(long peerId, int messageId);
+    Task<bool> MarkDeliveredAsync(long recipientId, Peer peer, int messageId);
 }
 
 public sealed class PushDeliveryReceiptStore(IConnectionMultiplexer redis, ILogger<PushDeliveryReceiptStore> logger)
@@ -32,23 +30,22 @@ public sealed class PushDeliveryReceiptStore(IConnectionMultiplexer redis, ILogg
     /// <summary>TTL of the delivery-receipt de-duplication window.</summary>
     private static readonly TimeSpan ReceiptTtl = TimeSpan.FromHours(24);
 
-    public async Task<bool> MarkDeliveredAsync(long peerId, int messageId)
+    public Task<bool> MarkDeliveredAsync(long peerId, int messageId) =>
+        MarkAsync($"{KeyPrefix}{peerId}:{messageId}");
+
+    public Task<bool> MarkDeliveredAsync(long recipientId, Peer peer, int messageId) =>
+        MarkAsync($"{KeyPrefix}{recipientId}:{(int)peer.PeerType}:{peer.PeerId}:{messageId}");
+
+    private async Task<bool> MarkAsync(RedisKey key)
     {
         try
         {
-            var db = redis.GetDatabase();
-            // SET key "1" NX EX <ttl>: returns true only when the key did not already exist.
-            return await db.StringSetAsync(Key(peerId, messageId), "1", ReceiptTtl, When.NotExists);
+            return await redis.GetDatabase().StringSetAsync(key, "1", ReceiptTtl, When.NotExists);
         }
-        catch (Exception ex)
+        catch (RedisException)
         {
-            // Fail open: if Redis is unreachable, treat the receipt as newly marked so the report still succeeds.
-            logger.LogDebug(ex,
-                "Failed to mark delivery receipt for peerId={PeerId}, messageId={MessageId}; assuming first delivery",
-                peerId, messageId);
-            return true;
+            logger.LogWarning("Delivery receipt storage unavailable");
+            throw;
         }
     }
-
-    private static RedisKey Key(long peerId, int messageId) => $"{KeyPrefix}{peerId}:{messageId}";
 }

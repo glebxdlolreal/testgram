@@ -252,7 +252,7 @@ public sealed class WebFileMediaResolver : IWebFileMediaResolver, ISingletonDepe
         }
     }
 
-    internal static bool IsPrivateOrReservedIp(IPAddress address)
+    public static bool IsPrivateOrReservedIp(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6)
         {

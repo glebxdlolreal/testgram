@@ -4,7 +4,7 @@ using MyTelegram.LayerTranscoding.Transcoding;
 
 namespace MyTelegram.LayerTranscoding.MtProto;
 
-public readonly record struct InboundProxyResult(EncryptedMessage Message, bool AuthKeyNotFound);
+public readonly record struct InboundProxyResult(EncryptedMessage Message, bool AuthKeyNotFound, long PushSessionId = 0);
 
 public sealed record PendingRpcInfo(
     int ClientLayer,
@@ -73,6 +73,9 @@ public sealed class MtProtoLayerProxy(
             return new InboundProxyResult(message, AuthKeyNotFound: false);
         }
 
+        // Only expose authenticated v2 heartbeats. File connections cannot be push routes.
+        var pushSession = !envelope.IsMtProto1 && message.ConnectionType != ConnectionType.Media &&
+                          IsPushHeartbeat(envelope.MessageData) ? envelope.SessionId : 0;
         var currentLayer = await layerStore.GetLayerAsync(message.AuthKeyId, envelope.SessionId, cancellationToken).ConfigureAwait(false)
             ?? transcoder.Registry.CanonicalLayer;
 
@@ -98,7 +101,7 @@ public sealed class MtProtoLayerProxy(
         // Fast-path: if payload didn't change and packet was already MTProto 2.0, forward original ciphertext untouched!
         if (!changed && !envelope.IsMtProto1)
         {
-            return new InboundProxyResult(message, AuthKeyNotFound: false);
+            return new InboundProxyResult(message, AuthKeyNotFound: false, pushSession);
         }
 
         var newEnvelope = envelope with { MessageData = newPayload, IsMtProto1 = false };
@@ -111,7 +114,33 @@ public sealed class MtProtoLayerProxy(
                 EncryptedData = newEncrypted,
                 MemoryOwner = null
             },
-            AuthKeyNotFound: false);
+            AuthKeyNotFound: false, pushSession);
+    }
+
+    // Android tgnet sends ping_delay_disconnect(420) on its dedicated push socket.
+    // The transport can bundle the ping with msgs_ack. Never inspect nested RPC arguments.
+    public static bool IsPushHeartbeat(ReadOnlySpan<byte> data)
+    {
+        static bool Ping(ReadOnlySpan<byte> body) => body.Length == 16 &&
+            BinaryPrimitives.ReadUInt32LittleEndian(body) == 0xf3427b8c &&
+            BinaryPrimitives.ReadInt32LittleEndian(body[12..]) == 420;
+        if (Ping(data)) return true;
+        if (data.Length < 8 || BinaryPrimitives.ReadUInt32LittleEndian(data) != MtProtoServiceMessages.MsgContainer)
+            return false;
+        var count = BinaryPrimitives.ReadInt32LittleEndian(data[4..]);
+        if (count is < 1 or > 2048) return false;
+        data = data[8..];
+        var found = false;
+        for (var i = 0; i < count; i++)
+        {
+            if (data.Length < 16) return false;
+            var length = BinaryPrimitives.ReadInt32LittleEndian(data[12..]);
+            data = data[16..];
+            if (length < 4 || length > data.Length) return false;
+            found |= Ping(data[..length]);
+            data = data[length..];
+        }
+        return found && data.IsEmpty;
     }
 
     public async ValueTask<EncryptedMessageResponse> TransformServerToClientAsync(

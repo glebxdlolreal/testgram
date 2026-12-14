@@ -200,7 +200,7 @@ internal sealed class SendStoryHandler(
                 Users = new TVector<IUser>(),
                 Date = CurrentDate
             },
-            excludeUserId: input.UserId);
+            excludeUserId: input.UserId, published: true);
 
         return updates;
     }

@@ -54,7 +54,7 @@ public class GiftDialogTests
             .Callback<Peer, IUpdates, long?, long?, long?, long?, int, int?, long, PushData?, List<long>?>(
                 (_, updates, _, _, _, _, _, _, _, _, _) => pushed = updates.ShouldBeOfType<TUpdates>())
             .Returns(Task.CompletedTask);
-        var handler = new MessageDomainEventHandler(pushes.Object, Mock.Of<ICommandBus>(), Mock.Of<IIdGenerator>(),
+        var handler = new MessageDomainEventHandler(pushes.Object, UpdateTestBus.Create(), Mock.Of<IIdGenerator>(),
             Mock.Of<IAckCacheService>(), Mock.Of<IChatEventCacheHelper>(), NullLogger<MessageDomainEventHandler>.Instance,
             Mock.Of<IQueryProcessor>(), Mock.Of<IUpdatesConverterService>(), messages.Object, Mock.Of<IBusinessBotNotifier>(),
             users.Object, Mock.Of<IChatConverterService>(), Mock.Of<IChannelAppService>(),

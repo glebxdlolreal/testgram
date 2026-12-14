@@ -106,6 +106,28 @@ public class Property16_MediaAttachB64RoundTripTests
             Media: media)
         select new MediaMessageCase(item, original, peer.PeerType);
 
+    [Fact]
+    public async Task Group_albums_and_giveaways_keep_argument_order()
+    {
+        var sender = new Peer(PeerType.User, 2);
+        var item = new MessageItem(OwnerPeer: sender, ToPeer: new Peer(PeerType.Channel, 5), SenderPeer: sender,
+            SenderUserId: 2, MessageId: 1, Message: "", Date: 1, RandomId: 3, IsOut: false,
+            SendMessageType: SendMessageType.Media, MessageType: MessageType.Photo,
+            Media: new TMessageMediaPhoto(), GroupId: 4);
+        var second = item with { MessageId = 2 };
+        var album = await Builder.BuildForChannelMessageAsync(item, "Room", [item, second]);
+        album!.LocKey.ShouldBe("CHAT_MESSAGE_PHOTOS");
+        album.LocArgs.ShouldBe(new[] { "Unknown", "Room", "2" });
+        var single = await Builder.BuildForChannelMessageAsync(item, "Room", [item, second with { GroupId = 8 }]);
+        single!.LocKey.ShouldBe("CHAT_MESSAGE_PHOTO");
+        var giveaway = await Builder.BuildForChannelMessageAsync(item with
+        {
+            Post = true, Media = new TMessageMediaGiveaway { Channels = [5], Quantity = 3, Stars = 500, UntilDate = 100 }
+        }, "News");
+        giveaway!.LocKey.ShouldBe("CHANNEL_MESSAGE_GIVEAWAY_STARS");
+        giveaway.LocArgs.ShouldBe(new[] { "News", "3", "500" });
+    }
+
     // Property 16: Media round-trip through attachb64
     // Validates: Requirements 4.8
     [Property(MaxTest = 100)]

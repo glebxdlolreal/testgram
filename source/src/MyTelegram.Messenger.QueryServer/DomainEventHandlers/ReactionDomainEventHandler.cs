@@ -17,7 +17,7 @@ public class ReactionDomainEventHandler(
     IChannelAppService channelAppService,
     IPeerHelper peerHelper,
     IChatConverterService chatConverterService,
-    IBotUpdatesSender botUpdatesSender)
+    IBotUpdatesSender botUpdatesSender, MessagePushDataBuilder? pushBuilder = null)
     : DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
         ISubscribeSynchronousTo<MessageAggregate, MessageId, MessageReactionsUpdatedEvent>
 {
@@ -193,7 +193,17 @@ public class ReactionDomainEventHandler(
                 Date = DateTime.UtcNow.ToTimestamp(),
                 Seq = 0
             };
+            PushData? notification = null;
+            var added = e.Reactions.FirstOrDefault(r => r.UserId == e.RequestInfo.UserId && !r.IsPaid &&
+                !string.IsNullOrEmpty(r.Emoticon) && !e.OldReactions.Any(old => old.UserId == r.UserId && old.Emoticon == r.Emoticon));
+            if (pushBuilder != null && added != null && otherUserId != e.RequestInfo.UserId)
+            {
+                notification = pushBuilder.BuildReaction(otherUserId,
+                    messageItem with { MessageId = outboxMsgId, ToPeer = ownerPeer },
+                    await pushBuilder.GetDisplayNameAsync(e.RequestInfo.UserId), added.Emoticon!);
+            }
             await PushUpdatesToPeerAsync(otherPeer, otherUpdates,
+                pushData: notification,
                 excludeAuthKeyId: e.RequestInfo.PermAuthKeyId,
                 pts: pts);
         }

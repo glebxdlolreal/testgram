@@ -1,9 +1,10 @@
 ﻿namespace MyTelegram.GatewayServer.BackgroundServices;
 
-public class ClientDisconnectedDataProcessor(IEventBus eventBus) : IDataProcessor<ClientDisconnectedEvent>, ITransientDependency
+public class ClientDisconnectedDataProcessor(IEventBus eventBus, PushConnectionStore? pushConnections = null) : IDataProcessor<ClientDisconnectedEvent>, ITransientDependency
 {
-    public Task ProcessAsync(ClientDisconnectedEvent data, CancellationToken cancellationToken = default)
+    public async Task ProcessAsync(ClientDisconnectedEvent data, CancellationToken cancellationToken = default)
     {
-        return eventBus.PublishAsync(data);
+        await eventBus.PublishAsync(data);
+        if (pushConnections != null) await pushConnections.DisconnectAsync(data.ConnectionId);
     }
 }

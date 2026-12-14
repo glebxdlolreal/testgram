@@ -72,7 +72,7 @@ public class FcmPushSender : IPushFcmSender, ITransientDependency
         {
             if (!cfg.Enabled)
             {
-                return PushSendOutcome.Delivered;
+                return PushSendOutcome.MissingConfiguration;
             }
 
             serviceAccountJson = cfg.ServiceAccountJson;
@@ -81,14 +81,14 @@ public class FcmPushSender : IPushFcmSender, ITransientDependency
         var account = TryParseServiceAccount(serviceAccountJson);
         if (account == null)
         {
-            _logger.LogWarning("FCM sender has no valid service account; skip push to token={Token}", Mask(device.Token));
-            return PushSendOutcome.TransientFailure;
+            _logger.LogWarning("Fcm push failed");
+            return PushSendOutcome.MissingConfiguration;
         }
 
         if (string.IsNullOrEmpty(account.ProjectId))
         {
-            _logger.LogWarning("FCM service account JSON is missing project_id; skip push");
-            return PushSendOutcome.TransientFailure;
+            _logger.LogWarning("Fcm push failed");
+            return PushSendOutcome.MissingConfiguration;
         }
 
         var accessToken = await GetAccessTokenAsync(account);
@@ -104,7 +104,7 @@ public class FcmPushSender : IPushFcmSender, ITransientDependency
                 {
                     ["p"] = base64Payload
                 },
-                android = new { priority = device.NoMuted ? "high" : "normal" }
+                android = new { priority = "normal" }
             }
         });
 
@@ -114,22 +114,36 @@ public class FcmPushSender : IPushFcmSender, ITransientDependency
         req.Content = new StringContent(body, Encoding.UTF8, "application/json");
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(5, cfg.PushTimeoutSec)));
-        using var resp = await _http.SendAsync(req, cts.Token);
+        using var resp = await PushHttp.SendAsync(_http, req, cts.Token);
         var respText = await resp.Content.ReadAsStringAsync(cts.Token);
         if (!resp.IsSuccessStatusCode)
         {
-            _logger.LogWarning("FCM push failed: {Status} {Body} token={Token}",
-                (int)resp.StatusCode, respText, Mask(device.Token));
+            _logger.LogWarning("Fcm push failed");
             // 404 with an UNREGISTERED error code means FCM has dropped the token; signal the
             // caller to remove it. Any other non-2xx is a transient failure and never throws.
             var isUnregistered = (int)resp.StatusCode == 404
-                && respText.Contains("UNREGISTERED", StringComparison.OrdinalIgnoreCase);
+                && IsUnregistered(respText);
             return isUnregistered
                 ? PushSendOutcome.TokenInvalidated
-                : PushSendOutcome.TransientFailure;
+                : PushHttp.Failure(resp);
         }
 
         return PushSendOutcome.Delivered;
+    }
+
+    internal static bool IsUnregistered(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement is { ValueKind: JsonValueKind.Object } root &&
+                   root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+                   error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array &&
+                   details.EnumerateArray().Any(d => d.ValueKind == JsonValueKind.Object &&
+                       d.TryGetProperty("@type", out var type) && type.ValueEquals("type.googleapis.com/google.firebase.fcm.v1.FcmError") &&
+                       d.TryGetProperty("errorCode", out var code) && code.ValueEquals("UNREGISTERED"));
+        }
+        catch (JsonException) { return false; }
     }
 
     private static FirebaseServiceAccount? TryParseServiceAccount(string raw)

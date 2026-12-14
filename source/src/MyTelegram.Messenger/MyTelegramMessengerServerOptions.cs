@@ -723,6 +723,7 @@ public class PushConfig
     /// <summary>Master switch. When false, no push payloads are dispatched to providers.</summary>
     public bool Enabled { get; set; } = false;
 
+    public bool SimplePushEnabled { get; set; }
     public FcmConfig Fcm { get; set; } = new();
     public ApnsConfig Apns { get; set; } = new();
     public WebPushConfig WebPush { get; set; } = new();

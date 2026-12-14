@@ -265,6 +265,7 @@ public class AuthAndAuthorizationHandlersTests
             new Mock<IObjectMessageSender>().Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Account.ResetAuthorizationHandler>.Instance,
             new Mock<IEventBus>().Object,
+            null,
             null);
 
         var hashEx = await Should.ThrowAsync<RpcException>(() =>

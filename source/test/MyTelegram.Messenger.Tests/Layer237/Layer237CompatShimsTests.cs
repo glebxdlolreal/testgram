@@ -511,7 +511,7 @@ public class Layer237CompatShimsTests
 
         var handler = new ChannelDomainEventHandler(
             sender.Object,
-            Mock.Of<ICommandBus>(),
+            UpdateTestBus.Create(),
             Mock.Of<IQueryProcessor>(),
             idGen.Object,
             Mock.Of<IAckCacheService>(),
@@ -598,7 +598,7 @@ public class Layer237CompatShimsTests
 
         var handler = new MessageDomainEventHandler(
             sender.Object,
-            Mock.Of<ICommandBus>(),
+            UpdateTestBus.Create(),
             idGen.Object,
             Mock.Of<IAckCacheService>(),
             Mock.Of<IChatEventCacheHelper>(),

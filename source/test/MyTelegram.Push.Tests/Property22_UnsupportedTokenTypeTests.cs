@@ -81,7 +81,7 @@ public class Property22_UnsupportedTokenTypeTests
             dispatcher.SendAsync(device, "cGF5bG9hZA").GetAwaiter().GetResult());
 
         // Assert: completes successfully as a no-op skip and invokes no provider sender.
-        outcome.ShouldBe(PushSendOutcome.Delivered, $"tokenType={tokenType.Value}");
+        outcome.ShouldBe(PushSendOutcome.Unsupported, $"tokenType={tokenType.Value}");
         fcm.Calls.ShouldBe(0, $"FCM must not be called for tokenType={tokenType.Value}");
         apns.Calls.ShouldBe(0, $"APNS must not be called for tokenType={tokenType.Value}");
         webPush.Calls.ShouldBe(0, $"WebPush must not be called for tokenType={tokenType.Value}");

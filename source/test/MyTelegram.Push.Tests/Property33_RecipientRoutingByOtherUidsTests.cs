@@ -1,15 +1,3 @@
-// Feature: push-updates, Property 33: Routing by OtherUids picks a device for any member.
-//
-// For any device registered with an owner UserId and a set of OtherUids, the recipient push-device
-// query (GetPushDevicesForRecipientQueryHandler) returns that device if and only if the recipient is
-// a member of OtherUids ∪ {UserId}. This biconditional is exercised by driving the production
-// InMemory query handler over an in-memory IQueryOnlyReadModelStore populated with arbitrary device
-// fixtures (overlapping tokens, overlapping OtherUids), and probing it with recipients that are
-// guaranteed members (every owner, every OtherUid) as well as recipients that are guaranteed
-// non-members (ids outside the generator's pool).
-//
-// Validates: Requirements 10.2
-
 using System.Linq.Expressions;
 using EventFlow.Aggregates;
 using EventFlow.ReadStores;
@@ -27,14 +15,12 @@ namespace MyTelegram.Push.Tests;
 
 public class Property33_RecipientRoutingByOtherUidsTests
 {
-    // Property 33: Routing by OtherUids picks a device for any member
     // Validates: Requirements 10.2
     [Property(MaxTest = 100, Arbitrary = new[] { typeof(PushArbitraries) })]
-    public void Recipient_query_selects_device_iff_recipient_in_otherUids_union_owner(DeviceSet deviceSet)
+    public void Recipient_query_selects_device_iff_recipient_is_owner(DeviceSet deviceSet)
     {
         // Arrange: materialise each generated fixture into a real (event-sourced) InMemory read model
         // and feed it to the PRODUCTION InMemory query handler via an in-memory read-model store, so
-        // the handler's own predicate (UserId == recipient || OtherUids.Contains(recipient)) is the
         // code under test.
         var devices = deviceSet.Devices.Select(BuildReadModel).ToList();
         var store = new InMemoryQueryOnlyStore<InMemoryPushDeviceReadModel>(devices);
@@ -64,8 +50,7 @@ public class Property33_RecipientRoutingByOtherUidsTests
 
             foreach (var device in devices)
             {
-                var isMember = device.UserId == recipient ||
-                               (device.OtherUids ?? Array.Empty<long>()).Contains(recipient);
+                var isMember = device.UserId == recipient;
 
                 returned.Contains(device).ShouldBe(
                     isMember,
@@ -111,7 +96,6 @@ public class Property33_RecipientRoutingByOtherUidsTests
 
     /// <summary>
     /// Minimal in-memory <see cref="IQueryOnlyReadModelStore{T}"/> that evaluates the handler's LINQ
-    /// predicate against a fixed list. Only the <see cref="FindAsync"/> overload used by the
     /// production handler is implemented; the others are unused by this test.
     /// </summary>
     private sealed class InMemoryQueryOnlyStore<TReadModel> : IQueryOnlyReadModelStore<TReadModel>

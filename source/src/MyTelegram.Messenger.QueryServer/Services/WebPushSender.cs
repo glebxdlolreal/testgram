@@ -16,7 +16,7 @@ namespace MyTelegram.Messenger.QueryServer.Services;
 /// </summary>
 public class WebPushSender : IPushWebPushSender, ITransientDependency
 {
-    private static readonly HttpClient SharedHttp = new();
+    private static readonly HttpClient SharedHttp = PushHttp.SubscriptionClient;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -54,7 +54,7 @@ public class WebPushSender : IPushWebPushSender, ITransientDependency
         var cfg = _options.Value.Push.WebPush;
         if (!cfg.Enabled)
         {
-            return PushSendOutcome.Delivered;
+            return PushSendOutcome.MissingConfiguration;
         }
 
         WebPushSubscription? sub;
@@ -64,18 +64,22 @@ public class WebPushSender : IPushWebPushSender, ITransientDependency
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Invalid web-push token JSON for device {PermAuthKeyId}", device.PermAuthKeyId);
-            return PushSendOutcome.TransientFailure;
+            _logger.LogWarning("Web push failed");
+            return PushSendOutcome.PermanentFailure;
         }
         if (sub is null || string.IsNullOrEmpty(sub.Endpoint) || sub.Keys is null
             || string.IsNullOrEmpty(sub.Keys.P256Dh) || string.IsNullOrEmpty(sub.Keys.Auth))
         {
-            _logger.LogWarning("Web-push token is missing endpoint/keys for device {PermAuthKeyId}", device.PermAuthKeyId);
-            return PushSendOutcome.TransientFailure;
+            _logger.LogWarning("Web push failed");
+            return PushSendOutcome.PermanentFailure;
         }
 
         try
         {
+            if (!Uri.TryCreate(cfg.VapidSubject, UriKind.Absolute, out var subject) ||
+                subject.Scheme is not ("mailto" or "https") ||
+                cfg.VapidPublicKey.Trim() != WebPushCrypto.PublicKeyFromPrivate(cfg.VapidPrivateKey))
+                return PushSendOutcome.MissingConfiguration;
             var plaintext = System.Text.Encoding.UTF8.GetBytes(base64Payload);
             var encrypted = WebPushCrypto.Encrypt(sub.Keys.P256Dh, sub.Keys.Auth, plaintext);
             var vapidJwt = WebPushCrypto.BuildVapidJwt(cfg.VapidPrivateKey, cfg.VapidPublicKey, cfg.VapidSubject, sub.Endpoint);
@@ -91,28 +95,27 @@ public class WebPushSender : IPushWebPushSender, ITransientDependency
             req.Content.Headers.TryAddWithoutValidation("Content-Encoding", "aes128gcm");
             req.Headers.Authorization = new AuthenticationHeaderValue("vapid", $"t={vapidJwt}, k={publicKey}");
             req.Headers.TryAddWithoutValidation("TTL", "2419200");
-            req.Headers.TryAddWithoutValidation("Urgency", device.NoMuted ? "high" : "normal");
+            req.Headers.TryAddWithoutValidation("Urgency", "normal");
 
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(5, cfg.PushTimeoutSec)));
-            using var resp = await _http.SendAsync(req, cts.Token);
+            using var resp = await PushHttp.SendAsync(_http, req, cts.Token);
             var respText = await resp.Content.ReadAsStringAsync(cts.Token);
-            if (!resp.IsSuccessStatusCode && resp.StatusCode != System.Net.HttpStatusCode.NotModified)
+            if (!resp.IsSuccessStatusCode)
             {
-                _logger.LogWarning("Web-push failed: {Status} {Body} endpoint={Endpoint}",
-                    (int)resp.StatusCode, respText, sub.Endpoint);
+                _logger.LogWarning("Web push failed with HTTP {Status}", (int)resp.StatusCode);
                 // 404 Not Found / 410 Gone => the subscription is expired or unsubscribed; signal
                 // the caller to drop the token. Any other non-2xx is transient and never throws.
                 var status = (int)resp.StatusCode;
                 return status is 404 or 410
                     ? PushSendOutcome.TokenInvalidated
-                    : PushSendOutcome.TransientFailure;
+                    : PushHttp.Failure(resp);
             }
 
             return PushSendOutcome.Delivered;
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Web-push send error for endpoint={Endpoint}", sub.Endpoint);
+            _logger.LogWarning("Web push failed");
             return PushSendOutcome.TransientFailure;
         }
     }

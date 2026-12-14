@@ -319,7 +319,7 @@ public class SecretChatAppService(
         // spurious MAX_QTS_INVALID. The requirement is worded the same way ("highest qts assigned to the
         // calling Authorization_Key"). AckAsync only touches rows with Qts > 0, so nothing unassigned acks.
         var assignedQts = await messageStore.GetAssignedQtsAsync(input.UserId, input.PermAuthKeyId);
-        if (maxQts > assignedQts)
+        if (maxQts < 0 || maxQts > assignedQts)
         {
             // A fresh Authorization_Key has assigned == QtsInitialValue - 1.
             RpcErrors.RpcErrors400.MaxQtsInvalid.ThrowRpcError();

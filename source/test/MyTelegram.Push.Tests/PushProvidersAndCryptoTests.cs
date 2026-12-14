@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MyTelegram.ApiApps;
+using MyTelegram.Core;
 using MyTelegram.Messenger;
 using MyTelegram.Messenger.QueryServer.Services;
 using MyTelegram.Push.Tests.Infrastructure;
@@ -18,7 +19,78 @@ namespace MyTelegram.Push.Tests;
 
 public class PushProvidersAndCryptoTests
 {
-    // --- RFC 8291 §3.4 / §5 Web Push encryption tests ------------------------------------------
+    [Fact]
+    public void Story_ids_and_deletions_have_their_own_wire_fields()
+    {
+        var story = new PushData(PushNotificationTypes.StoryNotext, [], 1,
+            new PushNotificationCustomData { MsgId = 7, FromId = 2 }, null);
+        using var json = JsonDocument.Parse(PushPayloadEncryptor.BuildJson(story));
+        var custom = json.RootElement.GetProperty("custom");
+        custom.GetProperty("story_id").GetInt32().ShouldBe(7);
+        custom.TryGetProperty("msg_id", out _).ShouldBeFalse();
+        var deletion = new PushData(PushNotificationTypes.StoryDeleted, [], 1,
+            new PushNotificationCustomData { Messages = "1,2", FromId = 2 }, null);
+        using var deleted = JsonDocument.Parse(PushPayloadEncryptor.BuildJson(deletion));
+        custom = deleted.RootElement.GetProperty("custom");
+        custom.GetProperty("story_id").GetString().ShouldBe("1,2");
+        custom.TryGetProperty("messages", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Story_preferences_are_independent_of_message_mutes_and_previews()
+    {
+        var settings = new PeerNotifySettings(true, false, 0, null) { StoriesMuted = true, StoriesHideSender = true };
+        var prefs = new PushPreferences(Category: settings);
+        prefs.HideStoryAuthor.ShouldBeTrue();
+        prefs.HidePreview.ShouldBeFalse();
+        prefs.Silent(PushTokenType.InternalPush, true).ShouldBeTrue();
+        prefs.Silent(PushTokenType.InternalPush).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Unified_push_retries_identical_version_then_advances_on_next_event()
+    {
+        var bodies = new List<string>();
+        using var client = new HttpClient(new StubHttpMessageHandler(async request =>
+        {
+            request.Method.ShouldBe(HttpMethod.Put);
+            bodies.Add(await request.Content!.ReadAsStringAsync());
+            var response = new HttpResponseMessage(bodies.Count == 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.Accepted);
+            response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.Zero);
+            return response;
+        }));
+        for (var i = 0; i < 2; i++)
+            (await PushHttp.PutVersionAsync(client, "https://example.org/sub")).ShouldBe(PushSendOutcome.Delivered);
+        bodies.Count.ShouldBe(3);
+        bodies[0].ShouldStartWith("version=");
+        bodies[1].ShouldBe(bodies[0]);
+        long.Parse(bodies[2][8..]).ShouldBeGreaterThan(long.Parse(bodies[0][8..]));
+        (await PushHttp.PutVersionAsync(client, "http://example.org/sub")).ShouldBe(PushSendOutcome.PermanentFailure);
+    }
+
+    [Fact]
+    public void Topic_overrides_peer_and_inherits_category_when_unspecified()
+    {
+        var defaults = new PeerNotifySettings(false, false, int.MaxValue, null);
+        var peer = new PeerNotifySettings(null, null, 0, null);
+        var prefs = new PushPreferences(false, null, peer, defaults);
+        prefs.HidePreview.ShouldBeTrue();
+        prefs.Silent(PushTokenType.Fcm).ShouldBeFalse();
+        prefs = prefs with { Topic = new PeerNotifySettings(true, true, null, null) };
+        prefs.HidePreview.ShouldBeFalse();
+        prefs.Silent(PushTokenType.Apns).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Full_queue_reports_backpressure_without_evicting_an_event()
+    {
+        var queue = new MyTelegram.Messenger.QueryServer.BackgroundServices.PushNotificationBackgroundService(null!,
+            NullLogger<MyTelegram.Messenger.QueryServer.BackgroundServices.PushNotificationBackgroundService>.Instance);
+        var item = new MyTelegram.Core.LayeredPushMessageCreatedIntegrationEvent(PeerType.User, 1, default,
+            null, null, null, null, 1, null, null, null);
+        for (var i = 0; i < 4096; i++) queue.TryEnqueue(item).ShouldBeTrue();
+        queue.TryEnqueue(item).ShouldBeFalse();
+    }
 
     [Fact]
     public void WebPushCrypto_matches_RFC8291_AppendixA_test_vector()
@@ -195,7 +267,7 @@ public class PushProvidersAndCryptoTests
             NoMuted = true
         };
 
-        var outcome = await sender.SendAsync(device, "test-base64-payload");
+        var outcome = await sender.SendAsync(device, "{\"loc_key\":\"MESSAGE_TEXT\"}");
 
         outcome.ShouldBe(PushSendOutcome.Delivered);
         capturedReq.ShouldNotBeNull();
@@ -205,7 +277,7 @@ public class PushProvidersAndCryptoTests
         capturedReq.Content!.Headers.ContentEncoding.ShouldContain("aes128gcm");
         capturedBody.ShouldNotBeNull();
         var decrypted = IndependentRfc8291Decrypt(uaParams.D!, auth, capturedBody!);
-        Encoding.UTF8.GetString(decrypted).ShouldBe("test-base64-payload");
+        Encoding.UTF8.GetString(decrypted).ShouldBe("{\"loc_key\":\"MESSAGE_TEXT\"}");
     }
 
     // --- APNs hyphenated keys & push-type/priority rules ----------------------------------------
@@ -340,7 +412,7 @@ public class PushProvidersAndCryptoTests
 
         // Reject SSRF / non-WNS host.
         var badDevice = new FakePushDeviceReadModel { TokenType = PushTokenType.Wns, Token = "https://169.254.169.254/latest", PermAuthKeyId = 99 };
-        (await sender.SendAsync(badDevice, "p")).ShouldBe(PushSendOutcome.TokenInvalidated);
+        (await sender.SendAsync(badDevice, "p")).ShouldBe(PushSendOutcome.PermanentFailure);
 
         // Deliver to valid WNS host using per-app SID.
         var goodDevice = new FakePushDeviceReadModel
@@ -356,21 +428,19 @@ public class PushProvidersAndCryptoTests
     }
 
     [Fact]
-    public async Task InternalPushSender_parses_auth_key_id_and_sends_updates_too_long()
+    public void InternalPush_routes_are_scoped_by_both_key_and_session()
     {
-        var recordingSender = new RecordingObjectMessageSender();
-        var sender = new InternalPushSender(recordingSender, NullLogger<InternalPushSender>.Instance);
+        InternalPushRoute.Key(101, -1).ShouldNotBe(InternalPushRoute.Key(102, -1));
+        InternalPushRoute.Key(101, -1).ShouldNotBe(InternalPushRoute.Key(101, 1));
+        InternalPushRoute.Key(101, -1).ShouldEndWith("ffffffffffffffff");
+    }
 
-        var decDevice = new FakePushDeviceReadModel { TokenType = PushTokenType.InternalPush, Token = "1234567890123" };
-        (await sender.SendAsync(decDevice, "ignored")).ShouldBe(PushSendOutcome.Delivered);
-        recordingSender.SentAuthKeyIds.ShouldBe([1234567890123L]);
-
-        var hexDevice = new FakePushDeviceReadModel { TokenType = PushTokenType.InternalPush, Token = "0x1A2B3C" };
-        (await sender.SendAsync(hexDevice, "ignored")).ShouldBe(PushSendOutcome.Delivered);
-        recordingSender.SentAuthKeyIds.ShouldContain(0x1A2B3CL);
-
-        var badDevice = new FakePushDeviceReadModel { TokenType = PushTokenType.InternalPush, Token = "not-a-number" };
-        (await sender.SendAsync(badDevice, "ignored")).ShouldBe(PushSendOutcome.TokenInvalidated);
+    [Fact]
+    public void Only_structured_fcm_token_errors_invalidate_a_registration()
+    {
+        FcmPushSender.IsUnregistered("UNREGISTERED").ShouldBeFalse();
+        FcmPushSender.IsUnregistered("""{"error":{"message":"UNREGISTERED"}}""").ShouldBeFalse();
+        FcmPushSender.IsUnregistered("""{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}""").ShouldBeTrue();
     }
 
     [Fact]

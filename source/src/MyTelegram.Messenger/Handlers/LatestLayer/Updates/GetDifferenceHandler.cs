@@ -46,65 +46,78 @@ internal sealed class GetDifferenceHandler(
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
         }
 
-        var cachedPts = ptsHelper.GetCachedPts(userId);
         var ptsReadModel = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(userId));
-        var ptsForAuthKeyIdReadModel = await queryProcessor.ProcessAsync(new GetPtsByPermAuthKeyIdQuery(userId, input.PermAuthKeyId));
-        // A device with no cursor row of its own must not replay the channel stream from sequence 0:
-        // that returns the entire history, truncated to a full page, which is reported as a slice
-        // forever while the cursor stays absent — the client polls getDifference without converging.
-        // The user's own box sequence is the correct "current as of now" starting point.
-        var globalSeqNo = ptsForAuthKeyIdReadModel?.GlobalSeqNo ?? ptsReadModel?.GlobalSeqNo ?? 0;
-        var joinedChannelIdList = await queryProcessor.ProcessAsync(new GetChannelIdListByMemberUserIdQuery(input.UserId));
-        // Clamp both ends. A negative pts_total_limit used to survive Math.Min and reach the read-model
-        // queries, where FindOptions.Limit is only applied when > 0 — so a negative value meant NO limit
-        // and replayed the caller's entire update box in one response.
-        var limit = obj.PtsTotalLimit is > 0
-            ? Math.Min(obj.PtsTotalLimit.Value, MyTelegramConsts.DefaultPtsTotalLimit)
-            : MyTelegramConsts.DefaultPtsTotalLimit;
-        // Honor pts_limit independently as the per-page cap for user pts updates.
-        var ptsLimit = obj.PtsLimit is > 0
-            ? Math.Min(obj.PtsLimit.Value, limit)
-            : limit;
-
-        // A session that is further behind than a page-by-page catch-up can realistically close is
-        // told to resync from scratch. Paging only advances the server cursor once the client acks
-        // the page it was sent, so a gap this wide otherwise means hundreds of slice round-trips that
-        // restart on any dropped ack — the client polls getDifference forever without progressing.
-        //
-        // pts = 0 means the caller holds no state at all. It cannot be used as a lower bound (the
-        // read-model filter is skipped for it and the whole box comes back, truncated to a full page
-        // that forever re-reports itself as a slice), so it takes the same resync path.
-        var clientPts = Math.Max(obj.Pts, 0);
-        var boxPts = Math.Max(ptsReadModel?.Pts ?? 0, cachedPts);
-        // tdesktop does not handle updates.differenceTooLong; let Desktop paginate via differenceSlice.
-        if (boxPts > 0 &&
-            input.DeviceType != DeviceType.Desktop &&
-            (obj.Pts <= 0 || boxPts - obj.Pts > MyTelegramConsts.DifferenceTooLongPtsGap))
-        {
+        var clientPts = Math.Max(0, obj.Pts);
+        const int limit = MyTelegramConsts.DefaultPtsTotalLimit;
+        var ptsLimit = PageLimit(obj.PtsLimit);
+        var qtsLimit = PageLimit(obj.QtsLimit);
+        var boxPts = ptsReadModel?.Pts ?? MyTelegramConsts.PtsInitId;
+        if (mongoDatabase != null) boxPts = await PublishedUpdates.HighestAsync(mongoDatabase, userId, false, boxPts);
+        if (NeedsReset(input.DeviceType, boxPts, clientPts, obj.PtsTotalLimit))
             return new TDifferenceTooLong { Pts = boxPts };
-        }
 
-        // Secret-chat handshake updates (updateEncryption etc.). They carry pts = 0 and are device-scoped,
-        // so they live outside the pts box and are replayed by GlobalSeqNo instead. A caller with no
-        // permanent Authorization_Key is skipped entirely: the ExcludeAuthKeyId predicate would match
-        // every row against 0, and such a device cannot hold a secret chat in the first place.
-        IReadOnlyCollection<IUpdatesReadModel> userUpdates = input.PermAuthKeyId == 0
-            ? []
-            : await queryProcessor.ProcessAsync(
-                new GetUpdatesByGlobalSeqNoQuery(input.UserId, input.PermAuthKeyId, globalSeqNo, limit, obj.Qts));
-        var updatesReadModels = await queryProcessor.ProcessAsync(new GetUpdatesQuery(input.UserId, input.UserId, clientPts, obj.Date, ptsLimit));
-        if (updatesReadModels.Count > ptsLimit)
+        var device = await queryProcessor.ProcessAsync(new GetPtsByPermAuthKeyIdQuery(userId, input.PermAuthKeyId));
+        var globalSeqNo = device?.GlobalSeqNo ?? ptsReadModel?.GlobalSeqNo ?? 0;
+        var checkpoints = mongoDatabase != null && input.PermAuthKeyId != 0
+            ? new DifferenceCheckpoint(mongoDatabase, userId, input.PermAuthKeyId) : null;
+        if (checkpoints != null)
+            globalSeqNo = await checkpoints.ResumeAsync(obj, globalSeqNo);
+
+        var joined = await queryProcessor.ProcessAsync(new GetChannelIdListByMemberUserIdQuery(userId));
+        var rows = await queryProcessor.ProcessAsync(new GetUpdatesQuery(userId, userId, clientPts, obj.Date,
+            ptsLimit + 1, input.PermAuthKeyId));
+        var updatesReadModels = rows.Take(ptsLimit).ToList();
+        var messageIds = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.NewMessages)
+            .Select(p => p.MessageId ?? 0).ToList();
+
+        // Merge before trimming. The two sources share one continuation, so neither can skip
+        // an earlier event in the other source or return an event beyond that continuation.
+        IReadOnlyCollection<IUpdatesReadModel> unsequenced = input.PermAuthKeyId == 0 ? [] :
+            await queryProcessor.ProcessAsync(new GetUpdatesByGlobalSeqNoQuery(userId, input.PermAuthKeyId,
+                globalSeqNo, limit + 1, obj.Qts, BotOnly: false));
+        var channels = await queryProcessor.ProcessAsync(new GetChannelUpdatesByGlobalSeqNoQuery(
+            joined.ToList(), globalSeqNo, limit + 1, userId, input.PermAuthKeyId));
+        var merged = channels.Select(row => (row, channel: true))
+            .Concat(unsequenced.Select(row => (row, channel: false)))
+            .OrderBy(x => x.row.GlobalSeqNo).Take(limit + 1).ToList();
+        var page = merged.Take(limit).ToList();
+        var channelUpdatesReadModels = page.Where(x => x.channel).Select(x => x.row).ToList();
+        var refresh = new HashSet<long>();
+        if (mongoDatabase != null && channelUpdatesReadModels.Count != 0)
         {
-            updatesReadModels = updatesReadModels.Take(ptsLimit).ToList();
+            var ids = channelUpdatesReadModels.Select(r => r.OwnerPeerId).Distinct().ToList();
+            // Global recovery has no per-topic or bot privacy projection. Ask those clients to
+            // use the channel RPC, which also respects pending publication fences.
+            var memberships = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(userId, ids));
+            var ordinary = memberships.Where(m => !m.Kicked && !m.Left && !m.IsBot).Select(m => m.ChannelId).ToHashSet();
+            var visible = await queryProcessor.ProcessAsync(new GetChannelByChannelIdListQuery(ids));
+            ordinary.IntersectWith(visible.Where(c => !c.IsMonoforum).Select(c => c.ChannelId));
+            var pending = await mongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>(Services.Pts.DurableChannelPtsAllocator.CounterCollection)
+                .Find(new MongoDB.Bson.BsonDocument { { "_id", new MongoDB.Bson.BsonDocument("$in", new MongoDB.Bson.BsonArray(ids)) },
+                    { "Publication", new MongoDB.Bson.BsonDocument("$exists", true) } }).ToListAsync();
+            ordinary.ExceptWith(pending.Select(row => row["_id"].ToInt64()));
+            refresh.UnionWith(ids.Except(ordinary));
+            channelUpdatesReadModels.RemoveAll(r => refresh.Contains(r.OwnerPeerId));
         }
-        var messageIds = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.NewMessages).Select(p => p.MessageId ?? 0).ToList();
-        // all channel updates
-        var channelUpdatesReadModels = await queryProcessor.ProcessAsync(new GetChannelUpdatesByGlobalSeqNoQuery(joinedChannelIdList.ToList(), globalSeqNo, limit, input.UserId));
-        if (channelUpdatesReadModels.Any(p => p.OnlySendToUserId.HasValue))
+        var userUpdates = page.Where(x => !x.channel).Select(x => x.row).ToList();
+        var maxGlobalSeqNo = page.Count == 0 ? globalSeqNo : page[^1].row.GlobalSeqNo;
+        var maxDeliveredPts = updatesReadModels.Count == 0 ? clientPts : updatesReadModels[^1].Pts;
+
+        var safeQts = await secretChatMessageStore.GetHighestQtsAsync(userId, input.PermAuthKeyId);
+        var encrypted = await secretChatMessageStore.GetForDifferenceAsync(userId, input.PermAuthKeyId,
+            obj.Qts, qtsLimit + 1, maxQts: safeQts);
+        var encryptedMessages = encrypted.Take(qtsLimit).ToList();
+        var encryptedMessagesTruncated = encrypted.Count > qtsLimit;
+        var secretChatQts = encryptedMessagesTruncated ? encryptedMessages[^1].Qts : safeQts;
+        var botTruncated = false;
+        if (await botQtsCounter.GetAsync(userId) > 0)
         {
-            var tempChannelReadModels = channelUpdatesReadModels.ToList();
-            tempChannelReadModels.RemoveAll(p => p.OnlySendToUserId.HasValue && p.OnlySendToUserId != input.UserId);
-            channelUpdatesReadModels = tempChannelReadModels;
+            var botRows = await queryProcessor.ProcessAsync(new GetUpdatesByGlobalSeqNoQuery(userId,
+                input.PermAuthKeyId, 0, qtsLimit + 1, obj.Qts, BotOnly: true));
+            botTruncated = botRows.Count > qtsLimit;
+            var botPage = botRows.Take(qtsLimit).ToList();
+            userUpdates.AddRange(botPage);
+            secretChatQts = botPage.LastOrDefault()?.MessageId ?? Math.Max(0, obj.Qts);
         }
 
         var users = updatesReadModels.SelectMany(p => p.Users ?? []).ToList();
@@ -112,12 +125,14 @@ internal sealed class GetDifferenceHandler(
         users.AddRange(channelUpdatesReadModels.SelectMany(p => p.Users ?? []).ToList());
         chats.AddRange(channelUpdatesReadModels.SelectMany(p => p.Chats ?? []).ToList());
         chats.AddRange(channelUpdatesReadModels.Select(p => p.OwnerPeerId));
+        chats.AddRange(refresh);
         // Replayed bot updates (business messages and the like) name their users and chats too.
         users.AddRange(userUpdates.SelectMany(p => p.Users ?? []));
         chats.AddRange(userUpdates.SelectMany(p => p.Chats ?? []));
         var dto = await messageAppService.GetChannelDifferenceAsync(new GetDifferenceInput(input.UserId, input.UserId, clientPts, ptsLimit, messageIds, users, chats));
         var allUpdateList = updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []).ToList();
         allUpdateList.AddRange(channelUpdatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? []));
+        allUpdateList.AddRange(refresh.Select(id => new TUpdateChannelTooLong { ChannelId = id }));
         StoredUpdateNormalizer.RestoreChannelSends(input.UserId, channelUpdatesReadModels, allUpdateList);
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
         allUpdateList = StoredUpdateNormalizer.Normalize(allUpdateList).ToList();
@@ -165,121 +180,65 @@ internal sealed class GetDifferenceHandler(
             }
         }
 
-        // All replayed streams are capped by their limits and truncate independently of each other.
-        var ptsTruncated = updatesReadModels.Count >= ptsLimit;
-        var channelTruncated = channelUpdatesReadModels.Count >= limit;
-        var userTruncated = userUpdates.Count >= limit;
-        var maxDeliveredPts = updatesReadModels.Count > 0 ? updatesReadModels.Max(p => p.Pts) : clientPts;
-        if (updatesReadModels.Count > 0 || channelUpdatesReadModels.Count > 0 || userUpdates.Count > 0)
-        {
-            var maxPts = maxDeliveredPts;
-            var channelMaxGlobalSeqNo = channelUpdatesReadModels.Count > 0 ? channelUpdatesReadModels.Max(p => p.GlobalSeqNo) : 0;
-            var userGlobalSeqNo = userUpdates.Count > 0 ? userUpdates.Max(p => p.GlobalSeqNo) : 0;
-            var maxGlobalSeqNo = Math.Max(channelMaxGlobalSeqNo, userGlobalSeqNo);
-
-            // One GlobalSeqNo cursor is shared by two streams that truncate independently. Taking the
-            // plain max would let a full channel page be skipped past by a higher secret-chat seq, losing
-            // every channel update in between for good. Clamp to a truncated stream's own maximum: at
-            // worst a handful of updateEncryption rows are re-delivered next round, which is idempotent.
-            if (channelTruncated)
-            {
-                maxGlobalSeqNo = Math.Min(maxGlobalSeqNo, channelMaxGlobalSeqNo);
-            }
-
-            if (userTruncated)
-            {
-                maxGlobalSeqNo = Math.Min(maxGlobalSeqNo, userGlobalSeqNo);
-            }
-
-            await ackCacheService.AddRpcPtsToCacheAsync(input.ReqMsgId, maxPts, maxGlobalSeqNo, new Peer(PeerType.User, input.UserId), true);
-
-            // session-server:1.49.237+ no longer publishes ACK events (RpcMessageHasSentEvent /
-            // AcksDataReceivedEvent) back to Messenger, so advance PtsForAuthKeyId directly when the
-            // GlobalSeqNo or Pts cursor moves forward to prevent getDifference from replaying forever.
-            var newPtsForCursor = maxPts > (ptsForAuthKeyIdReadModel?.Pts ?? 0) ? maxPts : 0;
-            var newGlobalSeqNoForCursor = maxGlobalSeqNo > globalSeqNo ? maxGlobalSeqNo : 0;
-            if (commandBus != null &&
-                input.PermAuthKeyId != 0 &&
-                (newGlobalSeqNoForCursor > 0 || newPtsForCursor > 0))
-            {
-                try
-                {
-                    await commandBus.PublishAsync(new UpdatePtsForAuthKeyIdCommand(
-                        PtsId.Create(input.UserId, input.PermAuthKeyId),
-                        input.UserId,
-                        input.PermAuthKeyId,
-                        newPtsForCursor,
-                        0,
-                        newGlobalSeqNoForCursor));
-                }
-                catch (global::EventFlow.Exceptions.OptimisticConcurrencyException)
-                {
-                    // Another concurrent getDifference for the same auth key already advanced the cursor.
-                }
-            }
-        }
-
         dto.MessageList = dto.MessageList.OrderBy(p => p.MessageId).ToList();
-
-        // Secret-chat updates: unacked messages with qts > obj.Qts, plus the per-Authorization_Key qts watermark.
-        // qts_limit bounds this page independently of pts_total_limit. TDLib confirms its qts by calling
-        // getDifference(pts, pts_limit: 1, qts, qts_limit: 1) purely as an ack ping, so honouring it keeps
-        // that ping from dragging back a full page of ciphertext.
-        // The watermark is read FIRST and bounds the page: it is min(delivered, lowest in-flight
-        // allocation - 1), so any row above it belongs to a send whose predecessor is not yet written, and
-        // returning it would let the truncated-page cursor below step over that predecessor permanently.
-        var safeQts = await secretChatMessageStore.GetHighestQtsAsync(input.UserId, input.PermAuthKeyId);
-        var qtsLimit = obj.QtsLimit is > 0 ? Math.Min(obj.QtsLimit.Value, limit) : limit;
-        var encryptedMessages = await secretChatMessageStore.GetForDifferenceAsync(input.UserId, input.PermAuthKeyId, obj.Qts, qtsLimit, maxQts: safeQts);
-
-        // A full page means the tail was cut off. Advertising the global watermark here would make the
-        // client skip past the messages it did not receive, losing them permanently, so report only the
-        // qts actually covered by this response and force the slice form so the client asks again.
-        // This must compare against the SAME bound that was passed to GetForDifferenceAsync.
-        var encryptedMessagesTruncated = qtsLimit > 0 && encryptedMessages.Count >= qtsLimit;
-        var secretChatQts = encryptedMessagesTruncated
-            ? encryptedMessages[^1].Qts
-            : safeQts;
-
-        // A bot's qts updates (callback queries, business messages, paid media purchases) count from the shared bot counter.
-        if (!encryptedMessagesTruncated)
-        {
-            var botQts = await botQtsCounter.GetAsync(input.UserId);
-            if (userTruncated)
-            {
-                var deliveredBotQts = userUpdates
-                    .Where(u => u.UpdatesType == UpdatesType.BotQtsUpdates && u.MessageId.HasValue)
-                    .Select(u => u.MessageId!.Value)
-                    .DefaultIfEmpty(obj.Qts)
-                    .Max();
-                botQts = Math.Min(botQts, deliveredBotQts);
-            }
-
-            secretChatQts = Math.Max(secretChatQts, botQts);
-        }
-
+        var truncated = rows.Count > ptsLimit || merged.Count > limit || botTruncated;
         var r = differenceConverterService.ToDifference(
             input,
             dto,
             ptsReadModel,
-            cachedPts,
+            maxDeliveredPts,
             limit,
             allUpdateList,
             [],
             encryptedMessages,
             secretChatQts,
             encryptedMessagesTruncated,
-            updatesTruncated: ptsTruncated || channelTruncated || userTruncated,
+            updatesTruncated: truncated,
             clientPts: clientPts,
             clientQts: obj.Qts);
 
-        // When pts_limit sliced the user pts stream, report the highest pts actually delivered in
-        // IntermediateState so the client resumes from there rather than skipping past undelivered rows.
-        if (ptsTruncated && maxDeliveredPts > clientPts && r is TDifferenceSlice { IntermediateState: TState intermediateState })
+        var state = r switch
         {
-            intermediateState.Pts = maxDeliveredPts;
+            TDifferenceSlice slice => slice.IntermediateState as TState,
+            TDifference difference => difference.State as TState,
+            _ => null
+        };
+        if (state != null)
+        {
+            state.Pts = Math.Max(MyTelegramConsts.PtsInitId, maxDeliveredPts);
+            if (rows.Count > ptsLimit)
+                state.Seq = Math.Max(1, state.Seq - Math.Max(0, boxPts - state.Pts));
+            if (checkpoints != null && maxGlobalSeqNo > globalSeqNo)
+                await checkpoints.RecordAsync(obj, state, globalSeqNo, maxGlobalSeqNo);
         }
 
+        if (page.Count > 0 || updatesReadModels.Count > 0)
+        {
+            await ackCacheService.AddRpcPtsToCacheAsync(input.ReqMsgId, maxDeliveredPts, maxGlobalSeqNo,
+                new Peer(PeerType.User, userId), true);
+            var pts = maxDeliveredPts > (device?.Pts ?? 0) ? maxDeliveredPts : 0;
+            var seq = maxGlobalSeqNo > globalSeqNo ? maxGlobalSeqNo : 0;
+            if (commandBus != null && input.PermAuthKeyId != 0 && (pts > 0 || seq > 0))
+            {
+                try
+                {
+                    await commandBus.PublishAsync(new UpdatePtsForAuthKeyIdCommand(
+                        PtsId.Create(userId, input.PermAuthKeyId), userId, input.PermAuthKeyId, pts, 0, seq));
+                }
+                catch (global::EventFlow.Exceptions.OptimisticConcurrencyException)
+                {
+                    // A parallel request also saved a cursor. The checkpoint remains replayable.
+                }
+            }
+        }
         return r;
     }
+
+    internal static int PageLimit(int? value) => value is > 0
+        ? Math.Min(value.Value, MyTelegramConsts.DefaultPtsTotalLimit) : MyTelegramConsts.DefaultPtsTotalLimit;
+
+    internal static bool NeedsReset(DeviceType device, int remote, int local, int? threshold) =>
+        device != DeviceType.Desktop && remote > local &&
+        (threshold is >= 0 ? (long)local + threshold.Value < remote :
+            local == 0 || remote - local > (remote > 4_000_000 ? 1_000_000 : MyTelegramConsts.DifferenceTooLongPtsGap));
 }

@@ -14,6 +14,7 @@ public static class MyTelegramGatewayServerExtensions
         services.AddMyTelegramMtProto();
         services.AddMyTelegramCoreServices();
         services.AddSingleton<IRabbitMqPartitionKeyResolver, GatewayRabbitMqPartitionKeyResolver>();
+        services.AddSingleton<PushConnectionStore>();
         services.AddSingleton<GatewayAuthKeyAndLayerStore>();
         services.AddSingleton<IAuthKeyStore>(sp => sp.GetRequiredService<GatewayAuthKeyAndLayerStore>());
         services.AddSingleton<ISessionLayerStore>(sp => sp.GetRequiredService<GatewayAuthKeyAndLayerStore>());

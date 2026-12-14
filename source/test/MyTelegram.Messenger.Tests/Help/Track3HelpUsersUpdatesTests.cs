@@ -674,12 +674,12 @@ public class Track3HelpUsersUpdatesTests
         authErr.RpcError.ErrorCode.ShouldBe(401);
         authErr.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
 
-        // PtsLimit = 2 -> caps GetUpdatesQuery limit to 2 and marks updatesTruncated
+        // PtsLimit = 2 -> fetches one lookahead row. Exactly two rows are final.
         await handler.HandleAsync(
             CreateInput(UserId),
             new RequestGetDifference { Pts = 1, PtsLimit = 2, Date = 1_700_000_000, Qts = 0 });
 
-        observedLimit.ShouldBe(2);
-        converter.UpdatesTruncated.ShouldBeTrue();
+        observedLimit.ShouldBe(3);
+        converter.UpdatesTruncated.ShouldBeFalse();
     }
 }

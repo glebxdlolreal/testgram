@@ -10,7 +10,7 @@ namespace MyTelegram.Push.Tests.Infrastructure;
 public static class PushTokenTypes
 {
     /// <summary>Token types accepted by <c>account.registerDevice</c> (Requirement 1.3).</summary>
-    public static readonly IReadOnlyList<int> Supported = new[] { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
+    public static readonly IReadOnlyList<int> Supported = new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 };
 
     public static bool IsSupported(int tokenType) => Supported.Contains(tokenType);
 }

@@ -63,10 +63,10 @@ public class Property15_UserIdIsRecipientTests
             Id = reg.Token,
             UserId = recipientUserId,
             PermAuthKeyId = reg.PermAuthKeyId,
-            TokenType = reg.TokenType,
+            TokenType = PushTokenType.Fcm,
             Token = reg.Token,
             Secret = null,
-            NoMuted = reg.NoMuted,
+            NoMuted = false,
             AppSandbox = reg.AppSandbox,
             OtherUids = reg.OtherUids
         };

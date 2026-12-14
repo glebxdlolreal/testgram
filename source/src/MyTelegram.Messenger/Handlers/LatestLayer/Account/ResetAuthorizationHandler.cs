@@ -19,7 +19,7 @@ internal sealed class ResetAuthorizationHandler(
     IQueryProcessor queryProcessor,
     IObjectMessageSender messageSender,
     ILogger<ResetAuthorizationHandler> logger,
-    IEventBus eventBus,
+    IEventBus eventBus, MyTelegram.Messenger.Services.Push.PushRegistrationService? registrations = null,
     ISessionFreshnessChecker? freshnessChecker = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestResetAuthorization, IBool>
 {
@@ -45,6 +45,7 @@ internal sealed class ResetAuthorizationHandler(
             deviceReadModel.PermAuthKeyId,
             deviceReadModel.TempAuthKeyId);
         await commandBus.PublishAsync(command);
+        if (registrations != null) await registrations.RemoveAsync(input, [deviceReadModel.PermAuthKeyId]);
 
         return new TBoolTrue();
     }

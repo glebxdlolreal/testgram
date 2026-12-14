@@ -108,7 +108,7 @@ public class Property23_DisabledProviderTests
         // When no provider is required/enabled the dispatcher still succeeds (Delivered fall-through).
         if (!expectFcm && !expectApns && !expectWebPush)
         {
-            outcome.ShouldBe(PushSendOutcome.Delivered, $"disabled/unsupported provider for {configCase}");
+            outcome.ShouldNotBe(PushSendOutcome.Delivered, $"disabled/unsupported provider for {configCase}");
         }
 
         // ---- Phase B (Req 11.1): master flag off => no provider is ever reached --------------

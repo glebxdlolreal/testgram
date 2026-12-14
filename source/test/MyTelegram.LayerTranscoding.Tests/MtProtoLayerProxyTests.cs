@@ -21,6 +21,18 @@ public sealed class MtProtoLayerProxyTests
         return (proxy, crypto, keyStore, layerStore, registry);
     }
 
+    [Fact]
+    public void PushHeartbeat_requires_the_dedicated_delay_and_a_complete_frame()
+    {
+        var ping = Convert.FromHexString("8c7b42f30100000000000000a4010000");
+        Assert.True(MtProtoLayerProxy.IsPushHeartbeat(ping));
+        var container = Convert.FromHexString("dcf8f1730100000001000000000000000000000010000000").Concat(ping).ToArray();
+        Assert.True(MtProtoLayerProxy.IsPushHeartbeat(container));
+        Assert.False(MtProtoLayerProxy.IsPushHeartbeat(container.AsSpan(0, container.Length - 1)));
+        BinaryPrimitives.WriteInt32LittleEndian(ping.AsSpan(12), 35);
+        Assert.False(MtProtoLayerProxy.IsPushHeartbeat(ping));
+    }
+
     private static (long AuthKeyId, byte[] AuthKey) CreateRandomAuthKey()
     {
         var key = new byte[256];

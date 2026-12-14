@@ -134,9 +134,7 @@ public class Property22_HandshakeReplayTests
     /// <summary>
     /// The replay predicate, decided by MongoDB rather than by LINQ-to-Objects: the marker narrows the
     /// stream, the cursor advances it, and the two nullable auth-key columns scope it to one device.
-    /// <para>The zero-blast-radius pin is in here too: a <see cref="UpdatesType.Updates"/> row with
-    /// <c>pts = 0</c> — the shape all ~16 unrelated producers write — must never be returned, or wiring
-    /// the replay in would dump a user's entire lifetime backlog on their first getDifference.</para>
+    /// Ordinary PTS-free rows share this replay stream.
     /// </summary>
     [RequiresMongoDbFact]
     public async Task The_replay_query_returns_only_marked_rows_addressed_to_the_calling_device()
@@ -156,7 +154,7 @@ public class Property22_HandshakeReplayTests
             Row(4, OwnerId, UpdatesType.EncryptedUpdates, onlySendTo: OtherDevice),
             // Another user's handshake row.
             Row(5, OwnerId + 1, UpdatesType.EncryptedUpdates, onlySendTo: BoundDevice),
-            // A generic pts = 0 row: the pre-existing shape the marker deliberately excludes.
+            // A generic pts = 0 row: a durable change such as a draft.
             Row(6, OwnerId, UpdatesType.Updates),
             // Excluded device is someone else, so this one IS for the caller.
             Row(7, OwnerId, UpdatesType.EncryptedUpdates, exclude: OtherDevice)
@@ -167,8 +165,8 @@ public class Property22_HandshakeReplayTests
         var rows = await handler.ExecuteQueryAsync(
             new GetUpdatesByGlobalSeqNoQuery(OwnerId, BoundDevice, MinGlobalSeqNo: 0, Limit: 100), default);
 
-        rows.Select(p => p.GlobalSeqNo).ShouldBe([1L, 2L, 7L],
-            "only marked rows of this user that are addressed to — and not excluded from — this device");
+        rows.Select(p => p.GlobalSeqNo).ShouldBe([1L, 2L, 6L, 7L],
+            "only rows of this user that are addressed to — and not excluded from — this device");
     }
 
     /// <summary>

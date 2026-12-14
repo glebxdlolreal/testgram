@@ -120,7 +120,7 @@ public sealed class SecretsNotLoggedTests : IDisposable
     public void WebPushSender_non_success_status_does_not_log_any_secret(int statusCode)
     {
         var capture = new CapturingLogger<WebPushSender>();
-        var sender = new WebPushSender(Options.Create(_options), capture);
+        var sender = new WebPushSender(Options.Create(_options), capture, new HttpClient());
 
         var token = BuildWebPushToken(_endpoint, _p256dh, _auth);
         var device = new FakePushDeviceReadModel
@@ -134,7 +134,7 @@ public sealed class SecretsNotLoggedTests : IDisposable
             Secret = MarkerPushSecret // device push secret marker (sender must never log it)
         };
 
-        var serve = ServeOnce(_listener, statusCode);
+        var serve = Task.WhenAll(Enumerable.Range(0, statusCode == 500 ? 3 : 1).Select(_ => ServeOnce(_listener, statusCode))).WaitAsync(TimeSpan.FromSeconds(7));
         var outcome = sender.SendAsync(device, "cGF5bG9hZA").GetAwaiter().GetResult();
         serve.GetAwaiter().GetResult();
 
@@ -158,7 +158,7 @@ public sealed class SecretsNotLoggedTests : IDisposable
     public void WebPushSender_invalid_token_json_warning_does_not_log_any_secret()
     {
         var capture = new CapturingLogger<WebPushSender>();
-        var sender = new WebPushSender(Options.Create(_options), capture);
+        var sender = new WebPushSender(Options.Create(_options), capture, new HttpClient());
 
         // Malformed JSON (no secret marker inside the token) triggers the catch -> LogWarning(ex,...).
         var device = new FakePushDeviceReadModel
@@ -173,7 +173,7 @@ public sealed class SecretsNotLoggedTests : IDisposable
 
         var outcome = sender.SendAsync(device, "cGF5bG9hZA").GetAwaiter().GetResult();
 
-        outcome.ShouldBe(PushSendOutcome.TransientFailure);
+        outcome.ShouldBe(PushSendOutcome.PermanentFailure);
         capture.Entries.ShouldNotBeEmpty();
         AssertNoSecretsLeaked(capture.AllText);
     }

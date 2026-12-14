@@ -22,7 +22,7 @@ internal sealed class UnregisterDeviceHandler(ICommandBus commandBus, IQueryProc
         // behaviour. Provider-driven cleanup (PushNotificationEventHandler) publishes the command
         // directly and does not go through this gate.
         var callerDevices = await queryProcessor.ProcessAsync(new GetPushDevicesForRecipientQuery(input.UserId));
-        var ownsDevice = callerDevices.Any(p => string.Equals(p.Token, obj.Token, StringComparison.Ordinal));
+        var ownsDevice = callerDevices.Any(p => p.UserId == input.UserId && p.PermAuthKeyId == input.PermAuthKeyId && p.TokenType == obj.TokenType && string.Equals(p.Token, obj.Token, StringComparison.Ordinal));
         if (!ownsDevice)
         {
             // Behave like unregistering an unknown token: a silent no-op, so we neither delete a
@@ -30,7 +30,7 @@ internal sealed class UnregisterDeviceHandler(ICommandBus commandBus, IQueryProc
             return new TBoolTrue();
         }
 
-        var command = new UnRegisterDeviceCommand(PushDeviceId.Create(obj.Token, input.UserId), input.ToRequestInfo(), obj.TokenType, obj.Token, obj.OtherUids.ToList());
+        var command = new UnRegisterDeviceCommand(PushDeviceId.Create(obj.Token, input.UserId), input.ToRequestInfo(), obj.TokenType, obj.Token, []);
         await commandBus.PublishAsync(command, CancellationToken.None);
         return new TBoolTrue();
     }

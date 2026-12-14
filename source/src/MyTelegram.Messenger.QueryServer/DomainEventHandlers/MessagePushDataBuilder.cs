@@ -14,13 +14,13 @@ namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 /// that is set) so the client can substitute <c>{1}</c> in the localised string.
 /// </para>
 /// </summary>
-public class MessagePushDataBuilder(IUserAppService userAppService) : ITransientDependency
+public class MessagePushDataBuilder(IUserAppService userAppService, IMessageConverterService? messages = null) : ITransientDependency
 {
     /// <summary>
     /// Builds a push for a 1:1 (user-to-user) message. Returns null when no push should be shown
     /// (e.g. service notifications that aren't user-visible).
     /// </summary>
-    public async Task<PushData?> BuildForPersonalMessageAsync(MessageItem item)
+    public async Task<PushData?> BuildForPersonalMessageAsync(MessageItem item, IReadOnlyList<MessageItem>? batch = null)
     {
         if (item is { SendMessageType: SendMessageType.MessageService } or
             { MessageActionType: not MessageActionType.None })
@@ -29,9 +29,15 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             return null;
         }
 
+        item = WithText(item);
         var senderName = await GetDisplayNameAsync(item.SenderUserId);
         var locKey = ResolvePersonalLocKey(item);
         var locArgs = BuildArgs(locKey, senderName, item.Message, item.Media);
+        if (Album(item, batch) is { } album)
+        {
+            locKey = album.Key;
+            locArgs = [senderName, album.Count];
+        }
         var isMention = item.MentionedUserIds?.Count > 0;
 
         var custom = new PushNotificationCustomData
@@ -41,7 +47,7 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             RandomId = item.RandomId,
             Silent = item.Silent,
             Mention = isMention,
-            Schedule = item.ScheduleDate.HasValue,
+            Schedule = item.FromScheduled || item.ScheduleDate.HasValue,
             EditDate = item.EditDate,
             TopMsgId = item.TopMsgId,
             Attachb64 = ResolveAttachb64(item.Media)
@@ -64,21 +70,32 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
     /// Builds a channel/group push. <paramref name="chatName"/> is the channel/group title used as
     /// the first localisation argument for CHANNEL_*/CHAT_* keys.
     /// </summary>
-    public async Task<PushData?> BuildForChannelMessageAsync(MessageItem item, string chatName)
+    public async Task<PushData?> BuildForChannelMessageAsync(MessageItem item, string chatName, IReadOnlyList<MessageItem>? batch = null)
     {
+        item = WithText(item);
         var senderName = await GetDisplayNameAsync(item.SenderUserId);
         var locKey = ResolveChannelLocKey(item);
+        if (!item.Post) locKey = locKey.Replace("CHANNEL_", "CHAT_", StringComparison.Ordinal);
         var locArgs = BuildChannelArgs(locKey, senderName, chatName, item.Message, item.Media);
+        if (Album(item, batch) is { } album)
+        {
+            locKey = (item.Post ? "CHANNEL_" : "CHAT_") + album.Key;
+            locArgs = item.Post ? [chatName, album.Count] : [senderName, chatName, album.Count];
+        }
         var isMention = item.MentionedUserIds?.Count > 0;
 
         var custom = new PushNotificationCustomData
         {
-            ChannelId = item.ToPeer.PeerType == PeerType.Channel ? item.ToPeer.PeerId : 0,
+            ChannelId = item.ToPeer.PeerType == PeerType.Channel ? item.ToPeer.PeerId : null,
+            ChatId = item.ToPeer.PeerType == PeerType.Chat ? item.ToPeer.PeerId : null,
+            ChatFromId = item.Post ? null : item.SenderUserId,
+            TopMsgId = item.TopMsgId,
+            EditDate = item.EditDate,
             MsgId = item.MessageId,
             RandomId = item.RandomId,
             Silent = item.Silent,
             Mention = isMention,
-            Schedule = item.ScheduleDate.HasValue,
+            Schedule = item.FromScheduled || item.ScheduleDate.HasValue,
             Attachb64 = ResolveAttachb64(item.Media)
         };
 
@@ -168,6 +185,7 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         string reaction, string? chatName = null)
     {
         var isGroup = reactedMessage.ToPeer.PeerType is PeerType.Chat or PeerType.Channel;
+        reactedMessage = WithText(reactedMessage);
         var locKey = ResolveReactionLocKey(reactedMessage, isGroup);
 
         var custom = new PushNotificationCustomData
@@ -177,14 +195,20 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         };
         ApplyPeerToCustom(custom, reactedMessage.ToPeer);
 
-        // PM react keys take {name, reaction}; group react keys take {name, chatName, reaction},
-        // and CHAT_REACT_PAID_MEDIA takes {name, chatName, reaction, stars}.
+        custom.TopMsgId = reactedMessage.TopMsgId;
+
         var locArgs = locKey == PushNotificationTypes.ChatReactPaidMedia &&
                       reactedMessage.Media is TMessageMediaPaidMedia paidReactionMedia
             ? new[] { reactorName, chatName ?? string.Empty, reaction, paidReactionMedia.StarsAmount.ToString() }
             : isGroup
                 ? new[] { reactorName, chatName ?? string.Empty, reaction }
                 : new[] { reactorName, reaction };
+        if (locKey is "REACT_TEXT" or "CHAT_REACT_TEXT") locArgs = [.. locArgs, reactedMessage.Message];
+        if (reactedMessage.Media is TMessageMediaToDo todo) locArgs = [.. locArgs, todo.Todo.Title.Text];
+        if (Sticker(reactedMessage.Media) is { } sticker) locArgs = [.. locArgs, sticker.Alt];
+        if (reactedMessage.Media is TMessageMediaPoll poll) locArgs = [.. locArgs, poll.Poll.Question.Text];
+        if (reactedMessage.Media is TMessageMediaContact contact)
+            locArgs = [.. locArgs, $"{contact.FirstName} {contact.LastName}".Trim()];
 
         return new PushData(
             LocKey: locKey,
@@ -208,6 +232,13 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             }
             return isGroup ? PushNotificationTypes.ChatReactText : PushNotificationTypes.ReactText;
         }
+
+        if (Sticker(item.Media) != null) return isGroup ? PushNotificationTypes.ChatReactSticker : PushNotificationTypes.ReactSticker;
+        if (Round(item.Media)) return isGroup ? PushNotificationTypes.ChatReactRound : PushNotificationTypes.ReactRound;
+        if (item.Media is TMessageMediaGeoLive) return isGroup ? PushNotificationTypes.ChatReactGeolive : PushNotificationTypes.ReactGeolive;
+        if (item.Media is TMessageMediaToDo) return isGroup ? PushNotificationTypes.ChatReactTodo : PushNotificationTypes.ReactTodo;
+        if (item.Media is TMessageMediaPoll { Poll: TPoll { Quiz: true } }) return isGroup ? PushNotificationTypes.ChatReactQuiz : PushNotificationTypes.ReactQuiz;
+        if (item.Media is TMessageMediaGiveaway) return isGroup ? PushNotificationTypes.ChatReactGiveaway : PushNotificationTypes.ReactGiveaway;
 
         if (item.Media is TMessageMediaPaidMedia)
         {
@@ -290,7 +321,7 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         };
     }
 
-    private async Task<string> GetDisplayNameAsync(long userId)
+    internal async Task<string> GetDisplayNameAsync(long userId)
     {
         try
         {
@@ -314,6 +345,29 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         }
     }
 
+    private MessageItem WithText(MessageItem item) =>
+        item.EncryptedData is { Length: > 0 } && messages != null &&
+        messages.TryDecryptMessage(item.OwnerPeer.PeerId, item.MessageId, item.EncryptedData, out var text)
+            ? item with { Message = text } : item;
+
+    internal static (string Key, string Count)? Album(MessageItem item, IReadOnlyList<MessageItem>? batch)
+    {
+        if (item.GroupId is null or 0 || batch is not { Count: > 1 } ||
+            batch.Any(m => m.GroupId != item.GroupId || m.Media is TMessageMediaPaidMedia)) return null;
+        var key = batch.All(m => m.MessageType == MessageType.Photo) ? PushNotificationTypes.MessagePhotos :
+            batch.All(m => m.MessageType == MessageType.Video) ? PushNotificationTypes.MessageVideos :
+            batch.All(m => m.MessageType == MessageType.Music) ? PushNotificationTypes.MessagePlaylist :
+            PushNotificationTypes.MessageDocs;
+        return (key, batch.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static TDocumentAttributeSticker? Sticker(IMessageMedia? media) =>
+        (media as TMessageMediaDocument)?.Document is TDocument document
+            ? document.Attributes?.OfType<TDocumentAttributeSticker>().FirstOrDefault() : null;
+
+    private static bool Round(IMessageMedia? media) => media is TMessageMediaDocument doc &&
+        (doc.Round || doc.Document is TDocument document && document.Attributes?.Any(a => a is TDocumentAttributeVideo { RoundMessage: true }) == true);
+
     private static string ResolvePersonalLocKey(MessageItem item)
     {
         // No media => text message. Otherwise map by media/document attribute type.
@@ -321,6 +375,14 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         {
             return string.IsNullOrWhiteSpace(item.Message) ? PushNotificationTypes.MessageNotext : PushNotificationTypes.MessageText;
         }
+
+        if (Sticker(item.Media) != null) return PushNotificationTypes.MessageSticker;
+        if (Round(item.Media)) return PushNotificationTypes.MessageRound;
+        if (item.Media is TMessageMediaGeoLive) return PushNotificationTypes.MessageGeolive;
+        if (item.Media is TMessageMediaToDo) return PushNotificationTypes.MessageTodo;
+        if (item.Media is TMessageMediaPoll { Poll: TPoll { Quiz: true } }) return PushNotificationTypes.MessageQuiz;
+        if (item.Media is TMessageMediaGiveaway { Stars: > 0 }) return PushNotificationTypes.MessageGiveawayStars;
+        if (item.Media is TMessageMediaGiveaway { Months: > 0 }) return PushNotificationTypes.MessageGiveaway;
 
         if (item.Media is TMessageMediaPaidMedia)
         {
@@ -337,7 +399,7 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             MessageType.Photo => PushNotificationTypes.MessagePhoto,
             MessageType.Video => PushNotificationTypes.MessageVideo,
             MessageType.Voice => PushNotificationTypes.MessageAudio,
-            MessageType.Music => PushNotificationTypes.MessagePlaylist,
+            MessageType.Music => PushNotificationTypes.MessageAudio,
             MessageType.Gif => PushNotificationTypes.MessageGif,
             MessageType.Geo => PushNotificationTypes.MessageGeo,
             MessageType.Game => PushNotificationTypes.MessageGame,
@@ -356,6 +418,15 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
             return string.IsNullOrWhiteSpace(item.Message) ? PushNotificationTypes.ChannelMessageNotext : PushNotificationTypes.ChannelMessageText;
         }
 
+        if (Sticker(item.Media) != null) return PushNotificationTypes.ChannelMessageSticker;
+        if (Round(item.Media)) return PushNotificationTypes.ChannelMessageRound;
+        if (item.Media is TMessageMediaGeoLive) return PushNotificationTypes.ChannelMessageGeolive;
+        if (item.Media is TMessageMediaToDo) return PushNotificationTypes.ChannelMessageTodo;
+        if (item.Media is TMessageMediaPoll { Poll: TPoll { Quiz: true } }) return PushNotificationTypes.ChannelMessageQuiz;
+        if (item.Media is TMessageMediaGiveaway { Stars: > 0 }) return PushNotificationTypes.ChannelMessageGiveawayStars;
+        if (item.Media is TMessageMediaGiveaway { Months: > 0 }) return PushNotificationTypes.ChannelMessageGiveaway;
+        if (!item.Post && item.Media is TMessageMediaInvoice) return PushNotificationTypes.ChatMessageInvoice;
+
         if (item.Media is TMessageMediaPaidMedia)
         {
             return item.Post ? PushNotificationTypes.ChannelMessagePaidMedia : PushNotificationTypes.ChatMessagePaidMedia;
@@ -370,7 +441,8 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         {
             MessageType.Photo => PushNotificationTypes.ChannelMessagePhoto,
             MessageType.Video => PushNotificationTypes.ChannelMessageVideo,
-            MessageType.Voice => PushNotificationTypes.ChannelMessageAudio,
+            MessageType.Voice or MessageType.Music => PushNotificationTypes.ChannelMessageAudio,
+            MessageType.Contacts => PushNotificationTypes.ChannelMessageContact,
             MessageType.Document => PushNotificationTypes.ChannelMessageDoc,
             MessageType.Gif => PushNotificationTypes.ChannelMessageGif,
             MessageType.Geo => PushNotificationTypes.ChannelMessageGeo,
@@ -380,42 +452,31 @@ public class MessagePushDataBuilder(IUserAppService userAppService) : ITransient
         };
     }
 
-    /// <summary>
-    /// Assembles loc_args. Most keys take {sender, body}; media-without-text keys take just
-    /// {sender}; counters (e.g. albums) would take more. We keep it conservative here.
-    /// </summary>
     private static string[] BuildArgs(string locKey, string name, string body, IMessageMedia? media = null)
     {
-        if (locKey == PushNotificationTypes.MessagePaidMedia && media is TMessageMediaPaidMedia paidMedia)
+        if (Sticker(media) is { } sticker) return [name, sticker.Alt];
+        if (media is TMessageMediaGiveaway giveaway && locKey.Contains("_GIVEAWAY", StringComparison.Ordinal))
         {
-            return [name, paidMedia.StarsAmount.ToString()];
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            var prize = giveaway.Stars is > 0 ? giveaway.Stars.Value : giveaway.Months.GetValueOrDefault();
+            return [name, giveaway.Quantity.ToString(culture), prize.ToString(culture)];
         }
-
-        // Text keys carry two args: {name, body}. Everything else (media) takes only {name}.
-        if (locKey == PushNotificationTypes.MessageText
-            || locKey == PushNotificationTypes.ChannelMessageText
-            || locKey == PushNotificationTypes.ChatMessageText)
+        var extra = media switch
         {
-            return [name, body];
-        }
-        return [name];
+            TMessageMediaPaidMedia paid => paid.StarsAmount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            TMessageMediaToDo todo => todo.Todo.Title.Text,
+            TMessageMediaPoll poll => poll.Poll.Question.Text,
+            TMessageMediaGame game when locKey.EndsWith("_GAME", StringComparison.Ordinal) => game.Game.Title,
+            TMessageMediaContact contact => $"{contact.FirstName} {contact.LastName}".Trim(),
+            TMessageMediaInvoice invoice when locKey.EndsWith("_INVOICE", StringComparison.Ordinal) => invoice.Title,
+            _ => locKey.EndsWith("_TEXT", StringComparison.Ordinal) ? body : null
+        };
+        return extra == null ? [name] : [name, extra];
     }
 
     private static string[] BuildChannelArgs(string locKey, string senderName, string chatName, string body, IMessageMedia? media)
     {
-        if (media is TMessageMediaPaidMedia paidMedia)
-        {
-            if (locKey == PushNotificationTypes.ChannelMessagePaidMedia)
-            {
-                return [chatName, paidMedia.StarsAmount.ToString()];
-            }
-
-            if (locKey == PushNotificationTypes.ChatMessagePaidMedia)
-            {
-                return [senderName, chatName, paidMedia.StarsAmount.ToString()];
-            }
-        }
-
-        return BuildArgs(locKey, chatName, body, media);
+        var args = BuildArgs(locKey, chatName, body, media);
+        return locKey.StartsWith("CHAT_", StringComparison.Ordinal) ? [senderName, .. args] : args;
     }
 }
