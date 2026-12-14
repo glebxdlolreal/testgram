@@ -1,7 +1,7 @@
 ﻿using System.Buffers.Binary;
 using System.Text;
 using MongoDB.Bson;
-using MongoDB.Bson.Serialization;
+using MyTelegram.Messenger.Services.Stickers;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.Mentions;
@@ -1035,6 +1035,22 @@ public class MessageConverterService(
         }
     }
 
+    internal static void ApplyStickerAttributes(TDocument document, BsonDocument row)
+    {
+        var attributes = StickerAttributeSerializer.Read(row);
+        if (!attributes.Any(attribute => attribute is TDocumentAttributeSticker))
+        {
+            return;
+        }
+
+        foreach (var sticker in attributes.OfType<TDocumentAttributeSticker>())
+        {
+            sticker.Stickerset ??= new TInputStickerSetEmpty();
+        }
+
+        document.Attributes = new TVector<IDocumentAttribute>(attributes);
+    }
+
     private IMessageMedia? EnrichMediaDocuments(IMessageMedia? media)
     {
         if (media is not TMessageMediaDocument mediaDoc || mediaDoc.Document is not TDocument doc)
@@ -1049,66 +1065,9 @@ public class MessageConverterService(
             var filter = Builders<BsonDocument>.Filter.Eq("DocumentId", doc.Id);
             var docBson = docCol.Find(filter).FirstOrDefault();
 
-            if (docBson != null && docBson.Contains("Attributes2") && docBson["Attributes2"] != BsonNull.Value)
+            if (docBson != null)
             {
-                // Deserialize Attributes2 - handle both short and full type names
-                var attributes2Array = docBson["Attributes2"].AsBsonArray;
-                var attributes2 = new List<IDocumentAttribute>();
-
-                foreach (var attrBson in attributes2Array)
-                {
-                    var attrDoc = attrBson.AsBsonDocument;
-                    var typeName = attrDoc["_t"].AsString;
-
-                    // Handle both "TDocumentAttributeSticker" and "MyTelegram.Schema.TDocumentAttributeSticker"
-                    if (typeName.EndsWith("TDocumentAttributeSticker"))
-                    {
-                        var stickerAttr = new TDocumentAttributeSticker
-                        {
-                            Alt = attrDoc.Contains("Alt") ? attrDoc["Alt"].AsString : "",
-                            Mask = attrDoc.Contains("Mask") && attrDoc["Mask"].AsBoolean
-                        };
-
-                        if (attrDoc.Contains("Stickerset") && attrDoc["Stickerset"] != BsonNull.Value)
-                        {
-                            var stickersetDoc = attrDoc["Stickerset"].AsBsonDocument;
-                            var stickersetType = stickersetDoc["_t"].AsString;
-
-                            if (stickersetType.EndsWith("TInputStickerSetID"))
-                            {
-                                stickerAttr.Stickerset = new TInputStickerSetID
-                                {
-                                    Id = stickersetDoc["Id"].ToInt64(),
-                                    AccessHash = stickersetDoc["AccessHash"].ToInt64()
-                                };
-                            }
-                            else if (stickersetType.EndsWith("TInputStickerSetShortName"))
-                            {
-                                stickerAttr.Stickerset = new TInputStickerSetShortName
-                                {
-                                    ShortName = stickersetDoc["ShortName"].AsString
-                                };
-                            }
-                            else
-                            {
-                                stickerAttr.Stickerset = new TInputStickerSetEmpty();
-                            }
-                        }
-                        else
-                        {
-                            // CRITICAL: Always set Stickerset to prevent NullReferenceException
-                            stickerAttr.Stickerset = new TInputStickerSetEmpty();
-                        }
-
-                        attributes2.Add(stickerAttr);
-                    }
-                    // Add other attribute types here if needed
-                }
-
-                if (attributes2.Count > 0)
-                {
-                    doc.Attributes = new TVector<IDocumentAttribute>(attributes2);
-                }
+                ApplyStickerAttributes(doc, docBson);
             }
         }
         catch (Exception ex)

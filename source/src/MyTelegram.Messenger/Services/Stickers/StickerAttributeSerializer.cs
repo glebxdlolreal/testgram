@@ -25,7 +25,7 @@ public static class StickerAttributeSerializer
         try
         {
             var normalized = value.DeepClone();
-            NormalizeIdElements(normalized);
+            NormalizeTlElements(normalized);
 
             return [..BsonSerializer.Deserialize<TVector<IDocumentAttribute>>(normalized.ToJson())];
         }
@@ -36,7 +36,7 @@ public static class StickerAttributeSerializer
     }
 
     /// <summary>
-    /// Renames a nested <c>Id</c> element to <c>_id</c>.
+    /// Normalizes legacy type names and nested <c>Id</c> elements for the MongoDB driver.
     ///
     /// <para>The MongoDB driver's automapper maps any member called <c>Id</c> to the BSON element
     /// <c>_id</c>, so that is how it writes — and reads — a nested TL object such as
@@ -50,20 +50,27 @@ public static class StickerAttributeSerializer
     /// <para>Accepting both shapes here means no migration is needed for the rows already seeded. The
     /// scripts write <c>_id</c> from now on.</para>
     /// </summary>
-    private static void NormalizeIdElements(BsonValue value)
+    private static void NormalizeTlElements(BsonValue value)
     {
         switch (value)
         {
             case BsonArray array:
                 foreach (var item in array)
                 {
-                    NormalizeIdElements(item);
+                    NormalizeTlElements(item);
                 }
 
                 break;
 
             case BsonDocument document:
             {
+                const string prefix = "MyTelegram.Schema.";
+                if (document.TryGetValue("_t", out var type) && type.IsString &&
+                    type.AsString.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    document["_t"] = type.AsString[prefix.Length..];
+                }
+
                 // Only TL objects, identified by their discriminator — never a read model root, whose own
                 // Id genuinely is the _id.
                 if (document.Contains("_t") && document.Contains("Id") && !document.Contains("_id"))
@@ -75,7 +82,7 @@ public static class StickerAttributeSerializer
 
                 foreach (var element in document.Elements.ToList())
                 {
-                    NormalizeIdElements(element.Value);
+                    NormalizeTlElements(element.Value);
                 }
 
                 break;

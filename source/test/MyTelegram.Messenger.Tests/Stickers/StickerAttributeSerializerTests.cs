@@ -1,4 +1,5 @@
 using MongoDB.Bson;
+using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.Stickers;
 using MyTelegram.Schema;
 
@@ -54,6 +55,33 @@ public class StickerAttributeSerializerTests
                 }
             }
         };
+    }
+
+    [Theory]
+    [InlineData("Id", "")]
+    [InlineData("_id", "")]
+    [InlineData("_id", "MyTelegram.Schema.")]
+    public void Message_enrichment_keeps_pack_and_file_metadata(string key, string prefix)
+    {
+        var row = SeededRow();
+        var attributes = row["Attributes2"].AsBsonArray;
+        var sticker = attributes[0].AsBsonDocument;
+        sticker["_t"] = prefix + "TDocumentAttributeSticker";
+        var set = sticker["Stickerset"].AsBsonDocument;
+        set["_t"] = prefix + "TInputStickerSetID";
+        set.Remove("Id");
+        set[key] = 773947703670341875L;
+        attributes.Add(new BsonDocument { ["_t"] = "TDocumentAttributeFilename", ["FileName"] = "cat.webp" });
+        var document = new TDocument { Attributes = new() };
+
+        MessageConverterService.ApplyStickerAttributes(document, row);
+
+        var result = document.Attributes.OfType<TDocumentAttributeSticker>().ShouldHaveSingleItem();
+        var pack = result.Stickerset.ShouldBeOfType<TInputStickerSetID>();
+        pack.Id.ShouldBe(773947703670341875L);
+        pack.AccessHash.ShouldBe(77L);
+        document.Attributes.OfType<TDocumentAttributeImageSize>().ShouldHaveSingleItem().W.ShouldBe(512);
+        document.Attributes.OfType<TDocumentAttributeFilename>().ShouldHaveSingleItem().FileName.ShouldBe("cat.webp");
     }
 
     [Fact]
