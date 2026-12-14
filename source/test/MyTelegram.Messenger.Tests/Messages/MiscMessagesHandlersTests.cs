@@ -1021,6 +1021,43 @@ public class MiscMessagesHandlersTests(MiscMessagesMongoFixture mongoFixture) : 
     private static T Unwrap<T>(IObject response) where T : class =>
         response is TRpcResult rpc ? (T)rpc.Result : (T)response;
 
+    [RequiresMongoDbFact]
+    public async Task EditChatParticipantRank_AcceptsBothSelfFormsAndEnforcesPermissions()
+    {
+        var rights = ChatBannedRights.CreateDefaultBannedRights();
+        rights.EditRank = false;
+        var group = Mock.Of<IChannelReadModel>(channel => channel.DefaultBannedRights == rights);
+        var channels = new Mock<IChannelAppService>();
+        channels.Setup(service => service.GetAsync(GroupId)).ReturnsAsync(group);
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(processor => processor.ProcessAsync(It.IsAny<GetChannelMemberByUserIdQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<IChannelMemberReadModel>());
+        var commands = new Mock<ICommandBus>();
+        var handler = new EditChatParticipantRankHandler(commands.Object, new PeerHelper(), channels.Object,
+            queries.Object, Mock.Of<IChannelAdminRightsChecker>(), mongoFixture.CreateDatabase());
+        var request = new RequestEditChatParticipantRank
+        {
+            Peer = new TInputPeerChannel { ChannelId = GroupId, AccessHash = 1 },
+            Participant = new TInputPeerUser { UserId = SelfId, AccessHash = 1 },
+            Rank = "Участник"
+        };
+
+        await handler.HandleAsync(CreateInput(SelfId), request);
+        request.Participant = new TInputPeerSelf();
+        await handler.HandleAsync(CreateInput(SelfId), request);
+
+        request.Participant = new TInputPeerUser { UserId = PeerUserId, AccessHash = 1 };
+        (await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(CreateInput(SelfId), request)))
+            .RpcError.Message.ShouldBe("RIGHT_FORBIDDEN");
+        rights.EditRank = true;
+        request.Participant = new TInputPeerSelf();
+        (await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(CreateInput(SelfId), request)))
+            .RpcError.Message.ShouldBe("RIGHT_FORBIDDEN");
+        commands.Verify(bus => bus.PublishAsync(
+            It.Is<EditMemberRankCommand>(command => command.UserId == SelfId && command.Rank == request.Rank),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
     private static IRequestInput CreateInput(long userId) => new RequestInput(
         "conn-1",
         ConnectionType.Generic,

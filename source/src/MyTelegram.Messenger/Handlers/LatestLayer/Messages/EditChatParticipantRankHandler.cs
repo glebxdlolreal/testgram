@@ -43,7 +43,7 @@ internal sealed class EditChatParticipantRankHandler(
         }
 
         var participant = peerHelper.GetPeer(obj.Participant, input.UserId);
-        if (participant.PeerType != PeerType.User)
+        if (participant.PeerType is not (PeerType.User or PeerType.Self))
         {
             RpcErrors.RpcErrors400.ParticipantIdInvalid.ThrowRpcError();
         }
@@ -66,14 +66,14 @@ internal sealed class EditChatParticipantRankHandler(
             RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
         }
 
-        var targetMember = await queryProcessor.ProcessAsync(
+        var isSelf = participant.PeerId == input.UserId;
+        var targetMember = isSelf ? selfMember : await queryProcessor.ProcessAsync(
             new GetChannelMemberByUserIdQuery(peer.PeerId, participant.PeerId));
         if (targetMember == null || targetMember.Left)
         {
             RpcErrors.RpcErrors400.UserNotParticipant.ThrowRpcError();
         }
 
-        var isSelf = participant.PeerId == input.UserId;
         var canManageRanks =
             await channelAdminRightsChecker.HasChatAdminRightAsync(peer.PeerId, input.UserId, p => p.ManageRanks);
 
