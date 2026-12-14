@@ -132,7 +132,8 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         var personalChannel = await SetPersonalChannelAsync(input, userReadModel, userFull);
         await SetCommonChatCountAsync(input, userReadModel, userFull);
         await SetStarGiftsCountAsync(targetUserId, userFull, input.UserId);
-        await SetStarsRatingAsync(targetUserId, userFull, isSelf: input.UserId == targetUserId);
+        if (!userReadModel.Bot)
+            await SetStarsRatingAsync(targetUserId, userFull, isSelf: input.UserId == targetUserId);
         await SetDisallowedGiftsAsync(targetUserId, userFull);
         await SetBotVerificationAsync(targetUserId, userFull, user);
         await SetBotInfoAsync(input, targetUserId, userFull);
@@ -314,103 +315,50 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             userFull.StargiftsCount = count;
     }
 
-    // Levels calibrated for server scale: 1k → ~1B stars across levels 1-20
     private static readonly long[] RatingLevels = [0, 1_000, 3_000, 10_000, 30_000, 100_000, 300_000, 1_000_000, 3_000_000, 10_000_000, 30_000_000, 100_000_000, 300_000_000, 1_000_000_000];
 
-    private static (int level, long current, long? next) CalcRatingLevel(long totalStars)
+    internal static TStarsRating Rating(long stars)
     {
-        // Beyond the fixed table: each level multiplies threshold by 3
-        long threshold = RatingLevels[^1];
-        int levelIndex = RatingLevels.Length - 1;
-        while (totalStars >= threshold * 3)
+        if (stars < 0)
+            return new TStarsRating { Level = -1, Stars = stars, CurrentLevelStars = stars, NextLevelStars = 0 };
+
+        var index = Array.FindLastIndex(RatingLevels, threshold => stars >= threshold);
+        var current = RatingLevels[index];
+        var next = index + 1 < RatingLevels.Length ? RatingLevels[index + 1] : current * 3;
+        while (stars >= next)
         {
-            threshold *= 3;
-            levelIndex++;
+            current = next;
+            index++;
+            if (current > long.MaxValue / 3)
+                return new TStarsRating { Level = index + 1, Stars = stars, CurrentLevelStars = current };
+            next = current * 3;
         }
-        if (totalStars < RatingLevels[^1])
-        {
-            for (int i = RatingLevels.Length - 1; i >= 0; i--)
-                if (totalStars >= RatingLevels[i]) { levelIndex = i; break; }
-            long current = RatingLevels[levelIndex];
-            long? next = levelIndex + 1 < RatingLevels.Length ? RatingLevels[levelIndex + 1] : null;
-            return (levelIndex + 1, current, next);
-        }
-        return (levelIndex + 1, threshold, threshold * 3);
+        return new TStarsRating { Level = index + 1, Stars = stars, CurrentLevelStars = current, NextLevelStars = next };
     }
 
-    private async Task SetStarsRatingAsync(long userId, IUserFull userFull, bool isSelf = false)
+    private async Task SetStarsRatingAsync(long userId, IUserFull userFull, bool isSelf)
     {
-        var userReadModel = await userAppService.GetAsync(userId);
-        if (userReadModel?.Bot == true) return;
-        // Check for rating override
-        var overrideCollection = mongoDatabase.GetCollection<BsonDocument>("user-rating-overrides");
-        var overrideDoc = await (await overrideCollection.FindAsync(new BsonDocument("UserId", userId))).FirstOrDefaultAsync();
-        if (overrideDoc != null)
+        var forced = await mongoDatabase.GetCollection<BsonDocument>("user-rating-overrides")
+            .Find(new BsonDocument("UserId", userId)).FirstOrDefaultAsync();
+        if (forced != null && forced.TryGetValue("Level", out var level) && level.IsNumeric)
         {
-            var overrideLevel = overrideDoc["Level"].ToInt32();
-            userFull.StarsRating = new TStarsRating { Level = overrideLevel, CurrentLevelStars = 0, Stars = 0, NextLevelStars = null };
+            userFull.StarsRating = new TStarsRating { Level = level.ToInt32(), CurrentLevelStars = 0, Stars = 0 };
             return;
         }
 
-        var collection = mongoDatabase.GetCollection<SavedStarGiftDocument>("saved-star-gifts");
-        var pipeline = new[]
-        {
-            new BsonDocument("$match", new BsonDocument
-            {
-                { "FromUserId", userId },
-                { "IsAuction", new BsonDocument("$ne", true) }
-            }),
-            new BsonDocument("$group", new BsonDocument { { "_id", BsonNull.Value }, { "total", new BsonDocument("$sum", "$Stars") } })
-        };
-        var result = await collection.AggregateAsync<BsonDocument>(pipeline);
-        var doc = await result.FirstOrDefaultAsync();
-        var totalStars = doc != null && doc.Contains("total") ? doc["total"].ToInt64() : 0;
+        var stars = await Payments.StarsLedgerQuery.RatingAsync(mongoDatabase, userId);
+        if (stars != 0) userFull.StarsRating = Rating(stars);
+        if (!isSelf) return;
 
-        // Telegram omits stars_rating entirely until there is actual rating
-        // activity. Returning an explicit level 0 / 0 stars object makes every
-        // freshly registered account look like it already participates in the
-        // public stars ladder.
-        if (totalStars <= 0)
+        var pending = await mongoDatabase.GetCollection<BsonDocument>("user-pending-ratings")
+            .Find(new BsonDocument("UserId", userId)).FirstOrDefaultAsync();
+        if (pending != null && pending.TryGetValue("PendingDate", out var date) && date.IsNumeric &&
+            date.ToDouble() > DateTimeOffset.UtcNow.ToUnixTimeSeconds() && date.ToDouble() <= int.MaxValue &&
+            pending.TryGetValue("PendingStars", out var points) && points.IsNumeric && points.ToInt64() != stars)
         {
-            return;
-        }
-
-        var (level, currentLevelStars, nextLevelStars) = CalcRatingLevel(totalStars);
-
-        userFull.StarsRating = new TStarsRating
-        {
-            Level = level,
-            CurrentLevelStars = currentLevelStars,
-            Stars = totalStars,
-            NextLevelStars = nextLevelStars
-        };
-
-        // Pending rating is only exposed to self when an actual pending rating change is scheduled.
-        if (isSelf)
-        {
-            var pendingCollection = mongoDatabase.GetCollection<BsonDocument>("user-pending-ratings");
-            var pendingDoc = await pendingCollection
-                .Find(Builders<BsonDocument>.Filter.Eq("UserId", userId))
-                .FirstOrDefaultAsync();
-            var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            if (pendingDoc != null &&
-                pendingDoc.TryGetValue("PendingDate", out var pendingDateVal) &&
-                pendingDateVal.IsInt32 &&
-                pendingDateVal.AsInt32 > now &&
-                pendingDoc.TryGetValue("PendingStars", out var pendingStarsVal) &&
-                (pendingStarsVal.IsInt64 || pendingStarsVal.IsInt32))
-            {
-                var pendingStars = pendingStarsVal.ToInt64();
-                var (pLevel, pCurrent, pNext) = CalcRatingLevel(pendingStars);
-                userFull.StarsMyPendingRating = new TStarsRating
-                {
-                    Level = pLevel,
-                    CurrentLevelStars = pCurrent,
-                    Stars = pendingStars,
-                    NextLevelStars = pNext
-                };
-                userFull.StarsMyPendingRatingDate = pendingDateVal.AsInt32;
-            }
+            userFull.StarsRating ??= Rating(stars);
+            userFull.StarsMyPendingRating = Rating(points.ToInt64());
+            userFull.StarsMyPendingRatingDate = date.ToInt32();
         }
     }
 

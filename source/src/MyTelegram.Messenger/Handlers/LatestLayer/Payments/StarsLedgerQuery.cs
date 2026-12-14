@@ -45,7 +45,7 @@ internal sealed record StarsLedgerFilter
 /// methods agree on which wallet a peer names, who may read it, and how it pages.
 /// See https://corefork.telegram.org/api/stars#balance-and-transaction-history
 /// </summary>
-internal static class StarsLedgerQuery
+internal static partial class StarsLedgerQuery
 {
     public const int DefaultLimit = 20;
     public const int MaxLimit = 100;

@@ -29,6 +29,16 @@ internal static class WalletIndexes
 
     private static async Task CreateAsync(IMongoDatabase db)
     {
+        foreach (var (collection, field) in new[]
+        {
+            ("star-transactions", "UserId"), ("star-gift-auction-acquired", "UserId"),
+            ("star-gift-offers", "SenderUserId"), ("suggested_post_settlements", "AuthorUserId")
+        })
+        {
+            await db.GetCollection<BsonDocument>(collection).Indexes.CreateOneAsync(
+                new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending(field)));
+        }
+
         // Legacy rows keyed only by `_id` carry no UserId; the partial filter keeps them from colliding.
         var hasUserId = new BsonDocument("UserId", new BsonDocument("$exists", true));
         foreach (var name in new[] { "star-balances", TonBalanceHelper.BalanceCollection })
