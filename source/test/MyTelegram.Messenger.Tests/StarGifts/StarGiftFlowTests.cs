@@ -213,6 +213,14 @@ public class StarGiftFlowTests
         crafted.Attributes.Single(a => a.Type == "pattern").DocumentId.ShouldBe(13);
         crafted.Attributes.Single(a => a.Type == "backdrop").BackdropId.ShouldBe(17);
         (await Saved(db).CountDocumentsAsync(_ => true)).ShouldBe(1);
+
+        var lookup = new GetUniqueStarGiftHandler(db, Users(), Mock.Of<IChatConverterService>());
+        var result = (TRpcResult)await lookup.HandleAsync(input, new RequestGetUniqueStarGift { Slug = "Lake-1" });
+        result.Result.ShouldBeOfType<TUniqueStarGift>().Gift.ShouldBeOfType<TStarGiftUnique>().Crafted.ShouldBeTrue();
+        var burned = await Should.ThrowAsync<RpcException>(() =>
+            lookup.HandleAsync(input, new RequestGetUniqueStarGift { Slug = "Lake-2" }));
+        burned.RpcError.ShouldBe(new RpcError(400, "STARGIFT_ALREADY_BURNED"));
+
         await Should.ThrowAsync<RpcException>(() => service.CraftAsync(input, refs));
     }
 

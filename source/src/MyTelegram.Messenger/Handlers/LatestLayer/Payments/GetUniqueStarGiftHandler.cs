@@ -4,6 +4,7 @@ using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
+/// <summary>Looks up a collectible by slug. See https://core.telegram.org/method/payments.getUniqueStarGift</summary>
 internal sealed class GetUniqueStarGiftHandler(
     IMongoDatabase mongoDatabase,
     IUserConverterService userConverterService,
@@ -16,6 +17,7 @@ internal sealed class GetUniqueStarGiftHandler(
             .Find(d => d.Slug == obj.Slug).FirstOrDefaultAsync();
 
         if (doc == null) RpcErrors.RpcErrors400.StargiftSlugInvalid.ThrowRpcError();
+        if (doc!.Burned) StarGiftErrors.Throw("STARGIFT_ALREADY_BURNED");
 
         var users = new TVector<IUser>();
         var chats = new TVector<IChat>();
@@ -25,7 +27,7 @@ internal sealed class GetUniqueStarGiftHandler(
         // renders these peers as "Deleted Account".
         var userIds = new HashSet<long>();
         var channelIds = new HashSet<long>();
-        if (doc!.OwnerUserId > 0) userIds.Add(doc.OwnerUserId);
+        if (doc.OwnerUserId > 0) userIds.Add(doc.OwnerUserId);
         if (doc.OwnerChannelId > 0) channelIds.Add(doc.OwnerChannelId);
         if (!doc.OriginalDetailsDropped)
         {
@@ -33,7 +35,7 @@ internal sealed class GetUniqueStarGiftHandler(
             if (doc.OriginalRecipientUserId > 0) userIds.Add(doc.OriginalRecipientUserId);
         }
 
-        if (!doc.Burned && doc.ThemePeerId is > 0)
+        if (doc.ThemePeerId is > 0)
         {
             if (doc.ThemePeerType == (int)PeerType.Channel)
             {
@@ -78,7 +80,7 @@ internal sealed class GetUniqueStarGiftHandler(
         await UpgradeAttributeHelper.ApplyCraftAvailabilityAsync(mongoDatabase, [doc]);
         return new TUniqueStarGift
         {
-            Gift = UniqueStarGiftHelper.ToTl(doc!, themeAvailableOverride: themeAvailable),
+            Gift = UniqueStarGiftHelper.ToTl(doc, themeAvailableOverride: themeAvailable),
             Chats = chats,
             Users = users
         };
