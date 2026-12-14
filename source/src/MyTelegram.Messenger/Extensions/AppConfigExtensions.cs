@@ -2,6 +2,13 @@ namespace MyTelegram.Messenger.Extensions;
 
 public static class AppConfigExtensions
 {
+    public static void EnsurePaidMessageAllowed(this IAppConfigHelper config, long? price)
+    {
+        if (price is > 0 && (!config.GetBoolValue("stars_paid_messages_available", false) ||
+                            price > config.GetInt64Value("stars_paid_message_amount_max", 0)))
+            RpcErrors.RpcErrors400.StarsAmountInvalid.ThrowRpcError();
+    }
+
     /// <summary>
     /// Reads a numeric app config value (see <c>help.getAppConfig</c>) so handlers enforce the very
     /// same limits they advertise to clients instead of hardcoding them.

@@ -84,14 +84,9 @@ internal sealed class JoinGroupCallHandler(
         // Nobody speaks in an RTMP stream, and in a channel's video chat even its admins join muted (they may
         // unmute themselves); both captured from Telegram 2026-11-01.
         var previous = GroupCallStateHelper.FindParticipantByUser(groupCall, input.UserId);
-        if (previous == null && groupCall.Conference)
-        {
-            var sizeLimit = appConfigHelper?.GetInt32Value("conference_call_size_limit", 200) ?? 200;
-            if (sizeLimit > 0 && groupCall.Participants.Count >= sizeLimit)
-            {
-                new RpcError(400, "GROUPCALL_PARTICIPANTS_TOO_MANY").ThrowRpcError();
-            }
-        }
+        var sizeLimit = GetParticipantLimit(groupCall, appConfigHelper);
+        if (previous == null && groupCall.Participants.Count >= sizeLimit)
+            new RpcError(400, "GROUPCALL_PARTICIPANTS_TOO_MANY").ThrowRpcError();
         var canManage = await GroupCallStateHelper.CanManageCallAsync(groupCall, input.UserId, channelAdminRightsChecker);
         var mutedByAdmin = previous?.MutedByAdmin == true ||
                            groupCall.RtmpStream ||
@@ -121,7 +116,7 @@ internal sealed class JoinGroupCallHandler(
             PublicKey = obj.PublicKey?.ToArray()
         };
 
-        groupCall = await AddParticipantAtomicallyAsync(groupCall, participant, input.UserId, obj.Block?.ToArray());
+        groupCall = await AddParticipantAtomicallyAsync(groupCall, participant, input.UserId, obj.Block?.ToArray(), sizeLimit);
         participant = GroupCallStateHelper.FindParticipantByUser(groupCall, input.UserId, ssrc) ?? participant;
 
         var pushUpdatesList = new List<IUpdate>();
@@ -219,11 +214,19 @@ internal sealed class JoinGroupCallHandler(
         return true;
     }
 
+    internal static int GetParticipantLimit(GroupCallDocument call, IAppConfigHelper? config)
+    {
+        if (call.Conference) return config?.GetInt32Value("conference_call_size_limit", 200) ?? 200;
+        if (call.RtmpStream || call.Broadcast) return int.MaxValue;
+        return config?.GetInt32Value("groupcall_video_participants_max", 1000) ?? 1000;
+    }
+
     private async Task<GroupCallDocument> AddParticipantAtomicallyAsync(
         GroupCallDocument groupCall,
         GroupCallParticipantDoc participant,
         long userId,
-        byte[]? chainBlock)
+        byte[]? chainBlock,
+        int sizeLimit)
     {
         var participantDoc = participant.ToBsonDocument();
         var controlledByUserCondition = CreateControlledByUserCondition(groupCall, userId);
@@ -266,12 +269,17 @@ internal sealed class JoinGroupCallHandler(
 
         var pipeline = PipelineDefinition<BsonDocument, BsonDocument>.Create(
             new[] { new BsonDocument("$set", set) });
-        var updated = await _groupCallBsonCollection.FindOneAndUpdateAsync(
-            new BsonDocument
+        var filter = new BsonDocument { ["_id"] = groupCall.CallId, ["Active"] = true };
+        // Recheck the resulting participant count in the same update to handle concurrent joins.
+        if (sizeLimit != int.MaxValue)
+        {
+            filter["$expr"] = new BsonDocument("$lte", new BsonArray
             {
-                ["_id"] = groupCall.CallId,
-                ["Active"] = true
-            },
+                new BsonDocument("$size", set["Participants"]), sizeLimit
+            });
+        }
+        var updated = await _groupCallBsonCollection.FindOneAndUpdateAsync(
+            filter,
             pipeline,
             new FindOneAndUpdateOptions<BsonDocument>
             {
@@ -280,6 +288,8 @@ internal sealed class JoinGroupCallHandler(
 
         if (updated == null)
         {
+            if (sizeLimit != int.MaxValue && await _groupCallCollection.Find(c => c.CallId == groupCall.CallId && c.Active).AnyAsync())
+                new RpcError(400, "GROUPCALL_PARTICIPANTS_TOO_MANY").ThrowRpcError();
             RpcErrors.RpcErrors400.GroupcallInvalid.ThrowRpcError();
             return null!;
         }

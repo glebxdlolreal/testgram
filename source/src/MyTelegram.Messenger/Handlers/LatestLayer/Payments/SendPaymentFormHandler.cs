@@ -101,10 +101,17 @@ internal sealed class SendPaymentFormHandler(
             RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
 
         // Checked again at payment time: a block switched on after the form was issued still applies.
-        if (intent!.PremiumKind == null)
+        if (intent!.PremiumKind != null)
+            RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
+        await starsPurchaseGate.EnsureAllowedAsync(input.UserId, intent.RecipientUserId);
+        if (intent.GiveawayPurpose is { Length: > 0 })
         {
-            await starsPurchaseGate.EnsureAllowedAsync(input.UserId, intent.RecipientUserId);
+            await premiumPurchaseGate.EnsureAllowedAsync(input.UserId);
+            if (!appConfigHelper.GetBoolValue("giveaway_gifts_purchase_available", false))
+                MyTelegram.Messenger.Services.Ai.AiTextService.FeatureDisabledError.ThrowRpcError();
         }
+        else if (intent.RecipientUserId > 0 && !appConfigHelper.GetBoolValue("stars_gifts_enabled", false))
+            RpcErrors.RpcErrors400.UserGiftUnavailable.ThrowRpcError();
 
         var tipAmount = obj.TipAmount ?? 0;
         var charge = await premiumCardCheckout.ChargeAsync(intent, obj.Credentials, tipAmount);
@@ -174,6 +181,10 @@ internal sealed class SendPaymentFormHandler(
         {
             RpcErrors.RpcErrors400.PaymentProviderInvalid.ThrowRpcError();
         }
+
+        if (intent.PremiumKind is PremiumCardCheckout.KindGiveaway or PremiumCardCheckout.KindGiftCode &&
+            !appConfigHelper.GetBoolValue("giveaway_gifts_purchase_available", false))
+            MyTelegram.Messenger.Services.Ai.AiTextService.FeatureDisabledError.ThrowRpcError();
 
         var recipients = intent.PremiumRecipientUserIds ?? [];
 

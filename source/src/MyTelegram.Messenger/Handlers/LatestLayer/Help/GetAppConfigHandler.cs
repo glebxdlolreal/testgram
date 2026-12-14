@@ -51,8 +51,7 @@ internal sealed class GetAppConfigHandler(
     protected override async Task<Schema.Help.IAppConfig> HandleCoreAsync(IRequestInput input,
         Schema.Help.RequestGetAppConfig obj)
     {
-        var config = appConfigHelper.GetAppConfig();
-        var hash = appConfigHelper.GetAppConfigHash();
+        var (config, hash) = appConfigHelper.GetSnapshot();
 
         // emojies_sounds is the one key that cannot be part of the shared configuration: it carries
         // per-session document access hashes, so it is built for this caller and folded into the hash -
@@ -109,7 +108,8 @@ internal sealed class GetAppConfigHandler(
             config = new TJsonObject
             {
                 Value = new TVector<IJSONObjectValue>(starsObject.Value
-                    .Where(p => p is not TJsonObjectValue { Key: StarsPurchaseBlockedKey })
+                    .Where(p => p is not TJsonObjectValue { Key: StarsPurchaseBlockedKey or "stars_gifts_enabled" })
+                    .Append(new TJsonObjectValue { Key = "stars_gifts_enabled", Value = new TJsonBool { Value = false } })
                     .Append(new TJsonObjectValue { Key = StarsPurchaseBlockedKey, Value = new TJsonBool { Value = true } }))
             };
 
@@ -294,6 +294,7 @@ internal sealed class GetAppConfigHandler(
             }
         }
 
+        if (hash == 0) hash = 1;
         if (obj.Hash == hash)
         {
             return new TAppConfigNotModified();

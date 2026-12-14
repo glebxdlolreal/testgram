@@ -24,7 +24,9 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Stories;
 internal sealed class GetStoriesViewsHandler(
     IMongoDatabase mongoDatabase,
     IUserConverterService userConverterService,
-    IStoryAccessService storyAccessService)
+    IStoryAccessService storyAccessService,
+    IStoryConfigProvider? config = null,
+    IUserAppService? userAppService = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Stories.RequestGetStoriesViews, MyTelegram.Schema.Stories.IStoryViews>
 {
     /// <summary>How many recent viewers clients show as avatars next to the view count.</summary>
@@ -66,7 +68,11 @@ internal sealed class GetStoriesViewsHandler(
         var storyMap = stories.ToDictionary(s => s.StoryId);
 
         var reactionsByStory = await LoadReactionCountsAsync(peerId, peerType, storyIds);
-        var recentViewersByStory = await LoadRecentViewersAsync(peerId, peerType, storyIds);
+        var now = CurrentDate;
+        var expired = stories.Where(s => StoryViewerWindow.Expired(s, now, config)).Select(s => s.StoryId).ToHashSet();
+        if (expired.Count > 0 && userAppService != null && (await userAppService.GetAsync((long?)input.UserId))?.Premium == true)
+            expired.Clear();
+        var recentViewersByStory = await LoadRecentViewersAsync(peerId, peerType, storyIds.Except(expired).ToList());
 
         var storyViewsList = new TVector<MyTelegram.Schema.IStoryViews>();
         var previewUserIds = new HashSet<long>();
@@ -92,7 +98,7 @@ internal sealed class GetStoriesViewsHandler(
 
             storyViewsList.Add(new MyTelegram.Schema.TStoryViews
             {
-                HasViewers = story.ViewsCount > 0,
+                HasViewers = story.ViewsCount > 0 && !expired.Contains(storyId),
                 ViewsCount = story.ViewsCount,
                 ForwardsCount = story.ForwardsCount > 0 ? story.ForwardsCount : null,
                 ReactionsCount = story.ReactionsCount > 0 ? story.ReactionsCount : null,

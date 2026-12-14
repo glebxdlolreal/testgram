@@ -759,7 +759,7 @@ public class StarsSubscriptionsTests
                 new TJsonObjectValue { Key = "stars_subscription_amount_max", Value = new TJsonNumber { Value = 10000 } }
             ]
         });
-        config.Setup(c => c.GetAppConfigHash()).Returns(12345);
+        config.Setup(c => c.GetSnapshot()).Returns((config.Object.GetAppConfig(), 12345));
         return new GetAppConfigHandler(config.Object,
             Mock.Of<MyTelegram.Messenger.Services.Emoji.IEmojiSoundAppConfigBuilder>(),
             Mock.Of<MyTelegram.Messenger.Services.Transcription.ITranscriptionAppConfigBuilder>(),

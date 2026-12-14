@@ -25,6 +25,7 @@ public static class MyTelegramMessengerServerExtensions
         services.RegisterMongoDbSerializer();
         services.RegisterServices();
         services.AddMyTelegramHandlerServices();
+        services.AddSingleton<IRpcFeaturePolicy, MyTelegram.Messenger.Services.AppConfig.RpcFeaturePolicy>();
         services.AddMyEventFlow();
         services.AddMyTelegramConverters();
         services.AddSingleton<MyTelegram.Messenger.Services.Pts.IChannelPtsAllocator,

@@ -20,7 +20,8 @@ internal static class MonoforumCompatibilityHelper
         long? allowPaidStars,
         IQueryProcessor queryProcessor,
         IMongoDatabase mongoDatabase,
-        IObjectMessageSender? objectMessageSender = null)
+        IObjectMessageSender? objectMessageSender = null,
+        IAppConfigHelper? appConfigHelper = null)
     {
         if (toPeer.PeerType != PeerType.Channel)
             return (null, null);
@@ -50,6 +51,7 @@ internal static class MonoforumCompatibilityHelper
             if (adminDoc != null)
                 return (channel, null);
 
+            appConfigHelper?.EnsurePaidMessageAllowed(groupRequiredStars);
             if ((allowPaidStars ?? 0) < groupRequiredStars)
                 RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)groupRequiredStars);
 
@@ -105,6 +107,7 @@ internal static class MonoforumCompatibilityHelper
         if (exception != null)
             return (channel, null);
 
+        appConfigHelper?.EnsurePaidMessageAllowed(requiredStars);
         if ((allowPaidStars ?? 0) < requiredStars)
             RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
 

@@ -76,6 +76,12 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
 
     public IJSONValue GetAppConfig() => _snapshot.Config;
 
+    public (IJSONValue Config, int Hash) GetSnapshot()
+    {
+        var snapshot = _snapshot;
+        return (snapshot.Config, snapshot.Hash);
+    }
+
     public int GetAppConfigHash() => _snapshot.Hash;
 
     public bool HasExplicitOverride(string key) => _snapshot.ExplicitOverrideKeys.Contains(key);
@@ -118,7 +124,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         var webAppsConfig = serverOptions?.WebApps ?? new WebAppsConfig();
         ApplyWebAppsConfig(target, webAppsConfig);
 
-        if (serverOptions is { PasskeysAccountPasskeysMax: > 0 })
+        if (serverOptions != null)
         {
             SetConfig(target, "passkeys_account_passkeys_max",
                 new TJsonNumber { Value = serverOptions.PasskeysAccountPasskeysMax });
@@ -155,6 +161,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
             ApplyConfigurationOverrides(target, _configuration.GetSection(SectionName), explicitOverrides);
         }
 
+        NormalizeCapabilities(target, serverOptions, aiOptions);
         var hash = ComputeHash(target);
         return new AppConfigSnapshot(target, hash, explicitOverrides);
     }
@@ -373,6 +380,12 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
             if (TryParseOverrideValue(existing, raw, out var parsed))
             {
                 SetConfig(target, key, parsed);
+                explicitOverrides.Add(key);
+            }
+            else if (CapabilityDefaults.ContainsKey(key))
+            {
+                // A malformed explicit permission must never inherit an enabled default.
+                RemoveConfig(target, key);
                 explicitOverrides.Add(key);
             }
         }

@@ -30,10 +30,13 @@ public class HandlerHelper(IServiceProvider serviceProvider, ILogger<HandlerHelp
             var sw = Stopwatch.StartNew();
             var handlers = serviceProvider.GetRequiredService<IEnumerable<IObjectHandler>>();
 
+            // Auth-only hosts do not register messenger feature policies.
+            var policy = serviceProvider.GetService<IRpcFeaturePolicy>();
             var allHandlers = new Dictionary<uint, IObjectHandler>();
             var allHandlerNames = new Dictionary<uint, string>();
             foreach (var handler in handlers)
             {
+                if (handler is IPolicyAwareHandler target) target.FeaturePolicy = policy;
                 var handlerType = handler.GetType();
                 var genericArgument = handlerType.BaseType?.GetGenericArguments();
                 if (genericArgument?.Length > 0)

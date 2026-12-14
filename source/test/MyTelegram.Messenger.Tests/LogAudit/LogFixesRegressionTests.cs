@@ -865,16 +865,10 @@ public class LogFixesRegressionTests
         idGenerator.Setup(x => x.NextIdAsync(IdType.StoryId, UserId, It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(3005);
 
-        var emptyStoryCursor = new Mock<IAsyncCursor<StoryDocument>>();
-        emptyStoryCursor.Setup(x => x.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        var storyCol = new Mock<IMongoCollection<StoryDocument>>();
-        storyCol.Setup(x => x.FindAsync(
-                It.IsAny<FilterDefinition<StoryDocument>>(),
-                It.IsAny<FindOptions<StoryDocument, StoryDocument>>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(emptyStoryCursor.Object);
+        using var mongo = MyTelegram.Messenger.Tests.Stats.EmbeddedMongoServer.Start();
         var db = new Mock<IMongoDatabase>();
-        db.Setup(x => x.GetCollection<StoryDocument>("stories", null)).Returns(storyCol.Object);
+        db.Setup(x => x.GetCollection<StoryDocument>("stories", null))
+            .Returns(mongo.Database.GetCollection<StoryDocument>("stories"));
 
         var userRm = new Mock<IUserReadModel>();
         userRm.SetupGet(x => x.Premium).Returns(true);

@@ -317,6 +317,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip). Checked before
         // Stars deduction and before the paths split: the saga path returns without reaching the tail below.
+        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
         await botBroadcastLimiter.CheckAsync(input.UserId, obj.Id.Count, obj.AllowPaidFloodskip);
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
 
@@ -338,6 +339,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             var requiredStars = targetGps?.NoncontactPeersPaidStars ?? 0;
             if (requiredStars > 0)
             {
+                appConfigHelper?.EnsurePaidMessageAllowed(requiredStars);
                 if ((obj.AllowPaidStars ?? 0) < requiredStars)
                     RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
                 var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
@@ -388,13 +390,12 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 obj.AllowPaidStars,
                 queryProcessor,
                 mongoDatabase,
-                objectMessageSender);
+                objectMessageSender, appConfigHelper);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
         var messageMap = messagesToCheck.ToDictionary(m => m.MessageId);
         var inputs = new List<SendMessageInput>();
-        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
         var seenMessageIds = new HashSet<int>();
         var scheduledGroupIdMap = new Dictionary<long, long>();
         for (var i = 0; i < obj.Id.Count; i++)

@@ -194,6 +194,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             obj.QuickReplyShortcut != null,
             appConfigHelper);
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeer, obj.ReplyTo);
+        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
         // Validate rich content and posting rights before charging the sender.
         var richMessage = obj.RichMessage == null ? null : await richMessages!.StoreAsync(input, obj.RichMessage);
         long? paidMessageStars = null;
@@ -211,7 +212,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         if (toPeer.PeerType == PeerType.Channel)
         {
             var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender);
+                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender, appConfigHelper);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
@@ -233,7 +234,6 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             }
         }
 
-        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
 
         var previewUrl = webPageScraperService?.ExtractFirstUrl(obj.Message, obj.Entities);
         if (!obj.NoWebpage && media == null && webPageScraperService != null && !string.IsNullOrEmpty(previewUrl))

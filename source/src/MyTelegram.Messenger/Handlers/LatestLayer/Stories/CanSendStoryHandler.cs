@@ -73,18 +73,10 @@ internal sealed class CanSendStoryHandler(
         }
 
         var userReadModel = await userAppService.GetAsync((long?)input.UserId);
-        var limit = storyConfigProvider.GetExpiringLimit(userReadModel?.Premium ?? false);
-
-        var activeCount = await _storyCollection.CountDocumentsAsync(
-            Builders<StoryDocument>.Filter.And(
-                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, peerId),
-                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, peerType),
-                Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
-                Builders<StoryDocument>.Filter.Gte(s => s.ExpireDate, currentDate)));
-
         return new TCanSendStoryCount
         {
-            CountRemains = Math.Max(0, limit - (int)activeCount)
+            CountRemains = await StoryPostingQuota.RemainingAsync(_storyCollection, storyConfigProvider,
+                peerId, userReadModel?.Premium == true, currentDate)
         };
     }
 }

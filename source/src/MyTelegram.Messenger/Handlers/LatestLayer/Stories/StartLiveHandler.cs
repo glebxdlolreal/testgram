@@ -259,14 +259,7 @@ internal sealed class StartLiveHandler(
             return;
         }
 
-        var activeCount = await _storyCollection.CountDocumentsAsync(
-            Builders<StoryDocument>.Filter.And(
-                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerId, ownerPeerId),
-                Builders<StoryDocument>.Filter.Eq(s => s.OwnerPeerType, ownerPeerType),
-                Builders<StoryDocument>.Filter.Eq(s => s.Deleted, false),
-                Builders<StoryDocument>.Filter.Gte(s => s.ExpireDate, currentTime)));
-
-        if (activeCount >= storyConfigProvider.GetExpiringLimit(isPremium))
+        if (await StoryPostingQuota.RemainingAsync(_storyCollection, storyConfigProvider, ownerPeerId, isPremium, currentTime) == 0)
         {
             RpcErrors.RpcErrors400.StoriesTooMuch.ThrowRpcError();
         }

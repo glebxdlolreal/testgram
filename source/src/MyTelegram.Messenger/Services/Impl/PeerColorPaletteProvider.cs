@@ -14,7 +14,7 @@ public class PeerColorPaletteProvider(IAppConfigHelper? appConfigHelper = null) 
     /// <summary>Boost level required by channels/supergroups for the non-base message palettes.</summary>
     private const int MessageColorMinLevel = 1;
 
-    /// <summary>Matches <c>channel_profile_bg_icon_level_min</c> in the app config.</summary>
+    /// <summary>Default without AppConfig for <c>channel_profile_color_level_min</c> in the app config.</summary>
     private const int ProfileColorChannelMinLevel = 7;
 
     /// <summary>Matches <c>group_profile_bg_icon_level_min</c> in the app config.</summary>
@@ -60,7 +60,16 @@ public class PeerColorPaletteProvider(IAppConfigHelper? appConfigHelper = null) 
         ProfileOption(15, [7108740, 11384769], [6517890, 8096407], [12834019, 15726847], [7108740, 11384769], [5464174, 3688020], [10071235, 14871283])
     ];
 
-    public IReadOnlyList<IPeerColorOption> GetMessageColorOptions() => MessageColors;
+    public IReadOnlyList<IPeerColorOption> GetMessageColorOptions()
+    {
+        var level = appConfigHelper?.GetInt32Value("channel_color_level_min", MessageColorMinLevel) ?? MessageColorMinLevel;
+        if (level == MessageColorMinLevel) return MessageColors;
+        return MessageColors.Select(p => p.ColorId <= BaseColorIdMax ? p : new TPeerColorOption
+        {
+            Hidden = p.Hidden, ColorId = p.ColorId, Colors = p.Colors, DarkColors = p.DarkColors,
+            ChannelMinLevel = level, GroupMinLevel = p.GroupMinLevel
+        }).ToList();
+    }
 
     public IReadOnlyList<IPeerColorOption> GetProfileColorOptions()
     {
@@ -69,7 +78,7 @@ public class PeerColorPaletteProvider(IAppConfigHelper? appConfigHelper = null) 
             return ProfileColors;
         }
 
-        var channelMin = appConfigHelper.GetInt32Value("channel_profile_bg_icon_level_min", ProfileColorChannelMinLevel);
+        var channelMin = appConfigHelper.GetInt32Value("channel_profile_color_level_min", ProfileColorChannelMinLevel);
         var groupMin = appConfigHelper.GetInt32Value("group_profile_bg_icon_level_min", ProfileColorGroupMinLevel);
         if (channelMin == ProfileColorChannelMinLevel && groupMin == ProfileColorGroupMinLevel)
         {

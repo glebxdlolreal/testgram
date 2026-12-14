@@ -14,6 +14,34 @@ namespace MyTelegram.Messenger.Tests.Ai;
 public sealed class RichMessagePostingTests
 {
     [Theory]
+    [InlineData("3", true)]
+    [InlineData("2", false)]
+    [InlineData("0", false)]
+    [InlineData("invalid", false)]
+    [InlineData("", true)]
+    public async Task TableWidthIncludesSpanningCellsBeforeReadingDocuments(string limit, bool allowed)
+    {
+        var settings = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        settings["App:AppConfig:rich_message_max_table_cols"] = limit;
+        using var config = new AppConfigHelper(configuration: settings);
+        var documents = new Mock<IDocumentReader>();
+        documents.Setup(d => d.GetAsync(It.IsAny<IReadOnlyCollection<long>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<long, IDocumentReadModel>());
+        var service = new RichMessageService(documents.Object, Mock.Of<IQueryProcessor>(), null!, null!, config,
+            null!, Mock.Of<IMessageEncryptionHelper>());
+        var row = new TPageTableRow { Cells = [new TPageTableCell { Colspan = 2 }, new TPageTableCell()] };
+        var content = new TInputRichMessage { Blocks = [new TPageBlockTable { Title = new TTextEmpty(), Rows = [row] }] };
+        var input = Mock.Of<IRequestInput>();
+        if (allowed)
+            Assert.Single((await service.ResolveAsync(input, content)).Blocks);
+        else
+        {
+            await Assert.ThrowsAsync<RpcException>(() => service.ResolveAsync(input, content));
+            documents.Verify(d => d.GetAsync(It.IsAny<IReadOnlyCollection<long>>(), It.IsAny<CancellationToken>()), Times.Never());
+        }
+    }
+
+    [Theory]
     [InlineData("enabled", false, null)]
     [InlineData("premium", true, null)]
     [InlineData("premium", false, "PREMIUM_ACCOUNT_REQUIRED")]

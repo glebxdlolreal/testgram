@@ -64,8 +64,7 @@ public static class StarGiftLimits
     {
         if (appConfigHelper == null) return true;
         var mode = appConfigHelper.GetStringValue(ton ? "stargifts_ton_resale" : "stargifts_stars_resale", "default");
-        return !string.Equals(mode, "hidden", StringComparison.OrdinalIgnoreCase) &&
-               !string.Equals(mode, "disabled", StringComparison.OrdinalIgnoreCase);
+        return mode is "default" or "visible" or "enabled";
     }
 
     public static int GetMessageLengthMax(IAppConfigHelper? appConfigHelper) =>

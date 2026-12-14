@@ -564,7 +564,9 @@ public class AppConfigHashTests
                 ["App:AppConfig:stories_posting"] = "premium",
                 ["App:AppConfig:stories_albums_limit"] = "7",
                 ["App:AppConfig:stories_album_stories_limit"] = "25",
-                ["App:AppConfig:channel_profile_bg_icon_level_min"] = "9",
+                ["App:AppConfig:channel_profile_bg_icon_level_min"] = "8",
+                ["App:AppConfig:channel_profile_color_level_min"] = "9",
+                ["App:AppConfig:channel_color_level_min"] = "4",
                 ["App:AppConfig:group_profile_bg_icon_level_min"] = "6",
                 ["App:AppConfig:summarize_enabled"] = "false",
                 ["App:AppConfig:aicompose_tone_prompt_length_max"] = "10",
@@ -649,6 +651,7 @@ public class AppConfigHashTests
         storyConfig.GetAlbumStoriesLimit().ShouldBe(25);
 
         var palette = new PeerColorPaletteProvider(helper);
+        palette.GetOption(7, false)!.ChannelMinLevel.ShouldBe(4);
         palette.GetProfileColorOptions()[0].ChannelMinLevel.ShouldBe(9);
         palette.GetProfileColorOptions()[0].GroupMinLevel.ShouldBe(6);
 

@@ -80,6 +80,7 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
         var maxDepth = config.GetInt32Value("rich_message_max_depth", 16);
         var maxBlocks = config.GetInt32Value("rich_message_max_blocks", 500);
         var maxLength = config.GetInt32Value("rich_message_length_limit", 32768);
+        var maxTableColumns = config.GetInt32Value("rich_message_max_table_cols", 20);
         var maxMedia = config.GetInt32Value("rich_message_max_media", 50);
         foreach (var block in blocks) Inspect(block, 1);
         if (photoRefs.Count + docRefs.Count + emojiIds.Count > maxMedia) throw RichMarkup.Invalid();
@@ -137,6 +138,7 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
             if (node is IPageBlock && ++count > maxBlocks) throw RichMarkup.Invalid();
             switch (node)
             {
+                case TPageTableRow row when row.Cells.Sum(cell => (long)Math.Max(1, cell.Colspan ?? 1)) > maxTableColumns:
                 case TPageBlockPhoto p when !photoIds.Contains(p.PhotoId):
                 case TPageBlockDocument d when !docIds.Contains(d.DocumentId):
                 case TPageBlockVideo v when !docIds.Contains(v.VideoId):

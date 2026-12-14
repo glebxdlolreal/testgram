@@ -35,7 +35,8 @@ public sealed class PaidMessagesPolicyService(
     IContactAppService contactAppService,
     IUserAppService userAppService,
     IMongoDatabase mongoDatabase,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IAppConfigHelper? appConfigHelper = null)
     : IPaidMessagesPolicyService, ITransientDependency
 {
     public async Task<long?> GetRequiredStarsToSendAsync(long senderUserId, long recipientUserId)
@@ -144,6 +145,7 @@ public sealed class PaidMessagesPolicyService(
             return null;
         }
 
+        appConfigHelper?.EnsurePaidMessageAllowed(requiredStars);
         if ((allowPaidStars ?? 0) < requiredStars)
         {
             RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);

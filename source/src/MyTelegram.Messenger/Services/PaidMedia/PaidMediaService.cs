@@ -476,9 +476,7 @@ public sealed class PaidMediaService(
 
     private void ValidateAmountAndMediaList(TInputMediaPaidMedia inputPaidMedia, bool isBotSender)
     {
-        var maxStars = Math.Max(
-            1L,
-            appConfigHelper.GetInt32Value("stars_paid_post_amount_max", (int)PaidMediaHelper.DefaultMaxStarsAmount));
+        var maxStars = appConfigHelper.GetInt32Value("stars_paid_post_amount_max", (int)PaidMediaHelper.DefaultMaxStarsAmount);
 
         if (inputPaidMedia.StarsAmount <= 0 || inputPaidMedia.StarsAmount > maxStars)
         {

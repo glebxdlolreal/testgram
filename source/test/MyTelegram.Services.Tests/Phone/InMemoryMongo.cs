@@ -866,6 +866,9 @@ internal static class BsonQueryEngine
         {
             switch (element.Name)
             {
+                case "$expr":
+                    if (!Truthy(Eval(element.Value, doc, new Dictionary<string, BsonValue>()))) return false;
+                    break;
                 case "$and":
                     if (!element.Value.AsBsonArray.All(x => Matches(doc, x.AsBsonDocument)))
                     {
@@ -1199,6 +1202,8 @@ internal static class BsonQueryEngine
                 var first = Ev(arr[0]);
                 return IsNullish(first) ? Ev(arr[1]) : first;
             }
+            case "$size":
+                return Ev(val).AsBsonArray.Count;
             case "$concatArrays":
             {
                 var result = new BsonArray();

@@ -244,12 +244,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             prevalidatedStoryMedia = await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
         }
 
-        long? paidMessageStars = null;
-        if (toPeer.PeerType == PeerType.User && paidMessagesPolicyService != null)
-        {
-            paidMessageStars = await paidMessagesPolicyService.EnforceAndChargePrivateMessageAsync(
-                input.UserId, toPeer.PeerId, obj.AllowPaidStars);
-        }
+        CreatePollCommand? pendingPoll = null;
         long? pollId = null;
         if (obj.Media is TInputMediaPoll inputMediaPoll)
         {
@@ -259,7 +254,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             }
             pollId = randomHelper.NextInt64();
             inputMediaPoll.Poll.Id = pollId.Value;
-            await CreatePollAsync(input.UserId, toPeer, inputMediaPoll);
+            pendingPoll = PreparePoll(input.UserId, toPeer, inputMediaPoll);
         }
 
         if (obj.Media is TInputMediaTodo inputMediaTodo)
@@ -281,6 +276,21 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         {
             await ValidateInvoiceAsync(input.UserId, inputMediaInvoice);
         }
+
+        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
+        long? paidMessageStars = null;
+        if (toPeer.PeerType == PeerType.User && paidMessagesPolicyService != null)
+        {
+            paidMessageStars = await paidMessagesPolicyService.EnforceAndChargePrivateMessageAsync(
+                input.UserId, toPeer.PeerId, obj.AllowPaidStars);
+        }
+        if (toPeer.PeerType == PeerType.Channel)
+        {
+            var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
+                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender, appConfigHelper);
+            paidMessageStars = chargedStars ?? paidMessageStars;
+        }
+        if (pendingPoll != null) await commandBus.PublishAsync(pendingPoll);
 
         var ownerPeerId = toPeer.PeerType == PeerType.Channel ? toPeer.PeerId : input.UserId;
         int? preallocatedMessageId = null;
@@ -322,14 +332,6 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
                 preallocatedMessageId = (int)await idGenerator.NextIdAsync(IdType.MessageId, ownerPeerId);
             }
         }
-        if (toPeer.PeerType == PeerType.Channel)
-        {
-            var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender);
-            paidMessageStars = chargedStars ?? paidMessageStars;
-        }
-
-        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeer.PeerType);
 
         // "For invoice messages, the message will also have a replyInlineMarkup keyboard attached to
         // it. The first button of the keyboard will always be a keyboardButtonBuy button."
@@ -508,7 +510,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         MessageLengthHelper.ValidateCaption(caption, sender?.Premium ?? false, appConfigHelper);
     }
 
-    private async Task CreatePollAsync(long creatorUserId, Peer toPeer, TInputMediaPoll inputMediaPoll)
+    private CreatePollCommand PreparePoll(long creatorUserId, Peer toPeer, TInputMediaPoll inputMediaPoll)
     {
         var poll = inputMediaPoll.Poll;
         var questionMax = appConfigHelper?.GetInt32Value("poll_question_length_max", PollQuestionMaxLength) ?? PollQuestionMaxLength;
@@ -528,7 +530,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             RpcErrors.RpcErrors400.PollAnswersInvalid.ThrowRpcError();
         }
 
-        if (answersMax > 0 && poll.Answers.Count > answersMax)
+        if (poll.Answers.Count > answersMax)
         {
             RpcErrors.RpcErrors400.OptionsTooMuch.ThrowRpcError();
         }
@@ -559,11 +561,13 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         // close_period is relative ("close 30s from now"), close_date is absolute. Store an
         // absolute deadline either way so the auto-close service has a single field to scan.
         var closeDate = poll.CloseDate;
-        if (poll.ClosePeriod.HasValue && closeDate == null)
+        if (poll.ClosePeriod.HasValue)
         {
+            if (closeDate.HasValue || poll.ClosePeriod < MyTelegramConsts.MinPollClosePeriod || poll.ClosePeriod > closePeriodMax)
+                RpcErrors.RpcErrors400.PollOptionInvalid.ThrowRpcError();
             closeDate = CurrentDate + poll.ClosePeriod.Value;
         }
-        else if (closeDate.HasValue && !poll.ClosePeriod.HasValue)
+        else if (closeDate.HasValue)
         {
             var delta = closeDate.Value - CurrentDate;
             if (delta < MyTelegramConsts.MinPollClosePeriod || delta > closePeriodMax)
@@ -573,7 +577,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         }
 
         var tPoll = poll as TPoll;
-        var command = new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, inputMediaPoll.Poll.PublicVoters, poll.Question.Text, poll.Answers.Select((p, index) => new PollAnswer(p.Text.Text, index.ToString(), p.Text.Entities.ToBytes())).ToList(), inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(), inputMediaPoll.Solution, solutionEntities, questionEntities, creatorUserId,
+        return new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, inputMediaPoll.Poll.PublicVoters, poll.Question.Text, poll.Answers.Select((p, index) => new PollAnswer(p.Text.Text, index.ToString(), p.Text.Entities.ToBytes())).ToList(), inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(), inputMediaPoll.Solution, solutionEntities, questionEntities, creatorUserId,
             poll.ClosePeriod,
             closeDate,
             tPoll?.OpenAnswers ?? false,
@@ -582,6 +586,5 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             tPoll?.HideResultsUntilClose ?? false,
             answersMax,
             closePeriodMax);
-        await commandBus.PublishAsync(command);
     }
 }

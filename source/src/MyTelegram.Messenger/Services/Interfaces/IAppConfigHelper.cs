@@ -5,6 +5,8 @@ public interface IAppConfigHelper
 
     int GetAppConfigHash();
 
+    (IJSONValue Config, int Hash) GetSnapshot() => (GetAppConfig(), GetAppConfigHash());
+
     bool HasExplicitOverride(string key) => false;
 
     event Action<int>? ConfigChanged

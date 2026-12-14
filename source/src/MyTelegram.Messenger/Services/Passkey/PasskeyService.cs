@@ -47,9 +47,9 @@ public class PasskeyService(
     {
         get
         {
-            var fallback = options.CurrentValue.PasskeysAccountPasskeysMax <= 0 ? 20 : options.CurrentValue.PasskeysAccountPasskeysMax;
+            var fallback = options.CurrentValue.PasskeysAccountPasskeysMax;
             var configured = appConfigHelper?.GetInt32Value("passkeys_account_passkeys_max", fallback) ?? fallback;
-            return configured <= 0 ? fallback : configured;
+            return Math.Max(0, configured);
         }
     }
 

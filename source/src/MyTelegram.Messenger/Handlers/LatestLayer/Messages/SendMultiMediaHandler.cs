@@ -114,6 +114,18 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
             ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(toPeerForPaid.PeerId))
             : null;
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
+        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeerForPaid.PeerType);
+
+        var fastCaptionLimit = MessageLengthHelper.GetFastPathCaptionLimit(appConfigHelper);
+        if (obj.MultiMedia.Any(p => p.Message?.Length > fastCaptionLimit))
+        {
+            var sender = await userAppService.GetAsync(input.UserId);
+            foreach (var item in obj.MultiMedia)
+            {
+                MessageLengthHelper.ValidateCaption(item.Message, sender?.Premium ?? false, appConfigHelper);
+            }
+        }
+
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeerForPaid, obj.ReplyTo);
 
         var prevalidatedStoryMedia = new IMessageMedia?[obj.MultiMedia.Count];
@@ -174,23 +186,11 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         if (toPeerForPaid.PeerType == PeerType.Channel)
         {
             var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input, toPeerForPaid, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender);
+                input, toPeerForPaid, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender, appConfigHelper);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
         var sendAs = peerHelper.GetPeer(obj.SendAs, input.UserId);
-        var effect = await messageEffectAppService.ValidateEffectAsync(obj.Effect, input.UserId, toPeerForPaid.PeerType);
-
-        var fastCaptionLimit = MessageLengthHelper.GetFastPathCaptionLimit(appConfigHelper);
-        if (obj.MultiMedia.Any(p => p.Message?.Length > fastCaptionLimit))
-        {
-            var sender = await userAppService.GetAsync(input.UserId);
-            foreach (var item in obj.MultiMedia)
-            {
-                MessageLengthHelper.ValidateCaption(item.Message, sender?.Premium ?? false, appConfigHelper);
-            }
-        }
-
         var inputs = new List<SendMessageInput>();
         for (var i = 0; i < obj.MultiMedia.Count; i++)
         {

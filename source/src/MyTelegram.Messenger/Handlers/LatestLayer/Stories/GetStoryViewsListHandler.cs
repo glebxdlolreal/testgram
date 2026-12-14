@@ -30,7 +30,8 @@ internal sealed class GetStoryViewsListHandler(
     IFileReferenceHelper? fileReferenceHelper = null,
     IPublicForwardStore? publicForwardStore = null,
     IMessageConverterService? messageConverterService = null,
-    IChatConverterService? chatConverterService = null)
+    IChatConverterService? chatConverterService = null,
+    IStoryConfigProvider? config = null)
     : RpcResultObjectHandler<RequestGetStoryViewsList, IStoryViewsList>
 {
     private const int MaxLimit = 100;
@@ -60,6 +61,10 @@ internal sealed class GetStoryViewsListHandler(
         {
             RpcErrors.RpcErrors400.StoryIdInvalid.ThrowRpcError();
         }
+
+        if (StoryViewerWindow.Expired(story!, CurrentDate, config) &&
+            (await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId)))?.Premium != true)
+            RpcErrors.RpcErrors400.PremiumAccountRequired.ThrowRpcError();
 
         var views = await _storyViewsCollection
             .Find(Builders<BsonDocument>.Filter.And(
