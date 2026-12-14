@@ -2,6 +2,9 @@
 """
 Sticker-set seeder for MyTelegram server.
 
+Run from scripts/. Use --set SHORT_NAME on both commands to update one pack
+without rebuilding shared emoji categories, keywords, featured lists or promo data.
+
 Usage:
   1. Download ALL sticker files from Telegram:
        TG_API_ID=... TG_API_HASH=... TG_PHONE=... python3 seed_stickers.py --download
@@ -13,6 +16,7 @@ Usage:
        MINIO_SECRET_KEY=... \
        python3 seed_stickers.py --import
 """
+import argparse
 import asyncio
 import io
 import json
@@ -63,6 +67,10 @@ EXTRA_SHORT_NAME_TARGETS = [
     "tg_placeholders_android",
     "tg_superplaceholders_android_2",
     "UtyaDuck",
+    "Utya3D",           # Android WearAuthSheet
+    "StaticEmoji",      # Android GroupCallActivity and LocationMarker
+    "FestiveFontEmoji",  # Birthday digits on Android, iOS, macOS, Desktop, Web A and Unigram
+    "Redo_edc21keMa",   # Unigram QrCodePopup, empty gifts animation
 ]
 
 MIME_TO_EXT = {
@@ -227,7 +235,7 @@ async def fetch_sticker_set(
     slug: Optional[str] = None,
     input_stickerset_type: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    from telethon.tl import functions
+    from telethon.tl import functions, types
 
     try:
         result = await client(functions.messages.GetStickerSetRequest(stickerset=input_set, hash=0))
@@ -265,6 +273,8 @@ async def fetch_sticker_set(
 
         docs.append({
             "doc_id": doc.id,
+            "alt": next((a.alt for a in doc.attributes if isinstance(
+                a, (types.DocumentAttributeSticker, types.DocumentAttributeCustomEmoji))), None),
             "access_hash": doc.access_hash,
             "mime": doc.mime_type,
             "size": doc.size,
@@ -313,7 +323,7 @@ async def fetch_sticker_set(
     }
 
 
-async def cmd_download():
+async def cmd_download(target_set=None):
     from telethon import TelegramClient
     from telethon.tl import functions, types
 
@@ -328,14 +338,6 @@ async def cmd_download():
     downloaded_count = 0
     skipped_count = 0
     processed_keys = set()
-
-    # Check if --set argument is provided
-    import sys
-    target_set = None
-    for i, arg in enumerate(sys.argv):
-        if arg == "--set" and i + 1 < len(sys.argv):
-            target_set = sys.argv[i + 1]
-            break
 
     if target_set:
         print(f"\n=== Fetching single sticker set: {target_set} ===")
@@ -883,7 +885,7 @@ def infer_set_flags(entry: Dict[str, Any]) -> Dict[str, Any]:
         "StatusPack": "inputStickerSetEmojiDefaultStatuses",
         "Topics": "inputStickerSetEmojiDefaultTopicIcons",
     }.get(entry.get("short_name") or "", "")
-    is_custom_emoji = bool(entry.get("is_custom_emoji")) or input_stickerset_type in {
+    is_custom_emoji = bool(entry.get("emojis") or entry.get("is_custom_emoji")) or input_stickerset_type in {
         "inputStickerSetEmojiDefaultStatuses",
         "inputStickerSetEmojiDefaultTopicIcons",
         "inputStickerSetEmojiChannelDefaultStatuses",
@@ -976,7 +978,7 @@ def normalize_manifest(manifest: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return normalized
 
 
-def cmd_import():
+def cmd_import(target_set=None):
     import pymongo
     from minio import Minio
 
@@ -987,7 +989,12 @@ def cmd_import():
         print(f"ERROR: Manifest file {MANIFEST_FILE} not found. Run --download first.")
         return
 
-    manifest = normalize_manifest(json.loads(MANIFEST_FILE.read_text()))
+    manifest = json.loads(MANIFEST_FILE.read_text())
+    if target_set:
+        manifest = [e for e in manifest if e["short_name"].casefold() == target_set.casefold()]
+        if len(manifest) != 1:
+            raise SystemExit(f"Expected one set named {target_set} in {MANIFEST_FILE}")
+    manifest = normalize_manifest(manifest)
     minio = Minio(MINIO_ENDPOINT, access_key=MINIO_ACCESS_KEY,
                   secret_key=MINIO_SECRET_KEY, secure=False)
 
@@ -1023,7 +1030,9 @@ def cmd_import():
             p = Path(doc["file"])
             mime = doc.get("mime", "application/octet-stream")
             thumb_files = doc.get("thumb_files") or {}
-            alt = extract_doc_alt(entry, doc_id)
+            alt = doc.get("alt")
+            if alt is None:  # Legacy manifests only recorded pack emoticons.
+                alt = extract_doc_alt(entry, doc_id)
             if entry.get("is_custom_emoji"):
                 primary_attribute = build_custom_emoji_attribute(set_id, set_access_hash, alt, entry.get("free", False), entry.get("text_color", False))
             else:
@@ -1147,15 +1156,21 @@ def cmd_import():
         )
         print(f"  Upserted sticker set {set_id} ({len(doc_ids)} docs)")
 
-    update_metadata_collections(db, manifest)
+    if not target_set:
+        update_metadata_collections(db, manifest)
     print("\nDone!")
 
 
 if __name__ == "__main__":
-    import sys
-    if "--download" in sys.argv:
-        asyncio.run(cmd_download())
-    elif "--import" in sys.argv:
-        cmd_import()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--download", action="store_true")
+    mode.add_argument("--import", action="store_true")
+    parser.add_argument("--set", dest="target_set", metavar="SHORT_NAME", type=str.strip)
+    args = parser.parse_args()
+    if args.target_set == "":
+        parser.error("--set requires a non-empty short name")
+    if args.download:
+        asyncio.run(cmd_download(args.target_set))
     else:
-        print(__doc__)
+        cmd_import(args.target_set)
