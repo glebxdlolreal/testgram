@@ -254,10 +254,11 @@ public partial class BotFatherBotService
         "https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once";
 
     /// <summary>The text explaining why paid broadcasts cannot be turned on, or null when they can.</summary>
-    private async Task<string?> GetPaidBroadcastProblemAsync(BsonDocument bot)
+    private async Task<string?> GetPaidBroadcastProblemAsync(BsonDocument bot, bool refreshProfile = true)
     {
         var botUserId = BotUserIdOf(bot);
-        var mau = await botBroadcastLimiter.CountMonthlyActiveUsersAsync(botUserId);
+        var mau = refreshProfile ? await botBroadcastLimiter.CountMonthlyActiveUsersAsync(botUserId)
+            : await botBroadcastLimiter.ReadMonthlyActiveUsersAsync(botUserId);
         if (mau < BotBroadcastLimiter.MinMonthlyActiveUsers)
         {
             return "Paid Broadcast cannot be enabled because the MAU is too low.\n" +
@@ -314,16 +315,13 @@ public partial class BotFatherBotService
         long? contactUserId)
     {
         var recipientId = contactUserId ?? await ResolveUserNameAsync(text);
-        var problem = recipientId is > 0
-            ? await GetTransferProblemAsync(fromUserId, bot, recipientId.Value)
-            : "Sorry, I couldn't find this user. Please share their contact or send their username.";
+        var (recipient, problem) = await CheckTransferAsync(fromUserId, bot, recipientId ?? 0);
         if (problem != null)
         {
             await SendAsync(input, fromUserId, problem);
             return;
         }
 
-        var recipient = await GetBotUserAsync(recipientId!.Value);
         var username = BotUsername(bot);
         await ClearStateAsync(fromUserId);
         await SendAsync(input, fromUserId,
@@ -344,17 +342,17 @@ public partial class BotFatherBotService
     }
 
     /// <summary>Why <paramref name="recipientId"/> cannot take the bot, or null when they can.</summary>
-    private async Task<string?> GetTransferProblemAsync(long ownerId, BsonDocument bot, long recipientId)
+    private async Task<(BsonDocument? Recipient, string? Problem)> CheckTransferAsync(long ownerId, BsonDocument bot, long recipientId)
     {
-        var recipient = await GetBotUserAsync(recipientId);
+        var recipient = recipientId <= 0 || PeerKindHelper.IsSystemUserId(recipientId) ? null : await GetBotUserAsync(recipientId);
         if (recipient == null || GetBool(recipient, "Bot") || GetBool(recipient, "IsDeleted"))
         {
-            return "Sorry, I couldn't find this user. Please share their contact or send their username.";
+            return (null, "Sorry, I couldn't find this user. Please share their contact or send their username.");
         }
 
         if (recipientId == ownerId)
         {
-            return "You already own this bot. Please choose another user.";
+            return (null, "You already own this bot. Please choose another user.");
         }
 
         var interacted = await mongoDatabase.GetCollection<BsonDocument>("eventflow-dialogreadmodel")
@@ -363,15 +361,15 @@ public partial class BotFatherBotService
             .AnyAsync();
         if (!interacted)
         {
-            return "Sorry, you can only transfer a bot to a user who has interacted with it at least once.";
+            return (null, "Sorry, you can only transfer a bot to a user who has interacted with it at least once.");
         }
 
         if (await IsAtBotLimitAsync(recipientId) != null)
         {
-            return "Sorry, this user already has the maximum number of bots.";
+            return (null, "Sorry, this user already has the maximum number of bots.");
         }
 
-        return null;
+        return (recipient, null);
     }
 
     public async Task CheckCallbackPasswordAsync(IRequestInput input, string data, IInputCheckPasswordSRP? password)
@@ -405,7 +403,7 @@ public partial class BotFatherBotService
     private async Task DoTransferAsync(IRequestInput input, long fromUserId, int msgId, BsonDocument bot, long recipientId)
     {
         // Checked again: the confirmation can be pressed long after it was sent.
-        var problem = await GetTransferProblemAsync(fromUserId, bot, recipientId);
+        var (recipient, problem) = await CheckTransferAsync(fromUserId, bot, recipientId);
         if (problem != null)
         {
             await EditMessageAsync(input, fromUserId, msgId, problem, null);
@@ -413,14 +411,19 @@ public partial class BotFatherBotService
         }
 
         var botUserId = BotUserIdOf(bot);
-        await mongoDatabase.GetCollection<BsonDocument>(BotCollection).UpdateOneAsync(
-            new BsonDocument("BotUserId", botUserId), new BsonDocument("$set", new BsonDocument("OwnerId", recipientId)));
+        var changed = await mongoDatabase.GetCollection<BsonDocument>(BotCollection).UpdateOneAsync(
+            new BsonDocument { ["BotUserId"] = botUserId, ["OwnerId"] = fromUserId },
+            new BsonDocument("$set", new BsonDocument("OwnerId", recipientId)));
+        if (changed.MatchedCount != 1)
+        {
+            await EditMessageAsync(input, fromUserId, msgId, "You no longer own this bot.", null);
+            return;
+        }
         await mongoDatabase.GetCollection<BsonDocument>("bot-owners").UpdateManyAsync(
             new BsonDocument("BotId", botUserId), new BsonDocument("$set", new BsonDocument("OwnerId", recipientId)));
         await UpdateBotUserAsync(botUserId, Builders<BsonDocument>.Update.Set("CreatorUserId", recipientId));
         await ClearStateAsync(fromUserId);
 
-        var recipient = await GetBotUserAsync(recipientId);
         var owner = await GetBotUserAsync(fromUserId);
         var username = BotUsername(bot);
         await EditMessageAsync(input, fromUserId, msgId,

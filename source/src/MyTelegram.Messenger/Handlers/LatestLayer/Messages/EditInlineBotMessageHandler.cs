@@ -99,7 +99,8 @@ internal sealed class EditInlineBotMessageHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
-        if (messageReadModel!.ViaBotId.HasValue && messageReadModel.ViaBotId.Value != input.UserId)
+        if ((messageReadModel!.ViaBotId ?? messageReadModel.SenderUserId) != input.UserId ||
+            (messageReadModel.BotInlineId ?? messageReadModel.GuestInlineId) is int bound && bound != inlineMessageId)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -221,11 +222,6 @@ internal sealed class EditInlineBotMessageHandler(
         // SendInlineBotResultHandler dispatches asynchronously via SendWebViewMessageCommandEvent,
         // so the first edit resolves the created message by owner/peer/sender/bot/date and caches
         // its MessageId back in inline_bot_messages for subsequent edits.
-        var claimedIds = await inlineBotMessageStore.GetClaimedMessageIdsAsync(
-            record.OwnerPeerId,
-            record.ToPeerId,
-            record.BotUserId);
-
         var filterBuilder = Builders<BsonDocument>.Filter;
         var filters = new List<FilterDefinition<BsonDocument>>
         {
@@ -235,10 +231,15 @@ internal sealed class EditInlineBotMessageHandler(
             filterBuilder.Eq("ViaBotId", record.BotUserId),
             filterBuilder.Gte("Date", record.Date - 5)
         };
-
-        if (claimedIds.Count > 0)
+        if (record.MessageId < 0)
+            filters.Add(filterBuilder.Eq(record.MessageId == InlineBotMessageStore.PendingInline ? "BotInlineId" : "GuestInlineId", record.InlineMessageId));
+        else
         {
-            filters.Add(filterBuilder.Nin("MessageId", claimedIds));
+            // Only legacy sends lacked a correlation id.
+            filters.Add(filterBuilder.Eq("GuestInlineId", BsonNull.Value));
+            filters.Add(filterBuilder.Eq("BotInlineId", BsonNull.Value));
+            var claimedIds = await inlineBotMessageStore.GetClaimedMessageIdsAsync(record.OwnerPeerId, record.ToPeerId, record.BotUserId);
+            if (claimedIds.Count > 0) filters.Add(filterBuilder.Nin("MessageId", claimedIds));
         }
 
         var doc = await mongoDatabase.GetCollection<BsonDocument>(MessagesCollectionName)

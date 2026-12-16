@@ -10,6 +10,13 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// </summary>
 internal static class BotCommandScopeHelper
 {
+    internal static TBotCommand ToCommand(BsonDocument row) => new()
+    {
+        Command = row.GetValue("Command", "").AsString,
+        Description = row.GetValue("Description", "").AsString,
+        Ephemeral = row.GetValue("Ephemeral", false).ToBoolean()
+    };
+
     public static (string ScopeType, long? PeerId, long? UserId) ResolveScope(
         IRequestInput input,
         IBotCommandScope scope)

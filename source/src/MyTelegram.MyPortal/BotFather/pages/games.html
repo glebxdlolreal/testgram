@@ -1,0 +1,34 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <div style="--icon: var(--image-url-games)" class="tm-main-intro-picture tm-accent-icon"></div>
+      <h1 class="tm-main-intro-header">Games</h1>
+      <p class="tm-main-intro-text" style="max-width: 312px;">
+        You can create&nbsp;HTML5 games&nbsp;for users to play solo or to compete against each other in groups and&nbsp;chats. <a href="https://core.telegram.org/bots/games" target="_blank" rel="noopener">Read more</a>
+      </p>
+    </section>
+    <form class="tm-section">
+      <div class="tm-table-wrap">
+        <div class="tm-row tm-row-toggle" data-field="inline">
+          <span>Inline Mode</span>
+          <div style="flex-grow: 1"></div>
+          <div class="tm-toggle ">
+            <div class="tm-toggle-handle"></div>
+          </div>
+        </div>
+      </div>
+      <p class="help-text link-chevrons">Inline mode is mandatory for HTML5 games. This lets users access your bot from any chat on Telegram by typing its username. <a href="https://core.telegram.org/bots/features#inline-requests" target="_blank" rel="noopener">Read more</a></p>
+    </form>
+    <form class="tm-section tm-menu-items tr-enter hidden">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          My Games
+        </h2>
+      </div>
+      <div class="tm-game-list">
+        <a class="tm-row tm-row-add" href="/botfather/bot/{ID}/gamescreate"><span class="tm-icon"></span><span>Create a New Game</span></a>
+
+      </div>
+    </form>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

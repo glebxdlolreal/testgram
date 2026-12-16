@@ -289,20 +289,19 @@ public sealed class BotCustomRequestRouter(
             .Find(filter)
             .FirstOrDefaultAsync();
 
-        var commands = new List<Dictionary<string, string>>();
+        var commands = new List<Dictionary<string, object>>();
         if (doc != null && doc.TryGetValue("Commands", out var arr) && arr.IsBsonArray)
         {
-            foreach (var item in arr.AsBsonArray)
+            foreach (var item in arr.AsBsonArray.OfType<BsonDocument>())
             {
-                if (item.IsBsonDocument)
+                var command = BotCommandScopeHelper.ToCommand(item);
+                var fields = new Dictionary<string, object>
                 {
-                    var cmdDoc = item.AsBsonDocument;
-                    commands.Add(new Dictionary<string, string>
-                    {
-                        ["command"] = cmdDoc.GetValue("Command", string.Empty).AsString,
-                        ["description"] = cmdDoc.GetValue("Description", string.Empty).AsString
-                    });
-                }
+                    ["command"] = command.Command,
+                    ["description"] = command.Description
+                };
+                if (command.Ephemeral) fields["is_ephemeral"] = true;
+                commands.Add(fields);
             }
         }
 

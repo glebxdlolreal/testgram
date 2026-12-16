@@ -58,18 +58,18 @@ internal sealed class SendStarsFormHandler(
             await botInvoicePaymentService.CanHandleAsync(input, obj.Invoice))
         {
             await ValidateBotSubscriptionFormAsync(input, obj);
-            return await botInvoicePaymentService.PayAsync(input, obj.Invoice, requestedInfoId: null, shippingOptionId: null);
+            return await botInvoicePaymentService.PayAsync(input, obj.Invoice, requestedInfoId: null, shippingOptionId: null, formId: obj.FormId);
         }
 
         if (obj.Invoice is TInputInvoiceChatInviteSubscription subscriptionInvoice)
             return await HandleChatInviteSubscriptionAsync(input, obj.FormId, subscriptionInvoice);
 
         if (obj.Invoice is TInputInvoiceBusinessBotTransferStars transferInvoice)
-            return await BusinessBotStarsTransfer.TransferAsync(mongoDatabase, objectMessageSender, input, transferInvoice);
+            return await BusinessBotStarsTransfer.TransferAsync(mongoDatabase, objectMessageSender, input, transferInvoice, obj.FormId);
 
         if (obj.Invoice is TInputInvoicePremiumGiftStars premiumStars)
         {
-            return await HandlePremiumGiftStarsAsync(input, premiumStars);
+            return await HandlePremiumGiftStarsAsync(input, premiumStars, obj.FormId);
         }
 
         if (StarGiftCheckout.Handles(obj.Invoice))
@@ -179,8 +179,7 @@ internal sealed class SendStarsFormHandler(
 
     /// <summary>
     /// A bot subscription is bought with the form getPaymentForm issued for its invoice link, so a
-    /// stale form or a changed price is refused before anything is charged. One-off invoices keep
-    /// accepting any form id. See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
+    /// stale form or a changed price is refused before anything is charged.
     /// </summary>
     private async Task ValidateBotSubscriptionFormAsync(IRequestInput input, RequestSendStarsForm obj)
     {
@@ -207,7 +206,7 @@ internal sealed class SendStarsFormHandler(
     /// Gifts Telegram Premium paid for with Stars, the flow unofficial clients are told to use.
     /// See https://corefork.telegram.org/api/premium#gifting-telegram-premium
     /// </summary>
-    private async Task<IPaymentResult> HandlePremiumGiftStarsAsync(IRequestInput input, TInputInvoicePremiumGiftStars invoice)
+    private async Task<IPaymentResult> HandlePremiumGiftStarsAsync(IRequestInput input, TInputInvoicePremiumGiftStars invoice, long formId)
     {
         var period = premiumOptions.Value.FindGift(invoice.Months);
         if (period == null || period.AmountStars <= 0)
@@ -239,10 +238,8 @@ internal sealed class SendStarsFormHandler(
         await premiumPurchaseGate.EnsureAllowedAsync(input.UserId, recipientUserId);
 
         var price = period!.AmountStars;
-        if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, input.UserId, price))
-        {
-            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-        }
+        await PaidMediaPaymentForms.ConsumeAndDebitAsync(mongoDatabase, input.UserId, formId,
+            PaidMediaPaymentForms.PremiumGift(recipientUserId, invoice.Months), price);
 
         try
         {
@@ -252,13 +249,12 @@ internal sealed class SendStarsFormHandler(
         {
             // Nothing was delivered, so nothing is owed.
             await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, price);
+            await PaidMediaPaymentForms.ReleaseAsync(mongoDatabase, formId);
             throw;
         }
 
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price,
             title: $"Premium gift ({invoice.Months} months)", peerUserId: recipientUserId, premiumGiftMonths: invoice.Months);
-        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
-
         // The service message reaches the chat through the usual push once it is created.
         return new TPaymentResult
         {

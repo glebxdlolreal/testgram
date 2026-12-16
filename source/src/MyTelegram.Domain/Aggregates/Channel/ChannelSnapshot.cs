@@ -54,7 +54,9 @@ public class ChannelSnapshot(
     string? mainProfileTab = null,
     bool gigagroup = false,
     bool joinToSend = false,
-    bool signatureProfilesEnabled = false
+    bool signatureProfilesEnabled = false,
+    long? guardBotId = null,
+    bool applyToInvites = false
 )
     : ISnapshot
 {
@@ -114,6 +116,8 @@ public class ChannelSnapshot(
     public EmojiStatus? EmojiStatus { get; } = emojiStatus;
     public bool ParticipantsHidden { get; } = participantsHidden;
     public bool JoinRequest { get; } = joinRequest;
+    public long? GuardBotId { get; } = guardBotId;
+    public bool ApplyToInvites { get; } = applyToInvites;
     public PeerColor? ProfileColor { get; } = profileColor;
 
     /// <summary>

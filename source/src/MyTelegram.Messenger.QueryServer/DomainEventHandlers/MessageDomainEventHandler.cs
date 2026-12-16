@@ -29,7 +29,8 @@ public partial class MessageDomainEventHandler(
     IPhotoAppService photoAppService,
     MessagePushDataBuilder pushDataBuilder,
     IMongoDatabase mongoDatabase,
-    MyTelegram.Messenger.Services.Bots.IBotGroupPrivacyFilter botGroupPrivacyFilter)
+    MyTelegram.Messenger.Services.Bots.IBotGroupPrivacyFilter botGroupPrivacyFilter,
+    MyTelegram.Messenger.Services.Bots.IGuestChatDispatcher guestChats)
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
             idGenerator,
@@ -637,6 +638,11 @@ public partial class MessageDomainEventHandler(
     private async Task HandleSendMessageAsync(SendOutboxMessageCompletedSagaEvent aggregateEvent)
     {
         var item = aggregateEvent.MessageItem;
+        foreach (var sent in aggregateEvent.MessageItems)
+        {
+            try { await guestChats.DispatchAsync(sent); }
+            catch (Exception error) { logger.LogError(error, "Guest chat dispatch failed for message {MessageId}", sent.MessageId); }
+        }
         if (item.ToPeer.PeerType == PeerType.Channel)
         {
             await HandleSendMessageToChannelAsync(aggregateEvent);

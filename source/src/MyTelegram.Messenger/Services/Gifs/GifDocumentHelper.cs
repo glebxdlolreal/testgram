@@ -13,6 +13,15 @@ public static class GifDocumentHelper
 {
     public const string Mp4MimeType = "video/mp4";
 
+    /// <summary>Whether sendMedia and uploadMedia must generate a preview outside the native file server.</summary>
+    public static bool NeedsServerPreview(TInputMediaUploadedDocument upload) =>
+        upload is { Thumb: null, VideoCover: null, ForceFile: false } &&
+        string.Equals(upload.MimeType, Mp4MimeType, StringComparison.OrdinalIgnoreCase) &&
+        upload.Attributes.Any(a => a is TDocumentAttributeAnimated) &&
+        upload.Attributes.Any(a => a is TDocumentAttributeVideo { RoundMessage: false }) &&
+        upload.Attributes.All(a => a is TDocumentAttributeAnimated or TDocumentAttributeFilename
+            or TDocumentAttributeVideo { RoundMessage: false });
+
     /// <summary>True when the document is a GIF as clients define it: MPEG4 plus the animated flag.</summary>
     public static bool IsAnimatedMp4(IDocumentReadModel? document)
     {

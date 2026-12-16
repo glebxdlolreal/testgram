@@ -87,8 +87,10 @@ internal sealed class GetStarsRevenueStatsHandler(
         }
         else
         {
-            current = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, wallet.PeerId);
-            overall = await StarsBalanceHelper.GetOverallRevenueAsync(mongoDatabase, wallet.PeerId);
+            var balance = await StarsBalanceHelper.GetAmountAsync(mongoDatabase, wallet.PeerId);
+            var revenue = await StarsBalanceHelper.GetRevenueAmountAsync(mongoDatabase, wallet.PeerId);
+            (current, currentNanos) = (balance.Amount, balance.Nanos);
+            (overall, overallNanos) = (revenue.Amount, revenue.Nanos);
             graph = await BuildUserStarsRevenueGraphAsync(wallet.PeerId, obj.Dark, nowUnix);
         }
 

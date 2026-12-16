@@ -47,6 +47,8 @@ public interface IInlineBotMessageStore
     /// </summary>
     Task<InlineBotMessageRecord?> GetAsync(int inlineMessageId);
 
+    Task<TInputBotInlineMessageID64> GetCallbackIdAsync(long botId, IMessageReadModel source, int dcId);
+
     /// <summary>
     /// Records the resolved EventFlow chat <paramref name="messageId"/> once created asynchronously
     /// by the command server.
@@ -64,6 +66,8 @@ public sealed class InlineBotMessageStore(IMongoDatabase mongoDatabase)
     : IInlineBotMessageStore, ISingletonDependency
 {
     public const string CollectionName = "inline_bot_messages";
+    // MessageId = 0 is a legacy send, -1 a guest reply. New inline sends carry their own id.
+    public const int PendingInline = -2;
     private const string CountersCollectionName = "counters";
     private const string CounterId = "inline_bot_message_id";
 
@@ -108,6 +112,51 @@ public sealed class InlineBotMessageStore(IMongoDatabase mongoDatabase)
             Id = inlineMessageId,
             AccessHash = accessHash
         };
+    }
+
+    public async Task<TInputBotInlineMessageID64> GetCallbackIdAsync(long botId, IMessageReadModel source, int dcId)
+    {
+        if ((source.BotInlineId ?? source.GuestInlineId) is int bound)
+        {
+            var record = await GetAsync(bound);
+            if (record == null || record.BotUserId != botId || record.OwnerPeerId != source.OwnerPeerId ||
+                record.SenderUserId != source.SenderUserId || record.ToPeerId != source.ToPeerId || record.ToPeerType != source.ToPeerType ||
+                record.MessageId > 0 && record.MessageId != source.MessageId)
+                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            return new TInputBotInlineMessageID64 { Id = bound, OwnerId = source.OwnerPeerId,
+                DcId = record!.DcId, AccessHash = record.AccessHash };
+        }
+
+        // Use the unique Mongo _id to converge concurrent first presses on one callback id.
+        var filter = new BsonDocument("_id", $"callback:{botId}:{source.OwnerPeerId}:{source.MessageId}");
+        var doc = await Collection.Find(filter).FirstOrDefaultAsync();
+        if (doc == null)
+        {
+            var update = Builders<BsonDocument>.Update.SetOnInsert("InlineMessageId", await NextInlineMessageIdAsync())
+                .SetOnInsert("DcId", dcId > 0 ? dcId : 2).SetOnInsert("AccessHash", GenerateAccessHash())
+                .SetOnInsert("BotUserId", botId).SetOnInsert("OwnerPeerId", source.OwnerPeerId)
+                .SetOnInsert("ToPeerType", (int)source.ToPeerType).SetOnInsert("ToPeerId", source.ToPeerId)
+                .SetOnInsert("MessageId", source.MessageId).SetOnInsert("SenderUserId", source.SenderUserId)
+                .SetOnInsert("Date", source.Date);
+            try
+            {
+                doc = await Collection.FindOneAndUpdateAsync(filter, update,
+                    new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After });
+            }
+            catch (MongoException exception) when (exception is MongoCommandException { Code: 11000 }
+                or MongoWriteException { WriteError.Category: ServerErrorCategory.DuplicateKey })
+            {
+                // A concurrent first callback may have inserted the stable _id after our initial read.
+                doc = await Collection.Find(filter).FirstOrDefaultAsync();
+                if (doc == null) throw;
+            }
+        }
+        if (GetInt64(doc, "BotUserId") != botId || GetInt64(doc, "OwnerPeerId") != source.OwnerPeerId ||
+            GetInt64(doc, "ToPeerId") != source.ToPeerId || GetInt32(doc, "MessageId") != source.MessageId ||
+            GetInt32(doc, "ToPeerType") != (int)source.ToPeerType || GetInt64(doc, "SenderUserId") != source.SenderUserId)
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        return new TInputBotInlineMessageID64 { Id = GetInt32(doc, "InlineMessageId"), OwnerId = source.OwnerPeerId,
+            DcId = GetInt32(doc, "DcId"), AccessHash = GetInt64(doc, "AccessHash") };
     }
 
     public async Task<InlineBotMessageRecord?> GetAsync(int inlineMessageId)

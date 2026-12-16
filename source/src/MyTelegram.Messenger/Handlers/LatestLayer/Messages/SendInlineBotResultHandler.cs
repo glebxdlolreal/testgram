@@ -75,6 +75,7 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         var botId = GetInt64(stored!, "bot_id");
+        await BotCommunication.CheckAccessAsync(mongoDatabase, botId, input.UserId);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer.PeerType == PeerType.User && peer.PeerId != input.UserId)
         {
@@ -105,6 +106,15 @@ internal sealed class SendInlineBotResultHandler(
             : InlineResultConverter.GetMessageText(sendMessage);
         var entities = InlineResultConverter.GetMessageEntities(sendMessage);
         var replyMarkup = InlineResultConverter.GetReplyMarkup(sendMessage);
+        var notify = botId > 0 && await InlineFeedback.ShouldNotifyAsync(mongoDatabase, botId);
+        TInputBotInlineMessageID64? inlineMsgId = null;
+        if (botId > 0 && replyMarkup is TReplyInlineMarkup && inlineBotMessageStore != null)
+        {
+            var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+            var dcId = serverOptions?.Value.ThisDcId ?? 2;
+            inlineMsgId = await inlineBotMessageStore.RegisterAsync(botId, ownerPeerId, peer.PeerType, peer.PeerId,
+                InlineBotMessageStore.PendingInline, input.UserId, CurrentDate, dcId);
+        }
 
         // Route onto the command server so message IDs are allocated from the command server's HiLo block
         // without colliding, ViaBotId is persisted, and MessageDomainEventHandler sends the real TUpdates
@@ -126,35 +136,16 @@ internal sealed class SendInlineBotResultHandler(
             Silent: obj.Silent,
             ScheduleDate: obj.ScheduleDate,
             ViaBotId: botId > 0 ? botId : null,
-            ReplyRequestInfo: input.ToRequestInfo()));
+            ReplyRequestInfo: input.ToRequestInfo(), BotInlineId: inlineMsgId?.Id));
 
         // A GIF the user picked from search is added to their saved GIFs, the same as sending one from
         // the panel. See https://corefork.telegram.org/api/gifs#saved-gifs
         await sentGifProcessor.ProcessAsync(input, media);
 
-        var query = stored!.TryGetValue("query", out var queryValue) && queryValue.IsString
-            ? queryValue.AsString
-            : string.Empty;
-
-        // Tell the bot which result the user picked, so it can track usage / edit it later.
-        if (botId > 0)
+        if (notify)
         {
-            TInputBotInlineMessageID64? inlineMsgId = null;
-            if (inlineBotMessageStore != null)
-            {
-                var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
-                var dcId = serverOptions?.Value?.ThisDcId is > 0 and var configuredDcId ? configuredDcId : 2;
-                inlineMsgId = await inlineBotMessageStore.RegisterAsync(
-                    botId,
-                    ownerPeerId,
-                    peer.PeerType,
-                    peer.PeerId,
-                    messageId: 0,
-                    input.UserId,
-                    CurrentDate,
-                    dcId);
-            }
-
+            var query = stored!.TryGetValue("query", out var queryValue) && queryValue.IsString
+                ? queryValue.AsString : string.Empty;
             await botUpdatesSender.PushUpdateToBotAsync(botId, new TUpdateBotInlineSend
             {
                 UserId = input.UserId,
@@ -162,11 +153,11 @@ internal sealed class SendInlineBotResultHandler(
                 Id = obj.Id,
                 MsgId = inlineMsgId
             });
-
-            // Picking a result is what topPeerCategoryBotsInline ranks — the inline query itself is not,
-            // since a client fires one per keystroke. See https://corefork.telegram.org/api/top-rating
-            await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsInline, PeerType.User, botId);
         }
+
+        // Ranking counts every selection, independently of the bot's feedback sample.
+        if (botId > 0)
+            await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsInline, PeerType.User, botId);
 
         // The RPC result (TUpdates with TUpdateMessageID + TUpdateNewMessage) is replied by
         // MessageDomainEventHandler once the command server finishes the saga.
@@ -298,7 +289,7 @@ internal sealed class SendInlineBotResultHandler(
         return null;
     }
 
-    private static IInputBotInlineMessage GetSendMessage(IInputBotInlineResult result)
+    internal static IInputBotInlineMessage GetSendMessage(IInputBotInlineResult result)
     {
         return result switch
         {

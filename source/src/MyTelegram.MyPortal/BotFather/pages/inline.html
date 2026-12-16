@@ -1,0 +1,60 @@
+<main class="tm-main">
+  <section class="tm-main-intro">
+    <div style="--icon: var(--image-url-at)" class="tm-main-intro-picture tm-accent-icon"></div>
+    <h1 class="tm-main-intro-header">Inline Mode</h1>
+    <p class="tm-main-intro-text" style="max-width: 312px;">
+      Allows the bot to be invoked in chats by typing @{USERNAME} at the start of a message. <a href="https://core.telegram.org/bots/features#inline-requests" target="_blank" rel="noopener">Read more</a>
+    </p>
+  </section>
+  <form class="tm-section">
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="inline">
+        <span>Inline Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle ">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+  </form>
+  <div class="tr-enter hidden">
+    <form class="tm-section tm-menu-items">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Placeholder
+        </h2>
+      </div>
+      <div class="tm-field ">
+        <input type="text" class="form-control tm-input" name="inph" value="" maxlength="64" placeholder="Enter placeholder..." />
+      </div>
+      <p class="help-text">People will see this placeholder whenever they type @{USERNAME} in the message field – in any chat. Tell them what they can get from your bot (e.g., Search GIFs...).</p>
+    </form>
+    <form class="tm-section tm-menu-items">
+      <div class="tm-table-wrap">
+        <div class="tm-row tm-row-toggle" data-field="ingeo">
+          <span>Inline Location Data</span>
+          <div style="flex-grow: 1"></div>
+          <div class="tm-toggle ">
+            <div class="tm-toggle-handle"></div>
+          </div>
+        </div>
+      </div>
+      <p class="help-text">Your bot will ask the user for permission to access their location and use it when they send inline requests.</p>
+    </form>
+    <form class="tm-section tm-menu-items">
+      <div class="btn-group tm-dropdown">
+        <button class="tm-row tm-table-wrap tm-row-select dropdown-toggle icon-after tm-dropdown-highlight" data-toggle="dropdown" style="padding-right: 4px">
+          Inline Feedback
+          <div class="grow-1"></div>
+          <div class="js-infdb-value">0%</div>
+        </button>
+        <ul class="dropdown-menu">
+          <li class=" selected"><a class="dropdown-menu-item js-infdb-dd-item" data-field="infdb" data-value="0">0%</a></li><li class=""><a class="dropdown-menu-item js-infdb-dd-item" data-field="infdb" data-value="1000">0.1%</a></li><li class=""><a class="dropdown-menu-item js-infdb-dd-item" data-field="infdb" data-value="100">1%</a></li><li class=""><a class="dropdown-menu-item js-infdb-dd-item" data-field="infdb" data-value="10">10%</a></li><li class=""><a class="dropdown-menu-item js-infdb-dd-item" data-field="infdb" data-value="1">100%</a></li>
+        </ul>
+      </div>
+      <p class="help-text">With this enabled, you will receive updates on the results chosen by your users. Please note that you may receive more results than actual requests due to caching (see the cache_time parameter in <a href="https://core.telegram.org/bots/api#answerinlinequery" target="_blank" rel="noopener">answerInlineQuery</a>).<br/><br/>To avoid load issues for popular bots, we recommend setting a lower probability.</p>
+    </form>
+  </div>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

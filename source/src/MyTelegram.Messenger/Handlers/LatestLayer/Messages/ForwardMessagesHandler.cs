@@ -117,7 +117,6 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
         }
 
-        messageAppService.CheckBotPermission(input.UserId, toPeer);
         await messageAppService.CheckRecipientNotDeletedAsync(input.UserId, toPeer);
 
         // The documented USER_IS_BLOCKED / YOU_BLOCKED_USER errors above were unreachable:

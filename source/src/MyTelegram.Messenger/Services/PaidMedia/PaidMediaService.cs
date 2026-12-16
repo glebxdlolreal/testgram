@@ -285,6 +285,11 @@ public sealed class PaidMediaService(
             RpcErrors.RpcErrors400.MediaAlreadyPaid.ThrowRpcError();
         }
 
+        var sellerBotId = doc.EffectiveSellerUserId;
+        var (commissionAmount, commissionPermille, affiliatePeerId, affiliatePeerType) = doc.IsChannelPost
+            ? (0L, 0, 0L, PeerType.Empty) : await ResolveAffiliateAsync(input.UserId, sellerBotId, doc.StarsAmount);
+        var threaded = !doc.IsChannelPost && (await BotForumSettings.GetAsync(mongoDatabase, sellerBotId)).View;
+        var (botAmount, nanos) = BotInvoicePaymentService.NetSale(doc.StarsAmount, commissionAmount, threaded);
         await PaidMediaPaymentForms.ConsumeAsync(mongoDatabase, input.UserId, formId, doc.Id, doc.StarsAmount);
 
         var claimed = await PaidMediaHelper.TryClaimPurchaseAsync(mongoDatabase, doc.Id, input.UserId);
@@ -343,10 +348,6 @@ public sealed class PaidMediaService(
         else
         {
             // Non-channel bot paid media: proceeds go to the bot's own Stars wallet (minus any affiliate split).
-            var sellerBotId = doc.EffectiveSellerUserId;
-            var (commissionAmount, commissionPermille, affiliatePeerId, affiliatePeerType) =
-                await ResolveAffiliateAsync(input.UserId, sellerBotId, doc.StarsAmount);
-            var botAmount = doc.StarsAmount - commissionAmount;
 
             await StarsBalanceHelper.AddTransactionAsync(
                 mongoDatabase,
@@ -357,12 +358,13 @@ public sealed class PaidMediaService(
                 extendedMedia: txMedia,
                 transactionId: txId);
 
-            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, sellerBotId, botAmount);
+            await StarsBalanceHelper.CreditSaleAsync(mongoDatabase, sellerBotId, botAmount, nanos);
             var payloadBytes = string.IsNullOrEmpty(doc.Payload) ? null : Encoding.UTF8.GetBytes(doc.Payload);
             await StarsBalanceHelper.AddTransactionAsync(
                 mongoDatabase,
                 sellerBotId,
                 botAmount,
+                nanos: nanos, grossStars: threaded ? doc.StarsAmount : null,
                 peerUserId: input.UserId,
                 title: null,
                 extendedMedia: txMedia,

@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.Themes;
 
@@ -24,7 +25,8 @@ internal sealed class GetFullChatHandler(
     IMongoDatabase mongoDatabase,
     IPeerTranslationSettingsStore peerTranslationSettings,
     IPinnedMessageResolver pinnedMessageResolver,
-    IChatThemeService chatThemeService)
+    IChatThemeService chatThemeService,
+    GroupBotCommands groupBotCommands)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetFullChat, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, RequestGetFullChat obj)
@@ -62,6 +64,7 @@ internal sealed class GetFullChatHandler(
                 CancellationToken.None);
             var photoReadModel = await photoAppService.GetAsync(channel.PhotoId);
             var chatFull = chatConverterService.ToChannelFull(input, channel, photoReadModel, channelFull, channelMember, peerNotifySettings, null);
+            await groupBotCommands.ApplyAsync(input, channel, channelMember, chatFull);
 
             var activeCall = await GroupCallStateHelper.FindActivePeerCallAsync(
                 mongoDatabase,

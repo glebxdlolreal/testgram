@@ -267,6 +267,8 @@ public class MessageConverterService(
                         }
                     }
 
+                    if (m is TMessage guest && readModel.GuestInlineId.HasValue && readModel.ViaBotId is long guestBot)
+                        SetGuest(guest, guestBot, readModel.SenderUserId);
                     return m;
                 }
         }
@@ -479,9 +481,19 @@ public class MessageConverterService(
                         }
                     }
 
+                    if (m is TMessage guest && item.GuestInlineId.HasValue && item.ViaBotId is long guestBot)
+                        SetGuest(guest, guestBot, item.SenderUserId);
                     return m;
                 }
         }
+    }
+
+    private static void SetGuest(TMessage message, long bot, long invoker)
+    {
+        message.FromId = new TPeerUser { UserId = bot };
+        message.GuestchatViaFrom = new TPeerUser { UserId = invoker };
+        message.ViaBotId = null;
+        message.Out = false;
     }
 
     private void ApplyAiFields(TMessage message, StoredRichMessage? stored)

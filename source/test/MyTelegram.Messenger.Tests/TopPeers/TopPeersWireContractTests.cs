@@ -26,7 +26,8 @@ public class TopPeersWireContractTests
             TopPeerCategory.PhoneCalls,
             TopPeerCategory.ForwardUsers,
             TopPeerCategory.ForwardChats,
-            TopPeerCategory.BotsApp
+            TopPeerCategory.BotsApp,
+            TopPeerCategory.BotsGuestChat
         ]);
     }
 

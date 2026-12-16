@@ -68,6 +68,7 @@ internal sealed class RequestAppWebViewHandler(
         }
 
         var botId = lookup!.Value.BotId;
+        await botWriteAccessService.CheckAccessAsync(botId, input.UserId);
         var shortName = obj.App is TInputBotAppShortName name
             ? name.ShortName
             : (lookup.Value.Document.TryGetValue("short_name", out var sn) && sn.IsString ? sn.AsString : null);
@@ -103,7 +104,7 @@ internal sealed class RequestAppWebViewHandler(
         }
 
         var user = await userAppService.GetAsync(input.UserId);
-        var botToken = await webViewSessionStore.GetBotTokenAsync(botId);
+        var (botToken, sameOrigin) = await webViewSessionStore.GetLaunchSettingsAsync(botId);
         var channel = peer.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
         var chatType = WebAppInitDataBuilder.ResolveChatType(peer, input.UserId, botId, channel);
         var chatInstance = WebAppInitDataBuilder.ComputeChatInstance(botId, peer, botToken);
@@ -129,6 +130,7 @@ internal sealed class RequestAppWebViewHandler(
         var result = new TWebViewResultUrl
         {
             Url = signedUrl,
+            SameOrigin = sameOrigin,
             Fullsize = !obj.Compact && !obj.Fullscreen,
             Fullscreen = obj.Fullscreen
         };

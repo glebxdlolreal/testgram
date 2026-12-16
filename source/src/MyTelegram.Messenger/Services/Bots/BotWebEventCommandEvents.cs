@@ -33,7 +33,9 @@ public sealed record SendWebViewMessageCommandEvent(
     long? ViaBotId = null,
     long? NotifyWebViewResultUserId = null,
     long? NotifyWebViewQueryId = null,
-    RequestInfo? ReplyRequestInfo = null);
+    RequestInfo? ReplyRequestInfo = null,
+    int? GuestInlineId = null,
+    int? BotInlineId = null);
 
 /// <inheritdoc />
 public sealed class SendWebViewMessageCommandEventDataSerializer
@@ -67,6 +69,8 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             4 + rmkBytes.Length +
             4 + actBytes.Length +
             4 + repBytes.Length +
+            (data.GuestInlineId.HasValue ? 4 : 0) +
+            (data.BotInlineId.HasValue ? 4 : 0) +
             (data.ReplyRequestInfo != null ? RequestInfoSerializerHelper.GetSize(replyConnBytes.Length) : 0);
 
         var span = writer.GetSpan(size);
@@ -88,6 +92,7 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
         if (data.ViaBotId.HasValue) flags |= 1 << 4;
         if (data.NotifyWebViewResultUserId.HasValue && data.NotifyWebViewQueryId.HasValue) flags |= 1 << 5;
         if (data.ReplyRequestInfo != null) flags |= 1 << 6;
+        if (data.GuestInlineId.HasValue) flags |= 1 << 7;
         span[o++] = flags;
 
         BinaryPrimitives.WriteInt32LittleEndian(span[o..], data.ScheduleDate ?? 0); o += 4;
@@ -108,7 +113,18 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
         {
             RequestInfoSerializerHelper.Write(span, ref o, data.ReplyRequestInfo, replyConnBytes);
         }
+        if (data.GuestInlineId is int guestId)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(span[o..], guestId);
+            o += 4;
+        }
 
+        // Append after the legacy payload so older messages still decode without an inline id.
+        if (data.BotInlineId is int inlineId)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(span[o..], inlineId);
+            o += 4;
+        }
         writer.Advance(o);
     }
 
@@ -145,6 +161,12 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             replyRequestInfo = RequestInfoSerializerHelper.Read(span, ref o);
         }
 
+        int? guestId = null;
+        if ((flags & (1 << 7)) != 0)
+        {
+            guestId = BinaryPrimitives.ReadInt32LittleEndian(span[o..]);
+            o += 4;
+        }
         return new SendWebViewMessageCommandEvent(
             senderUserId,
             permAuthKeyId,
@@ -166,7 +188,9 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             ViaBotId: (flags & (1 << 4)) != 0 ? rawViaBotId : null,
             NotifyWebViewResultUserId: (flags & (1 << 5)) != 0 ? rawNotifyUserId : null,
             NotifyWebViewQueryId: (flags & (1 << 5)) != 0 ? rawNotifyQueryId : null,
-            ReplyRequestInfo: replyRequestInfo);
+            ReplyRequestInfo: replyRequestInfo,
+            GuestInlineId: guestId,
+            BotInlineId: span.Length - o == 4 ? BinaryPrimitives.ReadInt32LittleEndian(span[o..]) : null);
     }
 
     public object Deserialize(Type type, ReadOnlyMemory<byte> buffer) => Deserialize(buffer);

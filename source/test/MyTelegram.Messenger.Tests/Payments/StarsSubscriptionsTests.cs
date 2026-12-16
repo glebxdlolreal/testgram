@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
+using MyTelegram.Core;
 using MyTelegram.Domain;
 using MyTelegram.Domain.Aggregates.Channel;
 using MyTelegram.Domain.Aggregates.ChatInvite;
@@ -16,6 +17,7 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Localization;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
@@ -250,6 +252,30 @@ public class StarsSubscriptionsTests
         action.RecurringInit.ShouldBeFalse();
         action.SubscriptionUntilDate.ShouldBe(renewed.UntilDate);
         action.TotalAmount.ShouldBe(7);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Concurrent_renewals_apply_the_current_threaded_fee_once()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var database = mongo.Database;
+        var due = BotSubscription("threaded", Now - 5, amount: 10);
+        await InsertAsync(database, due);
+        await StarsBalanceHelper.AddBalanceAsync(database, UserId, 30);
+        await database.GetCollection<BsonDocument>("botfather-bot-state").InsertOneAsync(
+            new BsonDocument { { "BotUserId", BotId }, { "ForumView", true } });
+        var first = RenewalWorker(database);
+        var second = RenewalWorker(database);
+        await Task.WhenAll(first.Service.ProcessDueSubscriptionsAsync(), second.Service.ProcessDueSubscriptionsAsync());
+
+        (first.Sent.Count + second.Sent.Count).ShouldBe(1);
+        (await StarsBalanceHelper.GetBalanceAsync(database, UserId)).ShouldBe(20);
+        var balance = await StarsBalanceHelper.GetAmountAsync(database, BotId);
+        (balance.Amount, balance.Nanos).ShouldBe((8L, 500000000));
+        var sale = await database.GetCollection<StarsTransactionDocument>("star-transactions")
+            .Find(row => row.UserId == BotId && row.SubscriptionId == due.Id).SingleAsync();
+        sale.GrossStars.ShouldBe(10);
+        (sale.Amount, sale.Nanos).ShouldBe((8L, 500000000));
     }
 
     [RequiresMongoDbFact]
@@ -795,7 +821,7 @@ public class StarsSubscriptionsTests
     // ---- payments.sendStarsForm(inputInvoiceChatInviteSubscription) --------------------------------
 
     private static (SendStarsFormHandler Handler, Mock<ICommandBus> Bus) StarsFormHandler(IMongoDatabase db,
-        Mock<IBotInvoicePaymentService>? botPayments = null)
+        IBotInvoicePaymentService? botPayments = null, IObjectMessageSender? sender = null)
     {
         var queries = Queries(member: null);
         var invite = new Mock<IChatInviteReadModel>();
@@ -811,7 +837,8 @@ public class StarsSubscriptionsTests
             .ReturnsAsync(new TChannel { Id = ChannelId, Title = "Paid channel" });
         var bus = new Mock<ICommandBus>();
         var handler = new SendStarsFormHandler(db, Mock.Of<IMessageAppService>(), new PeerHelper(), Mock.Of<IServiceProvider>(),
-            Mock.Of<IObjectMessageSender>(), bus.Object, queries.Object, (botPayments ?? new Mock<IBotInvoicePaymentService>()).Object, Service(db),
+            sender ?? Mock.Of<IObjectMessageSender>(), bus.Object, queries.Object,
+            botPayments ?? Mock.Of<IBotInvoicePaymentService>(), Service(db),
             Microsoft.Extensions.Options.Options.Create(new MyTelegram.Messenger.Options.PremiumOptions()),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumPurchaseGate>(),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumGiftService>(), chats.Object, Forms(db),
@@ -871,10 +898,8 @@ public class StarsSubscriptionsTests
         bus.Verify(b => b.PublishAsync(It.IsAny<ImportChatInviteCommand>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [RequiresMongoDbFact]
-    public async Task The_payment_form_of_a_paid_link_is_a_subscription_form()
+    private static GetPaymentFormHandler PaymentFormHandler(IMongoDatabase db)
     {
-        using var mongo = EmbeddedMongoServer.Start();
         var queries = Queries();
         var invite = new Mock<IChatInviteReadModel>();
         invite.SetupGet(i => i.PeerId).Returns(ChannelId);
@@ -883,19 +908,121 @@ public class StarsSubscriptionsTests
         invite.SetupGet(i => i.Link).Returns("paidlink");
         queries.Setup(q => q.ProcessAsync(It.IsAny<GetChatInviteByLinkQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(invite.Object);
-        var handler = new GetPaymentFormHandler(mongo.Database,
+        return new GetPaymentFormHandler(db,
             Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions()), new PeerHelper(), queries.Object,
             Mock.Of<IUserConverterService>(), NullLogger<GetPaymentFormHandler>.Instance,
             Microsoft.Extensions.Options.Options.Create(new MyTelegram.Messenger.Options.PremiumOptions()),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumPurchaseGate>(),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumCardCheckout>(),
             Mock.Of<MyTelegram.Messenger.Services.Premium.IPremiumBotService>(),
-            Mock.Of<IStarsPurchaseGate>(), Mock.Of<IPurchasePricing>(), Forms(mongo.Database),
+            Mock.Of<IStarsPurchaseGate>(), Mock.Of<IPurchasePricing>(), Forms(db),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftPurchaseService>(),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftCollectibleService>(),
             Mock.Of<MyTelegram.Messenger.Services.StarGifts.IStarGiftAuctionService>(),
             Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>(),
             Mock.Of<MyTelegram.Messenger.Services.TwoFactor.ITwoFactorService>());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task A_premium_gift_form_survives_low_balance_and_only_one_concurrent_checkout_succeeds()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var invoice = new TInputInvoicePremiumGiftStars { UserId = new TInputUserSelf(), Months = 12 };
+        var form = (TPaymentFormStars)Unwrap(await PaymentFormHandler(mongo.Database).HandleAsync(Input(),
+            new RequestGetPaymentForm { Invoice = invoice }));
+        var balances = new List<(long UserId, long Amount, int Nanos)>();
+        var (handler, _) = StarsFormHandler(mongo.Database, sender: PaymentSender(mongo.Database, balances));
+        Task<IObject> Pay(long userId = UserId, int months = 12) => handler.HandleAsync(Input(userId), new RequestSendStarsForm
+        {
+            FormId = form.FormId, Invoice = new TInputInvoicePremiumGiftStars { UserId = new TInputUserSelf(), Months = months }
+        });
+        (await ErrorOf(() => Pay(OtherUserId))).ShouldContain("FORM_EXPIRED");
+        (await ErrorOf(() => Pay(months: 3))).ShouldContain("FORM_EXPIRED");
+        (await ErrorOf(() => Pay())).ShouldContain("BALANCE_TOO_LOW");
+        await StarsBalanceHelper.AddBalanceAsync(mongo.Database, UserId, 5000);
+        var attempts = new[] { Pay(), Pay() };
+        (await ErrorOf(() => Task.WhenAll(attempts))).ShouldContain("FORM_SUBMIT_DUPLICATE");
+        attempts.Count(attempt => attempt.IsCompletedSuccessfully).ShouldBe(1);
+        (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(2500);
+        balances.Single().ShouldBe((UserId, 2500L, 0));
+    }
+
+    private static IObjectMessageSender PaymentSender(IMongoDatabase db, List<(long UserId, long Amount, int Nanos)> balances)
+    {
+        var sender = new Mock<IObjectMessageSender>();
+        sender.Setup(target => target.PushMessageToPeerAsync(It.IsAny<Peer>(), It.IsAny<TUpdates>(), It.IsAny<long?>(),
+                It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<long?>(), It.IsAny<int>(), It.IsAny<int?>(),
+                It.IsAny<long>(), It.IsAny<PushData?>(), It.IsAny<List<long>?>()))
+            .Callback<Peer, TUpdates, long?, long?, long?, long?, int, int?, long, PushData?, List<long>?>((peer, data, _, _, _, _, _, _, _, _, _) =>
+            {
+                foreach (var update in data.Updates)
+                {
+                    if (update is TUpdateStarsBalance { Balance: TStarsAmount amount })
+                        balances.Add((peer.PeerId, amount.Amount, amount.Nanos));
+                    if (update is TUpdateBotPrecheckoutQuery query && peer.PeerId == BotId)
+                        db.GetCollection<BsonDocument>("pending_precheckout_queries").UpdateOne(
+                            new BsonDocument("query_id", query.QueryId),
+                            Builders<BsonDocument>.Update.Set("responded_at", Now).Set("success", true));
+                }
+            }).Returns(Task.CompletedTask);
+        return sender.Object;
+    }
+
+    [RequiresMongoDbFact]
+    public async Task A_threaded_bot_sale_pushes_each_wallet_once_and_rejects_a_repeat()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var database = mongo.Database;
+        var slug = await SaveBotInvoiceAsync(database, null, 10);
+        var formId = await PaidMediaPaymentForms.IssueAsync(database, UserId, $"invoice:{BotInvoiceHelper.MakeSlugId(slug)}", 10);
+        await database.GetCollection<BsonDocument>("botfather-bot-state").InsertOneAsync(
+            new BsonDocument { { "BotUserId", BotId }, { "ForumView", true } });
+        await StarsBalanceHelper.AddBalanceAsync(database, UserId, 30);
+        var balances = new List<(long UserId, long Amount, int Nanos)>();
+        var sender = PaymentSender(database, balances);
+        var queries = Queries();
+        var bot = new Mock<IUserReadModel>();
+        bot.SetupGet(user => user.Bot).Returns(true);
+        bot.SetupGet(user => user.UserId).Returns(BotId);
+        queries.Setup(processor => processor.ProcessAsync(It.IsAny<GetUserByIdQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(bot.Object);
+        var payments = new BotInvoicePaymentService(database, new PeerHelper(), queries.Object, sender,
+            Mock.Of<IMessageAppService>(), Mock.Of<ICommandBus>(), Mock.Of<IIdGenerator>(), Service(database),
+            NullLogger<BotInvoicePaymentService>.Instance);
+        var (handler, _) = StarsFormHandler(database, payments, sender);
+        Task<IObject> Pay() => handler.HandleAsync(Input(), new RequestSendStarsForm
+        {
+            Invoice = new TInputInvoiceSlug { Slug = slug }, FormId = formId
+        });
+        Unwrap(await Pay()).ShouldBeOfType<TPaymentResult>();
+        (await ErrorOf(Pay)).ShouldContain("FORM_SUBMIT_DUPLICATE");
+        balances.Single(entry => entry.UserId == UserId).ShouldBe((UserId, 20L, 0));
+        balances.Single(entry => entry.UserId == BotId).ShouldBe((BotId, 8L, 500000000));
+
+        await database.GetCollection<BsonDocument>("botfather-bot-state").UpdateOneAsync(
+            new BsonDocument("BotUserId", BotId), Builders<BsonDocument>.Update.Set("ForumView", false));
+        var sale = await database.GetCollection<StarsTransactionDocument>("star-transactions")
+            .Find(row => row.UserId == BotId).SingleAsync();
+        var refunds = new RefundStarsChargeHandler(database, new PeerHelper(), queries.Object,
+            Mock.Of<IMessageAppService>(), sender, NullLogger<RefundStarsChargeHandler>.Instance);
+        Task<IObject> Refund() => refunds.HandleAsync(Input(BotId), new RequestRefundStarsCharge
+        {
+            UserId = new TInputUser { UserId = UserId }, ChargeId = sale.TransactionId
+        });
+        (await ErrorOf(Refund)).ShouldContain("BALANCE_TOO_LOW");
+        await StarsBalanceHelper.AddBalanceAsync(database, BotId, 2);
+        Unwrap(await Refund()).ShouldBeOfType<TUpdates>();
+        (await ErrorOf(Refund)).ShouldContain("CHARGE_ALREADY_REFUNDED");
+        (await StarsBalanceHelper.GetBalanceAsync(database, UserId)).ShouldBe(30);
+        var remaining = await StarsBalanceHelper.GetAmountAsync(database, BotId);
+        (remaining.Amount, remaining.Nanos).ShouldBe((0L, 500000000));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task The_payment_form_of_a_paid_link_is_a_subscription_form()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var handler = PaymentFormHandler(mongo.Database);
 
         var form = (TPaymentFormStars)Unwrap(await handler.HandleAsync(Input(), new RequestGetPaymentForm
         {
@@ -976,9 +1103,9 @@ public class StarsSubscriptionsTests
         var slug = await SaveBotInvoiceAsync(mongo.Database, Month, 7);
         var botPayments = new Mock<IBotInvoicePaymentService>();
         botPayments.Setup(b => b.CanHandleAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>())).ReturnsAsync(true);
-        botPayments.Setup(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null))
+        botPayments.Setup(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null, 0, It.IsAny<long>()))
             .ReturnsAsync(new TPaymentResult { Updates = new TUpdates { Updates = [], Users = [], Chats = [] } });
-        var (handler, _) = StarsFormHandler(mongo.Database, botPayments);
+        var (handler, _) = StarsFormHandler(mongo.Database, botPayments.Object);
         var forms = Forms(mongo.Database);
         Task<IObject> Pay(long formId) => handler.HandleAsync(Input(), new RequestSendStarsForm
         {
@@ -989,22 +1116,22 @@ public class StarsSubscriptionsTests
         (await ErrorOf(() => Pay(4242))).ShouldContain("FORM_EXPIRED");
         var staleQuote = await forms.IssueForInvoiceAsync(UserId, slug, 5, Month);
         (await ErrorOf(() => Pay(staleQuote))).ShouldContain("STARS_FORM_AMOUNT_MISMATCH");
-        botPayments.Verify(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null), Times.Never);
+        botPayments.Verify(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null, 0, It.IsAny<long>()), Times.Never);
 
         Unwrap(await Pay(await forms.IssueForInvoiceAsync(UserId, slug, 7, Month))).ShouldBeOfType<TPaymentResult>();
-        botPayments.Verify(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null), Times.Once);
+        botPayments.Verify(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null, 0, It.IsAny<long>()), Times.Once);
     }
 
     [RequiresMongoDbFact]
-    public async Task A_one_off_bot_invoice_needs_no_pinned_form()
+    public async Task A_one_off_bot_invoice_passes_the_form_to_the_payment_service()
     {
         using var mongo = EmbeddedMongoServer.Start();
         var slug = await SaveBotInvoiceAsync(mongo.Database, null, 7);
         var botPayments = new Mock<IBotInvoicePaymentService>();
         botPayments.Setup(b => b.CanHandleAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>())).ReturnsAsync(true);
-        botPayments.Setup(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null))
+        botPayments.Setup(b => b.PayAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputInvoice>(), null, null, 0, 4242))
             .ReturnsAsync(new TPaymentResult { Updates = new TUpdates { Updates = [], Users = [], Chats = [] } });
-        var (handler, _) = StarsFormHandler(mongo.Database, botPayments);
+        var (handler, _) = StarsFormHandler(mongo.Database, botPayments.Object);
 
         Unwrap(await handler.HandleAsync(Input(), new RequestSendStarsForm
         {

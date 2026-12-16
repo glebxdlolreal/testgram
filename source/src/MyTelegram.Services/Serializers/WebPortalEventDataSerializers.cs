@@ -4,6 +4,17 @@ using System.Text;
 
 namespace MyTelegram.Services.Serializers;
 
+public sealed class BotFatherWebSerializer : IEventDataSerializer<BotFatherWebRequest>, ITransientDependency
+{
+    public void Serialize(IBufferWriter<byte> writer, BotFatherWebRequest data) =>
+        writer.WriteRawBytes(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(data));
+
+    public BotFatherWebRequest Deserialize(ReadOnlyMemory<byte> buffer) =>
+        System.Text.Json.JsonSerializer.Deserialize<BotFatherWebRequest>(buffer.Span) ?? throw new InvalidDataException();
+
+    public object Deserialize(Type type, ReadOnlyMemory<byte> buffer) => Deserialize(buffer);
+}
+
 internal static class BinaryWireHelper
 {
     public static int MeasureString(string? value) => 4 + (string.IsNullOrEmpty(value) ? 0 : Encoding.UTF8.GetByteCount(value));

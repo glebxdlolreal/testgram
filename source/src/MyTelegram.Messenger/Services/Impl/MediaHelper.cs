@@ -5,7 +5,9 @@ using MyTelegram.Domain.Aggregates.Photo;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Contacts;
 using MyTelegram.Messenger.Services.Dice;
+using MyTelegram.Messenger.Services.Gifs;
 using MyTelegram.Messenger.Services.Payments;
+using MyTelegram.Messenger.Services.VideoProcessing;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Messenger.Services.WebPages;
 
@@ -22,7 +24,8 @@ public class MediaHelper(
     IFileReferenceHelper fileReferenceHelper,
     IMongoDatabase mongoDatabase,
     IStoryAccessService storyAccessService,
-    IWebPageScraperService? webPageScraperService = null)
+    IWebPageScraperService? webPageScraperService = null,
+    IGifTranscodeService? gifTranscodeService = null)
     : IMediaHelper, ITransientDependency
 {
     public MessageType GeMessageType(IMessageMedia? media)
@@ -703,6 +706,25 @@ public class MediaHelper(
                 RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
 
                 return null;
+            case TInputMediaUploadedDocument upload when selfUserId > 0 && gifTranscodeService != null &&
+                                                        GifDocumentHelper.NeedsServerPreview(upload):
+                // The native file server fails while probing a video without a thumbnail. Assemble
+                // the parts just once as a file, then publish the verified animation with its JPEG.
+                var name = upload.Attributes.OfType<TDocumentAttributeFilename>().FirstOrDefault()?.FileName;
+                var source = await UploadedVideo.AssembleAsync(this, upload.File, name ?? "animation.mp4", selfUserId);
+                var animation = await gifTranscodeService.PublishUploadedMp4Async(selfUserId, source);
+                if (animation == null)
+                {
+                    RpcErrors.RpcErrors400.VideoFileInvalid.ThrowRpcError();
+                }
+
+                return new TMessageMediaDocument
+                {
+                    Document = animation,
+                    Spoiler = upload.Spoiler,
+                    TtlSeconds = upload.TtlSeconds,
+                    VideoTimestamp = upload.VideoTimestamp
+                };
             case TInputMediaDocument:
             case TInputMediaDocumentExternal:
             case TInputMediaPhoto:

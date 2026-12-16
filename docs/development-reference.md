@@ -1645,6 +1645,12 @@ See https://corefork.telegram.org/api/themes
 
 ## BotFather
 
+The management Mini App runs on the HTTPS host in `App__BotFatherDomain` with the
+`App__BotFatherFrameOrigins` allowlist. The seeder installs the dedicated signing key in
+`botfather-mini-app`. MyPortal validates launch data and the command server checks ownership.
+Media uploads are staged in Redis for ten minutes. On save, photos use the photo aggregate
+and GIFs go through FFmpeg and the existing animation publisher. OIDC and Serverless remain TODO.
+
 `BotFatherBotService` (+ `.WebApps.cs`, `.Settings.cs`) answers @BotFather in-process; texts, keyboards and entities were
 measured against real BotFather with Telethon on 2026-11-02. Only commands the server can carry out are
 offered; Payments has no button (no "soon" stubs).

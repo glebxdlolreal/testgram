@@ -1,0 +1,35 @@
+<main class="tm-main">
+<section class="tm-main-intro">
+  <div style="--icon: var(--image-url-bot-commands)" class="tm-main-intro-picture tm-accent-icon"></div>
+  <h1 class="tm-main-intro-header">Commands</h1>
+  <p class="tm-main-intro-text" style="max-width: 312px;">
+    A command is a simple /keyword that tells the bot what to do. <a href="https://core.telegram.org/bots/features#commands" target="_blank" rel="noopener">Read more</a>
+  </p>
+
+</section>
+      <section class="tm-section tm-commands-page">
+      <div class="tm-section-header hidden js-commands-header" style="position: relative;">
+        <h2 class="tm-section-header-text">
+          List
+        </h2>
+        <div class="btn-group tm-dropdown" style="position: static;">
+          <button class="tm-lang-dropdown-btn tm-dropdown-highlight" data-toggle="dropdown">
+            Default
+          </button>
+          <ul class="dropdown-menu tm-lang-dropdown">
+            <li><a href="?choose_lang" data-layer class="dropdown-menu-item tm-lang-add">Add Localization</a></li><li class="selected"><a class="dropdown-menu-item js-set-lang" data-value="">Default Localization</a></li>
+          </ul>
+        </div>
+        <div class="grow-1"></div>
+        <div class="tm-section-action edit-button">Edit</div>
+      </div>
+      <div class="tm-menu-items js-edit-command-list tm-table-wrap list-prevent-edit">
+        <a class="tm-row tm-row-add" href="/botfather/bot/{ID}/commandcreate?lang=">Add a Command</a>
+
+      </div>
+      <p class="help-text link-chevrons">Explore more functionality with the API. <a href="https://core.telegram.org/bots/api#setmycommands" target="_blank" rel="noopener">Read More</a></p>
+    </section>
+</main>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

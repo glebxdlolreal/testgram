@@ -21,6 +21,8 @@ public interface IBotWriteAccessService
     /// <summary>Records explicit write-access permission for <paramref name="botId"/> to message <paramref name="userId"/>.</summary>
     Task GrantAsync(long userId, long botId);
 
+    Task CheckAccessAsync(long botId, long userId);
+
     /// <summary>
     /// Resolves a bot <see cref="IInputUser"/>, checks its access hash, verifies that it is a valid
     /// non-deleted bot, and returns the bot read model; otherwise throws <c>400 BOT_INVALID</c>.
@@ -104,6 +106,8 @@ public class BotWriteAccessService(
             .UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true });
     }
 
+    public Task CheckAccessAsync(long botId, long userId) => BotCommunication.CheckAccessAsync(mongoDatabase, botId, userId);
+
     public async Task<IUserReadModel> ResolveValidBotAsync(IRequestInput input, IInputUser inputUser)
     {
         long botId;
@@ -127,6 +131,7 @@ public class BotWriteAccessService(
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
+        await CheckAccessAsync(botId, input.UserId);
         return botReadModel!;
     }
 }

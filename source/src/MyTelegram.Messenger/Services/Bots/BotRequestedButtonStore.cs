@@ -17,7 +17,7 @@ public sealed record StoredRequestedWebViewButton(
     bool NameRequested,
     bool UsernameRequested,
     bool PhotoRequested,
-    int ExpireDate);
+    int ExpireDate, long? AccessBotId = null);
 
 /// <summary>
 /// Persists Mini App peer-request buttons prepared by <c>bots.requestWebViewButton</c> and fetched
@@ -26,7 +26,7 @@ public sealed record StoredRequestedWebViewButton(
 /// </summary>
 public interface IBotRequestedButtonStore
 {
-    Task<string> CreateAsync(long botId, long userId, TKeyboardButton button);
+    Task<string> CreateAsync(long botId, long userId, TKeyboardButton button, long? accessBotId = null);
     Task<StoredRequestedWebViewButton?> GetAsync(long botId, long userId, string webappReqId);
     Task<StoredRequestedWebViewButton?> ConsumeAsync(long botId, long userId, string webappReqId);
 }
@@ -37,7 +37,7 @@ public class BotRequestedButtonStore(IMongoDatabase mongoDatabase)
     public const string CollectionName = "bot_webview_requested_buttons";
     private static readonly TimeSpan Retention = TimeSpan.FromHours(24);
 
-    public async Task<string> CreateAsync(long botId, long userId, TKeyboardButton button)
+    public async Task<string> CreateAsync(long botId, long userId, TKeyboardButton button, long? accessBotId = null)
     {
         var (buttonId, peerType, maxQuantity, nameRequested, usernameRequested, photoRequested) = button.Type switch
         {
@@ -68,6 +68,11 @@ public class BotRequestedButtonStore(IMongoDatabase mongoDatabase)
             ["expire_date"] = expireDate
         };
 
+        if (accessBotId.HasValue && botId == MyTelegramConsts.BotFatherUserId)
+        {
+            doc["access_bot_id"] = accessBotId.Value;
+            doc["expire_date"] = now + 600;
+        }
         await mongoDatabase.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(doc);
         return reqId;
     }
@@ -149,7 +154,8 @@ public class BotRequestedButtonStore(IMongoDatabase mongoDatabase)
             NameRequested: doc.TryGetValue("name_requested", out var nr) && nr.IsBoolean && nr.AsBoolean,
             UsernameRequested: doc.TryGetValue("username_requested", out var ur) && ur.IsBoolean && ur.AsBoolean,
             PhotoRequested: doc.TryGetValue("photo_requested", out var pr) && pr.IsBoolean && pr.AsBoolean,
-            ExpireDate: GetInt32(doc, "expire_date"));
+            ExpireDate: GetInt32(doc, "expire_date"),
+            AccessBotId: doc.Contains("access_bot_id") ? GetInt64(doc, "access_bot_id") : null);
     }
 
     private static T? ReadObject<T>(BsonDocument doc, string name) where T : class, IObject

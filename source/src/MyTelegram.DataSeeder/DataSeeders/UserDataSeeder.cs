@@ -250,6 +250,19 @@ public class UserDataSeeder(
     private async Task UpdateBotFatherProfileAsync()
     {
         var userId = MyTelegramConsts.BotFatherUserId;
+        if (Uri.CheckHostName(options.CurrentValue.BotFatherDomain) == UriHostNameType.Dns)
+        {
+            var url = $"https://{options.CurrentValue.BotFatherDomain}/";
+            await database.GetCollection<BsonDocument>("botfather-mini-app").UpdateOneAsync(
+                new BsonDocument("_id", userId), Builders<BsonDocument>.Update
+                    .SetOnInsert("SigningKey", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)))
+                    .Set("Url", url), new UpdateOptions { IsUpsert = true });
+            var button = new BsonDocument { { "Type", "TBotMenuButton" }, { "Text", "My Bots" }, { "Url", url } };
+            await database.GetCollection<BsonDocument>("bot_menu_buttons").UpdateOneAsync(
+                new BsonDocument { { "BotId", userId }, { "UserId", BsonNull.Value } },
+                Builders<BsonDocument>.Update.Set("Button", button).Set("UpdatedAt", DateTime.UtcNow),
+                new UpdateOptions { IsUpsert = true });
+        }
         var user = await queryProcessor.ProcessAsync(new GetUserByIdQuery(userId));
         if (user == null)
         {

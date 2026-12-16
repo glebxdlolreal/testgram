@@ -4,6 +4,7 @@ using MongoDB.Driver;
 using Moq;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.TwoFactor;
@@ -377,12 +378,16 @@ public class StarsLedgerTests
 
         using (BusinessConnectionScope.Enter(BotId))
         {
-            await BusinessBotStarsTransfer.TransferAsync(mongo.Database, sender, Input(),
-                new TInputInvoiceBusinessBotTransferStars { Bot = new TInputUserSelf(), Stars = 20 });
-
-            var exception = await Should.ThrowAsync<Exception>(() => BusinessBotStarsTransfer.TransferAsync(mongo.Database, sender, Input(),
-                new TInputInvoiceBusinessBotTransferStars { Bot = new TInputUserSelf(), Stars = 20 }));
-            exception.Message.ShouldContain("BALANCE_TOO_LOW");
+            Task<long> Issue() => PaidMediaPaymentForms.IssueAsync(mongo.Database, UserId,
+                PaidMediaPaymentForms.BusinessTransfer(BotId), 20);
+            Task Pay(long formId, long stars = 20) => BusinessBotStarsTransfer.TransferAsync(mongo.Database, sender,
+                Input(), new TInputInvoiceBusinessBotTransferStars { Bot = new TInputUserSelf(), Stars = stars }, formId);
+            var first = await Issue();
+            (await Should.ThrowAsync<Exception>(() => Pay(first, 21))).Message.ShouldContain("STARS_FORM_AMOUNT_MISMATCH");
+            await Pay(first);
+            (await Should.ThrowAsync<Exception>(() => Pay(first))).Message.ShouldContain("FORM_SUBMIT_DUPLICATE");
+            var second = await Issue();
+            (await Should.ThrowAsync<Exception>(() => Pay(second))).Message.ShouldContain("BALANCE_TOO_LOW");
         }
 
         (await StarsBalanceHelper.GetBalanceAsync(mongo.Database, UserId)).ShouldBe(10);
@@ -397,7 +402,7 @@ public class StarsLedgerTests
     {
         var exception = await Should.ThrowAsync<Exception>(() => BusinessBotStarsTransfer.TransferAsync(
             new Mock<IMongoDatabase>().Object, new Mock<IObjectMessageSender>().Object, Input(),
-            new TInputInvoiceBusinessBotTransferStars { Bot = new TInputUserSelf(), Stars = 5 }));
+            new TInputInvoiceBusinessBotTransferStars { Bot = new TInputUserSelf(), Stars = 5 }, 1));
 
         exception.Message.ShouldContain("BOT_INVALID");
     }

@@ -223,7 +223,9 @@ services:
       - tg-net
     #ports:
     #  - "27017:27017"
-    command: ["mongod", "--quiet", "--logpath", "/dev/null", "--logappend"]
+    # WiredTiger cache capped at 1.5 GB. The default (50% of RAM-1GB ~ 3.4 GB on this 8 GB
+    # host) was the main driver of swap pressure; the live data set is well under 1 GB.
+    command: ["mongod", "--quiet", "--logpath", "/dev/null", "--logappend", "--wiredTigerCacheSizeGB", "1.5"]
     volumes:
       - ./data/mongo/db:/data/db
       - ./data/mongo/configdb:/data/configdb
@@ -362,6 +364,7 @@ services:
     networks:
       - tg-net
     environment:
+      App__BotFatherDomain: ${App__BotFatherDomain:-}
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
       Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
@@ -678,6 +681,7 @@ services:
         condition: service_healthy
     environment:
       <<: *app-config-env
+      App__BotFatherDomain: ${App__BotFatherDomain:-}
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
       Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
@@ -892,6 +896,7 @@ services:
       - tg-net
     environment:
       <<: *app-config-env
+      App__BotFatherDomain: ${App__BotFatherDomain:-}
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
       Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}
@@ -1176,6 +1181,8 @@ services:
     ports:
       - "127.0.0.1:${Portal__HostPort:-20880}:8080"
     environment:
+      App__BotFatherDomain: ${App__BotFatherDomain:-}
+      App__BotFatherFrameOrigins: ${App__BotFatherFrameOrigins:-https://web.telegram.org}
       Serilog__MinimumLevel__Default: ${Serilog__MinimumLevel__Default}
       Serilog__MinimumLevel__Override__Microsoft: ${Serilog__MinimumLevel__Override__Microsoft:-Warning}
       ConnectionStrings__Default: ${ConnectionStrings__Default}

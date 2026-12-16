@@ -24,16 +24,19 @@ public static class ProfileAvatarImageHelper
         ("c", 640, 87)
     ];
 
+    private static readonly (string Type, int MaxSide, int Quality)[] PreviewSpecs = [("m", 320, 85), ("x", 640, 92)];
+
     public static GeneratedAvatarThumbnails GenerateThumbnails(string sourceImagePath, string outputDirectory,
-        IReadOnlySet<string>? existingSizeTypes = null)
+        IReadOnlySet<string>? existingSizeTypes = null, bool preview = false)
     {
         var sourceBytes = File.ReadAllBytes(sourceImagePath);
         var stripped = PaidMediaHelper.TryCreateStrippedThumb(sourceBytes);
 
         using var sourceImage = Image.Load(sourceBytes);
-        var results = new List<GeneratedAvatarThumb>(AvatarSpecs.Length);
+        var specs = preview ? PreviewSpecs : AvatarSpecs;
+        var results = new List<GeneratedAvatarThumb>(specs.Length);
 
-        foreach (var (type, maxSide, quality) in AvatarSpecs)
+        foreach (var (type, maxSide, quality) in specs)
         {
             if (existingSizeTypes != null && existingSizeTypes.Contains(type))
             {

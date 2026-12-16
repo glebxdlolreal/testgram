@@ -65,6 +65,8 @@ internal sealed class GetInlineBotResultsHandler(
             .Find(Builders<BsonDocument>.Filter.Eq("BotUserId", inputBot.UserId))
             .FirstOrDefaultAsync();
 
+        if (!BotCommunication.Allows(botState, input.UserId)) RpcErrors.RpcErrors400.BotInlineDisabled.ThrowRpcError();
+
         // Inline mode is opt-in per bot (BotFather /setinline), mirroring upstream behaviour.
         var inlineEnabled = botState != null && botState.TryGetValue("InlineEnabled", out var enabledValue) &&
                             enabledValue.IsBoolean && enabledValue.AsBoolean;
@@ -82,7 +84,7 @@ internal sealed class GetInlineBotResultsHandler(
             UserId = input.UserId,
             Query = obj.Query,
             Offset = obj.Offset,
-            Geo = ToGeoPoint(obj.GeoPoint),
+            Geo = botState!.GetValue("InlineGeo", false).ToBoolean() ? ToGeoPoint(obj.GeoPoint) : null,
             PeerType = ResolvePeerType(peer, inputBot.UserId, input.UserId)
         };
 

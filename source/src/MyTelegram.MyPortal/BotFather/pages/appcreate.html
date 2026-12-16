@@ -1,0 +1,48 @@
+<main class="tm-main">
+    <form class="tm-section">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Direct Link
+        </h2>
+      </div>
+      <div class="tm-field">
+        <input type="url" maxlength="2048" class="form-control tm-input" name="url" value="" placeholder="Enter URL" autocomplete="off" spellcheck="false" enterkeyhint="next" />
+      </div>
+    </form>
+    <form class="tm-section">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Metadata
+        </h2>
+      </div>
+      <div class="tm-table-wrap">
+        <div class="tm-row-container" style="margin-bottom: 1px">
+          <div class="tm-welcome-message tm-message-game-preview">
+            <div class="tm-message-game">
+              <div class="tm-image-input-container js-upload-button" data-target="game_pic"></div>
+              <div class="tm-welcome-message-title">Title</div>
+              <div class="tm-welcome-message-content">Description</div>
+            </div>
+          </div>
+          <div class="set-photo-button js-upload-button" data-target="game_pic">
+            <span>Set Photo or GIF</span>
+          </div>
+        </div>
+        <div class="tm-field" style="border-radius: 0; margin-bottom: 1px;">
+          <input type="text" maxlength="64" class="form-control tm-input" name="title" value="" placeholder="Title" autocomplete="off" spellcheck="false" enterkeyhint="next" />
+        </div>
+        <div class="tm-field" style="border-radius: 0 0 6px 6px;">
+          <textarea rows="1" expandable type="text" maxlength="512" class="form-control tm-input" name="description" placeholder="Description" autocomplete="off" spellcheck="false" enterkeyhint="next"></textarea>
+        </div>
+      </div>
+      <p class="help-text">Upload a cover photo for the preview, 640x360 pixels. Or a GIF, 320x180, 640x360 or 960x540 pixels.</p>
+            <div class="tm-field" style="margin-top: 24px;">
+        <div class="tm-field-const-prefix">t.me/{USERNAME}/</div>
+        <input type="text" maxlength="30" minlength="3" class="form-control tm-input" name="short_name" placeholder="directlink" value="" autocomplete="off" spellcheck="false" />
+      </div>
+      <p class="help-text">Choose a link for your app.</p>
+    </form>
+  </main>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

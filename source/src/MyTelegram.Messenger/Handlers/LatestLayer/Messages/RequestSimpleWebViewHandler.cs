@@ -37,7 +37,7 @@ internal sealed class RequestSimpleWebViewHandler(
         }
 
         var user = await userAppService.GetAsync(input.UserId);
-        var botToken = await webViewSessionStore.GetBotTokenAsync(botReadModel.UserId);
+        var (botToken, sameOrigin) = await webViewSessionStore.GetLaunchSettingsAsync(botReadModel.UserId);
         var allowsWrite = await botWriteAccessService.CanSendAsync(input.UserId, botReadModel.UserId);
 
         var signedUrl = baseUrl!;
@@ -56,6 +56,7 @@ internal sealed class RequestSimpleWebViewHandler(
         var result = new TWebViewResultUrl
         {
             Url = signedUrl,
+            SameOrigin = sameOrigin,
             Fullsize = !obj.Compact && !obj.Fullscreen,
             Fullscreen = obj.Fullscreen
         };

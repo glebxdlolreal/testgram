@@ -20,7 +20,8 @@ public enum TopPeerCategory
     PhoneCalls = 5,
     ForwardUsers = 6,
     ForwardChats = 7,
-    BotsApp = 8
+    BotsApp = 8,
+    BotsGuestChat = 9
 }
 
 /// <summary>Maps <see cref="TopPeerCategory"/> onto the TL <c>TopPeerCategory</c> constructors.</summary>
@@ -28,8 +29,6 @@ public static class TopPeerCategoryHelper
 {
     /// <summary>
     /// The order categories are emitted in, and the order their peers are folded into the hash.
-    /// Matches tdlib's enum exactly; <c>topPeerCategoryBotsGuestChat</c> is absent because layer 222
-    /// does not carry it.
     /// </summary>
     public static readonly TopPeerCategory[] WireOrder =
     [
@@ -41,7 +40,8 @@ public static class TopPeerCategoryHelper
         TopPeerCategory.PhoneCalls,
         TopPeerCategory.ForwardUsers,
         TopPeerCategory.ForwardChats,
-        TopPeerCategory.BotsApp
+        TopPeerCategory.BotsApp,
+        TopPeerCategory.BotsGuestChat
     ];
 
     /// <summary>
@@ -54,6 +54,7 @@ public static class TopPeerCategoryHelper
     {
         return category is TopPeerCategory.BotsInline
             or TopPeerCategory.BotsApp
+            or TopPeerCategory.BotsGuestChat
             or TopPeerCategory.PhoneCalls
             or TopPeerCategory.ForwardUsers
             or TopPeerCategory.ForwardChats;
@@ -72,6 +73,7 @@ public static class TopPeerCategoryHelper
             TopPeerCategory.ForwardUsers => new TTopPeerCategoryForwardUsers(),
             TopPeerCategory.ForwardChats => new TTopPeerCategoryForwardChats(),
             TopPeerCategory.BotsApp => new TTopPeerCategoryBotsApp(),
+            TopPeerCategory.BotsGuestChat => new TTopPeerCategoryBotsGuestChat(),
             _ => new TTopPeerCategoryCorrespondents()
         };
     }
@@ -93,6 +95,7 @@ public static class TopPeerCategoryHelper
             TTopPeerCategoryForwardUsers => TopPeerCategory.ForwardUsers,
             TTopPeerCategoryForwardChats => TopPeerCategory.ForwardChats,
             TTopPeerCategoryBotsApp => TopPeerCategory.BotsApp,
+            TTopPeerCategoryBotsGuestChat => TopPeerCategory.BotsGuestChat,
             _ => null
         };
     }

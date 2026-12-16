@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Premium;
+using MyTelegram.Messenger.Services.Bots;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
@@ -27,7 +28,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAppService channelAppService, IQueryProcessor queryProcessor, IStarsSubscriptionService starsSubscriptionService, IChatInvitePeekService chatInvitePeekService, IChatInviteExportedConverterService chatInviteExportedConverterService, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<RequestImportChatInvite, MyTelegram.Schema.Messages.IChatInviteJoinResult>
+internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAppService channelAppService, IQueryProcessor queryProcessor, IStarsSubscriptionService starsSubscriptionService, IChatInvitePeekService chatInvitePeekService, IChatInviteExportedConverterService chatInviteExportedConverterService, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard, BotGuardService guard) : RpcResultObjectHandler<RequestImportChatInvite, MyTelegram.Schema.Messages.IChatInviteJoinResult>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatInviteJoinResult> HandleCoreAsync(IRequestInput input, RequestImportChatInvite obj)
     {
@@ -109,14 +110,17 @@ internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAp
             subscriptionUntilDate = subscription!.UntilDate;
         }
 
-        var requestState = chatInviteReadModel.RequestNeeded ? ChatInviteRequestState.WaitingForApproval : ChatInviteRequestState.NoApprovalRequired;
-        if (!chatInviteReadModel.RequestNeeded)
+        var queue = chatInviteReadModel.RequestNeeded || channelReadModel.JoinRequest;
+        if (channelReadModel.JoinRequest && channelReadModel.GuardBotId.HasValue &&
+            (chatInviteReadModel.RequestNeeded || channelReadModel.ApplyToInvites))
         {
-            if (channelReadModel.JoinRequest)
-            {
-                requestState = ChatInviteRequestState.WaitingForApproval;
-            }
+            var decision = await guard.AskAsync(input, channelReadModel, chatInviteReadModel.InviteId,
+                chatInviteExportedConverterService.ToExportedChatInvite(chatInviteReadModel));
+            if (decision.View != null) return decision.View;
+            queue = !decision.Approved;
+            if (!queue) await premiumLimitGuard.EnsureCanJoinChannelAsync(input.UserId);
         }
+        var requestState = queue ? ChatInviteRequestState.WaitingForApproval : ChatInviteRequestState.NoApprovalRequired;
 
         // Membership now decides what the user may read, so the preview window granted by
         // messages.checkChatInvite must not outlive it and keep working after they leave again.

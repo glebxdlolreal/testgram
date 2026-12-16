@@ -1,0 +1,345 @@
+<main class="tm-main">
+  <form class="tm-section  tm-menu-items">
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Mode Settings
+      </h2>
+    </div>
+    <div class="tm-table-wrap">
+      <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/inline">
+        <span>Inline Mode</span>
+        <div style="flex-grow: 1"></div>
+        <span class="tm-row-status">Off</span>
+      </a>
+    </div>
+    <p class="help-text link-chevrons">Allows the bot to be invoked in chats by typing @{USERNAME} at the start of a message. <a href="https://core.telegram.org/bots/features#inline-requests" target="_blank" rel="noopener">Read more</a></p>
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="mgr">
+        <span>Bot Management Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Allows the bot to create and manage other bots on behalf of users.</p>
+
+        <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="gst">
+        <span>Guest Chat Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Users will be able to send your bot a message by mentioning without inviting to the chat. <a href="https://core.telegram.org/bots/features" target="_blank" rel="noopener">Read more</a></p>
+        <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="grd">
+        <span>Guard Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle ">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Allows the bot to gate group joins through a custom mini app and approve, reject, or queue each request. <a href="https://core.telegram.org/bots/features" target="_blank" rel="noopener">Read more</a></p>
+
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="biz">
+        <span>Secretary Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Allows the bot to access entire chats and read or send messages on behalf of the user who enabled it in Settings. <a href="https://core.telegram.org/bots/features#secretary-bots" target="_blank" rel="noopener">Read more</a></p>
+
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="loop">
+        <span>Bot to Bot Communication Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Allow this bot to communicate with other bots in groups and via business accounts.<br/>⚠️ Bots can easily trigger infinite loops. You must prevent this by implementing filtering or rate limits. <a href="https://core.telegram.org/bots/features#bot-to-bot-communication" target="_blank" rel="noopener">Read more</a></p>
+
+        <div class="btn-group tm-dropdown">
+      <button class="tm-row tm-table-wrap tm-row-select dropdown-toggle icon-after tm-dropdown-highlight" data-toggle="dropdown" style="padding-right: 4px">
+        Inline-style callbacks
+        <div class="grow-1"></div>
+        <div class="js-cbm-value">Off</div>
+      </button>
+      <ul class="dropdown-menu">
+        <li class=" selected"><a class="dropdown-menu-item js-cbm-dd-item" data-field="cbm" data-value="">Off</a></li><li class=""><a class="dropdown-menu-item js-cbm-dd-item" data-field="cbm" data-value="auto">If message inaccessible</a></li><li class=""><a class="dropdown-menu-item js-cbm-dd-item" data-field="cbm" data-value="inline">Always</a></li>
+      </ul>
+    </div>
+    <p class="help-text link-chevrons">When enabled, your bot receives an inline_message_id instead of chat_id and message_id for callback queries on its messages, allowing it to edit messages even when they are no longer available for the bot.</p>
+
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Threads Settings
+      </h2>
+    </div>
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle js-threaded-mode-toggle" data-field="btfrm">
+        <span>Threaded Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+      <div class="tm-row tm-row-toggle  tr-expand js-threaded-mode-nouser-toggle" data-field="btfnu">
+        <span>Disallow users to create new threads</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+            <div class="tm-row tm-row-toggle  tr-expand js-threaded-mode-sidebar-toggle" data-field="btfsb">
+        <span>Sidebar Mode</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle ">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Allows bots to natively support threaded conversations with users and stream live responses as they’re generated, subject to an additional fee for Telegram Star purchases. <a href="https://core.telegram.org/bots#natively-integrate-ai-chatbots" target="_blank" rel="noopener">Read more</a></p>
+  </form>
+  <form class="tm-section">
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Groups and Channels
+      </h2>
+    </div>
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="grps">
+        <div>
+          <div>Allow Groups</div>
+          <p class="help-text">Enable bots in groups for tasks like posting announcements or celebrating birthdays.</p>
+        </div>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+      <div class="tm-row tm-row-toggle" data-field="priv">
+        <div>
+          <div>Group Privacy</div>
+          <p class="help-text">Receive only messages that mention or reply to your bot, or contain /commands.</p>
+        </div>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+      <div class="tm-row tm-row-action js-group-admin-rights-toggle">
+        <span>Group Admin Rights</span>
+        <span class="tm-row-count js-row-count">0/13</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+      <div class="js-group-admin-rights hidden tr-expand">
+          <label class="tm-row tm-row-checkbox" data-field="change_info">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="change_info" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Change Group Info</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="delete_messages">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="delete_messages" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Delete Messages</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="ban_users">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="ban_users" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Restrict Users</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="invite_users">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="invite_users" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Invite New Users</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="pin_messages">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="pin_messages" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Pin Messages</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="add_admins">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="add_admins" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Add New Admins</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="manage_call">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="manage_call" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Manage Video Chats</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="anonymous">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="anonymous" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Promote Anonymous Admins</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="manage_topics">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="manage_topics" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Manage Topics</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="post_stories">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="post_stories" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Post stories</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="edit_stories">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="edit_stories" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Edit stories</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="delete_stories">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="delete_stories" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Delete stories</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="other">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="other" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Manage Group</span>
+  </label>
+      </div>
+      <div class="tm-row tm-row-action js-broadcast-admin-rights-toggle">
+        <span>Channel Admin Rights</span>
+        <span class="tm-row-count js-row-count">0/13</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+      <div class="js-broadcast-admin-rights hidden tr-expand">
+          <label class="tm-row tm-row-checkbox" data-field="change_info">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="change_info" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Change Channel Info</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="post_messages">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="post_messages" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Post Messages</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="edit_messages">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="edit_messages" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Edit Messages</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="delete_messages">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="delete_messages" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Delete Messages</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="ban_users">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="ban_users" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Restrict Users</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="add_admins">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="add_admins" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Add New Admins</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="invite_users">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="invite_users" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Invite New Users</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="manage_call">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="manage_call" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Manage Live Streams</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="manage_direct_messages">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="manage_direct_messages" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Manage direct messages</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="post_stories">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="post_stories" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Post stories</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="edit_stories">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="edit_stories" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Edit stories</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="delete_stories">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="delete_stories" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Delete stories</span>
+  </label>  <label class="tm-row tm-row-checkbox" data-field="other">
+    <div class="tm-main-checkbox js-attribute-checkbox">
+      <input type="checkbox" class="checkbox" name="other" value="1"><div class="tm-checkbox-icon"></div>
+    </div>
+    <span>Manage Channel</span>
+  </label>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">You can choose which rights the bot will request by default when added as a group/channel admin.<br/><br/>If the bot doesn&#39;t support managing groups or channels, disable the group or channel switches. <a href="https://core.telegram.org/api/rights" target="_blank" rel="noopener">Read more</a></p>
+  </form>
+  <form class="tm-section  tm-menu-items">
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Privacy Policy
+      </h2>
+    </div>
+    <div class="tm-field ">
+      <input type="url" class="form-control tm-input" value="" name="privacy_url" placeholder="Enter URL" autocomplete="off"  spellcheck="false" />
+      <span class="tm-search-loading"><svg class="circle-progress-wrap" viewPort="0 0 22 22" width="22px" height="22px"><circle class="circle-progress" cx="50%" cy="50%" stroke-dashoffset="62"></circle></svg></span>
+      <span class="icon-before icon-search-clear tm-search-clear js-form-clear"></span>
+    </div>
+    <p class="hint-text" data-for="privacy"></p>
+    <p class="help-text">If you don&#39;t specify a Privacy Policy, the <a href="https://telegram.org/privacy-tpa" target="_blank" rel="noopener">Standard Privacy Policy for Bots and Mini Apps</a> will apply.</p>
+  </form>
+    <form class="tm-section tm-menu-items">
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Access
+      </h2>
+    </div>
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="access">
+        <span>Restrict bot usage</span>
+        <div style="flex-grow: 1"></div>
+        <div class="tm-toggle ">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+      <a class="tm-row tm-row-link js-access-users hidden">
+        <span>Allowed users</span>
+        <div style="flex-grow: 1"></div>
+        <span class="tm-row-status js-access-users-status">You</span>
+        <span class="tm-access-pill js-access-users-pill hidden"><span class="js-access-users-plus"></span><span class="tm-icon tm-icon-trash js-access-users-clear"></span></span>
+      </a>
+    </div>
+    <p class="help-text link-chevrons">When enabled, only you and selected users can interact with this bot.</p>
+  </form>
+    <form class="tm-section  tm-menu-items">
+    <div class="tm-table-wrap">
+      <div class="tm-row tm-row-toggle" data-field="flskp">
+        <div>Paid Broadcast</div>
+        <div class="grow-1"></div>
+        <div class="tm-toggle">
+          <div class="tm-toggle-handle"></div>
+        </div>
+      </div>
+    </div>
+    <p class="help-text link-chevrons">Enabling paid broadcasts allows a bot to broadcast up to 1000 messages per second at additional cost. <a href="https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once" target="_blank" rel="noopener">Read more</a></p>
+  </form>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

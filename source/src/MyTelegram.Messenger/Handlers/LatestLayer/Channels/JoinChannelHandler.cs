@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Channels;
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Premium;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
@@ -34,7 +35,7 @@ internal sealed class JoinChannelHandler(
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase,
     IPremiumLimitGuard premiumLimitGuard,
-    IChannelInputResolver channelInputResolver)
+    IChannelInputResolver channelInputResolver, BotGuardService guard)
     : RpcResultObjectHandler<RequestJoinChannel, MyTelegram.Schema.Messages.IChatInviteJoinResult>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatInviteJoinResult> HandleCoreAsync(IRequestInput input, RequestJoinChannel obj)
@@ -90,7 +91,16 @@ internal sealed class JoinChannelHandler(
             channelHistoryMinId = channelReadModel.TopMessageId;
         }
 
-        if (channelReadModel.JoinRequest)
+        var queue = channelReadModel.JoinRequest;
+        if (queue && channelReadModel.GuardBotId.HasValue)
+        {
+            if (await queryProcessor.ProcessAsync(new GetJoinRequestQuery(channelId, input.UserId)) is { IsJoinRequestProcessed: false })
+                RpcErrors.RpcErrors400.InviteRequestSent.ThrowRpcError();
+            var decision = await guard.AskAsync(input, channelReadModel, null, new TChatInvitePublicJoinRequests());
+            if (decision.View != null) return decision.View;
+            queue = !decision.Approved;
+        }
+        if (queue)
         {
             var command = new CreateJoinChannelRequestCommand(JoinChannelId.Create(channelReadModel.ChannelId, input.UserId), input.ToRequestInfo(), channelReadModel.ChannelId, null);
             await commandBus.PublishAsync(command);

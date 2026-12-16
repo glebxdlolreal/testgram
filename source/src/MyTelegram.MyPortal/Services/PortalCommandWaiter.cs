@@ -10,6 +10,7 @@ namespace MyTelegram.MyPortal.Services;
 /// </summary>
 public interface IPortalCommandWaiter
 {
+    Task<string?> WaitForResultAsync(Guid correlationId, Func<Task> publishAction, CancellationToken cancellationToken, TimeSpan minimumTimeout);
     Task<string?> WaitForResultAsync(Guid correlationId, Func<Task> publishAction, CancellationToken cancellationToken = default);
 }
 
@@ -17,10 +18,13 @@ public sealed class RedisPortalCommandWaiter(
     IConnectionMultiplexer redis,
     IOptions<PortalOptions> options) : IPortalCommandWaiter
 {
+    public Task<string?> WaitForResultAsync(Guid correlationId, Func<Task> publishAction, CancellationToken cancellationToken = default)
+        => WaitForResultAsync(correlationId, publishAction, cancellationToken, TimeSpan.FromSeconds(1));
+
     public async Task<string?> WaitForResultAsync(
         Guid correlationId,
         Func<Task> publishAction,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken, TimeSpan minimumTimeout)
     {
         var id = correlationId.ToString("N");
         var key = ApiAppConsts.CommandResultKeyPrefix + id;
@@ -50,7 +54,7 @@ public sealed class RedisPortalCommandWaiter(
             }
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(Math.Max(1000, options.Value.CommandTimeoutMs));
+            timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(minimumTimeout.TotalMilliseconds, options.Value.CommandTimeoutMs)));
             using var reg = timeoutCts.Token.Register(() => tcs.TrySetResult(null));
 
             var result = await tcs.Task;

@@ -2,6 +2,7 @@ using EventFlow.Queries;
 using MyTelegram.ApiApps;
 using MyTelegram.Messenger.Services.AccountDeletion;
 using MyTelegram.Messenger.Services.ApiApps;
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Queries;
 using MyTelegram.Services.ApiApps;
 using StackExchange.Redis;
@@ -22,13 +23,37 @@ public sealed class WebPortalEventHandler(
     IApiAppLookup apiAppLookup,
     IRandomHelper randomHelper,
     IConnectionMultiplexer redis,
+    IBotFatherBotService botFather,
     ILogger<WebPortalEventHandler> logger)
     : IEventHandler<WebPortalLoginCodeRequestedEvent>,
       IEventHandler<WebPortalDeleteAccountRequestedEvent>,
+      IEventHandler<BotFatherWebRequest>,
       IEventHandler<ApiAppCacheInvalidatedEvent>,
       ITransientDependency
 {
     private static readonly TimeSpan ResultTtl = TimeSpan.FromSeconds(60);
+
+    public async Task HandleEventAsync(BotFatherWebRequest request)
+    {
+        var cache = redis.GetDatabase();
+        if (request.ExpiresAt < DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||
+            !await cache.StringSetAsync($"botfather:web:{request.CorrelationId:N}", 1, ResultTtl, when: When.NotExists)) return;
+
+        string result;
+        try
+        {
+            var owner = await userAppService.GetAsync((long?)request.OwnerId);
+            result = owner == null || owner.IsDeleted == true || owner.Bot || PeerKindHelper.IsSystemUserId(owner.UserId)
+                ? "error:ACCOUNT_UNAVAILABLE"
+                : request.Command.Action == "auth" ? "true" : await botFather.ManageAsync(owner.UserId, request.Command);
+        }
+        catch (Exception failure)
+        {
+            logger.LogError("BotFather request {Id} failed with {Error}", request.CorrelationId, failure.GetType().Name);
+            result = "error:OPERATION_FAILED";
+        }
+        await PublishCommandResultAsync(request.CorrelationId, result);
+    }
 
     public async Task HandleEventAsync(WebPortalLoginCodeRequestedEvent eventData)
     {

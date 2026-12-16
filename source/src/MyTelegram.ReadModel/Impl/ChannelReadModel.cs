@@ -121,6 +121,8 @@ public class ChannelReadModel : IChannelReadModel,
     }
     public bool JoinToSend { get; private set; }
     public bool JoinRequest { get; private set; }
+    public long? GuardBotId { get; private set; }
+    public bool ApplyToInvites { get; private set; }
     public bool IsMonoforum { get; private set; }
     public bool BroadcastMessagesAllowed { get; private set; }
     public long? LinkedMonoforumId { get; private set; }
@@ -533,6 +535,8 @@ public class ChannelReadModel : IChannelReadModel,
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<ChannelAggregate, ChannelId, ChannelJoinRequestUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
         JoinRequest = domainEvent.AggregateEvent.Enabled;
+        GuardBotId = domainEvent.AggregateEvent.GuardBotId;
+        ApplyToInvites = domainEvent.AggregateEvent.ApplyToInvites;
 
         return Task.CompletedTask;
     }

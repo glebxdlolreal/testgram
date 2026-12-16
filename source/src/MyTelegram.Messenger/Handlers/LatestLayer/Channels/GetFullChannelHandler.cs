@@ -49,7 +49,8 @@ internal sealed class GetFullChannelHandler(
     IStickerSetMapper stickerSetMapper,
     IInstalledStickerSetStore installedStickerSetStore,
     ISlowModeTracker slowModeTracker,
-    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
+    IChannelInputResolver channelInputResolver,
+    GroupBotCommands groupBotCommands) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetFullChannel obj)
     {
@@ -127,7 +128,9 @@ internal sealed class GetFullChannelHandler(
                 }
 
                 // Set pending requests for channel admin
+                layeredChannelFull.GuardBotId = channelReadModel.GuardBotId;
                 await SetRecentRequestersAsync(input, layeredChannelFull, chatFull);
+                await groupBotCommands.ApplyAsync(input, channelReadModel, channelMemberReadModel, chatFull);
                 await SetStarGiftsCountAsync(channelId, layeredChannelFull);
                 await SetBoostsInfoAsync(input, channelReadModel, layeredChannelFull, chatFull);
                 await SetBotVerificationAsync(channelId, layeredChannelFull, chatFull);

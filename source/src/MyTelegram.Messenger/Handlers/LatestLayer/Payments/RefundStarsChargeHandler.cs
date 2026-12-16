@@ -56,7 +56,7 @@ internal sealed class RefundStarsChargeHandler(
             .Find(x => x.TransactionId == obj.ChargeId
                        && x.UserId == input.UserId
                        && x.PeerUserId == buyerUserId
-                       && x.Amount > 0
+                       && (x.Amount > 0 || x.GrossStars > 0)
                        && !x.Refund)
             .FirstOrDefaultAsync();
 
@@ -70,7 +70,7 @@ internal sealed class RefundStarsChargeHandler(
             RpcErrors.RpcErrors400.ChargeAlreadyRefunded.ThrowRpcError();
         }
 
-        var amount = charge.Amount;
+        var amount = charge.GrossStars ?? charge.Amount;
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         // Claim the charge before moving any stars: a second concurrent call finds RefundedAt already

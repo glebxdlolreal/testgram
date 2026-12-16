@@ -13,6 +13,10 @@ namespace MyTelegram.Messenger.Services.Gifs;
 /// </summary>
 public interface IGifTranscodeService
 {
+    /// <summary>Publish an assembled MP4 with measured dimensions and a generated preview.</summary>
+    Task<TDocument?> PublishUploadedMp4Async(long userId, TDocument source,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// The MPEG4 twin of <paramref name="document"/>, converting it if necessary. Returns null when
     /// nothing needs to change, or when the conversion could not be done — the caller then sends the
@@ -33,21 +37,28 @@ public class GifTranscodeService(
     ILogger<GifTranscodeService> logger)
     : IGifTranscodeService, ITransientDependency
 {
-    public async Task<TDocument?> EnsureMp4Async(long userId, TDocument document,
+    public Task<TDocument?> PublishUploadedMp4Async(long userId, TDocument source,
+        CancellationToken cancellationToken = default) =>
+        PublishAsync(userId, source, preserveMp4: true, cancellationToken);
+
+    public Task<TDocument?> EnsureMp4Async(long userId, TDocument document,
         CancellationToken cancellationToken = default)
     {
-        if (!GifDocumentHelper.NeedsMp4Conversion(document))
-        {
-            return null;
-        }
+        return GifDocumentHelper.NeedsMp4Conversion(document)
+            ? PublishAsync(userId, document, preserveMp4: false, cancellationToken)
+            : Task.FromResult<TDocument?>(null);
+    }
 
+    private async Task<TDocument?> PublishAsync(long userId, TDocument document, bool preserveMp4,
+        CancellationToken cancellationToken)
+    {
         // The same GIF re-sent must not be transcoded again — and saveGif on the original id has to
         // resolve to the same MPEG4, otherwise the list would hold two entries for one animation.
         var existingId = await conversionStore.GetMp4DocumentIdAsync(document.Id, cancellationToken);
         if (existingId.HasValue)
         {
             var existing = await documentReader.GetAsync(existingId.Value, cancellationToken);
-            if (GifDocumentHelper.IsAnimatedMp4(existing))
+            if (GifDocumentHelper.IsAnimatedMp4(existing) && (!preserveMp4 || existing!.Thumbs is { Count: > 0 }))
             {
                 return documentReader.Map(existing!);
             }
@@ -55,12 +66,7 @@ public class GifTranscodeService(
 
         if (!ffmpegLocator.IsAvailable)
         {
-            // FfmpegLocator already logged why. Sending the original unchanged is the honest outcome:
-            // it stays a viewable file, it just is not a GIF.
-            logger.LogWarning(
-                "Document {DocumentId} is an animation but not MPEG4, and ffmpeg is unavailable, so it " +
-                "cannot be converted; it will be sent as-is and will not appear in saved GIFs.",
-                document.Id);
+            logger.LogWarning("Cannot prepare animation {DocumentId} without ffmpeg", document.Id);
             return null;
         }
 
@@ -76,15 +82,36 @@ public class GifTranscodeService(
                 return null;
             }
 
-            if (!await videoTranscoder.ConvertGifToMp4Async(sourcePath, destinationPath, cancellationToken))
+            if (preserveMp4)
+            {
+                // Check the container before handing a client-provided file to ffprobe.
+                await using var stream = File.OpenRead(sourcePath);
+                var header = new byte[12];
+                if (stream.Length < header.Length || stream.Length != document.Size)
+                {
+                    return null;
+                }
+                await stream.ReadExactlyAsync(header, cancellationToken);
+                if (!header.AsSpan(4, 4).SequenceEqual("ftyp"u8))
+                {
+                    return null;
+                }
+            }
+            else if (!await videoTranscoder.ConvertGifToMp4Async(sourcePath, destinationPath, cancellationToken))
             {
                 return null;
             }
 
-            var info = await videoTranscoder.ProbeAsync(destinationPath, cancellationToken);
+            var path = preserveMp4 ? sourcePath : destinationPath;
+            var info = await videoTranscoder.ProbeAsync(path, cancellationToken);
+            if (preserveMp4 && info is not { HasAudio: false, Width: > 0, Height: > 0, DurationSeconds: > 0 })
+            {
+                return null;
+            }
+
             var fileName = Path.GetFileNameWithoutExtension(GetSourceFileName(document)) + ".mp4";
-            var converted = await documentPublisher.PublishAsync(userId, destinationPath, fileName, info,
-                cancellationToken);
+            var converted = await documentPublisher.PublishAsync(userId, path, fileName, info, cancellationToken,
+                requireThumbnail: preserveMp4);
             if (converted == null)
             {
                 return null;

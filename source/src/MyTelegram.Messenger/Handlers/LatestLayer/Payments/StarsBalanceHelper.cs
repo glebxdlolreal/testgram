@@ -6,20 +6,22 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 public static class StarsBalanceHelper
 {
-    public static async Task<long> GetOverallRevenueAsync(IMongoDatabase db, long userId)
+    public static async Task<TStarsAmount> GetRevenueAmountAsync(IMongoDatabase db, long userId)
     {
         var filter = Builders<BsonDocument>.Filter.Eq("UserId", userId) &
-                     Builders<BsonDocument>.Filter.Gt("Amount", 0L) &
+                     (Builders<BsonDocument>.Filter.Gt("Amount", 0L) | Builders<BsonDocument>.Filter.Gt("Nanos", 0)) &
                      Builders<BsonDocument>.Filter.Ne("Refund", true);
         var docs = await db.GetCollection<BsonDocument>("star-transactions").Find(filter).ToListAsync();
 
         long total = 0;
+        long nanos = 0;
         foreach (var doc in docs)
         {
             total += ReadBsonLong(doc, "Amount");
+            nanos += ReadBsonLong(doc, "Nanos");
         }
 
-        return total;
+        return new TStarsAmount { Amount = total + nanos / 1_000_000_000, Nanos = (int)(nanos % 1_000_000_000) };
     }
 
     internal static long ReadBsonLong(BsonDocument doc, string name) =>
@@ -61,11 +63,36 @@ public static class StarsBalanceHelper
     internal static string? ReadBsonString(BsonDocument doc, string name) =>
         doc.TryGetValue(name, out var v) && v.IsString ? v.AsString : null;
 
-    public static async Task<long> GetBalanceAsync(IMongoDatabase db, long userId)
+    public static async Task<long> GetBalanceAsync(IMongoDatabase db, long userId) => (await GetAmountAsync(db, userId)).Amount;
+
+    public static async Task<TStarsAmount> GetAmountAsync(IMongoDatabase db, long userId)
     {
         var doc = await db.GetCollection<StarsBalanceDocument>("star-balances")
             .Find(x => x.UserId == userId).FirstOrDefaultAsync();
-        return doc?.Balance ?? 0;
+        return new TStarsAmount { Amount = doc?.Balance ?? 0, Nanos = doc?.Nanos ?? 0 };
+    }
+
+    internal static async Task CreditSaleAsync(IMongoDatabase db, long botId, long amount, int nanos)
+    {
+        if (nanos == 0)
+        {
+            await AddBalanceAsync(db, botId, amount);
+            return;
+        }
+        await WalletIndexes.EnsureAsync(db);
+        var stages = new BsonDocument[]
+        {
+            new("$set", new BsonDocument("Nanos", new BsonDocument("$add", new BsonArray
+                { new BsonDocument("$ifNull", new BsonArray { "$Nanos", 0 }), nanos }))),
+            new("$set", new BsonDocument
+            {
+                { "Balance", new BsonDocument("$add", new BsonArray { new BsonDocument("$ifNull", new BsonArray { "$Balance", 0L }),
+                    amount, new BsonDocument("$cond", new BsonArray { new BsonDocument("$gte", new BsonArray { "$Nanos", 1_000_000_000 }), 1L, 0L }) }) },
+                { "Nanos", new BsonDocument("$mod", new BsonArray { "$Nanos", 1_000_000_000 }) }
+            })
+        };
+        await db.GetCollection<BsonDocument>("star-balances").UpdateOneAsync(new BsonDocument("UserId", botId),
+            Builders<BsonDocument>.Update.Pipeline(stages), new UpdateOptions { IsUpsert = true });
     }
 
     public static async Task<long> AddBalanceAsync(IMongoDatabase db, long userId, long delta)
@@ -138,7 +165,8 @@ public static class StarsBalanceHelper
         // (the refund row additionally has refund=true), so inputStarsTransaction{id, refund} finds them.
         string? transactionId = null, string? peerKind = null, string? subscriptionId = null,
         int? subscriptionPeriod = null, byte[]? botPayload = null, IWebDocument? photo = null,
-        int? giveawayPostId = null, int? adsProceedsFromDate = null, int? adsProceedsToDate = null)
+        int? giveawayPostId = null, int? adsProceedsFromDate = null, int? adsProceedsToDate = null,
+        int nanos = 0, long? grossStars = null)
     {
         transactionId ??= NewTransactionId();
         await db.GetCollection<StarsTransactionDocument>("star-transactions").InsertOneAsync(new StarsTransactionDocument
@@ -152,6 +180,8 @@ public static class StarsBalanceHelper
             Photo = photo?.ToBytes(),
             UserId = userId,
             Amount = amount,
+            Nanos = nanos,
+            GrossStars = grossStars,
             Date = DateTime.UtcNow.ToTimestamp(),
             Gift = gift,
             Refund = refund,
@@ -267,7 +297,7 @@ public static class StarsBalanceHelper
         return new TStarsTransaction
         {
             Id = transactionId,
-            Amount = new TStarsAmount { Amount = amount },
+            Amount = new TStarsAmount { Amount = amount, Nanos = ReadBsonNullableInt(doc, "Nanos") ?? 0 },
             Date = date,
             Peer = peer,
             Gift = gift,
@@ -363,7 +393,7 @@ public static class StarsBalanceHelper
         return new TStarsTransaction
         {
             Id = doc.TransactionId,
-            Amount = new TStarsAmount { Amount = doc.Amount }, // signed: negative = outgoing
+            Amount = new TStarsAmount { Amount = doc.Amount, Nanos = doc.Nanos },
             Date = doc.Date,
             Peer = peer,
             Gift = doc.Gift,

@@ -104,9 +104,7 @@ internal sealed class GetTopPeersHandler(
     }
 
     /// <summary>
-    /// The requested categories in wire order. <c>bots_guestchat</c> (flags.17) is not part of layer 222,
-    /// so a client asking for that alone gets <c>TYPES_EMPTY</c> — tdesktop's guest-bot strip does exactly
-    /// that, iOS asks for it together with <c>bots_inline</c> and is unaffected.
+    /// The requested categories in wire order.
     /// </summary>
     private static List<TopPeerCategory> RequestedCategories(RequestGetTopPeers obj)
     {
@@ -125,6 +123,7 @@ internal sealed class GetTopPeersHandler(
                 TopPeerCategory.ForwardUsers => obj.ForwardUsers,
                 TopPeerCategory.ForwardChats => obj.ForwardChats,
                 TopPeerCategory.BotsApp => obj.BotsApp,
+                TopPeerCategory.BotsGuestChat => obj.BotsGuestchat,
                 _ => false
             };
 

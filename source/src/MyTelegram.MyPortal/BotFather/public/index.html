@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta name="referrer" content="no-referrer">
+    <meta charset="utf-8">
+    <title>BotFather</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="format-detection" content="telephone=no" />
+<meta http-equiv="X-UA-Compatible" content="IE=edge" />
+<meta name="MobileOptimized" content="176" />
+<meta name="HandheldFriendly" content="True" />
+<meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" type="image/svg+xml" href="/img/website_icon.svg?4">
+<link rel="apple-touch-icon" sizes="180x180" href="/img/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/img/favicon-16x16.png">
+<link rel="alternate icon" href="/img/favicon.ico" type="image/x-icon" />
+
+    
+    <link href="/css/font-roboto.css?1" rel="stylesheet" type="text/css">
+    <link href="/css/bootstrap.min.css?3" rel="stylesheet">
+    <link href="/css/bootstrap-extra.css?2" rel="stylesheet">
+    <link href="/css/font-roboto-mono.css?1" rel="stylesheet">
+<link href="/css/bootstrap.min.css?3" rel="stylesheet">
+<link href="/css/bootstrap-extra.css?2" rel="stylesheet">
+<link href="/css/jquery-ui.min.css?1" rel="stylesheet">
+<link href="/css/codemirror.css?1" rel="stylesheet">
+<link href="/css/codemirror-show-hint.min.css?1" rel="stylesheet">
+<link href="/css/botfather.css?56" rel="stylesheet">
+
+      <style>
+.tg-reveal { border:0; color:var(--accent-color); background:transparent; font:inherit; cursor:pointer }
+.tg-submit { display:block; margin:24px auto; text-align:center; cursor:pointer; border:0 }
+.tg-submit:disabled { opacity:.5 }
+.tg-disabled { pointer-events:none; opacity:.5 }
+.tg-app-row > a { min-width:0; text-decoration:none; overflow-wrap:anywhere }
+.tg-action-icon { border:0; background-color:transparent; flex-shrink:0 }
+.tg-icon-button { width:100%; border:0; background:transparent; cursor:pointer }
+.tg-icon-button[hidden] { display:none }
+.tg-languages.aj_popup { z-index:1050; left:0; overscroll-behavior:contain; min-height:0 }
+.tg-languages .tm-main { padding:0 16px 16px }
+.tg-languages .tm-section-header { justify-content:space-between; align-items:center }
+.tg-languages .tm-main-search-form { position:sticky; top:0; padding:8px 0; background:var(--bg-color); z-index:1 }
+.tg-languages .tm-row { font:inherit; font-size:15px; color:var(--value-color); width:100%; text-align:left; border:0; gap:12px }
+.tg-languages .tm-row-status { margin-left:auto; color:var(--text-color) }
+</style>
+  </head>
+  <body class="emoji_image no-transition">
+    
+    <div id="aj_progress" class="progress-bar"></div>
+    
+    <div id="aj_content"></div>
+    <script src="/js/jquery.min.js?1"></script>
+    <script src="/js/bootstrap.min.js"></script>
+    <script src="/js/main-aj.js?77"></script>
+    <script src="/js/telegram-web-app.js?65"></script>
+<script src="/js/webapp-common.js?6"></script>
+<script src="/js/jquery-ui.min.js?1"></script>
+<script src="/js/jquery.ui.touch-punch.js?1"></script>
+<script src="/js/jquery-ex.js?22"></script>
+<script src="/js/codemirror/codemirror.js?1"></script>
+<script src="/js/codemirror/javascript.js?1"></script>
+<script src="/js/codemirror/matchbrackets.js?1"></script>
+<script src="/js/codemirror/closebrackets.js?1"></script>
+<script src="/js/codemirror/comment.min.js?1"></script>
+<script src="/js/codemirror/placeholder.js?1"></script>
+<script src="/js/codemirror/show-hint.min.js?1"></script>
+<script src="/js/codemirror/runmode.js?1"></script>
+<script src="/js/codemirror-guarded-region.js?1"></script>
+<script src="/js/codemirror-cloudjs.js?1"></script>
+<script src="/js/json5.min.js?1"></script>
+<script src="/js/botfather.js?71"></script>
+
+    <script>
+Object.assign(l._keys, {
+  "WEB_API_TOKEN_REVOKE_BTN": "Revoke",
+  "WEB_API_TOKEN_REVOKE_TEXT": "Do you want to revoke the API token?",
+  "WEB_API_TOKEN_REVOKE_TITLE": "Revoke API Token",
+  "WEB_BOTFATHER_NO_RESULTS_INFO": "There were no results for “{query}”",
+  "WEB_CLIENT_SECRET_REVOKE_SUCCESS": "Client Secret revoked successfully.",
+  "WEB_CLIENT_SECRET_REVOKE_TEXT": "Do you want to revoke the client secret?",
+  "WEB_CLIENT_SECRET_REVOKE_TITLE": "Revoke Client Secret",
+  "WEB_COMMANDS_ADD": "Add",
+  "WEB_COMMANDS_DONE_BTN": "Done",
+  "WEB_COMMANDS_EDIT_BTN": "Edit",
+  "WEB_COMMANDS_SAVE": "Save",
+  "WEB_GAMES_DELETE": "Delete",
+  "WEB_GAMES_DELETE_APP_CONFIRM_BODY": "Are you sure you want to delete this app?",
+  "WEB_GAMES_DELETE_CONFIRM_BODY": "Are you sure you want to delete this game?",
+  "WEB_GAMES_DELETE_CONFIRM_TITLE": "Are you sure?",
+  "WEB_GENERIC_COPY_SUCCESS": "Copied to clipboard.",
+  "WEB_LINK_COPIED": "Link copied.",
+  "WEB_LOGIN_MIGRATE_CONFIRM_BTN": "Confirm",
+  "WEB_LOGIN_MIGRATE_TEXT": "This action permanently disables the legacy login method.",
+  "WEB_LOGIN_MIGRATE_TITLE": "Switch to OAuth 2.0 Login",
+  "WEB_MENUBTN_DISABLE_CONFIRM": "Are you sure you want to disable the Menu Button?",
+  "WEB_MENUBTN_DISABLE_TITLE": "Are you sure?",
+  "WEB_MENUBTN_POPUP_DISABLE": "Disable",
+  "WEB_MINIAPPS_SAME_ORIGIN": "Same-Origin Restriction",
+  "WEB_MINIAPPS_SAME_ORIGIN_DESC": "Only the Mini App&#39;s origin can call the WebApp SDK and read user data.",
+  "WEB_MINIAPPS_SAME_ORIGIN_OPT_OUT_BTN": "Opt Out",
+  "WEB_MINIAPPS_SAME_ORIGIN_OPT_OUT_DESC": "Any origin pages inside your Mini App will keep access to the WebApp SDK, including user info and other API methods. You can opt back in any time.",
+  "WEB_MINIAPPS_SAME_ORIGIN_OPT_OUT_TITLE": "Opt out of Restriction?",
+  "WEB_NATIVE_APP_BUNDLE_ID": "Bundle ID",
+  "WEB_NATIVE_APP_PACKAGE_NAME": "Package Name",
+  "WEB_NATIVE_APP_PLATFORM_ANDROID": "Android",
+  "WEB_NATIVE_APP_PLATFORM_IOS": "iOS",
+  "WEB_NATIVE_APP_REGISTERED": "Native app registered successfully.",
+  "WEB_NATIVE_APP_SHA256_FINGERPRINT": "SHA-256 Fingerprint",
+  "WEB_NATIVE_APP_TEAM_ID": "Team ID",
+  "WEB_NATIVE_APP_URL": "App URL",
+  "WEB_OWNER_USERNAMES_LIMIT_EXCEEDED": "Sorry, you can link up to 2 premium usernames across all your bots.",
+  "WEB_PAYMENTS_TOKEN_COPY_SUCCESS": "Token copied successfully.",
+  "WEB_PROFILE_UPDATE": "Update",
+  "WEB_SERVERLESS_REQUEST_SENT": "Request sent — we&#39;ll notify you when access is granted",
+  "WEB_SETTINGS_ACCESS_ALLOWED_USERS": "Allowed users",
+  "WEB_SETTINGS_ACCESS_ALLOWED_YOU": "You",
+  "WEB_SETTINGS_ACCESS_ALLOWED_YOU_PLUS": "{count: You|You + <b>#</b> user|You + <b>#</b> users}",
+  "WEB_SETTINGS_ACCESS_HEADER": "Access",
+  "WEB_SETTINGS_ACCESS_HELP": "When enabled, only you and selected users can interact with this bot.",
+  "WEB_SETTINGS_ACCESS_RESTRICT": "Restrict bot usage",
+  "WEB_TOKEN_COPY_SUCCESS": "Bot token copied to clipboard.",
+  "WEB_TOKEN_REVOKE_SUCCESS": "Bot token has been revoked.",
+  "WEB_UNSAVED_CHANGES": "Changes that you made may not be saved.",
+  "WEB_USERNAMES_ACTIVATE_MSG": "Do you want to show this username on the bot&#39;s info page?",
+  "WEB_USERNAMES_ACTIVATE_TITLE": "Activate Username",
+  "WEB_USERNAMES_DEACTIVATE_MSG": "Do you want to hide this username from the bot&#39;s info page?",
+  "WEB_USERNAMES_DEACTIVATE_TITLE": "Deactivate Username",
+  "WEB_USERNAMES_HIDE": "Hide",
+  "WEB_USERNAMES_LAST_ACTIVE": "Sorry, you can&#39;t hide the bot&#39;s only active username.",
+  "WEB_USERNAMES_REMOVED": "Username removed.",
+  "WEB_USERNAMES_REMOVE_BTN": "Remove",
+  "WEB_USERNAMES_REMOVE_CONFIRM": "Remove this username? It will become available to other users.",
+  "WEB_USERNAMES_REMOVE_TITLE": "Remove Username",
+  "WEB_USERNAMES_SHOW_BTN": "Show",
+  "WEB_USERNAME_AVAILABLE": "{username} is available.",
+  "WEB_USERNAME_CHECKING": "Checking username"
+});
+
+'use strict';
+// The SDK has already read the fragment. Do not copy launch data into URLs, logs or navigation history.
+(() => {
+  const init = WebApp.initData;
+  const launch = location.pathname === '/' ? '/botfather' : location.pathname + location.search;
+  history.replaceState(null, '', launch);
+  // The SDK restores launch parameters on reload. The server checks the original timestamp on every request.
+  let ended = false;
+  function expired() {
+    ended = true;
+    try { sessionStorage.removeItem('__telegram__initParams'); } catch { /* Storage may be disabled. */ }
+    $('#aj_content').empty().append($('<div class="tm-auth-expired">').text('Session expired. Restart the app to continue.').show());
+    WebApp.MainButton.hide();
+    WebApp.BackButton.hide();
+  }
+  if (!init) { expired(); return; }
+
+  $.ajaxPrefilter((options, original, xhr) => {
+    if (ended || new URL(options.url, location.href).origin !== location.origin) return xhr.abort();
+    xhr.setRequestHeader('X-Telegram-Init-Data', init);
+    const success = options.success;
+    const usernamePage = ['toggleBotUsername','reorderBotUsernames'].includes(original.data?.method) ? Aj.state : null;
+    if (usernamePage) $('.js-usernames-list,.js-usernames-edit').prop('inert',true);
+    function restoreUsernames() {
+      if (usernamePage !== Aj.state) return;
+      $('.js-usernames-list,.js-usernames-edit').prop('inert',false);
+      const list = $('.js-usernames-list');
+      for (const item of usernamePage.bot.usernames) {
+        list.children().filter((_, row) => row.dataset.username === item.username).appendTo(list);
+      }
+    }
+    options.success = function (result, ...args) {
+      if (ended) return;
+      if (usernamePage) {
+        if (usernamePage !== Aj.state) return;
+        if (result?.error) restoreUsernames();
+      }
+      if (result?.error && original.data?.method === 'changeSettings' && Aj.state.botId === original.data.bid) {
+        Aj.location(location.pathname + location.search, true);
+      }
+      success?.call(this, result, ...args);
+    };
+    options.error = response => {
+      if (response.status === 401) return expired();
+      if (usernamePage) restoreUsernames();
+      if (original.data?.method === 'changeSettings' && Aj.state.botId === original.data.bid)
+        Aj.location(location.pathname + location.search, true);
+      if (original.data?.method === 'reorderCommands') return;
+      Aj.hideProgress();
+      WebApp.MainButton.hideProgress();
+      TWebApp.showErrorToast(response.status === 429 ? 'Too many requests. Try again later.' : 'Request failed. Please try again.');
+    };
+  });
+
+  async function request(method, fields = {}) {
+    const state = Aj.state;
+    const data = await Aj.apiRequest(method,{bid:state.botId,...fields});
+    if (state !== Aj.state || ended) throw new DOMException('Page closed','AbortError');
+    if (!data || data.error) throw Error(data?.error || 'Request failed.');
+    return data;
+  }
+  function report(error) {
+    if (error instanceof Error && error.name !== 'AbortError') TWebApp.showErrorToast($('<div>').text(error.message).html());
+  }
+  function prepareTransfer() {
+    const state = Aj.state, field = $('.js-transfer-search-field'), input = field.find('input');
+    const hint = $('.hint-text[data-for=recipient]');
+    let busy = false;
+    async function search() {
+      const username = input.val().trim();
+      if (busy || state.recipientId) return;
+      if (!username) return input.focus();
+      busy = true;
+      field.removeClass('error play').addClass('loading').redraw().addClass('play');
+      hint.empty();
+      try {
+        const result = await request('checkTransferRecipient', {username});
+        if (username === input.val().trim()) TransferBot.updateResult(result);
+      } catch (error) {
+        if (error.name === 'Error' && username === input.val().trim()) {
+          field.addClass('error');
+          hint.text(uncleanHTML(error.message).replaceAll('&#39;', "'"));
+        }
+      } finally {
+        field.removeClass('loading');
+        busy = false;
+      }
+    }
+    async function submit() {
+      if (busy) return;
+      if (!state.recipientId) return search();
+      busy = true;
+      WebApp.MainButton.showProgress();
+      try {
+        const result = await request('requestTransferBot', {recipient_id:state.recipientId});
+        WebApp.openTelegramLink(result.open);
+        TWebApp.iosChatFix();
+        Aj.location('/botfather');
+      } catch (error) { report(error); }
+      finally {
+        busy = false;
+        if (state === Aj.state && !ended) WebApp.MainButton.hideProgress();
+      }
+    }
+    field.closest('form').on('submit', e => { e.preventDefault(); submit(); });
+    input.on('change', search);
+    field.find('.js-form-clear').on('click', () => {
+      if (!busy || !state.recipientId) TransferBot.clear();
+    });
+    WebApp.MainButton.enable();
+    mainButton('Continue', submit);
+  }
+  function mainButton(title, handler) {
+    WebApp.MainButton.setText(title).show().onClick(handler);
+    Aj.onUnload(() => WebApp.MainButton.hide().offClick(handler));
+  }
+  function disable(target) {
+    $(target).addClass('tg-disabled').attr('aria-disabled', 'true').find('input, button').prop('disabled', true);
+  }
+  let confirming = false;
+  async function confirmChange(message, destructive) {
+    if (confirming || ended) return false;
+    const current = Aj.state;
+    if (!WebApp.isVersionAtLeast('6.2') || !window.TelegramWebviewProxy && window.parent === window && !window.external?.notify)
+      return window.confirm(message);
+    confirming = true;
+    try {
+      const accepted = await new Promise(resolve => {
+        if (!destructive) return WebApp.showConfirm(message, resolve);
+        WebApp.showPopup({title:uncleanHTML(l('WEB_MENUBTN_DISABLE_TITLE')),message,
+          buttons:[{type:'destructive',text:destructive,id:'delete'},{type:'cancel'}]},
+          result => resolve(result === 'delete'));
+      });
+      return accepted && current === Aj.state && !ended;
+    } finally { confirming = false; }
+  }
+  function settings(bot) {
+    const keys = {mgr:'manager', gst:'guest', grd:'guard', access:'access', loop:'communication', biz:'business', btfrm:'topics',
+      btfnu:'manage', btfsb:'sidebar', grps:'groups', priv:'privacy', flskp:'paid', ingeo:'geo', inline:'inline'};
+    for (const [field, key] of Object.entries(keys)) {
+      $('[data-field="'+field+'"] .tm-toggle').toggleClass('tm-toggle-on', Boolean(bot[key]) !== (field === 'btfnu'));
+    }
+    $('.js-threaded-mode-nouser-toggle,.js-threaded-mode-sidebar-toggle').toggleClass('hidden',!bot.topics);
+    $('a[href$="/inline"] .tm-row-status').text(bot.inline ? 'On' : 'Off');
+    $('input[name=inph]').val(bot.inline);
+    $('.tr-enter').toggleClass('hidden', !bot.inline);
+    $('input[name=web_login]').val(bot.domain);
+    $('input[name=privacy_url]').val(bot.policy);
+    $('.js-access-users').toggleClass('hidden',!bot.access);
+    $('.js-access-users-plus').text('+'+bot.accessCount);
+    $('.js-access-users-pill').toggleClass('hidden',!bot.accessCount);
+    if (!WebApp.isVersionAtLeast('9.6')) $('.js-access-users').on('click', event => {
+      if ($(event.target).closest('.js-access-users-pill').length) return;
+      event.stopImmediatePropagation();
+      TWebApp.showWarningToast('Update Telegram to choose users.');
+    });
+    $('.js-cbm-dd-item').each((_, option) => {
+      const selected = option.dataset.value === bot.callbackMode;
+      $(option).parent().toggleClass('selected', selected);
+      if (selected) $('.js-cbm-value').text(option.textContent);
+    });
+    $('.js-infdb-dd-item').each((_, option) => {
+      const selected = Number(option.dataset.value) === bot.feedback;
+      $(option).parent().toggleClass('selected', selected);
+      if (selected) $('.js-infdb-value').text(option.textContent);
+    });
+    $('[data-field=flskp]').on('click', async function(event, confirmed) {
+      if (confirmed || $(this).find('.tm-toggle-on').length) return;
+      event.stopImmediatePropagation();
+      try {
+        const info = await request('getBroadcastInfo');
+        if (info.monthly < info.requiredUsers || info.balance < info.requiredStars) {
+          WebApp.showAlert('Monthly users: '+info.monthly+' / '+info.requiredUsers+'\nStars: '+info.balance+' / '+info.requiredStars);
+          return;
+        }
+        if (await confirmChange('Enable paid broadcasts at '+info.price+' Stars per extra message?'))
+          $(this).trigger('click',[true]);
+      } catch (error) { report(error); }
+    });
+    $('.js-threaded-mode-toggle').on('click', async function (event, confirmed) {
+      if (confirmed || $(this).find('.tm-toggle').hasClass('tm-toggle-on')) return;
+      event.stopImmediatePropagation();
+      if (await confirmChange('Enable topics? Future Stars purchases incur a non-refundable 15% fee.'))
+        $(this).trigger('click',[true]);
+    });
+    for (const type of ['group','broadcast']) {
+      const group = $('.js-'+type+'-admin-rights'), toggle = $('.js-'+type+'-admin-rights-toggle');
+      if (!group.length) continue;
+      const enabled = new Set((bot.adminRights[type] || []).map(field => field.toLowerCase()));
+      group.find('input').each((_,input) => { input.checked = enabled.has(input.name.replaceAll('_','')); });
+      toggle.find('.tm-toggle').toggleClass('tm-toggle-on', enabled.size > 0);
+      toggle.find('.tm-row-count').text(enabled.size+'/'+group.find('input').length);
+    }
+  }
+  // WebViews with reduced ICU data can return bare codes for some ISO 639-1 languages.
+  const languageNames = {
+    aa:"Afar", ab:"Abkhazian", ae:"Avestan", af:"Afrikaans", ak:"Akan", am:"Amharic", an:"Aragonese",
+    ar:"Arabic", as:"Assamese", av:"Avaric", ay:"Aymara", az:"Azerbaijani", ba:"Bashkir", be:"Belarusian",
+    bg:"Bulgarian", bh:"Bihari languages", bi:"Bislama", bm:"Bambara", bn:"Bengali", bo:"Tibetan",
+    br:"Breton", bs:"Bosnian", ca:"Catalan", ce:"Chechen", ch:"Chamorro", co:"Corsican", cr:"Cree",
+    cs:"Czech", cu:"Church Slavic", cv:"Chuvash", cy:"Welsh", da:"Danish", de:"German", dv:"Divehi",
+    dz:"Dzongkha", ee:"Ewe", el:"Greek", en:"English", eo:"Esperanto", es:"Spanish", et:"Estonian",
+    eu:"Basque", fa:"Persian", ff:"Fulah", fi:"Finnish", fj:"Fijian", fo:"Faroese", fr:"French",
+    fy:"Western Frisian", ga:"Irish", gd:"Scottish Gaelic", gl:"Galician", gn:"Guarani", gu:"Gujarati",
+    gv:"Manx", ha:"Hausa", he:"Hebrew", hi:"Hindi", ho:"Hiri Motu", hr:"Croatian", ht:"Haitian",
+    hu:"Hungarian", hy:"Armenian", hz:"Herero", ia:"Interlingua", id:"Indonesian", ie:"Interlingue",
+    ig:"Igbo", ii:"Sichuan Yi", ik:"Inupiaq", io:"Ido", is:"Icelandic", it:"Italian", iu:"Inuktitut",
+    ja:"Japanese", jv:"Javanese", ka:"Georgian", kg:"Kongo", ki:"Kikuyu", kj:"Kuanyama", kk:"Kazakh",
+    kl:"Kalaallisut", km:"Central Khmer", kn:"Kannada", ko:"Korean", kr:"Kanuri", ks:"Kashmiri", ku:"Kurdish",
+    kv:"Komi", kw:"Cornish", ky:"Kyrgyz", la:"Latin", lb:"Luxembourgish", lg:"Ganda", li:"Limburgan",
+    ln:"Lingala", lo:"Lao", lt:"Lithuanian", lu:"Luba-Katanga", lv:"Latvian", mg:"Malagasy", mh:"Marshallese",
+    mi:"Maori", mk:"Macedonian", ml:"Malayalam", mn:"Mongolian", mr:"Marathi", ms:"Malay", mt:"Maltese",
+    my:"Burmese", na:"Nauru", nb:"Norwegian Bokmål", nd:"North Ndebele", ne:"Nepali", ng:"Ndonga", nl:"Dutch",
+    nn:"Norwegian Nynorsk", no:"Norwegian", nr:"South Ndebele", nv:"Navajo", ny:"Chichewa", oc:"Occitan",
+    oj:"Ojibwa", om:"Oromo", or:"Oriya", os:"Ossetian", pa:"Punjabi", pi:"Pali", pl:"Polish", ps:"Pashto",
+    pt:"Portuguese", qu:"Quechua", rm:"Romansh", rn:"Rundi", ro:"Romanian", ru:"Russian", rw:"Kinyarwanda",
+    sa:"Sanskrit", sc:"Sardinian", sd:"Sindhi", se:"Northern Sami", sg:"Sango", si:"Sinhala", sk:"Slovak",
+    sl:"Slovenian", sm:"Samoan", sn:"Shona", so:"Somali", sq:"Albanian", sr:"Serbian", ss:"Swati",
+    st:"Southern Sotho", su:"Sundanese", sv:"Swedish", sw:"Swahili", ta:"Tamil", te:"Telugu", tg:"Tajik",
+    th:"Thai", ti:"Tigrinya", tk:"Turkmen", tl:"Tagalog", tn:"Tswana", to:"Tonga", tr:"Turkish", ts:"Tsonga",
+    tt:"Tatar", tw:"Twi", ty:"Tahitian", ug:"Uyghur", uk:"Ukrainian", ur:"Urdu", uz:"Uzbek", ve:"Venda",
+    vi:"Vietnamese", vo:"Volapük", wa:"Walloon", wo:"Wolof", xh:"Xhosa", yi:"Yiddish", yo:"Yoruba",
+    za:"Zhuang", zh:"Chinese", zu:"Zulu",
+  };
+  function chooseLanguage(select) {
+    const popup = $('<div class="tg-languages hide" role="dialog" aria-modal="true" aria-labelledby="tg-languages-title">');
+    const main = $('<div class="tm-main">').appendTo(popup);
+    const header = $('<div class="tm-section-header">').appendTo(main);
+    $('<h2 class="tm-section-header-text" id="tg-languages-title">Add Localization</h2>').appendTo(header);
+    $('<button class="popup-cancel-btn tg-reveal" type="button">Cancel</button>').appendTo(header);
+    const field = $('<div class="tm-main-search-form"><div class="tm-field tm-search-field icon-before icon-search"></div></div>').appendTo(main);
+    const search = $('<input type="search" class="form-control tm-input tm-search-input" aria-label="Search languages" placeholder="Search" autocomplete="off">')
+      .appendTo(field.children());
+    const list = $('<div class="tm-table-wrap">').appendTo(main);
+    const empty = $('<p class="help-text" role="status">No languages found</p>').appendTo(main);
+    const local = Intl.DisplayNames && new Intl.DisplayNames(navigator.language,{type:'language'});
+    const languages = Object.entries(languageNames).map(([code,label]) => ({
+      code, label, local:local?.of(code) || code
+    })).sort((a,b) => a.label.localeCompare(b.label,'en'));
+    function render() {
+      const q = search.val().trim().toLowerCase();
+      list.empty();
+      const matches = languages.filter(item => [item.code,item.label,item.local].some(s => s.toLowerCase().includes(q)));
+      matches.sort((a,b) => Number(b.code === q) - Number(a.code === q));
+      for (const {code,label} of matches) {
+        const row = $('<button type="button" class="tm-row tm-row-link">').attr('data-lang',code).text(label).appendTo(list);
+        $('<span class="tm-row-status">').text(code).appendTo(row);
+      }
+      empty.toggle(!matches.length);
+    }
+    search.on('input',render).on('keydown',event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        list.children().first().trigger('click');
+      }
+    });
+    list.on('click','button',function () {
+      closePopup(popup);
+      select(this.dataset.lang);
+    });
+    const visible = WebApp.MainButton.isVisible;
+    const content = $('#aj_content');
+    content.prop('inert',true);
+    WebApp.MainButton.hide();
+    render();
+    popup.appendTo('body');
+    openPopup(popup,{noAppend:true,onClose() {
+      content.prop('inert',false);
+      if (visible) WebApp.MainButton.show();
+      popup.remove();
+      $('.tm-lang-dropdown-btn').trigger('focus');
+    }});
+    search.trigger('focus');
+  }
+  function prepareCommands(bot) {
+    $('[data-field=ephemeral] .tm-toggle').toggleClass('tm-toggle-on',Boolean(bot.ephemeral?.includes(Aj.state.editingCommand)));
+    const state = Aj.state;
+    const base = '/botfather/bot/'+state.botId+'/';
+    const scope = bot.commandScope;
+    const lang = state.lang || '';
+    const query = new URLSearchParams({lang,scope});
+    const scopes = {Default:'All chats',Users:'Direct',Chats:'Groups',ChatAdmins:'Admins'};
+    const choices = bot.commandLists || [];
+    const dropdown = $('.tm-lang-dropdown');
+    if (choices.length || lang || scope !== 'Default') $('.js-commands-header').removeClass('hidden');
+    $('.edit-button').toggle(Boolean(bot.commands));
+    if (dropdown.length) {
+      dropdown.find('.js-set-lang').parent().remove();
+      const label = (s,l) => (l || 'Default') + (s === 'Default' ? '' : ' · '+scopes[s]);
+      $('.tm-lang-dropdown-btn').text(label(scope,lang));
+      const seen = new Set();
+      for (const item of [{scope:'Default',lang:''}, ...choices, {scope,lang}]) {
+        const key = new URLSearchParams({lang:item.lang,scope:item.scope}).toString();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const li = $('<li>').toggleClass('selected', key === query.toString()).appendTo(dropdown);
+        $('<a class="dropdown-menu-item">').text(label(item.scope,item.lang)).attr('href',base+'commands?'+key).appendTo(li);
+      }
+    }
+    const commands = bot.commands ? bot.commands.split('\n') : [];
+    const editing = state.editingCommand;
+    if (editing !== undefined) {
+      state.backButton = base+'commands?'+query;
+      $('[data-field=scope]').each((_, row) => {
+        $(row).find('.tm-toggle').toggleClass('tm-toggle-on', scope === 'Default' || row.dataset.value === scope.toLowerCase());
+      });
+      if (editing) {
+        disable('[data-field=scope]');
+        $('main h2').first().text('Edit command');
+      }
+    }
+    for (const row of commands) {
+      const i = row.indexOf(' - ');
+      const name = row.slice(0,i), description = row.slice(i+3);
+      if (name === editing) {
+        $('#command').val(name);
+        $('#desc').val(description);
+      }
+      const entry = $('<div class="tm-row tm-row-link js-sortable">').attr('data-command',name);
+      entry.on('click', event => {
+        if (state.edit || $(event.target).closest('.tm-row-close').length) return;
+        event.stopPropagation();
+        Aj.location(base+'commands/'+encodeURIComponent(name)+'?'+query);
+      });
+      $('<span class="tm-row-close">').appendTo(entry);
+      const content = $('<div>').appendTo(entry);
+      $('<div class="js-command-name tm-row-value">').text('/'+name).appendTo(content);
+      $('<div class="tm-row-description">').text(description).appendTo(content);
+      $('.js-edit-command-list').append(entry);
+    }
+    $('a[href*="/commandcreate"]').attr('href',base+'commandcreate?'+query);
+    if (editing === undefined) {
+      const submit = BotCommandsList.submit;
+      const section = $('.tm-commands-page');
+      const list = $('.js-edit-command-list');
+      const error = $('<p class="hint-text hint-text-error" role="alert">').hide().insertAfter(list);
+      let saved = list.children('.js-sortable').clone(true);
+      function restore(message) {
+        if (state !== Aj.state || ended) return;
+        list.children('.js-sortable').remove();
+        list.append(saved.clone(true)).sortable('refresh');
+        $('.js-commands-header').removeClass('hidden');
+        error.text(message || 'Unable to save the command list. Please try again.').show();
+      }
+      BotCommandsList.submit = () => {
+        const rows = list.children('.js-sortable');
+        const commands = rows.toArray().map(row => row.dataset.command);
+        section.prop('inert',true);
+        error.hide();
+        Aj.apiRequest('reorderCommands',{bid:state.botId,lang_code:lang,scope,commands},res => {
+          if (state !== Aj.state) return;
+          if (!res.ok) return restore(res.error);
+          saved = rows.clone(true);
+          if (!commands.length) Aj.reload();
+        }).fail(xhr => restore(xhr.status === 429 ? 'Too many requests. Try again later.' : ''))
+          .always(() => section.prop('inert',false));
+      };
+      Aj.onUnload(() => { BotCommandsList.submit = submit; });
+      return;
+    }
+    // Keep Back pointed at the original list until the server accepts the change.
+    let saving = false;
+    const rows = $('[data-field=scope]');
+    const hint = $('<p class="hint-text hint-text-error" role="alert">').hide().appendTo('main form');
+    $('main form').on('input', () => hint.hide());
+    rows.on('click', () => hint.hide());
+    const targets = () => rows.filter(':has(.tm-toggle-on)').toArray().map(row => row.dataset.value);
+    function updateButton() {
+      const enabled = !saving && targets().length > 0;
+      WebApp.MainButton.setParams({is_active:enabled});
+      $('.tg-submit').prop('disabled',!enabled);
+    }
+    function submit() {
+      const selected = targets();
+      if (saving || !selected.length) return;
+      const command = $('#command').val().trim();
+      const description = $('#desc').val().trim();
+      if (!command || !description) {
+        hint.text(!command ? 'Command is required' : 'Description is required').show();
+        $(!command ? '#command' : '#desc').trigger('focus');
+        return;
+      }
+      saving = true;
+      WebApp.MainButton.showProgress();
+      updateButton();
+      Aj.apiRequest('setCommand', {bid:state.botId,lang_code:lang,scopes:selected,command,description,
+        replace:editing,ephemeral:$('[data-field=ephemeral] .tm-toggle').hasClass('tm-toggle-on')}, res => {
+        if (state !== Aj.state) return;
+        if (!res.ok) return hint.text(res.error === 'BOT_COMMAND_INVALID'
+          ? 'Check the command and description. The command must be unique in each selected list.'
+          : res.error || 'Unable to save the command.').show();
+        const active = selected.includes(scope.toLowerCase()) ? scope : Object.keys(scopes).find(s => s.toLowerCase() === selected[0]);
+        query.set('scope',selected.length === 3 ? 'Default' : active);
+        Aj.onUnload(() => TWebApp.showSuccessToast(res.msg));
+        Aj.location(base+'commands?'+query);
+      }).always(() => {
+        if (state !== Aj.state) return;
+        saving = false;
+        WebApp.MainButton.hideProgress();
+        updateButton();
+      });
+    }
+    rows.on('click', () => queueMicrotask(updateButton));
+    $('main form').on('submit', event => { event.preventDefault(); submit(); });
+    state.onMainButton = submit;
+    Aj.onUnload(() => WebApp.MainButton.hideProgress());
+  }
+  function prepareUsernames(bot) {
+    const list = $('.js-usernames-list');
+    const template = list.children().first().detach();
+    for (const item of bot.usernames) {
+      const row = template.clone().attr({
+        'data-username':item.username, 'data-active':item.active ? '1' : '0',
+        'data-type':bot.canEdit ? 'toggle' : 'none'
+      }).toggleClass('js-sortable',item.active).appendTo(list);
+      row.find('.tm-row-value').text('@'+item.username);
+      row.find('.tm-row-desc').text(item.active ? 'active' : 'inactive');
+      row.find('.tm-username-icon').toggleClass('tm-username-icon-off',!item.active);
+      if (!item.active) row.find('.tm-icon').remove();
+    }
+    if (!bot.canEdit) return;
+    if (list.children('.js-sortable').length > 1) {
+      $('<div class="tm-section-action js-usernames-edit">').text(l('WEB_COMMANDS_EDIT_BTN')).appendTo(list.prev());
+    }
+    BotUsernames.init();
+  }
+  // Keep animated covers intact. The stock image cropper flattens GIFs to the first frame.
+  window.requestUpload = (target, callback) => {
+    const state = Aj.state;
+    if (state.fileLoading) return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.jpg,.png,.jpeg' + (target === 'bot_userpic' ? '' : ',.gif');
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file || state !== Aj.state || state.fileLoading) return;
+      state.fileLoading = true;
+      WebApp.MainButton.showProgress();
+      try {
+        const gif = file.type === 'image/gif' || /[.]gif$/i.test(file.name);
+        if (gif && target === 'bot_userpic') throw Error('File format not supported');
+        if (gif && file.size > 5 * 1024 * 1024) throw Error('File is too large');
+        const body = gif ? file : await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error('Unable to save photo')), 10000);
+          processImage(file, image => { clearTimeout(timer); resolve(image); }, target);
+        });
+        if (state !== Aj.state || ended) return;
+        const res = await Aj.uploadRequest('uploadMedia', body, {target});
+        if (state !== Aj.state || ended) return;
+        if (!res?.ok || !res.media?.photo_id) throw Error(res?.error || 'Unable to save photo');
+        if (target === 'welcome_msg_pic') showCover(null);
+        state.files[target] = res.media;
+        callback(res);
+      } catch (error) {
+        if (state === Aj.state && !ended && error instanceof Error) report(error);
+      } finally {
+        state.fileLoading = false;
+        if (state === Aj.state) WebApp.MainButton.hideProgress();
+      }
+    };
+    input.click();
+  };
+  function showCover(src) {
+    const picture = $('.tm-image-input-container');
+    picture.children('video').remove();
+    if (!src) return;
+    picture.removeClass('empty').css({backgroundSize:'cover', border:'none'});
+    if (!src.endsWith('.mp4')) {
+      picture.css('background-image','url(' + src + ')');
+      return;
+    }
+    picture.css('background-image','none');
+    $('<video class="tm-image-input-image" autoplay loop muted playsinline>')
+      .prop('muted',true).attr('src',src).css('pointer-events','none').appendTo(picture);
+  }
+  BotProfile.eClickRemoveWelcomePic = () => {
+    if (Aj.state.fileLoading || Aj.state.lang) return;
+    showCover(null);
+    BotProfile.setWelcomePic(false);
+    Aj.state.files.welcome_msg_pic = {photo_id:'0'};
+  };
+  for (const editor of [BotProfile, CreateBot, BotGameEdit, BotAppEdit]) {
+    const submit = editor.submit;
+    editor.submit = function (...args) {
+      if (!Aj.state.fileLoading) return submit.apply(this, args);
+    };
+  }
+
+  function prepareApp(game) {
+    const app = Aj.state.bot?.app;
+    if (game) {
+      $('[name=url]').closest('form').remove();
+      $('.tm-field-const-prefix').text($('.tm-field-const-prefix').text().replace(/\/$/,'?game='));
+      $('[name=short_name]').attr('placeholder','shortname').closest('.tm-field').next('.help-text').text('Choose a short name for your game.');
+    }
+    Aj.state.files = {};
+    const editor = game ? BotGameEdit : BotAppEdit;
+    $('main form').on('submit', event => { event.preventDefault(); app ? submit() : editor.submit(); });
+    if (!app) return editor.init();
+    if (app.preview) showCover(app.preview);
+    $('.js-upload-button').on('click', () => requestUpload('game_pic', res => showCover(res.media.src)));
+    $('[name=url]').val(app.url);
+    $('[name=title]').val(app.title);
+    $('[name=description]').val(app.description);
+    $('[name=short_name]').val(app.slug).prop('readOnly', true);
+    $('[name=short_name]').closest('.tm-field').next('.help-text').hide();
+    $('.tm-welcome-message-title').text(app.title);
+    $('.tm-welcome-message-content').text(app.description);
+    if (!game) {
+      const options = $('<section class="tm-section"><div class="tm-table-wrap"></div></section>').appendTo('main');
+      for (const [field,label] of [['write','Request permission to send messages'],['settings','Show settings button']]) {
+        const row = $('<div class="tm-row tm-row-toggle">').appendTo(options.children());
+        $('<span class="grow-1">').text(label).appendTo(row);
+        const toggle = $('<div class="tm-toggle"><div class="tm-toggle-handle"></div></div>').toggleClass('tm-toggle-on',!!app[field]).appendTo(row);
+        row.on('click',async () => {
+          row.prop('inert',true);
+          try {
+            await request('changeSettings',{settings:{app:app.slug,[field]:!app[field]}});
+            app[field] = !app[field];
+            toggle.toggleClass('tm-toggle-on',app[field]);
+          } catch(error) { report(error); }
+          finally { row.prop('inert',false); }
+        });
+      }
+    }
+    $('[name=title]').on('input',function () { $('.tm-welcome-message-title').text(this.value || 'Title'); });
+    $('[name=description]').on('input',function () { $('.tm-welcome-message-content').text(this.value || 'Description'); });
+    let busy = false;
+    async function submit() {
+      if (busy || Aj.state.fileLoading) return;
+      busy = true;
+      WebApp.MainButton.showProgress();
+      const form = key => $('[name='+key+']').val().trim();
+      try {
+        await request('setApp',{type:game ? 'game' : 'app',game_id:app.id,app_pic:Aj.state.files.game_pic?.photo_id || '',title:form('title'),
+          desc:form('description'),short_name:form('short_name'),webview_url:game ? '' : form('url')});
+        TBackButton.onClick();
+      } catch (error) { report(error); }
+      finally { busy = false; WebApp.MainButton.hideProgress(); }
+    }
+    mainButton('Save', submit);
+  }
+  function prepareLaunchIcon() {
+    const state = Aj.state;
+    const path = document.querySelector('.js-icon-preview path');
+    const defaultIcon = path.getAttribute('d');
+    const input = document.querySelector('.js-icon-file');
+    const reset = document.querySelector('.js-reset-icon');
+    const select = document.querySelector('.js-set-icon');
+    function show(value) {
+      state.placeholder_path = value;
+      path.setAttribute('d', value || defaultIcon);
+      path.setAttribute('opacity', value ? '1' : '0.1');
+      reset.hidden = !value;
+    }
+    show(state.placeholder_path || '');
+    reset.onclick = () => show('');
+    select.onclick = () => input.click();
+    input.onchange = () => {
+      const file = input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (!file.size || file.size > 102400) return TWebApp.showErrorToast('Use a 512x512 SVG up to 100 KB.');
+      select.disabled = reset.disabled = true;
+      WebApp.MainButton.showProgress();
+      Aj.uploadRequest('uploadIcon', file, {}, res => {
+        if (state !== Aj.state) return;
+        if (res.ok) show(res.path);
+        else TWebApp.showErrorToast(res.error);
+      }).always(() => {
+        select.disabled = reset.disabled = false;
+        if (state === Aj.state) WebApp.MainButton.hideProgress();
+      });
+    };
+  }
+  // main-aj invokes execScript for a page response. Dispatch fixed names only; never execute response code.
+  window.execScript = script => {
+    const route = location.pathname.split('/').filter(Boolean);
+    const name = script === 'error' ? 'error' : route.length === 1 ? 'home' :
+      route[1] === 'create' ? 'create' : route.length === 3 ? 'card' :
+      route[3] === 'gamescreate' ? 'gamecreate' : route.length === 5 ? (route[3] === 'commands' ? 'commandcreate' : route[3] === 'games' ? 'gamecreate' : 'appcreate') : route[3];
+    const fields = document.querySelector('#aj_content main[data-fields]')?.dataset.fields;
+    const bot = fields ? JSON.parse(fields) : null;
+    Aj.state.bot = bot;
+    if (name === 'launchscreen') prepareLaunchIcon();
+    if (bot) {
+      $('textarea[name=about]').val(bot.about);
+      $('textarea[name=welcome_msg]').val(bot.description);
+      $('.tm-welcome-message-content').text(bot.description);
+      $('.tm-lang-dropdown-btn').text(Aj.state.lang || 'Default');
+      $('.tm-lang-add').removeAttr('href data-layer').on('click', function () {
+        chooseLanguage(lang => {
+          if (name === 'profile') {
+            $(this).data('value',lang);
+            return BotProfile.eClickLang.call(this);
+          }
+          const query = new URLSearchParams({lang});
+          if (bot.commandScope) query.set('scope',bot.commandScope);
+          Aj.location('?'+query);
+        });
+      });
+      if (name === 'mainapp' || name === 'menuapp') {
+        $('input[name=url]').val(name === 'menuapp' ? bot.menu : bot.main);
+        $('input[name=title]').val(bot.menuText);
+        Aj.state.mode = bot.mode || 'compact';
+        $('.tm-mode-button').each((_,option) => option.classList.toggle('active',option.dataset.value === Aj.state.mode));
+        if (name === 'mainapp' && bot.main || name === 'menuapp' && bot.menu) {
+          const action = name === 'mainapp' ? 'js-delete-mainapp-button' : 'js-delete-menu-button';
+          $('<button class="tm-row tm-row-destructive" type="button">Disable</button>').addClass(action).appendTo('main');
+        }
+      }
+      if (name === 'apps') {
+        $('[data-field=sor] .tm-toggle').toggleClass('tm-toggle-on', bot.sameOrigin);
+        for (const key of ['menu','main']) {
+          $('a[href$="/'+key+'app"] .tm-row-status').text(bot[key] ? 'Enabled' : 'Disabled');
+        }
+      }
+      if (name === 'apps' || name === 'games') {
+        for (const app of bot.apps) {
+          const url = 't.me/'+bot.username+(name === 'games' ? '?game=' : '/')+app.slug;
+          const row = $('<div class="tm-row tg-app-row">').appendTo('.tm-game-list');
+          const link = $('<a class="grow-1">').attr('href','/botfather/bot/'+Aj.state.botId+'/'+name+'/'+encodeURIComponent(app.slug)).appendTo(row);
+          $('<div class="tm-row-value">').text(app.title).appendTo(link);
+          $('<div class="tm-row-description">').text(url).appendTo(link);
+          const actions = $('<div class="btn-group tm-dropdown">').appendTo(row);
+          $('<button type="button" data-toggle="dropdown" class="tm-row-edit tg-action-icon" aria-label="Link actions" title="Link actions">').appendTo(actions);
+          const menu = $('<ul class="dropdown-menu dropdown-menu-right">').appendTo(actions);
+          $('<a class="dropdown-menu-item icon-before icon-copy js-game-copy">').attr('data-value','https://'+url)
+            .text('Copy Link').appendTo($('<li>').appendTo(menu));
+          $('<a class="dropdown-menu-item icon-before icon-delete js-game-delete">').attr('data-id',app.id)
+            .text('Delete').appendTo($('<li>').appendTo(menu));
+        }
+      }
+      if (name === 'profile') {
+        const dropdown = $('.tm-lang-dropdown');
+        dropdown.find('.js-set-lang').parent().toggleClass('selected', !Aj.state.lang);
+        const languages = new Set(bot.profileLanguages);
+        if (Aj.state.lang) languages.add(Aj.state.lang);
+        for (const code of [...languages].sort()) {
+          const item = $('<li>').toggleClass('selected', code === Aj.state.lang).appendTo(dropdown);
+          $('<a class="dropdown-menu-item js-set-lang">').attr('data-value',code).text(code).appendTo(item);
+        }
+        if (bot.welcomePicture) showCover(bot.welcomePicture);
+      }
+      if (['settings','inline','games','login'].includes(name)) settings(bot);
+      if (['commands','commandcreate'].includes(name)) prepareCommands(bot);
+      if (name === 'usernames') prepareUsernames(bot);
+    }
+    TWebApp.init('/botfather');
+    if (name === 'home' && $('.js-results .tm-row-link').length >= Aj.state.limit) $('.js-results .tm-row-add').remove();
+    if (name === 'transfer') prepareTransfer();
+    const pages = {home:BotList, card:BotGeneral, create:CreateBot, profile:BotProfile, commands:BotCommandsList, commandcreate:BotCommandEdit,
+      login:BotSettings, settings:BotSettings, inline:BotSettingsInline, menuapp:BotMenuApp, mainapp:BotMainApp,
+      payments:BotPayments, games:BotGames, apps:BotApps, launchscreen:BotLaunchScreen};
+    if (Object.hasOwn(pages,name)) pages[name].init();
+    if (name === 'commandcreate') WebApp.MainButton.offClick(BotCommandEdit.submit);
+    if (name === 'appcreate' || name === 'gamecreate') prepareApp(name === 'gamecreate');
+    if (!window.TelegramWebviewProxy && window.parent === window && !window.external?.notify && WebApp.MainButton.isVisible) {
+      $('<button class="tm-active-button tg-submit">').text(WebApp.MainButton.text)
+        .on('click', () => Telegram.WebView.receiveEvent('main_button_pressed', {})).appendTo('#aj_content');
+    }
+  };
+  ajInit({version:581,apiUrl:'/botfather/api',unauth:true,state:{authPage:true}});
+  TWebApp.init('/botfather');
+  Aj.pageLoaded();
+})();
+
+</script>
+  </body>
+</html>

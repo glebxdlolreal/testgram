@@ -98,7 +98,9 @@ public record MessageItem
     int EditVersion = 0,
     bool HasUrl = false,
     StoredRichMessage? RichMessage = null,
-    int? PrivateTopicPeerRoot = null
+    int? PrivateTopicPeerRoot = null,
+    int? GuestInlineId = null,
+    int? BotInlineId = null
 //int? DefaultHistoryTtl = null,
 //int? Ttl = null
 );

@@ -25,6 +25,8 @@ public sealed class PaidMediaPaymentFormDocument
 public static class PaidMediaPaymentForms
 {
     public const string CollectionName = "paid-media-payment-forms";
+    internal static string PremiumGift(long recipientId, int months) => $"premium-gift:{recipientId}:{months}";
+    internal static string BusinessTransfer(long botId) => $"business-transfer:{botId}";
     public const int FormTtlSeconds = 600; // 10 minutes per payments.sendStarsForm FORM_EXPIRED spec
 
     private static bool _indexed;
@@ -98,12 +100,24 @@ public static class PaidMediaPaymentForms
             RpcErrors.RpcErrors400.FormSubmitDuplicate.ThrowRpcError();
         }
 
+        var now = DateTime.UtcNow;
         var claimed = await col.UpdateOneAsync(
-            d => d.FormId == formId && d.UserId == userId && !d.Used,
+            d => d.FormId == formId && d.UserId == userId && !d.Used && d.ExpiresAt > now,
             Builders<PaidMediaPaymentFormDocument>.Update.Set(d => d.Used, true));
         if (claimed.ModifiedCount == 0)
         {
+            if (form.ExpiresAt <= now) RpcErrors.RpcErrors400.FormExpired.ThrowRpcError();
             RpcErrors.RpcErrors400.FormSubmitDuplicate.ThrowRpcError();
+        }
+    }
+
+    internal static async Task ConsumeAndDebitAsync(IMongoDatabase db, long userId, long formId, string key, long price)
+    {
+        await ConsumeAsync(db, userId, formId, key, price);
+        if (!await Handlers.LatestLayer.Payments.StarsBalanceHelper.TryDebitAsync(db, userId, price))
+        {
+            await ReleaseAsync(db, formId);
+            RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
     }
 

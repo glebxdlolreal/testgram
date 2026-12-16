@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Services.Extensions;
 using MyTelegram.Services.Services;
 
@@ -46,11 +47,12 @@ public static class BusinessBotStarsTransfer
     }
 
     public static async Task<Schema.Payments.IPaymentResult> TransferAsync(IMongoDatabase mongoDatabase,
-        IObjectMessageSender objectMessageSender, IRequestInput input, TInputInvoiceBusinessBotTransferStars invoice)
+        IObjectMessageSender objectMessageSender, IRequestInput input, TInputInvoiceBusinessBotTransferStars invoice, long formId)
     {
         var botId = ResolveBot(input, invoice);
 
-        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, invoice.Stars);
+        await PaidMediaPaymentForms.ConsumeAndDebitAsync(mongoDatabase, input.UserId, formId,
+            PaidMediaPaymentForms.BusinessTransfer(botId), invoice.Stars);
         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, botId, invoice.Stars);
 
         var transactionId = StarsBalanceHelper.NewTransactionId();

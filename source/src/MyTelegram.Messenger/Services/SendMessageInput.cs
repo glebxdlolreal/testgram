@@ -125,6 +125,8 @@ public record SendMessageInput
 
     /// <summary>Set when an inline query or Mini App bot generates this message (<c>via_bot_id</c>).</summary>
     public long? ViaBotId { get; init; }
+    public int? GuestInlineId { get; init; }
+    public int? BotInlineId { get; init; }
 
     /// <summary>Set when a connected business bot sends this through <c>invokeWithBusinessConnection</c>.</summary>
     public long? ViaBusinessBotId { get; init; }

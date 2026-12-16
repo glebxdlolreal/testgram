@@ -31,6 +31,9 @@ public interface IBotBroadcastLimiter
 
     /// <summary>Distinct users who wrote to the bot in the last 30 days; also stored as <c>user.bot_active_users</c>.</summary>
     Task<int> CountMonthlyActiveUsersAsync(long botUserId);
+
+    /// <summary>Reads the current count without refreshing the public bot profile.</summary>
+    Task<int> ReadMonthlyActiveUsersAsync(long botUserId);
 }
 
 public class BotBroadcastLimiter(
@@ -125,7 +128,7 @@ public class BotBroadcastLimiter(
             Builders<BsonDocument>.Update.Set("PaidBroadcast", enabled));
     }
 
-    public async Task<int> CountMonthlyActiveUsersAsync(long botUserId)
+    public async Task<int> ReadMonthlyActiveUsersAsync(long botUserId)
     {
         var since = DateTime.UtcNow.AddDays(-30).ToTimestamp();
 
@@ -136,7 +139,12 @@ public class BotBroadcastLimiter(
                 Builders<BsonDocument>.Filter.Eq("Out", false) &
                 Builders<BsonDocument>.Filter.Gte("Date", since))
             .ToListAsync();
-        var count = senders.Count(p => p != botUserId);
+        return senders.Count(p => p != botUserId);
+    }
+
+    public async Task<int> CountMonthlyActiveUsersAsync(long botUserId)
+    {
+        var count = await ReadMonthlyActiveUsersAsync(botUserId);
 
         // user.bot_active_users is what clients print under the bot's name.
         await mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel").UpdateOneAsync(

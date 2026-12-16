@@ -3,6 +3,7 @@ using MyTelegram.Domain.Aggregates.UserConfig;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Entities;
@@ -38,17 +39,10 @@ public class MessageAppService(
     ISlowModeTracker slowModeTracker,
     IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null,
     IAppConfigHelper? appConfigHelper = null,
-    MyTelegram.Messenger.Services.Bots.IBotForumMessageRouter? botForums = null)
+    MyTelegram.Messenger.Services.Bots.IBotForumMessageRouter? botForums = null,
+    BotCommunication? communication = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
-    public void CheckBotPermission(long requestUserId, Peer toPeer)
-    {
-        if (peerHelper.IsBotUser(requestUserId) && peerHelper.IsBotUser(toPeer.PeerId))
-        {
-            RpcErrors.RpcErrors400.UserIsBot.ThrowRpcError();
-        }
-    }
-
     /// <summary>
     /// A deleted account, a bot deleted through BotFather included, receives nothing:
     /// <c>400 INPUT_USER_DEACTIVATED</c>, as messages.sendMessage documents.
@@ -56,6 +50,15 @@ public class MessageAppService(
     /// </summary>
     public async Task CheckRecipientNotDeletedAsync(long requestUserId, Peer toPeer)
     {
+        var business = BusinessConnectionScope.CurrentBotId;
+        var sender = business ?? requestUserId;
+        if (toPeer.PeerType == PeerType.User && communication != null && BotCommunication.IsBot(toPeer.PeerId))
+            await communication.CheckAccessAsync(toPeer.PeerId, sender);
+        if (toPeer.PeerType == PeerType.User && BotCommunication.IsBot(sender) && BotCommunication.IsBot(toPeer.PeerId))
+        {
+            if (communication == null) new RpcError(400, "USER_BOT_TO_BOT_DISABLED").ThrowRpcError();
+            await communication!.CheckPrivateAsync(sender, toPeer.PeerId, business.HasValue);
+        }
         if (toPeer.PeerType != PeerType.User || toPeer.PeerId == requestUserId ||
             PeerKindHelper.IsSystemUserId(toPeer.PeerId))
         {
@@ -444,8 +447,20 @@ public class MessageAppService(
         var isMultiNonGroupedBatch = inputs.Count > 1 && !firstInput.IsSendGroupedMessage;
         foreach (var input in inputs)
         {
-            CheckBotPermission(input.RequestInfo.UserId, input.ToPeer);
             await CheckRecipientNotDeletedAsync(input.RequestInfo.UserId, input.ToPeer);
+            var botSender = input.RequestInfo.BusinessBotId ?? input.RequestInfo.UserId;
+            if (communication != null && BotCommunication.IsBot(botSender) && input.MessageAction == null)
+            {
+                if (input.ToPeer.PeerType == PeerType.User && BotCommunication.IsBot(input.ToPeer.PeerId))
+                {
+                    if (input.RequestInfo.BusinessBotId.HasValue && !BusinessConnectionScope.CurrentBotId.HasValue)
+                        await communication.CheckPrivateAsync(botSender, input.ToPeer.PeerId, true);
+                    await communication.LimitAsync(botSender, input.ToPeer.PeerId);
+                }
+                else if (input.ToPeer.PeerType == PeerType.Channel &&
+                         (await channelAppService.GetAsync((long?)input.ToPeer.PeerId))?.Broadcast == false)
+                    await communication.LimitAsync(botSender, input.ToPeer.PeerId);
+            }
 
             // A video posted to a big channel is converted server side before it is delivered, so it
             // goes through the schedule queue even though the client never asked for a schedule date.
@@ -1337,6 +1352,8 @@ public class MessageAppService(
             QuickReplyItem: quickReplyItem,
             IsBusinessAutoReply: input.IsBusinessAutoReply,
             ViaBotId: input.ViaBotId,
+            GuestInlineId: input.GuestInlineId,
+            BotInlineId: input.BotInlineId,
             ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId,
             FromBoostsApplied: fromBoostsApplied,
             HasUrl: MessageContentUrlHelper.HasUrl(input.MessageType, input.Media, entities)

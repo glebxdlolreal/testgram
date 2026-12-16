@@ -1,3 +1,11 @@
+using StackExchange.Redis;
+using MyTelegram.Domain.Aggregates.Photo;
+using MyTelegram.Messenger.Services.Photos;
+using MyTelegram.Messenger.Services.VideoProcessing;
+using MyTelegram.Messenger.Services.Gifs;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Jpeg;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -12,6 +20,7 @@ public partial class BotFatherBotService
     // See https://corefork.telegram.org/api/bots/webapps .
 
     private const string AppCollection = "bot_apps";
+    private const string GameCollection = "bot_games";
 
     /// <summary>Short name rules from BotFather: 3-30 chars, a-zA-Z0-9_.</summary>
     private static readonly Regex AppShortNameRegex = new("^[a-zA-Z0-9_]{3,30}$", RegexOptions.Compiled);
@@ -110,7 +119,8 @@ public partial class BotFatherBotService
                 var username = GetString(draft, "username");
 
                 var bot = await GetBotAsync(fromUserId, username);
-                if (bot == null)
+                if (bot == null || draft == null || !draft.Contains("photo") ||
+                    draft.TryGetValue("bot_id", out var originalId) && originalId.ToInt64() != BotUserIdOf(bot))
                 {
                     await ClearStateAsync(fromUserId);
                     await DeleteDraftAsync(fromUserId);
@@ -118,15 +128,34 @@ public partial class BotFatherBotService
                     return;
                 }
 
-                var botUserId = bot["BotUserId"].AsInt64;
-                if (await GetAppAsync(botUserId, shortName) != null)
+                var botUserId = BotUserIdOf(bot);
+                var cache = redis.GetDatabase();
+                var lockName = $"botfather:edit:{botUserId}";
+                var claim = Guid.NewGuid().ToString("N");
+                if (!await cache.LockTakeAsync(lockName, claim, TimeSpan.FromSeconds(30)))
                 {
-                    await SendAsync(input, fromUserId,
-                        "Sorry, this short name is already taken. Please choose a different one.");
+                    await SendAsync(input, fromUserId, "The bot is busy. Please send the short name again.");
                     return;
                 }
-
-                await CreateAppAsync(botUserId, shortName, draft!);
+                try
+                {
+                    var current = await GetBotAsync(fromUserId, username);
+                    if (current == null || BotUserIdOf(current) != botUserId)
+                    {
+                        await ClearStateAsync(fromUserId);
+                        await DeleteDraftAsync(fromUserId);
+                        await SendAsync(input, fromUserId, "The bot or its settings changed. Open My Bots and start again.");
+                        return;
+                    }
+                    if (await GetAppAsync(botUserId, shortName) != null)
+                    {
+                        await SendAsync(input, fromUserId,
+                            "Sorry, this short name is already taken. Please choose a different one.");
+                        return;
+                    }
+                    await CreateAppAsync(botUserId, shortName, draft);
+                }
+                finally { await cache.LockReleaseAsync(lockName, claim); }
                 await ClearStateAsync(fromUserId);
                 await DeleteDraftAsync(fromUserId);
                 await SendAsync(input, fromUserId,
@@ -449,6 +478,27 @@ public partial class BotFatherBotService
 
     // --- Web app DB helpers ---
 
+    private async Task CreateGameAsync(long botId, string shortName, BsonDocument draft)
+    {
+        // MediaHelper reads the enclosed TL photo/document for games. App drafts hold message media.
+        var photoBytes = new ReadOnlyMemory<byte>(draft["photo"].AsBsonBinaryData.Bytes);
+        var photo = (TMessageMediaPhoto)photoBytes.Read<IMessageMedia>();
+        var game = new BsonDocument
+        {
+            ["bot_id"] = botId, ["id"] = await GetNextAppIdAsync(),
+            ["access_hash"] = BitConverter.ToInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)) | 1,
+            ["short_name"] = shortName, ["title"] = draft["title"], ["description"] = draft["description"],
+            ["photo"] = photo.Photo!.ToBytes(), ["created_at"] = DateTime.UtcNow.ToTimestamp()
+        };
+        if (draft.TryGetValue("gif", out var gif))
+        {
+            var bytes = new ReadOnlyMemory<byte>(gif.AsBsonBinaryData.Bytes);
+            var media = (TMessageMediaDocument)bytes.Read<IMessageMedia>();
+            game["document"] = media.Document!.ToBytes();
+        }
+        await mongoDatabase.GetCollection<BsonDocument>(GameCollection).InsertOneAsync(game);
+    }
+
     private async Task CreateAppAsync(long botId, string shortName, BsonDocument draft)
     {
         var document = new BsonDocument
@@ -460,7 +510,7 @@ public partial class BotFatherBotService
             ["title"] = GetString(draft, "title"),
             ["description"] = GetString(draft, "description"),
             ["url"] = GetString(draft, "url"),
-            ["hash"] = Random.Shared.NextInt64(),
+            ["hash"] = Random.Shared.NextInt64(1, long.MaxValue),
             ["request_write_access"] = false,
             ["has_settings"] = false,
             ["inactive"] = false,
@@ -491,18 +541,18 @@ public partial class BotFatherBotService
         return result["seq"].ToInt64();
     }
 
-    private async Task<BsonDocument?> GetAppAsync(long botId, string shortName)
+    private async Task<BsonDocument?> GetAppAsync(long botId, string shortName, bool game = false)
     {
-        return await mongoDatabase.GetCollection<BsonDocument>(AppCollection)
+        return await mongoDatabase.GetCollection<BsonDocument>(game ? GameCollection : AppCollection)
             .Find(Builders<BsonDocument>.Filter.And(
                 Builders<BsonDocument>.Filter.Eq("bot_id", botId),
                 Builders<BsonDocument>.Filter.Eq("short_name", shortName)))
             .FirstOrDefaultAsync();
     }
 
-    private async Task<List<BsonDocument>> GetBotAppsAsync(long botId)
+    private async Task<List<BsonDocument>> GetBotAppsAsync(long botId, bool game = false)
     {
-        return await mongoDatabase.GetCollection<BsonDocument>(AppCollection)
+        return await mongoDatabase.GetCollection<BsonDocument>(game ? GameCollection : AppCollection)
             .Find(Builders<BsonDocument>.Filter.Eq("bot_id", botId))
             .Sort(Builders<BsonDocument>.Sort.Ascending("created_at"))
             .ToListAsync();
@@ -801,5 +851,181 @@ public partial class BotFatherBotService
         // Bump the hash so clients refetch via messages.getBotApp.
         await mongoDatabase.GetCollection<BsonDocument>(AppCollection).UpdateOneAsync(
             filter, update.Set("hash", Random.Shared.NextInt64()));
+    }
+}
+
+/// <summary>Stages owner-scoped BotFather uploads. Only a form submission publishes Telegram media.</summary>
+public sealed class BotFatherWebMedia(IConnectionMultiplexer redis, IStoredFileStorage storage,
+    IVideoTranscoder video, IGifDocumentPublisher animations, IFileReferenceHelper references,
+    ICommandBus commands, ILogger<BotFatherWebMedia> logger) : ITransientDependency
+{
+    private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
+    private static string Claim(long owner, string target, string id) => $"botfather:upload:{owner}:{target}:{id}";
+    private static string Source(string key) => BotFatherUpload.MediaPath + key;
+    private static bool IsGif(byte[] bytes) => bytes.AsSpan().StartsWith("GIF87a"u8) || bytes.AsSpan().StartsWith("GIF89a"u8);
+
+    internal async Task<string> StageAsync(long owner, string target, string id)
+    {
+        if (!BotFatherUpload.IsTarget(target) || !BotFatherUpload.IsId(id)) return "error:File format not supported";
+        var cache = redis.GetDatabase();
+        var input = (byte[]?)await cache.StringGetDeleteAsync(BotFatherUpload.Input(owner, id));
+        if (input is not { Length: > 0 and <= BotFatherUpload.MaxBytes }) return "error:File is empty";
+        var avatar = target == "bot_userpic";
+        var gif = IsGif(input);
+        if (gif && avatar || !gif && !input.AsSpan().StartsWith(new byte[] { 255, 216, 255 }) &&
+            !input.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) return "error:File format not supported";
+        var ticket = Guid.NewGuid().ToString("N");
+        byte[] preview;
+        byte[] content;
+        try
+        {
+            var info = Image.Identify(input);
+            if (gif)
+            {
+                if (!BotAppMediaValidator.DescriptionAnimationSizes.Contains((info.Width, info.Height)) ||
+                    info.FrameMetadataCollection.Count > 600) return "error:Invalid GIF dimensions or duration";
+                var path = Directory.CreateTempSubdirectory("botfather-");
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    var source = Path.Combine(path.FullName, "upload.gif");
+                    var output = Path.Combine(path.FullName, "animation.mp4");
+                    await File.WriteAllBytesAsync(source, input, timeout.Token);
+                    if (!await video.ConvertGifToMp4Async(source, output, timeout.Token) ||
+                        new FileInfo(output).Length is <= 0 or > BotFatherUpload.MaxBytes ||
+                        await video.ProbeAsync(output, timeout.Token) is not { HasAudio: false, DurationSeconds: > 0 and <= 60 } probe ||
+                        probe.Width != info.Width || probe.Height != info.Height) return "error:Unable to save photo";
+                    content = await File.ReadAllBytesAsync(output, timeout.Token);
+                    preview = input;
+                }
+                finally { path.Delete(true); }
+            }
+            else
+            {
+                // processImage in the WebApp crops and scales before POST. Never trust a MIME type or file extension.
+                if ((info.Width, info.Height) != (avatar ? (800, 800) : (640, 360))) return "error:Invalid photo dimensions";
+                using var picture = Image.Load(new DecoderOptions { MaxFrames = 1, SkipMetadata = true }, input);
+                using var jpeg = new MemoryStream();
+                picture.SaveAsJpeg(jpeg, new JpegEncoder { Quality = 92 });
+                preview = content = jpeg.ToArray();
+            }
+        }
+        catch (Exception ex) when (ex is UnknownImageFormatException or InvalidImageContentException or
+            NotSupportedException or ArgumentException or IOException or OperationCanceledException)
+        {
+            return "error:Unable to save photo";
+        }
+        // Separate the preview capability from the authorisation to attach the upload.
+        await cache.StringSetAsync(BotFatherUpload.Preview(ticket), preview, Lifetime);
+        await cache.StringSetAsync(Claim(owner, target, id), content, Lifetime);
+        return System.Text.Json.JsonSerializer.Serialize(new { ok = true, media = new { photo_id = id, src = Source(ticket) } });
+    }
+
+    internal async Task<byte[]?> ResolveAsync(long owner, string target, string id)
+    {
+        if (!BotFatherUpload.IsId(id) || !BotFatherUpload.IsTarget(target)) return null;
+        return (byte[]?)await redis.GetDatabase().StringGetAsync(Claim(owner, target, id));
+    }
+
+    internal sealed record Published(TPhoto? Photo, TDocument? Gif)
+    {
+        public IMessageMedia? Cover => Photo == null ? null : new TMessageMediaPhoto { Photo = Photo };
+        public IMessageMedia? Animation => Gif == null ? null : new TMessageMediaDocument { Document = Gif };
+    }
+
+    internal async Task<Published?> PublishAsync(long owner, byte[] bytes, string target)
+    {
+        var path = Directory.CreateTempSubdirectory("botfather-");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var ct = timeout.Token;
+            var jpeg = Path.Combine(path.FullName, "cover.jpg");
+            TDocument? animation = null;
+            if (bytes.Length > 12 && bytes.AsSpan(4, 4).SequenceEqual("ftyp"u8))
+            {
+                if (target == "bot_userpic") return null;
+                var mp4 = Path.Combine(path.FullName, "preview.mp4");
+                await File.WriteAllBytesAsync(mp4, bytes, ct);
+                var info = await video.ProbeAsync(mp4, ct);
+                if (info == null || !BotAppMediaValidator.DescriptionAnimationSizes.Contains((info.Width, info.Height))) return null;
+                if (target == "game_pic" && !await video.ExtractThumbnailAsync(mp4, jpeg, 640, ct)) return null;
+                animation = await animations.PublishAsync(owner, mp4, "preview.mp4", info, ct, requireThumbnail: true);
+                if (animation == null) return null;
+                if (target == "welcome_msg_pic") return new Published(null, animation);
+            }
+            else await File.WriteAllBytesAsync(jpeg, bytes, ct);
+
+            var avatar = target == "bot_userpic";
+            var generated = ProfileAvatarImageHelper.GenerateThumbnails(jpeg, path.FullName, preview: !avatar);
+            var id = RandomId();
+            var photo = new TPhoto
+            {
+                Id = id, AccessHash = RandomId(), FileReference = references.Create(AccessHashType.Photo, id),
+                Date = DateTime.UtcNow.ToTimestamp(), DcId = MyTelegramConsts.MediaDcId, Sizes = []
+            };
+            if (generated.StrippedThumbBytes is { Length: > 3 } tiny)
+                photo.Sizes.Add(new TPhotoStrippedSize { Type = "i", Bytes = tiny });
+            var uploaded = new List<string?>();
+            try
+            {
+                await storage.UploadFileAsync(id, jpeg, ct);
+                uploaded.Add(null);
+                foreach (var size in generated.Sizes)
+                {
+                    await storage.UploadFileAsync(id, size.FilePath, ct, size.Type);
+                    uploaded.Add(size.Type);
+                    photo.Sizes.Add(new TPhotoSize { Type = size.Type, W = size.Width, H = size.Height, Size = size.FileSize });
+                }
+            }
+            catch
+            {
+                foreach (var size in uploaded) await storage.DeleteObjectAsync(id, size);
+                throw;
+            }
+            var item = new PhotoItem(id, photo.AccessHash, photo.FileReference, photo.Date, photo.DcId,
+                new FileInfo(jpeg).Length, IsProfilePhoto: avatar, Sizes2: [.. photo.Sizes]);
+            var created = await commands.PublishAsync(new CreatePhotoCommand(PhotoId.Create(id), owner, item), ct);
+            if (!created.IsSuccess)
+            {
+                foreach (var size in uploaded) await storage.DeleteObjectAsync(id, size);
+                return null;
+            }
+            return new Published(photo, animation);
+        }
+        finally { path.Delete(true); }
+    }
+
+    private static long RandomId() => (BitConverter.ToInt64(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)) & long.MaxValue) | 1;
+
+    internal async Task<string?> PreviewAsync(long fileId, string type)
+    {
+        if (fileId <= 0) return null;
+        var cache = redis.GetDatabase();
+        var videoPreview = type == "mp4";
+        var index = $"botfather:thumb:{fileId}:{type}";
+        var key = await cache.StringGetAsync(index);
+        if (key.HasValue) return Source(key.ToString()) + (videoPreview ? ".mp4" : "");
+        var path = Path.Combine(Path.GetTempPath(), $"bf-{Guid.NewGuid():N}.jpg");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            if (!await storage.DownloadToFileAsync(fileId, path, videoPreview ? null : type, timeout.Token) &&
+                (type != "a" || !await storage.DownloadToFileAsync(fileId, path, "m", timeout.Token))) return null;
+            if (new FileInfo(path).Length is <= 0 or > BotFatherUpload.MaxBytes) return null;
+            var bytes = await File.ReadAllBytesAsync(path, timeout.Token);
+            if (videoPreview ? bytes.Length <= 12 || !bytes.AsSpan(4, 4).SequenceEqual("ftyp"u8)
+                : !bytes.AsSpan().StartsWith(new byte[] { 255, 216, 255 })) return null;
+            var ticket = Guid.NewGuid().ToString("N");
+            await cache.StringSetAsync(BotFatherUpload.Preview(ticket), bytes, Lifetime);
+            await cache.StringSetAsync(index, ticket, Lifetime - TimeSpan.FromMinutes(1));
+            return Source(ticket) + (videoPreview ? ".mp4" : "");
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+            logger.LogWarning("Cannot read the BotFather thumbnail for file {FileId}", fileId);
+            return null;
+        }
+        finally { File.Delete(path); }
     }
 }

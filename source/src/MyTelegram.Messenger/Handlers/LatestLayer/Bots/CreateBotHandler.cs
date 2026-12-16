@@ -40,6 +40,8 @@ internal sealed partial class CreateBotHandler(
         IRequestInput input, MyTelegram.Schema.Bots.RequestCreateBot obj)
     {
         var managerBot = await botWriteAccessService.ResolveValidBotAsync(input, obj.ManagerId);
+        var manager = await userConverterService.GetUserAsync(input, managerBot.UserId);
+        if (manager is not TUser { BotCanManageBots: true }) RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
 
         var name = obj.Name?.Trim() ?? string.Empty;
         if (name.Length is < 1 or > 64)

@@ -8,7 +8,8 @@ internal sealed record BotForumSettings(bool View, bool Manage, bool Sidebar)
     internal static readonly BotForumSettings Disabled = new(false, false, false);
     private static readonly FilterDefinitionBuilder<BsonDocument> F = Builders<BsonDocument>.Filter;
     private static readonly ProjectionDefinition<BsonDocument> Fields = Builders<BsonDocument>.Projection
-        .Include("BotUserId").Include("ForumView").Include("ForumCanManageTopics").Include("ForumSidebar").Exclude("_id");
+        .Include("BotUserId").Include("ForumView").Include("ForumCanManageTopics").Include("ForumSidebar")
+        .Include("Guard").Include("Guestchat").Include("InlineGeo").Include("InlineEnabled").Include("CanManageBots").Exclude("_id");
     private static IMongoCollection<BsonDocument> Collection(IMongoDatabase db) => db.GetCollection<BsonDocument>("botfather-bot-state");
 
     internal static BotForumSettings Read(BsonDocument? row) => row == null ? Disabled : new(
@@ -18,13 +19,19 @@ internal sealed record BotForumSettings(bool View, bool Manage, bool Sidebar)
     internal static async Task<BotForumSettings> GetAsync(IMongoDatabase db, long botId) =>
         Read(await Collection(db).Find(F.Eq("BotUserId", botId)).Project(Fields).FirstOrDefaultAsync());
 
-    internal static async Task SetAsync(IMongoDatabase db, long owner, long botId, bool? view, bool? manage, bool? sidebar)
+    internal static async Task SetAsync(IMongoDatabase db, long owner, long botId, bool? view, bool? manage, bool? sidebar,
+        bool? guest = null, bool? communication = null, bool? geo = null, bool? manager = null, bool? guard = null)
     {
         var filter = F.Eq("BotUserId", botId) & F.Eq("OwnerId", owner);
         var changes = new BsonDocument();
         if (view.HasValue) changes["ForumView"] = view.Value;
         if (manage.HasValue) changes["ForumCanManageTopics"] = manage.Value;
         if (sidebar.HasValue) changes["ForumSidebar"] = sidebar.Value;
+        if (guard.HasValue) changes["Guard"] = guard.Value;
+        if (guest.HasValue) changes["Guestchat"] = guest.Value;
+        if (communication.HasValue) changes["BotToBot"] = communication.Value;
+        if (geo.HasValue) changes["InlineGeo"] = geo.Value;
+        if (manager.HasValue) changes["CanManageBots"] = manager.Value;
         var owned = changes.ElementCount == 0 ? await Collection(db).Find(filter).AnyAsync() :
             (await Collection(db).UpdateOneAsync(filter, new BsonDocument("$set", changes))).MatchedCount == 1;
         if (!owned) RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
@@ -47,10 +54,15 @@ internal sealed record BotForumSettings(bool View, bool Manage, bool Sidebar)
 
     private static void Apply(TUser[] bots, List<BsonDocument> rows)
     {
-        var byId = rows.ToDictionary(x => x["BotUserId"].ToInt64(), Read);
+        var byId = rows.ToDictionary(row => row["BotUserId"].ToInt64());
         foreach (var bot in bots)
         {
-            var settings = byId.GetValueOrDefault(bot.Id, Disabled);
+            var row = byId.GetValueOrDefault(bot.Id);
+            var settings = Read(row);
+            bot.BotGuard = row?.GetValue("Guard", false).ToBoolean() == true;
+            bot.BotGuestchat = row?.GetValue("Guestchat", false).ToBoolean() == true;
+            bot.BotInlineGeo = row?.GetValue("InlineEnabled", false).ToBoolean() == true && row.GetValue("InlineGeo", false).ToBoolean();
+            if (row != null && row.TryGetValue("CanManageBots", out var manager)) bot.BotCanManageBots = manager.ToBoolean();
             bot.BotForumView = settings.View;
             bot.BotForumCanManageTopics = settings.View && settings.Manage;
             bot.BotForumSidebar = settings.View && settings.Sidebar;

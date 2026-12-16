@@ -1,0 +1,55 @@
+<main class="tm-main">
+      <form class="tm-section">
+        <div class="tm-section-header">
+          <h2 class="tm-section-header-text">
+            Launch Screen
+          </h2>
+        </div>
+        <div class="tm-table-wrap">
+          <div class="tm-row-container">
+            <div class="tm-tabs js-theme-tabs">
+              <div class="tm-tab active" data-mode="light">Light Mode</div>
+              <div class="tm-tab" data-mode="dark">Dark Mode</div>
+            </div>
+            <div class="tm-launch-screen-preview" style="--bg_color: var(--tg-theme-bg-color); --header_color: var(--tg-theme-header-bg-color);">
+              <div class="tm-launch-screen-preview-icon js-icon-preview">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 512 512">
+      <path fill="currentColor" opacity="0.1" d="M269.9 74.7c78.4 0 141.9 63.5 141.9 141.9V355.7c0 39.2-31.7 71-70.9 71H171.1c-39.2 0-70.9-31.8-70.9-71V216.6c0-78.4 63.5-141.9 141.9-141.9ZM125.8 275.3v80.4c0 24.3 19.1 44.2 43.1 45.3l2.2.1H340.9c24.3 0 44.1-19.2 45.3-43.2v-2.2-80c-12 9.4-30.2 15.6-54.4 15.9h-3.1H183.4c-25.6 0-45-6.2-57.6-16.3Zm144.1-175H242.1c-63.2 0-114.6 50.4-116.3 113.2v3.1c1.2 32.5 19.4 49 54.6 49.4h3H328.7c4 0 7.8-.1 11.3-.3l5.1-.3c27.3-2.5 41-18.8 41.1-48.8 0-63.2-50.4-114.7-113.2-116.3Zm39.4 71.3c8.9 0 16 7.1 16 16v19.2c0 8.8-7.1 16-16 16s-16-7.2-16-16V187.6c0-8.9 7.2-16 16-16Zm-106.6 0c8.8 0 16 7.1 16 16v19.2c0 8.8-7.2 16-16 16s-16-7.2-16-16V187.6c0-8.9 7.1-16 16-16ZM450 222.1c6.6 0 12.1 5.1 12.7 11.5l.1 1.3v96c0 7.1-5.7 12.8-12.8 12.8-6.6 0-12.1-5-12.7-11.5l-.1-1.3v-96c0-7 5.7-12.8 12.8-12.8Zm-388 0c6.6 0 12.1 5.1 12.7 11.5l.1 1.3v96c0 7.1-5.7 12.8-12.8 12.8-6.6 0-12.1-5-12.7-11.5l-.1-1.3v-96c0-7 5.7-12.8 12.8-12.8Z"/>
+    </svg>
+              </div>
+            </div>
+            <input type="file" hidden class="js-icon-file" accept=".svg,image/svg+xml">
+            <button type="button" class="set-photo-button tg-icon-button js-set-icon">Set Splash Icon</button>
+            <button type="button" class="set-photo-button tg-icon-button js-reset-icon" hidden>Remove Icon</button>
+          </div>
+          <input type="color" value="#000000" data-color="bg_color" style="position: absolute; right: 0; opacity: 0">
+          <div class="tm-row tm-row-action js-color-picker" data-color="bg_color">
+            <span>
+              Background color
+            </span>
+            <div class="grow-1"></div>
+            <span class="monospace js-color-value">
+              Default
+            </span>
+          </div>
+          <input type="color" value="#000000" data-color="header_color" style="position: absolute; right: 0; opacity: 0">
+          <div class="tm-row tm-row-action js-color-picker" data-color="header_color">
+            <span>
+              Header color
+            </span>
+            <div class="grow-1"></div>
+            <span class="monospace js-color-value">
+              Default
+            </span>
+          </div>
+          <div class="tm-row tm-row-action tm-row-destructive js-colors-reset">
+            Reset colors to default
+          </div>
+        </div>
+
+        <p class="help-text">This icon will be displayed at the center of the screen while your Mini App is loading. Use a 512x512 SVG with a single &lt;path&gt; element, like in this <a href="https://telegram.org/resources/web-app-icon-sample.svg" target="_blank" rel="noopener">example</a>.</p>
+      </form>
+    </main>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

@@ -72,7 +72,9 @@ public class BotWebEventCommandEventHandler(
                 silent: eventData.Silent,
                 scheduleDate: eventData.ScheduleDate)
             {
-                ViaBotId = eventData.ViaBotId
+                ViaBotId = eventData.ViaBotId,
+                GuestInlineId = eventData.GuestInlineId,
+                BotInlineId = eventData.BotInlineId
             };
 
             await messageAppService.SendMessageAsync([sendInput]);

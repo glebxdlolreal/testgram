@@ -104,6 +104,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public bool AllowCustomReaction { get; private set; }
     public bool PaidReactionsEnabled { get; private set; }
     public bool JoinRequest { get; private set; }
+    public long? GuardBotId { get; private set; }
+    public bool ApplyToInvites { get; private set; }
     public bool IsMonoforum { get; private set; }
     public bool BroadcastMessagesAllowed { get; private set; }
     public long? LinkedMonoforumId { get; private set; }
@@ -389,6 +391,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         EmojiStatus = snapshot.EmojiStatus;
         ParticipantsHidden = snapshot.ParticipantsHidden;
         JoinRequest = snapshot.JoinRequest;
+        GuardBotId = snapshot.GuardBotId;
+        ApplyToInvites = snapshot.ApplyToInvites;
         Autotranslation = snapshot.Autotranslation;
         AntiSpam = snapshot.AntiSpam;
         Level = snapshot.Level;
@@ -426,6 +430,8 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public void Apply(ChannelJoinRequestUpdatedEvent aggregateEvent)
     {
         JoinRequest = aggregateEvent.Enabled;
+        GuardBotId = aggregateEvent.GuardBotId;
+        ApplyToInvites = aggregateEvent.ApplyToInvites;
     }
     public void Apply(ChannelAdminRemovedEvent aggregateEvent)
     {

@@ -1,0 +1,73 @@
+<main class="tm-main">
+  <form class="tm-section">
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Main App
+      </h2>
+    </div>
+    <div class="tm-field">
+      <input type="url" maxlength="64" class="form-control tm-input" name="url" value="" placeholder="Enter URL" autocomplete="off" spellcheck="false" enterkeyhint="next" />
+    </div>
+    <p class="help-text">
+      Enter the URL that will be opened by tapping ‘Open App’.
+    </p>
+  </form>
+  <form class="tm-section">
+    <div class="tm-section-header">
+      <h2 class="tm-section-header-text">
+        Launch Mode
+      </h2>
+    </div>
+    <div class="tm-table-wrap">
+      <div class="tm-row-container tm-mode-buttons">
+        <div class="tm-mode-button active" data-value="compact">
+          <div class="tm-mode-img">
+            <svg xmlns="http://www.w3.org/2000/svg" width="44" height="76" viewBox="0 0 44 76" fill="none">
+              <rect x="1.25" y="1.25" width="41.5" height="73.5" rx="6.75" stroke="#248BDA" stroke-width="1.5"/>
+              <path d="M3.5 36.5C3.5 33.6997 3.5 32.2996 4.04497 31.23C4.52433 30.2892 5.28924 29.5243 6.23005 29.045C7.29961 28.5 8.69974 28.5 11.5 28.5H32.5C35.3003 28.5 36.7004 28.5 37.77 29.045C38.7108 29.5243 39.4757 30.2892 39.955 31.23C40.5 32.2996 40.5 33.6997 40.5 36.5V65.3C40.5 67.8202 40.5 69.0804 40.0095 70.043C39.5781 70.8897 38.8897 71.5781 38.043 72.0095C37.0804 72.5 35.8202 72.5 33.3 72.5H10.7C8.17976 72.5 6.91965 72.5 5.95704 72.0095C5.11031 71.5781 4.4219 70.8897 3.99047 70.043C3.5 69.0804 3.5 67.8202 3.5 65.3V36.5Z" fill="#248BDA"/>
+            </svg>
+          </div>
+          <div class="tm-mode-title">
+            Compact
+          </div>
+        </div>
+        <div class="tm-mode-button" data-value="fullsize">
+          <div class="tm-mode-img">
+            <svg xmlns="http://www.w3.org/2000/svg" width="44" height="76" viewBox="0 0 44 76" fill="none">
+              <rect x="0.916992" y="1.25" width="41.5" height="73.5" rx="6.75" stroke="#248BDA" stroke-width="1.5"/>
+              <path d="M3.16699 16.2039C3.16699 15.0838 3.16699 14.5237 3.38498 14.0959C3.57673 13.7196 3.88269 13.4136 4.25901 13.2219C4.68683 13.0039 5.24689 13.0039 6.36699 13.0039H36.967C38.0871 13.0039 38.6471 13.0039 39.075 13.2219C39.4513 13.4136 39.7573 13.7196 39.949 14.0959C40.167 14.5237 40.167 15.0838 40.167 16.2039V64.5C40.167 67.3003 40.167 68.7004 39.622 69.77C39.1427 70.7108 38.3778 71.4757 37.4369 71.955C36.3674 72.5 34.9673 72.5 32.167 72.5H11.167C8.36673 72.5 6.9666 72.5 5.89704 71.955C4.95623 71.4757 4.19133 70.7108 3.71196 69.77C3.16699 68.7004 3.16699 67.3003 3.16699 64.5V16.2039Z" fill="#248BDA"/>
+              <path d="M5.16699 8H9.66699M5.16699 8L7.16699 10M5.16699 8L7.16699 6" stroke="#ffffff" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="tm-mode-title">
+            Fullsize
+          </div>
+        </div>
+        <div class="tm-mode-button" data-value="fullscreen">
+          <div class="tm-mode-img">
+            <svg xmlns="http://www.w3.org/2000/svg" width="43" height="74" viewBox="0 0 43 74" fill="none">
+              <rect x="0.833008" y="0.5" width="41" height="73" rx="6.5" fill="#248BDA"/>
+              <rect x="0.833008" y="0.5" width="41" height="73" rx="6.5" stroke="#248BDA"/>
+              <rect x="4.33301" y="5" width="10" height="4" rx="2" fill="#ffffff"/>
+            </svg>
+          </div>
+          <div class="tm-mode-title">
+            Fullscreen
+          </div>
+        </div>
+      </div>
+    </div>
+  </form>
+  <section class="tm-section">
+    <div class="tm-table-wrap tm-menu-items">
+      <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/launchscreen">
+        <span>Launch Screen</span>
+      </a>
+    </div>
+    <p class="help-text">Mini Apps can customize their loading screen, adding their own icon and specific colors for light and dark themes.</p>
+  </section>
+
+</main>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

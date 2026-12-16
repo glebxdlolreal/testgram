@@ -57,6 +57,8 @@ public interface IMessageReadModel : IReadModel, IReactionItem
 
     /// <summary><c>via_bot_id</c>: the inline or Mini App bot that produced this message.</summary>
     long? ViaBotId { get; }
+    int? GuestInlineId { get; }
+    int? BotInlineId { get; }
 
     /// <summary><c>via_business_bot_id</c>: the connected business bot that sent this for its owner.</summary>
     long? ViaBusinessBotId { get; }

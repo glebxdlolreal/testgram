@@ -85,7 +85,7 @@ internal sealed class RequestWebViewHandler(
             sendAs);
 
         var user = await userAppService.GetAsync(input.UserId);
-        var botToken = await webViewSessionStore.GetBotTokenAsync(botReadModel.UserId);
+        var (botToken, sameOrigin) = await webViewSessionStore.GetLaunchSettingsAsync(botReadModel.UserId);
         var channel = peer!.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
         var chatType = WebAppInitDataBuilder.ResolveChatType(peer, input.UserId, botReadModel.UserId, channel);
         var chatInstance = WebAppInitDataBuilder.ComputeChatInstance(botReadModel.UserId, peer, botToken);
@@ -115,6 +115,7 @@ internal sealed class RequestWebViewHandler(
         {
             QueryId = queryId,
             Url = signedUrl,
+            SameOrigin = sameOrigin,
             Fullsize = !obj.Compact && !obj.Fullscreen,
             Fullscreen = obj.Fullscreen
         };

@@ -40,6 +40,10 @@ public interface IWebViewSessionStore
 
     /// <summary>Returns the bot's BotFather token used to sign <c>tgWebAppData</c>, or null if none.</summary>
     Task<string?> GetBotTokenAsync(long botId);
+
+    Task<(string? Token, bool SameOrigin)> GetLaunchSettingsAsync(long botId);
+
+    Task<(string? Url, string? Mode)> ResolveMainAppAsync(long botId);
 }
 
 public class WebViewSessionStore(
@@ -136,6 +140,15 @@ public class WebViewSessionStore(
 
     public async Task<string?> ResolveBotUrlAsync(long botId, string? requestedUrl = null, string? shortName = null)
     {
+        if (botId == MyTelegramConsts.BotFatherUserId)
+        {
+            var domain = options.Value.BotFatherDomain;
+            var url = $"https://{domain}/";
+            return Uri.CheckHostName(domain) == UriHostNameType.Dns && shortName == null &&
+                   (string.IsNullOrEmpty(requestedUrl) || requestedUrl == url || requestedUrl == url.TrimEnd('/'))
+                ? url : null;
+        }
+
         if (!string.IsNullOrEmpty(requestedUrl))
         {
             return requestedUrl;
@@ -152,32 +165,43 @@ public class WebViewSessionStore(
             return GetUrl(botApp);
         }
 
-        var botState = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state")
-            .Find(Builders<BsonDocument>.Filter.Eq("BotUserId", botId))
-            .FirstOrDefaultAsync();
-
-        if (botState != null && botState.TryGetValue("MainAppUrl", out var mainUrl) && mainUrl.IsString &&
-            !string.IsNullOrEmpty(mainUrl.AsString))
-        {
-            return mainUrl.AsString;
-        }
-
-        return null;
+        return (await ResolveMainAppAsync(botId)).Url;
     }
 
-    public async Task<string?> GetBotTokenAsync(long botId)
+    public async Task<(string? Url, string? Mode)> ResolveMainAppAsync(long botId)
     {
+        if (botId == MyTelegramConsts.BotFatherUserId) return (await ResolveBotUrlAsync(botId), null);
         var botState = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state")
             .Find(Builders<BsonDocument>.Filter.Eq("BotUserId", botId))
+            .Project(Builders<BsonDocument>.Projection.Include("MainAppUrl").Include("MainAppMode"))
             .FirstOrDefaultAsync();
+        if (botState == null || !botState.TryGetValue("MainAppUrl", out var url) || !url.IsString ||
+            string.IsNullOrEmpty(url.AsString)) return (null, null);
+        return (url.AsString, botState.TryGetValue("MainAppMode", out var mode) && mode.IsString ? mode.AsString : null);
+    }
 
-        if (botState != null && botState.TryGetValue("Token", out var tokenVal) && tokenVal.IsString &&
-            !string.IsNullOrEmpty(tokenVal.AsString))
+    public async Task<string?> GetBotTokenAsync(long botId) => (await GetLaunchSettingsAsync(botId)).Token;
+
+    internal static bool RestrictsOrigin(BsonDocument? state) =>
+        state?.GetValue("SameOrigin", true) is not BsonBoolean { Value: false };
+
+    public async Task<(string? Token, bool SameOrigin)> GetLaunchSettingsAsync(long botId)
+    {
+        if (botId == MyTelegramConsts.BotFatherUserId)
         {
-            return tokenVal.AsString;
+            var app = await mongoDatabase.GetCollection<BsonDocument>("botfather-mini-app")
+                .Find(new BsonDocument { { "_id", botId }, { "Url", $"https://{options.Value.BotFatherDomain}/" } })
+                .FirstOrDefaultAsync();
+            if (app?.GetValue("SigningKey", "").AsString is { Length: 64 } key) return (key, true);
+            RpcErrors.RpcErrors400.BotWebviewDisabled.ThrowRpcError();
         }
 
-        return null;
+        var botState = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state")
+            .Find(Builders<BsonDocument>.Filter.Eq("BotUserId", botId))
+            .Project(Builders<BsonDocument>.Projection.Include("Token").Include("SameOrigin"))
+            .FirstOrDefaultAsync();
+        var token = botState?.GetValue("Token", BsonNull.Value) as BsonString;
+        return (token?.Value is { Length: > 0 } value ? value : null, RestrictsOrigin(botState));
     }
 
     private static string? GetUrl(BsonDocument? document)

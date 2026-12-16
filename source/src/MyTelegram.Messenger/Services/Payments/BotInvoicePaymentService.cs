@@ -3,6 +3,8 @@ using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Messaging;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Services.Payments;
@@ -28,7 +30,7 @@ public interface IBotInvoicePaymentService
         IInputInvoice invoice,
         string? requestedInfoId,
         string? shippingOptionId,
-        long tipAmount = 0);
+        long tipAmount = 0, long formId = 0);
 
     /// <summary>
     /// Settles a third-party bot fiat invoice via Stripe card checkout (including pre-checkout query,
@@ -68,7 +70,8 @@ public class BotInvoicePaymentService(
     IIdGenerator idGenerator,
     IStarsSubscriptionService starsSubscriptionService,
     ILogger<BotInvoicePaymentService> logger,
-    Services.Premium.IPremiumCardCheckout? cardCheckout = null) : IBotInvoicePaymentService, ITransientDependency
+    Services.Premium.IPremiumCardCheckout? cardCheckout = null,
+    IStarsSubscriptionFormService? forms = null) : IBotInvoicePaymentService, ITransientDependency
 {
     /// <summary>"Telegram must receive an answer within 10 seconds after the pre-checkout query was sent."</summary>
     private static readonly TimeSpan PrecheckoutTimeout = TimeSpan.FromSeconds(10);
@@ -91,7 +94,7 @@ public class BotInvoicePaymentService(
         IInputInvoice invoice,
         string? requestedInfoId,
         string? shippingOptionId,
-        long tipAmount = 0)
+        long tipAmount = 0, long formId = 0)
     {
         // The invoice the bot actually created — payload, provider and every invoice flag — lives in
         // the server side store; messageMediaInvoice only ever carried the display fields.
@@ -132,27 +135,44 @@ public class BotInvoicePaymentService(
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
 
-        var (precheckoutSuccess, precheckoutError) = await SendPrecheckoutQueryAndWaitAsync(
-            botId, input.UserId, payload, storedInvoice.Currency, totalAmount, requestedInfo, shippingOptionId);
-
-        if (!precheckoutSuccess)
-        {
-            // The bot's own wording is shown to the user, so it is passed through verbatim.
-            throw new RpcException(new RpcError(400, precheckoutError ?? "PRECHECKOUT_FAILED"));
-        }
-
         var (commissionAmount, commissionPermille, affiliatePeerId, affiliatePeerType) =
             await ResolveAffiliateAsync(input.UserId, botId, totalAmount);
+
+        var threaded = (await BotForumSettings.GetAsync(mongoDatabase, botId)).View;
+        var (botAmount, nanos) = NetSale(totalAmount, commissionAmount, threaded);
+        if (formId == 0) RpcErrors.RpcErrors400.FormIdEmpty.ThrowRpcError();
+        var formKey = $"invoice:{input.UserId}:{botId}:{formId}";
+        var subscription = invoiceDetails.SubscriptionPeriod.HasValue && !string.IsNullOrEmpty(storedInvoice.Slug);
+        if (subscription)
+        {
+            await (forms ?? new StarsSubscriptionFormService(mongoDatabase)).ValidateForInvoiceAsync(formId,
+                input.UserId, storedInvoice.Slug!, storedInvoice.TotalAmount);
+            if (!await ClaimAsync(formKey)) RpcErrors.RpcErrors400.FormSubmitDuplicate.ThrowRpcError();
+        }
+        else await PaidMediaPaymentForms.ConsumeAsync(mongoDatabase, input.UserId, formId, $"invoice:{storedInvoice.Id}", storedInvoice.TotalAmount);
+
+        Task ReleaseAsync() => subscription ? ReleaseClaimAsync(formKey) : PaidMediaPaymentForms.ReleaseAsync(mongoDatabase, formId);
+        try
+        {
+            var (success, error) = await SendPrecheckoutQueryAndWaitAsync(
+                botId, input.UserId, payload, storedInvoice.Currency, totalAmount, requestedInfo, shippingOptionId);
+            if (!success) throw new RpcException(new RpcError(400, error ?? "PRECHECKOUT_FAILED"));
+        }
+        catch
+        {
+            await ReleaseAsync();
+            throw;
+        }
 
         // Debit atomically: TryDebitAsync only succeeds when the balance already covers the amount, so
         // two concurrent checkouts cannot both pass the earlier read-then-write check and mint stars.
         if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, input.UserId, totalAmount))
         {
+            await ReleaseAsync();
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
 
-        var botAmount = totalAmount - commissionAmount;
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, botId, botAmount);
+        await StarsBalanceHelper.CreditSaleAsync(mongoDatabase, botId, botAmount, nanos);
 
         // One charge, one transaction id on both sides: it is the telegram_payment_charge_id the bot
         // quotes back to payments.refundStarsCharge, and the id the buyer sees in the history.
@@ -173,6 +193,7 @@ public class BotInvoicePaymentService(
             mongoDatabase,
             botId,
             botAmount,
+            nanos: nanos, grossStars: threaded ? totalAmount : null,
             title: title,
             description: description,
             photo: photo,
@@ -216,7 +237,6 @@ public class BotInvoicePaymentService(
                 affiliatePeerId, commissionAmount);
         }
 
-        await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, botId);
         await BalancePushHelper.PushBotRevenueStatusAsync(objectMessageSender, mongoDatabase, botId, ChannelRevenueHelper.StarsCurrency);
 
@@ -626,18 +646,47 @@ public class BotInvoicePaymentService(
 
     }
 
+    internal static (long Amount, int Nanos) NetSale(long gross, long affiliate, bool threaded)
+    {
+        var net = gross - (decimal)affiliate - (threaded ? gross * 0.15m : 0m);
+        if (net < 0) RpcErrors.RpcErrors400.CurrencyTotalAmountInvalid.ThrowRpcError();
+        return ((long)net, (int)((net % 1) * 1_000_000_000));
+    }
+
+    private IMongoCollection<BsonDocument> Claims => mongoDatabase.GetCollection<BsonDocument>("bot-stars-charges");
+
+    private async Task<bool> ClaimAsync(string key)
+    {
+        try
+        {
+            await Claims.InsertOneAsync(new BsonDocument { { "_id", key }, { "CreatedAt", DateTime.UtcNow } });
+            return true;
+        }
+        catch (MongoWriteException failure) when (failure.WriteError.Category == ServerErrorCategory.DuplicateKey)
+        {
+            return false;
+        }
+    }
+
+    private Task ReleaseClaimAsync(string key) => Claims.DeleteOneAsync(new BsonDocument("_id", key));
+
     public async Task<int?> RenewSubscriptionAsync(StarsSubscriptionDocument subscription)
     {
         var userId = subscription.UserId;
         var botId = subscription.PeerId;
         var amount = subscription.Amount;
+        var threaded = (await BotForumSettings.GetAsync(mongoDatabase, botId)).View;
+        var (net, nanos) = NetSale(amount, 0, threaded);
+        var key = $"renew:{subscription.Id}:{subscription.UntilDate}";
+        if (!await ClaimAsync(key)) return null;
 
         if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, userId, amount))
         {
+            await ReleaseClaimAsync(key);
             return null;
         }
 
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, botId, amount);
+        await StarsBalanceHelper.CreditSaleAsync(mongoDatabase, botId, net, nanos);
 
         var storedInvoice = await BotInvoiceHelper.FindBySlugAsync(mongoDatabase, subscription.InvoiceSlug);
         var payload = storedInvoice?.Payload ?? [];
@@ -650,7 +699,8 @@ public class BotInvoicePaymentService(
             peerUserId: botId, transactionId: chargeId,
             subscriptionId: subscription.Id, subscriptionPeriod: subscription.Period);
         await StarsBalanceHelper.AddTransactionAsync(
-            mongoDatabase, botId, amount, title: subscription.Title, description: description, photo: photo,
+            mongoDatabase, botId, net, nanos: nanos, grossStars: threaded ? amount : null,
+            title: subscription.Title, description: description, photo: photo,
             peerUserId: userId, transactionId: chargeId, botPayload: payload,
             subscriptionId: subscription.Id, subscriptionPeriod: subscription.Period);
 

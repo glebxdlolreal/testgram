@@ -100,6 +100,8 @@ public class MessageReadModel : IMessageReadModel,
     public int? PostMessageId { get; private set; }
     public bool IsQuickReplyMessage { get; private set; }
     public long? ViaBotId { get; private set; }
+    public int? GuestInlineId { get; private set; }
+    public int? BotInlineId { get; private set; }
     public long? ViaBusinessBotId { get; private set; }
     public int? ShortcutId { get; private set; }
     public QuickReplyItem? QuickReplyItem { get; private set; }
@@ -197,6 +199,8 @@ public class MessageReadModel : IMessageReadModel,
         SendMessageType = messageItem.SendMessageType;
         Media2 = messageItem.Media;
         ViaBotId = messageItem.ViaBotId;
+        GuestInlineId = messageItem.GuestInlineId;
+        BotInlineId = messageItem.BotInlineId;
         ViaBusinessBotId = messageItem.ViaBusinessBotId;
         FromBoostsApplied = messageItem.FromBoostsApplied;
         ApplyGeoLive(messageItem.Media);
@@ -294,6 +298,8 @@ public class MessageReadModel : IMessageReadModel,
         SendMessageType = messageItem.SendMessageType;
         Media2 = messageItem.Media;
         ViaBotId = messageItem.ViaBotId;
+        GuestInlineId = messageItem.GuestInlineId;
+        BotInlineId = messageItem.BotInlineId;
         ViaBusinessBotId = messageItem.ViaBusinessBotId;
         FromBoostsApplied = messageItem.FromBoostsApplied;
         ApplyGeoLive(messageItem.Media);

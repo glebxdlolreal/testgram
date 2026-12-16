@@ -1,0 +1,27 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <div style="--icon: var(--image-url-transfer-ownership)" class="tm-main-intro-picture tm-accent-icon"></div>
+      <h1 class="tm-main-intro-header">Transfer Ownership</h1>
+      <p class="tm-main-intro-text" style="max-width: 312px;">
+        You can transfer bot ownership to&nbsp;another&nbsp;Telegram&nbsp;user.
+      </p>
+    </section>
+    <form class="tm-section tm-main-search-form">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Choose Recipient
+        </h2>
+      </div>
+      <div class="icon-before icon-search tm-field tm-search-field js-transfer-search-field">
+        <input type="search" class="form-control tm-input tm-search-input" name="query" value="" placeholder="Enter Telegram username..." autocomplete="off" spellcheck="false">
+        <span class="tm-search-loading"><svg class="circle-progress-wrap" viewport="0 0 22 22" width="22px" height="22px"><circle class="circle-progress" cx="50%" cy="50%" stroke-dashoffset="62"></circle></svg></span>
+        <span class="icon-before icon-search-clear tm-search-clear js-form-clear"></span>
+        <span class="icon-before icon-search-error tm-search-error-icon"></span>
+        <span class="tm-search-field-photo js-stars-search-photo"></span>
+      </div>
+      <div class="hint-text hint-text-error" data-for="recipient"></div>
+      <p class="help-text">Note: This action is irreversible — once transferred, you will no longer have access to the bot.</p>
+    </form>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

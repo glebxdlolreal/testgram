@@ -1,0 +1,28 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <img src="/img/botfather-avatar.png" class="tm-main-intro-picture">
+      <h1 class="tm-main-intro-header">BotFather</h1>
+      <p class="tm-main-intro-text" style="max-width: 312px;">
+        BotFather is the one bot to rule them all. Use it to create new bot accounts and manage your existing bots. <a href="https://core.telegram.org/bots" target="_blank" rel="noopener">Learn more</a>
+      </p>
+    </section>
+    {SEARCH}
+    <section class="tm-section ">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          My bots
+        </h2>
+      </div>
+      <div class="tm-table-wrap js-results">
+        <a class="tm-row tm-row-add" href="/botfather/create"><span class="tm-icon"></span><span>Create a New Bot</span></a>
+        {ROWS}
+      </div>
+      <div class="tm-table-wrap hidden js-results-empty">
+        <div class="tm-row-container tm-row-results-empty">
+          <img src="/img/no-result.png" width="56" height="56" alt="">
+          <b>No Results</b>
+          <div class="js-results-empty-help"></div>
+        </div>
+      </div>
+    </section>
+  </main>

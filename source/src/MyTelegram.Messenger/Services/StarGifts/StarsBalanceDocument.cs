@@ -10,6 +10,7 @@ public class StarsBalanceDocument
     public ObjectId Id { get; set; }
     public long UserId { get; set; }
     public long Balance { get; set; }
+    public int Nanos { get; set; }
 }
 
 [BsonIgnoreExtraElements]
@@ -21,6 +22,8 @@ public class StarsTransactionDocument
     public string TransactionId { get; set; } = string.Empty;
     public long UserId { get; set; }
     public long Amount { get; set; }   // positive = incoming, negative = outgoing
+    public int Nanos { get; set; }
+    public long? GrossStars { get; set; }
     public int Date { get; set; }
     public bool Gift { get; set; }
 

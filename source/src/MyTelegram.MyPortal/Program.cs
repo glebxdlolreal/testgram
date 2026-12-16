@@ -51,6 +51,7 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 });
 
 builder.Services.AddMyTelegramRabbitMqEventBus();
+builder.Services.AddTransient<IEventDataSerializer<BotFatherWebRequest>, BotFatherWebSerializer>();
 builder.Services.AddTransient<IEventDataSerializer<WebPortalLoginCodeRequestedEvent>, WebPortalLoginCodeRequestedEventDataSerializer>();
 builder.Services.AddTransient<IEventDataSerializer<WebPortalDeleteAccountRequestedEvent>, WebPortalDeleteAccountRequestedEventDataSerializer>();
 builder.Services.AddTransient<IEventDataSerializer<ApiAppCacheInvalidatedEvent>, ApiAppCacheInvalidatedEventDataSerializer>();
@@ -73,6 +74,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(opts =>
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.MapBotFather();
+app.UseRouting();
 
 app.Use(async (ctx, next) =>
 {

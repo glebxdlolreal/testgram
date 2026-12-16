@@ -430,7 +430,7 @@ public class Track3BotsTests
         {
             Scope = scopeUserA,
             LangCode = "ru",
-            Commands = [new TBotCommand { Command = "admin_a", Description = "Only for user A" }]
+            Commands = [new TBotCommand { Command = "admin_a", Description = "Only for user A", Ephemeral = true }]
         });
         await InvokeAsync<RequestSetBotCommands, TBoolTrue>(setHandler, input, new RequestSetBotCommands
         {
@@ -442,10 +442,12 @@ public class Track3BotsTests
         var cmdsA = await InvokeAsync<RequestGetBotCommands, TVector<IBotCommand>>(getHandler, input,
             new RequestGetBotCommands { Scope = scopeUserA, LangCode = "ru" });
         cmdsA.ShouldHaveSingleItem().Command.ShouldBe("admin_a");
+        ((TBotCommand)cmdsA[0]).Ephemeral.ShouldBeTrue();
 
         var cmdsB = await InvokeAsync<RequestGetBotCommands, TVector<IBotCommand>>(getHandler, input,
             new RequestGetBotCommands { Scope = scopeUserB, LangCode = "ru" });
         cmdsB.ShouldHaveSingleItem().Command.ShouldBe("admin_b");
+        ((TBotCommand)cmdsB[0]).Ephemeral.ShouldBeFalse();
 
         // Resetting user A does NOT erase user B
         await InvokeAsync<RequestResetBotCommands, TBoolTrue>(resetHandler, input,

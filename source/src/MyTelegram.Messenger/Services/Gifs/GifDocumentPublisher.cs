@@ -16,7 +16,7 @@ public interface IGifDocumentPublisher
     /// Returns null when the body could not be stored.
     /// </summary>
     Task<TDocument?> PublishAsync(long userId, string path, string fileName, VideoInfo? info,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, bool requireThumbnail = false);
 }
 
 /// <inheritdoc />
@@ -55,7 +55,7 @@ public class GifDocumentPublisher(
     private const string ThumbSizeType = "m";
 
     public async Task<TDocument?> PublishAsync(long userId, string path, string fileName, VideoInfo? info,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool requireThumbnail = false)
     {
         var file = new FileInfo(path);
         if (!file.Exists || file.Length == 0)
@@ -79,6 +79,14 @@ public class GifDocumentPublisher(
         }
 
         var thumb = await PublishThumbnailAsync(fileId, path, info, cancellationToken);
+
+        if (requireThumbnail && thumb == null)
+        {
+            // Only the newly allocated publication belongs to us. Leave the client upload intact.
+            await storedFileStorage.DeleteObjectAsync(fileId, ThumbSizeType, CancellationToken.None);
+            await storedFileStorage.DeleteObjectAsync(fileId, cancellationToken: CancellationToken.None);
+            return null;
+        }
 
         // Recorded while the body is still on disk, because messages.getDocumentByHash looks a document
         // up by the hash of its bytes and nothing else here can produce it later without downloading the

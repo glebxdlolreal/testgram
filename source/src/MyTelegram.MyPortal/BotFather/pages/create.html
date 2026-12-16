@@ -1,0 +1,26 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <img src="/img/botfather-upload-avatar.svg" class="tm-main-intro-picture js-upload-button" data-target="bot_userpic">
+      <h1 class="tm-main-intro-header">New bot</h1>
+      <p class="tm-main-intro-text" style="max-width: 312px;">
+        Enter a name, description and username to&nbsp;create&nbsp;a&nbsp;new&nbsp;bot.
+      </p>
+    </section>
+    <form id="bot_form" class="tm-section">
+      <div class="tm-field" style="border-radius: 6px 6px 0 0; margin-bottom: 1px;">
+        <input type="text" maxlength="64" class="form-control tm-input" name="title" value="" placeholder="Bot Name" autocomplete="off"  spellcheck="false" enterkeyhint="next" />
+        <span class="tm-search-loading"><svg class="circle-progress-wrap" viewPort="0 0 22 22" width="22px" height="22px"><circle class="circle-progress" cx="50%" cy="50%" stroke-dashoffset="62"></circle></svg></span>
+        <span class="icon-before icon-search-clear tm-search-clear js-form-clear"></span>
+      </div>
+      <div class="tm-field" style="border-radius: 0 0 6px 6px;">
+        <textarea maxlength="120" rows="1" expandable class="form-control tm-input" name="about" placeholder="About (Optional)" autocomplete="off" enterkeyhint="next"></textarea>
+        <span class="icon-before icon-search-clear tm-search-clear js-form-clear"></span>
+      </div>
+      <div class="tm-field" style="margin-top: 16px">
+        <span class="tm-field-const-prefix">t.me/</span>
+        <input type="text" class="form-control tm-input" name="username" value="" placeholder="username_bot" autocomplete="off" spellcheck="false" enterkeyhint="done" />
+      </div>
+      <p class="hint-text" data-for="username"></p>
+      <p class="help-text">Choose a username for your bot. It must end in &#39;bot&#39;. Like this, for example: TetrisBot or tetris_bot.</p>
+    </form>
+  </main>

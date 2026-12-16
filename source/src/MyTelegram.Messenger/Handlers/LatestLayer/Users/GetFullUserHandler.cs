@@ -476,6 +476,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
 
         foreach (var doc in orderedInfoDocs)
         {
+            botInfo.AppSettings ??= BotLaunchColors.ToAppSettings(doc);
             if (botInfo.Description == null &&
                 doc.TryGetValue("Description", out var description) && description.IsString &&
                 !string.IsNullOrEmpty(description.AsString))
@@ -622,11 +623,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
 
         foreach (var command in value.AsBsonArray.Where(p => p.IsBsonDocument).Select(p => p.AsBsonDocument))
         {
-            commands.Add(new TBotCommand
-            {
-                Command = command.GetValue("Command", string.Empty).AsString,
-                Description = command.GetValue("Description", string.Empty).AsString
-            });
+            commands.Add(BotCommandScopeHelper.ToCommand(command));
         }
 
         return commands;

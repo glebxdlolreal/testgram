@@ -27,11 +27,11 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         Emit(new ChannelTopMessageIdUpdatedEvent(_state.ChannelId, topMessageId));
     }
 
-    public void ToggleJoinRequest(RequestInfo requestInfo, bool enabled)
+    public void ToggleJoinRequest(RequestInfo requestInfo, bool enabled, long? guardBotId, bool applyToInvites)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         CheckAdminRights(requestInfo, r => r.ChangeInfo);
-        Emit(new ChannelJoinRequestUpdatedEvent(requestInfo, _state.ChannelId, enabled));
+        Emit(new ChannelJoinRequestUpdatedEvent(requestInfo, _state.ChannelId, enabled, guardBotId, applyToInvites));
     }
     public void ToggleParticipantsHidden(RequestInfo requestInfo, bool enabled)
     {
@@ -884,7 +884,9 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             _state.MainProfileTab,
             _state.Gigagroup,
             _state.JoinToSend,
-            _state.SignatureProfilesEnabled
+            _state.SignatureProfilesEnabled,
+            _state.GuardBotId,
+            _state.ApplyToInvites
         ));
     }
     protected override Task LoadSnapshotAsync(ChannelSnapshot snapshot,

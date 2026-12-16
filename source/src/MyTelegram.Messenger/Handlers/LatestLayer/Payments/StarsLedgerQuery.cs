@@ -149,7 +149,7 @@ internal static partial class StarsLedgerQuery
 
         return wallet.Ton
             ? new TStarsTonAmount { Amount = await TonBalanceHelper.GetBalanceAsync(db, wallet.PeerId) }
-            : new TStarsAmount { Amount = await StarsBalanceHelper.GetBalanceAsync(db, wallet.PeerId) };
+            : await StarsBalanceHelper.GetAmountAsync(db, wallet.PeerId);
     }
 
     public static async Task<TStarsStatus> GetStatusAsync(IMongoDatabase db, IRequestInput input, StarsWallet wallet,
@@ -205,7 +205,7 @@ internal static partial class StarsLedgerQuery
 
         if (filter.Inbound && !filter.Outbound)
         {
-            query &= b.Gt("Amount", 0L);
+            query &= b.Gt("Amount", 0L) | b.Gt("Nanos", 0);
         }
         else if (filter.Outbound && !filter.Inbound)
         {

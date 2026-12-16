@@ -1,0 +1,53 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <div style="--icon: var(--image-url-mini-apps)" class="tm-main-intro-picture tm-accent-icon"></div>
+      <h1 class="tm-main-intro-header">Mini Apps</h1>
+      <p class="tm-main-intro-text" style="max-width: 312px;">
+        Use&nbsp;JavaScript&nbsp;to create&nbsp;infinitely flexible interfaces&nbsp;that can be launched right inside Telegram — and can completely replace&nbsp;any website. <a href="https://core.telegram.org/bots/webapps" target="_blank" rel="noopener">Read More</a>
+      </p>
+    </section>
+    <form class="tm-section">
+      <div class="tm-table-wrap tm-menu-items">
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/menuapp">
+          <span>Menu Button</span>
+          <div style="flex-grow: 1"></div>
+          <span class="tm-row-status">Disabled</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/mainapp">
+          <span>Main App</span>
+          <div style="flex-grow: 1"></div>
+          <span class="tm-row-status">Disabled</span>
+        </a>
+      </div>
+      <p class="help-text link-chevrons">Enable the Main App to unlock a number of features that streamline and simplify the way in which users view and interact with it. <a href="https://core.telegram.org/bots/webapps#launching-the-main-mini-app" target="_blank" rel="noopener">Read more</a></p>
+    </form>
+
+    <form class="tm-section">
+      <div class="tm-table-wrap">
+        <div class="tm-row tm-row-toggle" data-field="sor">
+          <div>
+            <span>Same-Origin Restriction</span>
+            <p class="help-text">Only the Mini App&#39;s origin can call the WebApp SDK and read user data.</p>
+          </div>
+          <div style="flex-grow: 1"></div>
+          <div class="tm-toggle tm-toggle-on"><div class="tm-toggle-handle"></div></div>
+        </div>
+      </div>
+    </form>
+    <form class="tm-section tm-menu-items">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Direct Links
+        </h2>
+      </div>
+      <div class="tm-game-list">
+        <a class="tm-row tm-row-add" href="/botfather/bot/{ID}/appcreate"><span class="tm-icon"></span><span>Create Direct Link</span></a>
+
+      </div>
+      <p class="help-text link-chevrons">Direct links can be launched from any chat. They support a &#39;startapp&#39; parameter and are aware of the current chat context. <a href="https://core.telegram.org/bots/webapps#direct-link-mini-apps" target="_blank" rel="noopener">Read more</a></p>
+    </form>
+  </main>
+  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

@@ -1,0 +1,100 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <div class="tr-bot-anchor">
+        <img src="{AVATAR}" class="tm-main-intro-picture tr-bot-avatar">
+        <h1 class="tm-main-intro-header tr-bot-name">{NAME}</h1>
+      </div>
+      <p class="tm-main-intro-text tm-username-link js-usernames" data-href="https://t.me/{USERNAME}?profile" style="max-width: 312px;">
+        @{USERNAME}
+      </p>
+    </section>
+    <section class="tm-section  tm-menu-items">
+      <div class="tm-api-token-wrap">
+        <div class="tm-api-token"><div class="js-spoiler">{TOKEN}</div></div>
+        <div class="tm-api-token-actions">
+          <div class="tm-active-button">Copy</div>
+          <div class="tm-revoke-button">Revoke</div>
+        </div>
+      </div>
+      <p class="help-text link-chevrons">Access the API using this token. Keep your token secure and store it safely, anyone can use it to control your bot. <a href="https://core.telegram.org/bots/api#authorizing-your-bot" target="_blank" rel="noopener">Read more</a></p>
+    </section>
+    <section class="tm-section  tm-menu-items">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Settings
+        </h2>
+      </div>
+      <div class="tm-table-wrap">
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/profile">
+          <span class="tm-icon" style="--icon-s: var(--image-url-bot-info)"></span>
+          <span>Edit Info</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/commands">
+          <span class="tm-icon" style="--icon-s: var(--image-url-bot-commands)"></span>
+          <span>Commands</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/apps">
+          <span class="tm-icon" style="--icon-s: var(--image-url-mini-apps)"></span>
+          <span>Mini Apps</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/settings">
+          <span class="tm-icon" style="--icon-s: var(--image-url-bot)"></span>
+          <span>Bot Settings</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/login">
+          <span class="tm-icon" style="--icon-s: var(--image-url-key)"></span>
+          <span>Login Widget</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/cloud">
+          <span class="tm-icon" style="--icon-s: var(--image-url-cloud)"></span>
+          <span>Serverless</span><span class="tm-label-new">NEW</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/games">
+          <span class="tm-icon" style="--icon-s: var(--image-url-games)"></span>
+          <span>Games</span>
+        </a>
+      </div>
+    </section>
+    <section class="tm-section  tm-menu-items">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Monetization
+        </h2>
+      </div>
+      <div class="tm-table-wrap">
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/payments">
+          <span class="tm-icon" style="--icon-s: var(--image-url-payments)"></span>
+          <span>Payments</span>
+        </a>
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/stars">
+          <span class="tm-icon" style="--icon-s: var(--image-url-stars-outline)"></span>
+          <span>Telegram Stars</span>
+        </a>
+      </div>
+      <p class="help-text link-chevrons">
+        Telegram Stars are designed for digital content and in-app items. If you want to sell physical goods, use Payments instead. <a href="https://core.telegram.org/bots/payments" target="_blank" rel="noopener">Read more</a>
+      </p>
+    </section>
+    <section class="tm-section tm-menu-items">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Actions
+        </h2>
+      </div>
+      <div class="tm-table-wrap">
+        <a class="tm-row tm-row-add" href="/botfather/bot/{ID}/transfer">
+          <span class="tm-icon" style="--icon-s: var(--image-url-transfer-ownership)"></span>
+          <span>Transfer Ownership</span>
+        </a>
+        <a class="tm-row tm-row-destructive js-delete-button">
+          <span class="tm-icon" style="--icon-s: var(--image-url-trash)"></span>
+          <span>Delete Bot</span>
+        </a>
+      </div>
+    </section>
+    <section class="tm-section">
+      <p class="help-text" style="text-align: center;">
+        By publishing this bot, you agree to the <a href="https://telegram.org/tos/bot-developers" target="_blank" rel="noopener">Telegram Terms of Service for Developers</a>.
+      </p>
+    </section>
+  </main>

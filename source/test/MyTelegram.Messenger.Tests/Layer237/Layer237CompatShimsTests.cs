@@ -433,7 +433,7 @@ public class Layer237CompatShimsTests
             qp.Object,
             CreateMockMongo(),
             Mock.Of<IPremiumLimitGuard>(),
-            resolver.Object);
+            resolver.Object, null!);
 
         var joinRes = await joinHandler.HandleAsync(CreateInput(UserId), new RequestJoinChannel
         {
@@ -473,7 +473,7 @@ public class Layer237CompatShimsTests
             Mock.Of<IChatInvitePeekService>(),
             inviteConverter.Object,
             CreateMockMongo(),
-            Mock.Of<IPremiumLimitGuard>());
+            Mock.Of<IPremiumLimitGuard>(), null!);
 
         var importRes = await importHandler.HandleAsync(CreateInput(UserId), new RequestImportChatInvite
         {
@@ -617,7 +617,7 @@ public class Layer237CompatShimsTests
             Mock.Of<IPhotoAppService>(),
             new MessagePushDataBuilder(Mock.Of<IUserAppService>()),
             Mock.Of<IMongoDatabase>(),
-            Mock.Of<IBotGroupPrivacyFilter>());
+            Mock.Of<IBotGroupPrivacyFilter>(), Mock.Of<IGuestChatDispatcher>());
 
         var reqInfo = RequestInfo.Empty with { UserId = UserId, PermAuthKeyId = PermAuthKeyId, ReqMsgId = 6001L, Layer = 237 };
         var joinBySelfItem = new MessageItem(

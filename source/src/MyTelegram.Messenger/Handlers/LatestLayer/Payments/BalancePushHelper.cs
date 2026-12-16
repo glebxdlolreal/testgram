@@ -15,8 +15,7 @@ public static class BalancePushHelper
     {
         try
         {
-            var balance = await StarsBalanceHelper.GetBalanceAsync(db, userId);
-            await PushBalanceAsync(sender, userId, new TStarsAmount { Amount = balance });
+            await PushBalanceAsync(sender, userId, await StarsBalanceHelper.GetAmountAsync(db, userId));
         }
         catch { /* best-effort */ }
     }
@@ -194,18 +193,18 @@ public static class BalancePushHelper
             }
 
             var isTon = currency == ChannelRevenueHelper.TonCurrency;
-            var current = isTon
-                ? await TonBalanceHelper.GetBalanceAsync(db, botUserId)
-                : await StarsBalanceHelper.GetBalanceAsync(db, botUserId);
-            var overall = isTon
-                ? await TonBalanceHelper.GetOverallRevenueAsync(db, botUserId, current)
-                : await StarsBalanceHelper.GetOverallRevenueAsync(db, botUserId);
+            IStarsAmount current = isTon
+                ? new TStarsTonAmount { Amount = await TonBalanceHelper.GetBalanceAsync(db, botUserId) }
+                : await StarsBalanceHelper.GetAmountAsync(db, botUserId);
+            IStarsAmount overall = isTon
+                ? new TStarsTonAmount { Amount = await TonBalanceHelper.GetOverallRevenueAsync(db, botUserId, ((TStarsTonAmount)current).Amount) }
+                : await StarsBalanceHelper.GetRevenueAmountAsync(db, botUserId);
 
             var status = new TStarsRevenueStatus
             {
-                CurrentBalance = ChannelRevenueHelper.BuildAmount(currency, current),
-                AvailableBalance = ChannelRevenueHelper.BuildAmount(currency, current),
-                OverallRevenue = ChannelRevenueHelper.BuildAmount(currency, overall),
+                CurrentBalance = current,
+                AvailableBalance = current,
+                OverallRevenue = overall,
                 WithdrawalEnabled = withdrawalEnabled,
             };
 

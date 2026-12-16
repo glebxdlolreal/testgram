@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.Premium;
@@ -20,6 +21,10 @@ internal sealed class GetBotCallbackAnswerHandler(
     IBotUpdatesSender botUpdatesSender,
     MyTelegram.Messenger.Services.Business.IBusinessConnectionStore businessConnectionStore,
     IMessageConverterService messageConverterService,
+    IAiMessageAccess messageAccess,
+    IInlineBotMessageStore inlineMessages,
+    IChannelAppService channels,
+    IOptions<MyTelegramMessengerServerOptions> options,
     ILogger<GetBotCallbackAnswerHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetBotCallbackAnswer, MyTelegram.Schema.Messages.IBotCallbackAnswer>
 {
     private const string PendingCollection = "pending_callback_queries";
@@ -63,96 +68,45 @@ internal sealed class GetBotCallbackAnswerHandler(
             }
         }
 
-        // A button on a message a connected business bot sent for its owner goes to that bot.
-        // See https://corefork.telegram.org/api/bots/connected-business-bots
-        var businessAnswer = await TryForwardToBusinessBotAsync(input, obj, peer);
-        if (businessAnswer != null)
-        {
-            return businessAnswer;
-        }
+        var (_, rows) = await messageAccess.ReadAsync(input, obj.Peer, [obj.MsgId]);
+        var pressed = rows.Single();
+        if (peer.PeerType == PeerType.Channel && !await CanReadHistoryAsync(input.UserId, peer, obj.MsgId))
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
+        if (pressed.ViaBusinessBotId is { } businessBotId)
+            return await ForwardToBusinessBotAsync(input, obj, peer, pressed, businessBotId);
 
-        var botId = await ResolveBotIdAsync(peer, input.UserId, obj.MsgId);
-        if (botId == null)
-        {
+        var botId = pressed.ViaBotId ?? pressed.SenderUserId;
+        if (await queryProcessor.ProcessAsync(new GetUserByIdQuery(botId)) is not { Bot: true, IsDeleted: not true })
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-        }
 
-        return await ForwardCallbackToBotAsync(input, obj, peer, botId!.Value);
+        await BotCommunication.CheckAccessAsync(database, botId, input.UserId);
+        return await ForwardCallbackToBotAsync(input, obj, peer, pressed, botId);
     }
 
-    private async Task<MyTelegram.Schema.Messages.IBotCallbackAnswer?> TryForwardToBusinessBotAsync(
+    private async Task<MyTelegram.Schema.Messages.IBotCallbackAnswer> ForwardToBusinessBotAsync(
         IRequestInput input,
         MyTelegram.Schema.Messages.RequestGetBotCallbackAnswer obj,
-        Peer peer)
+        Peer peer, IMessageReadModel pressed, long botId)
     {
-        if (peer.PeerType != PeerType.User)
-        {
-            return null;
-        }
-
-        var pressed = await queryProcessor.ProcessAsync(
-            new GetMessageByIdQuery(MessageId.Create(input.UserId, obj.MsgId).Value));
-        if (pressed?.ViaBusinessBotId is not { } botId)
-        {
-            return null;
-        }
-
-        // The owner of the business account is the sender of the message.
-        var ownerUserId = pressed.SenderUserId == input.UserId ? input.UserId : pressed.SenderUserId;
+        var ownerUserId = pressed.SenderUserId;
+        if (peer.PeerType != PeerType.User || (ownerUserId != input.UserId && ownerUserId != peer.PeerId))
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         var connection = await businessConnectionStore.GetByUserAsync(ownerUserId);
-        if (connection == null || connection.BotId != botId)
-        {
-            return null;
-        }
-
-        var ownerMessageId = pressed.SenderUserId == input.UserId ? pressed.MessageId : pressed.SenderMessageId;
-        var ownerCopy = await queryProcessor.ProcessAsync(
-            new GetMessageByIdQuery(MessageId.Create(ownerUserId, ownerMessageId).Value));
-        if (ownerCopy == null)
-        {
-            return null;
-        }
+        if (connection == null || connection.UserId != ownerUserId || connection.BotId != botId)
+            RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        var ownerCopy = await ResolveSourceAsync(pressed, peer, input.UserId);
 
         var queryId = Random.Shared.NextInt64();
         var update = new TUpdateBusinessBotCallbackQuery
         {
             QueryId = queryId,
             UserId = input.UserId,
-            ConnectionId = connection.ConnectionId,
+            ConnectionId = connection!.ConnectionId,
             Message = messageConverterService.ToMessage(ownerUserId, ownerCopy),
             ChatInstance = HashCode.Combine(peer.PeerId, input.UserId),
             Data = obj.Data
         };
-        var extraFields = new BsonDocument
-        {
-            ["user_id"] = input.UserId,
-            ["peer_id"] = peer.PeerId,
-            ["msg_id"] = obj.MsgId,
-            ["alert"] = false,
-            ["message"] = string.Empty,
-            ["url"] = string.Empty,
-            ["cache_time"] = 0
-        };
-
-        var result = await botUpdatesSender.SendQueryAndWaitAsync(PendingCollection, queryId, botId, update,
-            extraFields);
-        if (!result.Success || result.Document == null)
-        {
-            throw new RpcException(new RpcError(400,
-                result.Error ?? RpcErrors.RpcErrors400.BotResponseTimeout.Message));
-        }
-
-        var doc = result.Document;
-        var message = GetString(doc, "message");
-        var url = GetString(doc, "url");
-        return new MyTelegram.Schema.Messages.TBotCallbackAnswer
-        {
-            Alert = doc.TryGetValue("alert", out var alertValue) && alertValue.IsBoolean && alertValue.AsBoolean,
-            Message = string.IsNullOrEmpty(message) ? null : message,
-            Url = string.IsNullOrEmpty(url) ? null : url,
-            HasUrl = !string.IsNullOrEmpty(url),
-            CacheTime = GetInt32(doc, "cache_time")
-        };
+        return await SendCallbackAsync(input.UserId, peer, obj.MsgId, botId, queryId, update);
     }
 
     /// <summary>
@@ -163,6 +117,7 @@ internal sealed class GetBotCallbackAnswerHandler(
         IRequestInput input,
         MyTelegram.Schema.Messages.RequestGetBotCallbackAnswer obj,
         Peer peer,
+        IMessageReadModel pressed,
         long botId)
     {
         var queryId = Random.Shared.NextInt64();
@@ -171,21 +126,37 @@ internal sealed class GetBotCallbackAnswerHandler(
         // so bots can group presses coming from the same conversation.
         var chatInstance = HashCode.Combine(peer.PeerId, input.UserId);
 
-        var update = new TUpdateBotCallbackQuery
+        var source = await ResolveSourceAsync(pressed, peer, input.UserId);
+        var useInline = pressed.ViaBotId.HasValue || await UseInlineAsync(botId, peer, source);
+        var botPeer = peer.PeerType == PeerType.User ? new Peer(PeerType.User, input.UserId) : peer;
+        IUpdate update = useInline ? new TUpdateInlineBotCallbackQuery
         {
             QueryId = queryId,
             UserId = input.UserId,
-            Peer = GroupCallStateHelper.ToPeer(peer.PeerType, peer.PeerId),
-            MsgId = obj.MsgId,
+            MsgId = await inlineMessages.GetCallbackIdAsync(botId, source, options.Value.ThisDcId),
+            ChatInstance = chatInstance,
+            Data = obj.Data
+        } : new TUpdateBotCallbackQuery
+        {
+            QueryId = queryId,
+            UserId = input.UserId,
+            Peer = GroupCallStateHelper.ToPeer(botPeer.PeerType, botPeer.PeerId),
+            MsgId = source.MessageId,
             ChatInstance = chatInstance,
             Data = obj.Data
         };
 
+        return await SendCallbackAsync(input.UserId, peer, obj.MsgId, botId, queryId, update);
+    }
+
+    private async Task<MyTelegram.Schema.Messages.IBotCallbackAnswer> SendCallbackAsync(
+        long userId, Peer peer, int messageId, long botId, long queryId, IUpdate update)
+    {
         var extraFields = new BsonDocument
         {
-            ["user_id"] = input.UserId,
+            ["user_id"] = userId,
             ["peer_id"] = peer.PeerId,
-            ["msg_id"] = obj.MsgId,
+            ["msg_id"] = messageId,
             ["alert"] = false,
             ["message"] = string.Empty,
             ["url"] = string.Empty,
@@ -216,32 +187,42 @@ internal sealed class GetBotCallbackAnswerHandler(
         };
     }
 
-    /// <summary>
-    /// Determines which bot owns the message carrying the pressed button. In a private chat with a
-    /// bot that is the peer itself; elsewhere it is the message sender.
-    /// </summary>
-    private async Task<long?> ResolveBotIdAsync(Peer peer, long userId, int msgId)
+    private async Task<bool> CanReadHistoryAsync(long userId, Peer peer, int msgId)
     {
-        if (peer.PeerType == PeerType.User)
+        var dialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(userId, peer).Value));
+        return msgId > (dialog?.ChannelHistoryMinId ?? 0);
+    }
+
+    private async Task<bool> UseInlineAsync(long botId, Peer peer, IMessageReadModel source)
+    {
+        var state = await database.GetCollection<BsonDocument>("botfather-bot-state")
+            .Find(new BsonDocument("BotUserId", botId)).Project(Builders<BsonDocument>.Projection.Include("InlineCallbackMode"))
+            .FirstOrDefaultAsync();
+        var mode = state == null ? "" : GetString(state, "InlineCallbackMode");
+        if (mode != "auto" || peer.PeerType is not (PeerType.Channel or PeerType.Chat)) return mode == "inline";
+        var channel = await channels.GetAsync((long?)peer.PeerId);
+        return channel == null || !await channels.HasReadAccessAsync(botId, channel) ||
+            !await CanReadHistoryAsync(botId, peer, source.MessageId);
+    }
+
+    private async Task<IMessageReadModel> ResolveSourceAsync(IMessageReadModel pressed, Peer peer, long userId)
+    {
+        // A private inbox has its own numbering. Only the original sender's copy can be edited.
+        var source = pressed;
+        if (peer.PeerType != PeerType.Channel && pressed.SenderUserId != userId)
         {
-            var peerUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(peer.PeerId));
-            if (peerUser is { Bot: true })
-            {
-                return peer.PeerId;
-            }
+            if (pressed.SenderMessageId <= 0) RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+            source = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(
+                MessageId.Create(pressed.SenderUserId, pressed.SenderMessageId).Value));
+            var destination = peer.PeerType == PeerType.User ? userId : peer.PeerId;
+            if (source == null || source.OwnerPeerId != pressed.SenderUserId || source.SenderUserId != pressed.SenderUserId ||
+                source.MessageId != pressed.SenderMessageId || source.ToPeerId != destination || source.ToPeerType != peer.PeerType ||
+                source.ViaBotId != pressed.ViaBotId || source.ViaBusinessBotId != pressed.ViaBusinessBotId || source.IsQuickReplyMessage)
+                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
-
-        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : userId;
-        var messageReadModel =
-            await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(ownerPeerId, msgId).Value));
-
-        if (messageReadModel == null)
-        {
-            return null;
-        }
-
-        var sender = await queryProcessor.ProcessAsync(new GetUserByIdQuery(messageReadModel.SenderUserId));
-        return sender is { Bot: true } ? messageReadModel.SenderUserId : null;
+        if ((source!.ReplyMarkup2 ?? source.ReplyMarkup.ToTObject<IReplyMarkup>()) is not TReplyInlineMarkup)
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        return source!;
     }
 
     private static string GetString(BsonDocument doc, string name)

@@ -29,7 +29,8 @@ public class UserConverterService(
     ILayeredService<IPhotoConverter> photoLayeredService,
     IBotVerificationCache botVerificationCache,
     IBlockCacheAppService blockCacheAppService,
-    IMongoDatabase mongoDatabase) : IUserConverterService, ITransientDependency
+    IMongoDatabase mongoDatabase,
+    IOptions<MyTelegramMessengerServerOptions>? options = null) : IUserConverterService, ITransientDependency
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
         mongoDatabase.GetCollection<StoryDocument>("stories");
@@ -532,6 +533,11 @@ public class UserConverterService(
             var userCollection = mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel");
             var botUserDoc = userCollection.Find(Builders<BsonDocument>.Filter.Eq("UserId", userReadModel.UserId)).FirstOrDefault();
             user.BotBusiness = userReadModel.BotBusiness;
+            if (user.Id == MyTelegramConsts.BotFatherUserId && Uri.CheckHostName(options?.Value.BotFatherDomain) == UriHostNameType.Dns)
+            {
+                user.BotHasMainApp = true;
+                user.BotInfoVersion = Math.Max(2, user.BotInfoVersion ?? 0);
+            }
 
             // Set BotCanEdit flag if current user owns this bot
             if (botUserDoc != null && botUserDoc.Contains("CreatorUserId") && !botUserDoc["CreatorUserId"].IsBsonNull)

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using MyTelegram.Messenger.Services.Gifs;
 using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Messenger.QueryServer.Services;
@@ -96,7 +97,7 @@ public sealed class FileDownloadLaneRouter(
 
     private async Task ForwardAsync(DataReceivedEvent eventData, string routingKey)
     {
-        if (await TryRejectUnsupportedUploadMediaAsync(eventData) || await TryThrottleAsync(eventData))
+        if (await TryHandleUploadMediaAsync(eventData) || await TryThrottleAsync(eventData))
         {
             return;
         }
@@ -337,7 +338,7 @@ public sealed class FileDownloadLaneRouter(
             case nameof(UploadDataReceivedEvent):
             {
                 var eventData = rabbitMqSerializer.Deserialize<UploadDataReceivedEvent>(body);
-                if (await TryRejectUnsupportedUploadMediaAsync(eventData) ||
+                if (await TryHandleUploadMediaAsync(eventData) ||
                     await TryRerouteOrThrottleAsync(eventData))
                 {
                     return;
@@ -349,7 +350,7 @@ public sealed class FileDownloadLaneRouter(
             case nameof(DownloadDataReceivedEvent):
             {
                 var eventData = rabbitMqSerializer.Deserialize<DownloadDataReceivedEvent>(body);
-                if (await TryRerouteOrThrottleAsync(eventData))
+                if (await TryHandleUploadMediaAsync(eventData) || await TryRerouteOrThrottleAsync(eventData))
                 {
                     return;
                 }
@@ -361,7 +362,7 @@ public sealed class FileDownloadLaneRouter(
 
         var uploadEvent = TryDeserialize<UploadDataReceivedEvent>(body);
         if (uploadEvent is not null &&
-            (await TryRejectUnsupportedUploadMediaAsync(uploadEvent) ||
+            (await TryHandleUploadMediaAsync(uploadEvent) ||
              await TryRerouteOrThrottleAsync(uploadEvent)))
         {
             return;
@@ -374,7 +375,8 @@ public sealed class FileDownloadLaneRouter(
         }
 
         var downloadEvent = TryDeserialize<DownloadDataReceivedEvent>(body);
-        if (downloadEvent is not null && await TryRerouteOrThrottleAsync(downloadEvent))
+        if (downloadEvent is not null &&
+            (await TryHandleUploadMediaAsync(downloadEvent) || await TryRerouteOrThrottleAsync(downloadEvent)))
         {
             return;
         }
@@ -393,11 +395,12 @@ public sealed class FileDownloadLaneRouter(
     }
 
     /// <summary>
+    /// Sends animations missing a thumbnail to the messenger upload handler.
     /// Rejects <c>messages.uploadMedia</c> calls carrying media types that cannot be pre-uploaded
     /// (such as <c>inputMediaPaidMedia</c> or <c>inputMediaDice</c>). The closed-source file-server
     /// otherwise silently responds with <c>messageMediaEmpty</c> instead of <c>400 MEDIA_INVALID</c>.
     /// </summary>
-    private async Task<bool> TryRejectUnsupportedUploadMediaAsync(DataReceivedEvent eventData)
+    private async Task<bool> TryHandleUploadMediaAsync(DataReceivedEvent eventData)
     {
         if (eventData.ObjectId != ObjectIdConsts.UploadMediaObjectId &&
             eventData.ObjectId != UploadMediaLayerNConstructorId)
@@ -419,6 +422,12 @@ public sealed class FileDownloadLaneRouter(
         {
             logger.LogDebug(ex, "Failed to inspect messages.uploadMedia payload, reqMsgId: {ReqMsgId}", eventData.ReqMsgId);
             return false;
+        }
+
+        if (eventData.UserId > 0 && media is TInputMediaUploadedDocument upload && GifDocumentHelper.NeedsServerPreview(upload))
+        {
+            await DispatchToMessengerAsync(eventData);
+            return true;
         }
 
         if (media is not (TInputMediaPaidMedia or TInputMediaDice))
@@ -525,16 +534,11 @@ public sealed class FileDownloadLaneRouter(
     {
         if (IsMessengerHandledUploadRpc(eventData.ObjectId))
         {
-            await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
             logger.LogDebug(
                 "Rerouting upload RPC 0x{ObjectId:x8} from direct file-server queue to messenger query lane, reqMsgId: {ReqMsgId}",
                 eventData.ObjectId,
                 eventData.ReqMsgId);
-            await queryDataProcessor.ProcessAsync(
-                new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
-                    eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
-                    eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
-                    eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId));
+            await DispatchToMessengerAsync(eventData);
             return true;
         }
 
@@ -550,17 +554,22 @@ public sealed class FileDownloadLaneRouter(
             return await TryThrottleAsync(eventData, request?.Limit ?? MaxGetFileLimit);
         }
 
-        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
         logger.LogInformation(
             "Rerouting upload.getFile from direct file-server queue to messenger query lane ({Reason}), reqMsgId: {ReqMsgId}",
             reason,
             eventData.ReqMsgId);
+        await DispatchToMessengerAsync(eventData);
+        return true;
+    }
+
+    private async Task DispatchToMessengerAsync(DataReceivedEvent eventData)
+    {
+        await userAccessHashKeyCache.RememberAsync(eventData.UserId, eventData.AccessHashKeyId);
         await queryDataProcessor.ProcessAsync(
             new MessengerQueryDataReceivedEvent(eventData.ConnectionId, eventData.ConnectionType, eventData.RequestId, eventData.ObjectId,
                 eventData.UserId, eventData.ReqMsgId, eventData.SeqNumber, eventData.AuthKeyId, eventData.PermAuthKeyId,
                 eventData.Data, eventData.Layer, eventData.Date, eventData.DeviceType, eventData.ClientIp, eventData.SessionId, eventData.AccessHashKeyId,
                 eventData.InvokeAfterMsgId, eventData.DcId, eventData.TakeoutId));
-        return true;
     }
 
     private RequestGetFile? ParseGetFile(DataReceivedEvent eventData)

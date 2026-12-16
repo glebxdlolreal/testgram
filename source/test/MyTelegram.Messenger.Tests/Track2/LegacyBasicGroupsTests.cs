@@ -233,7 +233,8 @@ public sealed class LegacyBasicGroupsTests
             MockMongo(),
             Mock.Of<IPeerTranslationSettingsStore>(),
             Mock.Of<IPinnedMessageResolver>(),
-            Mock.Of<IChatThemeService>());
+            Mock.Of<IChatThemeService>(),
+            new MyTelegram.Messenger.Services.Bots.GroupBotCommands(Mock.Of<IQueryProcessor>(), Mock.Of<IUserConverterService>(), MockMongo()));
 
         var exFull = await Should.ThrowAsync<RpcException>(() => fullChatHandler.HandleAsync(MakeInput(), new RequestGetFullChat { ChatId = ChatId }));
         exFull.RpcError.Message.ShouldBe("CHAT_ID_INVALID");

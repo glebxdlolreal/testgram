@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="MyTelegram.Messenger.Tests" />
+    <Content Include="BotFather/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

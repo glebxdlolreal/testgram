@@ -9,9 +9,12 @@ using MyTelegram.Core;
 using MyTelegram.Domain.Aggregates.Messaging;
 using MyTelegram.Domain.Shared;
 using MyTelegram.EventBus;
+using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Entities;
 using MyTelegram.Messenger.Services.Gifs;
@@ -23,6 +26,7 @@ using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Extensions;
 using MyTelegram.Schema.Messages;
+using MyTelegram.Services.Extensions;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Tests.Bots;
@@ -52,6 +56,169 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
     private const long RegularUserId = 2010701;
     private const long TargetUserId = 2010702;
     private const long ChannelId = 1000000701;
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(321, null)]
+    [InlineData(null, 123)]
+    public void Inline_identifiers_round_trip_between_servers(int? guest, int? result)
+    {
+        var serializer = new SendWebViewMessageCommandEventDataSerializer();
+        var writer = new System.Buffers.ArrayBufferWriter<byte>();
+        var request = new SendWebViewMessageCommandEvent(RegularUserId, 0, 237, new Peer(PeerType.User, TargetUserId),
+            "Message", 42, SendMessageType.Text, MessageType.Text, ViaBotId: BotUserId,
+            ReplyRequestInfo: CreateInput(RegularUserId).ToRequestInfo(), GuestInlineId: guest, BotInlineId: result);
+        serializer.Serialize(writer, request);
+        var sent = serializer.Deserialize(writer.WrittenMemory);
+        Assert.Equal(guest, sent.GuestInlineId);
+        Assert.Equal(result, sent.BotInlineId);
+        Assert.Equal(request.ReplyRequestInfo!.RequestId, sent.ReplyRequestInfo!.RequestId);
+    }
+
+    [Fact]
+    public async Task Business_callback_uses_the_checked_dialog_and_the_connected_owners_copy()
+    {
+        var input = CreateInput(RegularUserId);
+        var request = new RequestGetBotCallbackAnswer
+        {
+            Peer = new TInputPeerUser { UserId = TargetUserId }, MsgId = 99, Data = new byte[] { 1 }
+        };
+        var peer = new Peer(PeerType.User, TargetUserId);
+        var peers = new Mock<IPeerHelper>();
+        peers.Setup(p => p.GetPeer(request.Peer, RegularUserId)).Returns(peer);
+        var inbox = Mock.Of<IMessageReadModel>(m => m.OwnerPeerId == RegularUserId && m.SenderUserId == TargetUserId &&
+            m.ToPeerId == TargetUserId && m.ToPeerType == PeerType.User && m.MessageId == 99 && m.SenderMessageId == 17 &&
+            m.ViaBusinessBotId == BotUserId);
+        var access = new Mock<IAiMessageAccess>();
+        access.Setup(a => a.ReadAsync(input, request.Peer, It.Is<IList<int>>(ids => ids.Single() == 99)))
+            .ReturnsAsync((peer, new List<IMessageReadModel> { inbox }));
+        var original = Mock.Of<IMessageReadModel>(m => m.OwnerPeerId == TargetUserId && m.SenderUserId == TargetUserId &&
+            m.ToPeerId == RegularUserId && m.ToPeerType == PeerType.User && m.MessageId == 17 && m.ViaBusinessBotId == BotUserId);
+        Mock.Get(original).SetupGet(m => m.ReplyMarkup2).Returns(new TReplyInlineMarkup { Rows = [] });
+        var queries = new Mock<IQueryProcessor>(MockBehavior.Strict);
+        queries.Setup(q => q.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(TargetUserId, 17).Value), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(original);
+        var connections = new Mock<IBusinessConnectionStore>();
+        var connection = new BusinessConnection(TargetUserId, BotUserId, "current", new(true, true, true, true, false, []),
+            [], BusinessBotRightsItem.None, 123);
+        connections.Setup(c => c.GetByUserAsync(TargetUserId)).ReturnsAsync(connection);
+        var converter = new Mock<IMessageConverterService>();
+        converter.Setup(c => c.ToMessage(TargetUserId, original, null, null, null)).Returns(new TMessageEmpty { Id = 17 });
+        var sent = new List<IUpdate>();
+        var sender = new Mock<IBotUpdatesSender>(MockBehavior.Strict);
+        sender.Setup(s => s.SendQueryAndWaitAsync("pending_callback_queries", It.IsAny<long>(), BotUserId,
+            It.Is<TUpdateBusinessBotCallbackQuery>(u => u.UserId == RegularUserId && u.ConnectionId == "current" && u.Message.Id == 17),
+            It.Is<BsonDocument>(d => d["msg_id"] == 99 && d["peer_id"] == TargetUserId), null))
+            .Callback<string, long, long, IUpdate, BsonDocument?, TimeSpan?>((_, _, _, update, _, _) => sent.Add(update))
+            .ReturnsAsync(new BotQueryResult(true, null, new BsonDocument("message", "OK")));
+        var handler = new GetBotCallbackAnswerHandler(null!, null!, peers.Object, null!, null!, queries.Object, sender.Object,
+            connections.Object, converter.Object, access.Object, null!, null!, null!, null!);
+        Assert.Equal("OK", Unwrap<TBotCallbackAnswer>(await handler.HandleAsync(input, request)).Message);
+        Mock.Get(original).SetupGet(m => m.ViaBusinessBotId).Returns(OtherBotUserId);
+        var mismatch = await Assert.ThrowsAsync<RpcException>(() => handler.HandleAsync(input, request));
+        Assert.Equal("MESSAGE_ID_INVALID", mismatch.RpcError.Message);
+        Mock.Get(original).SetupGet(m => m.ViaBusinessBotId).Returns(BotUserId);
+        connections.Setup(c => c.GetByUserAsync(TargetUserId)).ReturnsAsync(connection with { BotId = OtherBotUserId });
+        var disconnected = await Assert.ThrowsAsync<RpcException>(() => handler.HandleAsync(input, request));
+        Assert.Equal("BOT_INVALID", disconnected.RpcError.Message);
+        Assert.Single(sent);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Concurrent_first_callbacks_share_a_single_mapping_and_check_destination_type()
+    {
+        var db = mongoFixture.CreateDatabase();
+        var store = new InlineBotMessageStore(db);
+        var source = Mock.Of<IMessageReadModel>(m => m.MessageId == 17 && m.SenderUserId == BotUserId &&
+            m.OwnerPeerId == BotUserId && m.ToPeerId == RegularUserId && m.ToPeerType == PeerType.User);
+        var ids = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => store.GetCallbackIdAsync(BotUserId, source, 3)));
+        Assert.All(ids, id => Assert.Equal(ids[0].ToBytes(), id.ToBytes()));
+        Assert.Equal(1L, await db.GetCollection<BsonDocument>(InlineBotMessageStore.CollectionName).CountDocumentsAsync(new BsonDocument()));
+        Mock.Get(source).SetupGet(m => m.ToPeerType).Returns(PeerType.Channel);
+        await Assert.ThrowsAsync<RpcException>(() => store.GetCallbackIdAsync(BotUserId, source, 3));
+        Mock.Get(source).SetupGet(m => m.BotInlineId).Returns(ids[0].Id);
+        await Assert.ThrowsAsync<RpcException>(() => store.GetCallbackIdAsync(BotUserId, source, 3));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Callback_uses_sender_number_and_reuses_the_inline_id_for_the_same_message()
+    {
+        var db = mongoFixture.CreateDatabase();
+        var store = new InlineBotMessageStore(db);
+        var states = db.GetCollection<BsonDocument>("botfather-bot-state");
+        var filter = new BsonDocument("BotUserId", BotUserId);
+        await states.InsertOneAsync(new BsonDocument("BotUserId", BotUserId));
+        var peer = new Peer(PeerType.User, BotUserId);
+        var peers = new Mock<IPeerHelper>();
+        peers.Setup(p => p.GetPeer(It.IsAny<IInputPeer>(), RegularUserId)).Returns(peer);
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(q => q.ProcessAsync(new GetUserByIdQuery(BotUserId), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<IUserReadModel>(u => u.Bot && u.UserId == BotUserId));
+        var pressed = Mock.Of<IMessageReadModel>(m => m.SenderUserId == BotUserId && m.SenderMessageId == 17 && m.MessageId == 99);
+        var access = new Mock<IAiMessageAccess>();
+        access.Setup(a => a.ReadAsync(It.IsAny<IRequestInput>(), It.IsAny<IInputPeer>(), It.IsAny<IList<int>>()))
+            .ReturnsAsync((peer, new List<IMessageReadModel> { pressed }));
+        var original = Mock.Of<IMessageReadModel>(m => m.MessageId == 17 && m.SenderUserId == BotUserId &&
+            m.OwnerPeerId == BotUserId && m.ToPeerId == RegularUserId && m.ToPeerType == PeerType.User);
+        Mock.Get(original).SetupGet(m => m.ReplyMarkup2).Returns(new TReplyInlineMarkup
+        {
+            Rows = [new TKeyboardInlineButtonRow { Buttons = [new TKeyboardInlineButton
+                { Text = "Go", Type = new TInlineButtonTypeCallback { Data = new byte[] { 1 } } }] }]
+        });
+        queries.Setup(q => q.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(BotUserId, 17).Value), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(original);
+        var sender = new Mock<IBotUpdatesSender>();
+        var sent = new List<IUpdate>();
+        sender.Setup(s => s.SendQueryAndWaitAsync("pending_callback_queries", It.IsAny<long>(), BotUserId, It.IsAny<IUpdate>(),
+            It.IsAny<BsonDocument>(), null))
+            .Callback<string, long, long, IUpdate, BsonDocument?, TimeSpan?>((_, _, _, update, _, _) => sent.Add(update))
+            .ReturnsAsync(new BotQueryResult(true, null, new BsonDocument("message", "OK")));
+        var channels = new Mock<IChannelAppService>();
+        var handler = new GetBotCallbackAnswerHandler(null!, null!, peers.Object, db, null!, queries.Object, sender.Object,
+            null!, null!, access.Object, store, channels.Object, Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions { ThisDcId = 3 }), null!);
+        IInputPeer target = new TInputPeerUser { UserId = BotUserId };
+        async Task<IUpdate> Press(string mode)
+        {
+            await states.UpdateOneAsync(filter, Builders<BsonDocument>.Update.Set("InlineCallbackMode", mode));
+            var result = await handler.HandleAsync(CreateInput(RegularUserId), new RequestGetBotCallbackAnswer
+                { Peer = target, MsgId = 99, Data = new byte[] { 1 } });
+            Assert.Equal("OK", Unwrap<TBotCallbackAnswer>(result).Message);
+            return sent.Last();
+        }
+        foreach (var mode in new[] { "", "auto" })
+        {
+            var normal = Assert.IsType<TUpdateBotCallbackQuery>(await Press(mode));
+            Assert.Equal(17, normal.MsgId);
+            Assert.Equal(RegularUserId, Assert.IsType<TPeerUser>(normal.Peer).UserId);
+        }
+        var first = Assert.IsType<TUpdateInlineBotCallbackQuery>(await Press("inline"));
+        var second = Assert.IsType<TUpdateInlineBotCallbackQuery>(await Press("inline"));
+        var id = Assert.IsType<TInputBotInlineMessageID64>(first.MsgId);
+        Assert.Equal(3, id.DcId);
+        Assert.Equal(first.MsgId.ToBytes(), second.MsgId.ToBytes());
+        Assert.Equal(17, (await store.GetAsync(id.Id))!.MessageId);
+        Mock.Get(original).SetupGet(m => m.ToPeerId).Returns(TargetUserId);
+        var error = await Assert.ThrowsAsync<RpcException>(() => Press("inline"));
+        Assert.Equal("MESSAGE_ID_INVALID", error.RpcError.Message);
+        Assert.Equal(4, sent.Count);
+
+        target = new TInputPeerChannel { ChannelId = ChannelId };
+        var group = new Peer(PeerType.Channel, ChannelId);
+        peers.Setup(p => p.GetPeer(target, RegularUserId)).Returns(group);
+        var post = Mock.Of<IMessageReadModel>(m => m.SenderUserId == BotUserId && m.MessageId == 99 &&
+            m.OwnerPeerId == ChannelId && m.ToPeerType == PeerType.Channel && m.ToPeerId == ChannelId);
+        Mock.Get(post).SetupGet(m => m.ReplyMarkup2).Returns(original.ReplyMarkup2);
+        access.Setup(a => a.ReadAsync(It.IsAny<IRequestInput>(), target, It.IsAny<IList<int>>()))
+            .ReturnsAsync((group, new List<IMessageReadModel> { post }));
+        var channel = Mock.Of<IChannelReadModel>(c => c.ChannelId == ChannelId);
+        channels.Setup(c => c.GetAsync((long?)ChannelId)).ReturnsAsync(channel);
+        channels.Setup(c => c.HasReadAccessAsync(BotUserId, channel)).ReturnsAsync(true);
+        Assert.IsType<TUpdateBotCallbackQuery>(await Press("auto"));
+        channels.Setup(c => c.HasReadAccessAsync(BotUserId, channel)).ReturnsAsync(false);
+        var hidden = Assert.IsType<TUpdateInlineBotCallbackQuery>(await Press("auto"));
+        Assert.Equal(ChannelId, Assert.IsType<TInputBotInlineMessageID64>(hidden.MsgId).OwnerId);
+        Assert.IsType<TUpdateBotCallbackQuery>(await Press(""));
+    }
 
     [Fact]
     public void Decode_Handles_InputBotInlineMessageID64_Legacy32_And_Invalid()
@@ -137,6 +304,8 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         var db = mongoFixture.CreateDatabase();
         var store = new InlineBotMessageStore(db);
         const long queryId = 555111222L;
+        var states = db.GetCollection<BsonDocument>("botfather-bot-state");
+        await states.InsertOneAsync(new BsonDocument { { "BotUserId", BotUserId }, { "InlineEnabled", true }, { "InlineFeedback", 1 } });
 
         var inlineResults = new TVector<IInputBotInlineResult>
         {
@@ -185,6 +354,10 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         mediaResolver.Setup(m => m.ResolveSendMediaAsync(RegularUserId, It.IsAny<IInputBotInlineResult>(), It.IsAny<int>()))
             .ReturnsAsync((IMessageMedia?)null);
 
+        var events = new Mock<IEventBus>();
+        SendWebViewMessageCommandEvent? published = null;
+        events.Setup(bus => bus.PublishAsync(It.IsAny<SendWebViewMessageCommandEvent>(), null))
+            .Callback<SendWebViewMessageCommandEvent, string?>((message, _) => published = message).Returns(Task.CompletedTask);
         var handler = new SendInlineBotResultHandler(
             db,
             peerHelper.Object,
@@ -198,7 +371,7 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
             Mock.Of<IQueryProcessor>(),
             Mock.Of<IBoostService>(),
             Mock.Of<IBlockCacheAppService>(),
-            Mock.Of<IEventBus>(),
+            events.Object,
             store,
             Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions { ThisDcId = 2 }));
 
@@ -220,6 +393,7 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         msgId64.OwnerId.ShouldBe(RegularUserId);
         msgId64.Id.ShouldBeGreaterThan(0);
         msgId64.AccessHash.ShouldNotBe(0);
+        Assert.Equal(msgId64.Id, published!.BotInlineId);
 
         var stored = await store.GetAsync(msgId64.Id);
         stored.ShouldNotBeNull();
@@ -228,6 +402,24 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         stored.ToPeerType.ShouldBe(PeerType.User);
         stored.ToPeerId.ShouldBe(TargetUserId);
         stored.AccessHash.ShouldBe(msgId64.AccessHash);
+
+        await states.UpdateOneAsync(new BsonDocument("BotUserId", BotUserId), Builders<BsonDocument>.Update.Set("InlineFeedback", 0));
+        pushedUpdate = null;
+        await handler.HandleAsync(CreateInput(RegularUserId), new RequestSendInlineBotResult
+        {
+            Peer = new TInputPeerUser { UserId = TargetUserId, AccessHash = 1 },
+            QueryId = queryId,
+            Id = "res-1",
+            RandomId = 999002L
+        });
+        pushedUpdate.ShouldBeNull();
+        var bound = Assert.IsType<int>(published!.BotInlineId);
+        Assert.NotEqual(msgId64.Id, bound);
+        var source = Mock.Of<IMessageReadModel>(m => m.SenderUserId == RegularUserId && m.OwnerPeerId == RegularUserId &&
+            m.MessageId == 33 && m.ToPeerId == TargetUserId && m.ToPeerType == PeerType.User && m.BotInlineId == bound && m.ViaBotId == BotUserId);
+        await store.UpdateMessageIdAsync(bound, 33);
+        Assert.Equal(bound, (await store.GetCallbackIdAsync(BotUserId, source, 2)).Id);
+        await Assert.ThrowsAsync<RpcException>(() => store.GetCallbackIdAsync(OtherBotUserId, source, 2));
     }
 
     [RequiresMongoDbFact]

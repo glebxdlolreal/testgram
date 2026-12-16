@@ -61,6 +61,8 @@ public interface IChannelReadModel : IReadModel
     bool Gigagroup { get; }
     bool JoinToSend { get; }
     bool JoinRequest { get; }
+    long? GuardBotId => null;
+    bool ApplyToInvites => false;
     bool IsMonoforum { get; }
     bool BroadcastMessagesAllowed { get; }
     long? LinkedMonoforumId { get; }

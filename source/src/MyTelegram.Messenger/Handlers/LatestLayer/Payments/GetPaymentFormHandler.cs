@@ -79,8 +79,8 @@ internal sealed class GetPaymentFormHandler(
 
             return new TPaymentFormStars
             {
-                // payments.sendStarsForm re-validates the invoice itself, so the id is bookkeeping only.
-                FormId = Random.Shared.NextInt64(),
+                FormId = await PaidMediaPaymentForms.IssueAsync(mongoDatabase, input.UserId,
+                    PaidMediaPaymentForms.BusinessTransfer(transferBotId), transferInvoice.Stars),
                 BotId = transferBotId,
                 Title = BusinessBotStarsTransfer.Title,
                 Description = string.Empty,
@@ -203,7 +203,8 @@ internal sealed class GetPaymentFormHandler(
 
         return new TPaymentFormStars
         {
-            FormId = Random.Shared.NextInt64(),
+            FormId = await PaidMediaPaymentForms.IssueAsync(mongoDatabase, input.UserId,
+                PaidMediaPaymentForms.PremiumGift(recipientUserId, invoice.Months), period!.AmountStars),
             BotId = MyTelegramConsts.NotificationServiceUserId,
             Title = "Telegram Premium Gift",
             Description = $"Gift {invoice.Months} months of Telegram Premium",
@@ -655,12 +656,10 @@ internal sealed class GetPaymentFormHandler(
             };
         }
 
-        // A subscription form pins its price for payments.sendStarsForm; one-off invoices keep
-        // their unpersisted ids.
         var formId = invoice.SubscriptionPeriod is { } period && !string.IsNullOrEmpty(storedInvoice.Slug)
             ? await starsSubscriptionFormService.IssueForInvoiceAsync(input.UserId, storedInvoice.Slug,
                 BotInvoiceHelper.GetTotalAmount(invoice), period)
-            : Random.Shared.NextInt64();
+            : await PaidMediaPaymentForms.IssueAsync(mongoDatabase, input.UserId, $"invoice:{storedInvoice.Id}", storedInvoice.TotalAmount);
 
         return new TPaymentFormStars
         {

@@ -28,9 +28,10 @@ internal sealed class SetBotSettingsHandler(IMongoDatabase database, IAccessHash
                 RpcErrors.RpcErrors400.UserBotInvalid.ThrowRpcError();
                 return null!;
         }
-        if ((obj.CalculateFlags() & ~((1 << 0) | (1 << 11) | (1 << 12) | (1 << 13))) != 0)
+        if ((obj.CalculateFlags() & ~(1 | (1 << 3) | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12) | (1 << 13) | (1 << 14))) != 0)
             new RpcError(400, "BOT_SETTINGS_INVALID").ThrowRpcError();
-        await BotForumSettings.SetAsync(database, input.UserId, botId, obj.ForumView, obj.ForumCanManageTopics, obj.ForumSidebar);
+        await BotForumSettings.SetAsync(database, input.UserId, botId, obj.ForumView, obj.ForumCanManageTopics, obj.ForumSidebar,
+            obj.Guestchat, obj.BotToBotCommunicationMode, obj.InlineGeo, obj.CanManageBots, obj.Guard);
         return await users.GetUserAsync(input, botId);
     }
 }

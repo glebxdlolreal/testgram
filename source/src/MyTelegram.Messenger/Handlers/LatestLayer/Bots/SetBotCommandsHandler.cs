@@ -69,6 +69,7 @@ internal sealed class SetBotCommandsHandler(
                 commandsArray.Add(new BsonDocument
                 {
                     ["Command"] = botCommand.Command,
+                    ["Ephemeral"] = botCommand.Ephemeral,
                     ["Description"] = botCommand.Description
                 });
             }

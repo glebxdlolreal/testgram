@@ -99,6 +99,20 @@ internal sealed class SendBotRequestedPeerHandler(
                 WebEventsExtraRpcErrors.WebappReqIdInvalid.ThrowRpcError();
             }
 
+            if (botPeer.PeerId == MyTelegramConsts.BotFatherUserId && consumed!.AccessBotId is long target)
+            {
+                if (obj.RequestedPeers.Any(p => p is not (TInputPeerUser or TInputPeerSelf)) ||
+                    chosen.Any(p => p.PeerType != PeerType.User)) RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+                var allowed = chosen.Select(p => p.PeerId).Where(id => id != input.UserId).Distinct().ToList();
+                var updated = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state").UpdateOneAsync(
+                    new BsonDocument { ["BotUserId"] = target, ["OwnerId"] = input.UserId, ["AccessRestricted"] = true,
+                        ["AccessRequest"] = consumed.WebappReqId },
+                    Builders<BsonDocument>.Update.Set("AccessUsers", allowed).Unset("AccessRequest"));
+                if (updated.MatchedCount != 1) WebEventsExtraRpcErrors.WebappReqIdInvalid.ThrowRpcError();
+                // BotFather consumes the selection itself. No service message discloses the chosen users.
+                return new TUpdates { Date = CurrentDate, Seq = 0, Users = [], Chats = [], Updates = [] };
+            }
+
             isManagedBotCreated = stored.PeerType is TRequestPeerTypeCreateBot;
             nameRequested = stored.NameRequested;
             usernameRequested = stored.UsernameRequested;

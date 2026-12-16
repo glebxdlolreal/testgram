@@ -4,6 +4,7 @@ namespace MyTelegram.Messenger;
 #nullable disable
 public class MyTelegramMessengerServerOptions
 {
+    public string BotFatherDomain { get; set; }
     public string FileServerGrpcServiceUrl { get; set; }
 
 

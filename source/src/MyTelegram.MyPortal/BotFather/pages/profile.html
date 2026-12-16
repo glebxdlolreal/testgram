@@ -1,0 +1,67 @@
+<main class="tm-main">
+    <section class="tm-main-intro">
+      <img src="{AVATAR}" class="tm-main-intro-picture tr-bot-avatar">
+      <div class="set-photo-button js-upload-button" data-target="bot_userpic">
+        <span>Set New Photo</span>
+      </div>
+    </section>
+    <form class="tm-section">
+      <div class="tm-section-header" style="position: relative;">
+        <h2 class="tm-section-header-text">
+          Info
+        </h2>
+        <div class="btn-group tm-dropdown" style="position: static;">
+          <button class="tm-lang-dropdown-btn tm-dropdown-highlight" data-toggle="dropdown">
+            Default
+          </button>
+          <ul class="dropdown-menu tm-lang-dropdown">
+            <li><a href="?choose_lang" data-layer class="dropdown-menu-item tm-lang-add">Add Localization</a></li><li class="selected"><a class="dropdown-menu-item js-set-lang" data-value="">Default Localization</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="tm-field" style="border-radius: 6px 6px 0 0; margin-bottom: 1px;">
+        <input type="text" class="form-control tm-input" name="title" placeholder="Bot Name" autocomplete="off"  spellcheck="false" value="{NAME}" />
+      </div>
+      <div class="tm-field" style="border-radius: 0 0 6px 6px;">
+        <textarea type="text" rows="1" expandable maxlength="120" class="form-control tm-input" name="about" placeholder="About (Optional)" autocomplete="off"></textarea>
+      </div>
+      <p class="help-text">People will see this text on the bot&#39;s profile page.</p>
+    </form>
+        <section class="tm-section tm-menu-items">
+      <div class="tm-table-wrap">
+        <a class="tm-row tm-row-link" href="/botfather/bot/{ID}/usernames">
+          <span>Username</span>
+          <div style="flex-grow: 1"></div>
+          <span class="tm-row-status">@{USERNAME}</span>
+        </a>
+      </div>
+    </section>
+
+    <form class="tm-section clearfix">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Welcome message
+        </h2>
+      </div>
+      <div class="tm-row-container" style="margin-bottom: 1px">
+        <div class="tm-welcome-message">
+          <div class="btn-group tm-dropdown">
+            <div class="tm-image-input-container tm-dropdown-highlight js-welcome-pic empty" data-toggle="dropdown" style="">
+            </div>
+            <ul class="dropdown-menu">
+              <li><a class="dropdown-menu-item js-upload-button" data-target="welcome_msg_pic">Replace picture</a></li>
+              <li><a class="dropdown-menu-item js-delete-welcome-pic">Remove picture</a></li>
+            </ul>
+          </div>
+          <div class="tm-welcome-message-title">What can this bot do?</div>
+          <div class="tm-welcome-message-content"></div>
+        </div>
+        <div class="set-photo-button js-upload-button" data-target="welcome_msg_pic">
+          <span>Set Welcome Picture</span>
+        </div>
+      </div>
+      <div class="tm-field" style="border-radius: 0 0 6px 6px;">
+        <textarea maxlength="512" expandable rows="1" class="form-control tm-input" name="welcome_msg" placeholder="Enter bot description"></textarea>
+      </div>
+      <p class="help-text">Upload a photo for the bot&#39;s start page, 640x360 pixels. You can also use a GIF animation, 320x180, 640x360 or 960x540 pixels. <br/><br/>People will see the description and image when they open a chat with your bot, in a block titled &#39;What can this bot do?&#39;.</p>
+    </form>

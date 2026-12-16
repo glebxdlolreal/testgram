@@ -1,0 +1,61 @@
+<main class="tm-main">
+<form action="/" class="tm-section">
+  <div class="tm-section-header">
+    <h2 class="tm-section-header-text">
+      New command
+    </h2>
+  </div>
+  <div class="tm-field" style="border-radius: 6px 6px 0 0; margin-bottom: 1px;">
+    <span class="tm-field-const-prefix">/</span>
+    <input maxlength="32" id="command" type="text" class="form-control tm-input" name="command" value="" placeholder="command" autocomplete="off"  spellcheck="false" />
+  </div>
+  <div class="tm-field " style="border-radius: 0 0 6px 6px;">
+    <input maxlength="256" id="desc" type="text" class="form-control tm-input" name="description" value="" placeholder="Description" />
+  </div>
+</form>
+<section class="tm-section">
+  <div class="tm-section-header">
+    <h2 class="tm-section-header-text">
+      Scope
+    </h2>
+  </div>
+  <div class="tm-table-wrap">
+    <div class="tm-row tm-row-toggle" data-field="scope" data-value="users">
+      <span>Direct Messages</span>
+      <div style="flex-grow: 1"></div>
+      <div class="tm-toggle  tm-toggle-on">
+        <div class="tm-toggle-handle"></div>
+      </div>
+    </div>
+    <div class="tm-row tm-row-toggle" data-field="scope" data-value="chats">
+      <span>Group Chats</span>
+      <div style="flex-grow: 1"></div>
+      <div class="tm-toggle  tm-toggle-on">
+        <div class="tm-toggle-handle"></div>
+      </div>
+    </div>
+    <div class="tm-row tm-row-toggle" data-field="scope" data-value="chatadmins">
+      <span>Group Administrators</span>
+      <div style="flex-grow: 1"></div>
+      <div class="tm-toggle  tm-toggle-on">
+        <div class="tm-toggle-handle"></div>
+      </div>
+    </div>
+  </div>
+  <p class="help-text link-chevrons">Choose who sees this command.&nbsp;You can set up more sophisticated logic through API. <a href="https://core.telegram.org/bots/api#setmycommands" target="_blank" rel="noopener">Read More</a></p>
+</section>
+<section class="tm-section">
+  <div class="tm-table-wrap">
+    <div class="tm-row tm-row-toggle" data-field="ephemeral">
+      <span>Ephemeral Command</span>
+      <div style="flex-grow: 1"></div>
+      <div class="tm-toggle">
+        <div class="tm-toggle-handle"></div>
+      </div>
+    </div>
+  </div>
+  <p class="help-text link-chevrons">When users invoke this command in a group, the command message is hidden from other participants — only the sender and your bot see it.</p>
+</section>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

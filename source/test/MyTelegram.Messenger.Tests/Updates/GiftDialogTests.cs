@@ -61,7 +61,7 @@ public class GiftDialogTests
             new SendMessageConverterService(messages.Object, Mock.Of<IObjectMapper>(), NullLogger<SendMessageConverterService>.Instance),
             Mock.Of<IEditMessageConverterService>(), Mock.Of<IInviteToChannelConverterService>(), Mock.Of<IJoinChannelConverterService>(),
             Mock.Of<IPhotoAppService>(), new MessagePushDataBuilder(Mock.Of<IUserAppService>()), Mock.Of<IMongoDatabase>(),
-            Mock.Of<IBotGroupPrivacyFilter>());
+            Mock.Of<IBotGroupPrivacyFilter>(), Mock.Of<IGuestChatDispatcher>());
 
         await handler.HandleAsync(new DomainEvent<SendMessageSaga, SendMessageSagaId, SendOutboxMessageCompletedSagaEvent>(
             new SendOutboxMessageCompletedSagaEvent(request, [item], null, false, false, null), new Metadata(),

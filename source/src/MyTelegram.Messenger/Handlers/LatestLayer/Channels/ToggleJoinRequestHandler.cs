@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.Channels;
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <summary>
@@ -17,14 +18,34 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// </remarks>
 internal sealed class ToggleJoinRequestHandler(
     IChannelInputResolver channelInputResolver,
-    ICommandBus commandBus,
+    ICommandBus commandBus, IChannelAppService channels, IAccessHashHelper2 hashes,
+    IFromMessagePeerResolver contexts, IUserConverterService users,
     IChannelAdminRightsChecker channelAdminRightsChecker) : RpcResultObjectHandler<RequestToggleJoinRequest, IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleJoinRequest obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
         await channelAdminRightsChecker.CheckAdminRightAsync(channelId, input.UserId, p => p.ChangeInfo);
-        var command = new ToggleJoinRequestCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Enabled);
+        var group = await channels.GetAsync(channelId);
+        long? guard = obj.Enabled ? group.GuardBotId : null;
+        if (obj.GuardBot is TInputUserEmpty) guard = null;
+        else if (obj.GuardBot != null)
+        {
+            if (!obj.Enabled) RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+            if (obj.GuardBot is TInputUser bot)
+            {
+                await hashes.CheckAccessHashAsync(input, bot);
+                guard = bot.UserId;
+            }
+            else if (obj.GuardBot is TInputUserFromMessage context)
+                guard = await contexts.ResolveUserIdAsync(input, context.Peer, context.MsgId, context.UserId);
+            else RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+            if (!guard.HasValue || !BotGuardService.IsGuard(group, guard.Value) ||
+                await users.GetUserAsync(input, guard.Value) is not { Bot: true, BotGuard: true, Deleted: false })
+                RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        }
+        var command = new ToggleJoinRequestCommand(ChannelId.Create(channelId), input.ToRequestInfo(), obj.Enabled,
+            guard, obj.Enabled && (obj.ApplyToInvites || group.ApplyToInvites));
         await commandBus.PublishAsync(command);
         return null!;
     }

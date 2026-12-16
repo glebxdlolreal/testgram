@@ -1,17 +1,14 @@
+using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class RequestChatJoinWebViewHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestRequestChatJoinWebView, MyTelegram.Schema.IWebViewResult>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/messages.requestChatJoinWebView</summary>
+internal sealed class RequestChatJoinWebViewHandler(BotGuardService guard, IWebViewSessionStore sessions)
+    : RpcResultObjectHandler<RequestRequestChatJoinWebView, IWebViewResult>
 {
-    protected override Task<MyTelegram.Schema.IWebViewResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestRequestChatJoinWebView obj)
+    protected override async Task<IWebViewResult> HandleCoreAsync(IRequestInput input, RequestRequestChatJoinWebView obj)
     {
-        throw new NotImplementedException();
+        WebAppInitDataBuilder.ValidateThemeParamsOrThrow(obj.ThemeParams);
+        return await guard.OpenAsync(input, obj.QueryId, sessions);
     }
 }
-

@@ -53,11 +53,7 @@ internal sealed class GetBotCommandsHandler(
                 if (cmdBson.IsBsonDocument)
                 {
                     var cmdDoc = cmdBson.AsBsonDocument;
-                    commands.Add(new TBotCommand
-                    {
-                        Command = cmdDoc.GetValue("Command", string.Empty).AsString,
-                        Description = cmdDoc.GetValue("Description", string.Empty).AsString
-                    });
+                    commands.Add(BotCommandScopeHelper.ToCommand(cmdDoc));
                 }
             }
         }

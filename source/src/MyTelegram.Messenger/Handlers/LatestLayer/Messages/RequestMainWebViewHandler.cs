@@ -28,21 +28,21 @@ internal sealed class RequestMainWebViewHandler(
         var botReadModel = await botWriteAccessService.ResolveValidBotAsync(input, obj.Bot);
 
         // Only bots that actually declare a main mini app expose the "Open App" button.
-        if (!botReadModel.BotHasMainApp)
+        if (!botReadModel.BotHasMainApp && botReadModel.UserId != MyTelegramConsts.BotFatherUserId)
         {
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
         await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        var baseUrl = await webViewSessionStore.ResolveBotUrlAsync(botReadModel.UserId);
+        var (baseUrl, mode) = await webViewSessionStore.ResolveMainAppAsync(botReadModel.UserId);
         if (baseUrl == null)
         {
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
         var user = await userAppService.GetAsync(input.UserId);
-        var botToken = await webViewSessionStore.GetBotTokenAsync(botReadModel.UserId);
+        var (botToken, sameOrigin) = await webViewSessionStore.GetLaunchSettingsAsync(botReadModel.UserId);
         var channel = peer.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
         var chatType = WebAppInitDataBuilder.ResolveChatType(peer, input.UserId, botReadModel.UserId, channel);
         var chatInstance = WebAppInitDataBuilder.ComputeChatInstance(botReadModel.UserId, peer, botToken);
@@ -60,6 +60,10 @@ internal sealed class RequestMainWebViewHandler(
                 startParam: obj.StartParam,
                 allowsWriteToPm: allowsWrite);
             signedUrl = WebAppInitDataBuilder.AppendInitDataFragment(baseUrl!, initData);
+            if (botReadModel.UserId == MyTelegramConsts.BotFatherUserId)
+            {
+                signedUrl += $"&tgWebAppVersion=9.6&tgWebAppPlatform={Uri.EscapeDataString(obj.Platform)}";
+            }
         }
 
         await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsApp, PeerType.User,
@@ -67,11 +71,13 @@ internal sealed class RequestMainWebViewHandler(
 
         // Per TDLib WebAppManager.cpp (RequestMainWebViewQuery): query_id MUST be unset (0),
         // and fullsize controls Compact vs FullSize mode when not fullscreen.
+        var fullscreen = obj.Fullscreen || (!obj.Compact && mode == "fullscreen");
         var result = new TWebViewResultUrl
         {
             Url = signedUrl,
-            Fullsize = !obj.Compact && !obj.Fullscreen,
-            Fullscreen = obj.Fullscreen
+            SameOrigin = sameOrigin,
+            Fullsize = !obj.Compact && !fullscreen && mode != "compact",
+            Fullscreen = fullscreen
         };
 
         return webViewResultsLayeredService.GetConverter(input.Layer).ToLayeredData(result);

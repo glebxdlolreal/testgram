@@ -1,0 +1,37 @@
+<main class="tm-main">
+    <form class="tm-section">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Username
+        </h2>
+      </div>
+      <div class="tm-field">
+        <input type="text" class="form-control tm-input tm-input-readonly" readonly value="{USERNAME}" autocomplete="off" spellcheck="false" tabindex="-1" />
+      </div>
+      <p class="help-text">
+        This username cannot be edited.
+      </p>
+    </form>
+    <section class="tm-section">
+      <div class="tm-section-header">
+        <h2 class="tm-section-header-text">
+          Username order
+        </h2>
+        <div class="grow-1"></div>
+
+      </div>
+      <div class="tm-menu-items js-usernames-list tm-table-wrap list-prevent-edit">
+
+              <div class="tm-row tm-row-action js-sortable js-username-row" data-username="{USERNAME}" data-type="none" data-active="1" data-expired="0">
+        <span class="tm-username-icon"></span>
+        <span class="tm-row-value">@{USERNAME}</span>
+        <span class="tm-row-desc grow-1">active</span>
+        <span class="tm-icon" style="--icon-s: var(--image-url-rearrange)"></span>
+      </div>
+      </div>
+
+    </section>
+  </main>  <a class="tm-bot-anchor tr-bot-anchor" href="/botfather/bot/{ID}">
+    <img class="tr-bot-avatar" src="{AVATAR}">
+    <span class="tr-bot-name">{NAME}</span>
+  </a>

@@ -9,6 +9,8 @@ namespace MyTelegram.Messenger.Services.Bots;
 
 public interface IBotFatherBotService
 {
+    Task<string> ManageAsync(long ownerId, BotFatherCommand command);
+
     Task HandleMessageAsync(IRequestInput input, long fromUserId, string message);
 
     /// <param name="msgId">The id of the pressed message in the <em>user's</em> box, as messages.getBotCallbackAnswer carries it.</param>
@@ -56,7 +58,8 @@ public partial class BotFatherBotService(
     IEventBus eventBus,
     MyTelegram.Messenger.Services.AccountDeletion.IAccountDeletionService accountDeletionService,
     ILogger<BotFatherBotService> logger,
-    IAppConfigHelper? appConfigHelper = null) : IBotFatherBotService, ISingletonDependency
+    IAppConfigHelper? appConfigHelper = null, IBotRequestedButtonStore? requestedButtons = null,
+    BotFatherWebMedia? webMedia = null) : IBotFatherBotService, ISingletonDependency
 {
     public const long BotUserId = MyTelegramConsts.BotFatherUserId;
     private const string BotCollection = "botfather-bot-state";
@@ -215,6 +218,23 @@ public partial class BotFatherBotService(
         switch (cmd)
         {
             case "/start":
+                if (text.Split(' ', 2) is [_, var start] && start.StartsWith("transferweb_", StringComparison.Ordinal))
+                {
+                    if (await TakeTransferAsync(fromUserId, start["transferweb_".Length..]) is { } transfer)
+                        await HandleTransferRecipientAsync(input, fromUserId, transfer.Bot, "", transfer.Recipient);
+                    else
+                        await SendAsync(input, fromUserId, "This transfer request has expired. Please choose the recipient again.");
+                    break;
+                }
+                if (text.Split(' ', 2) is [_, var parameter] && parameter.Split('_', 2) is [var flow, var botName] &&
+                    flow is "pic" or "descpic" or "transfer" or "newapp" or "privpol" or "deletebot" &&
+                    await GetBotAsync(fromUserId, botName) is { } owned)
+                {
+                    if (flow is "newapp" or "deletebot") await HandleBotPickedAsync(input, fromUserId, flow, owned);
+                    else await StartFieldEditAsync(input, fromUserId, flow, BotUsername(owned));
+                    break;
+                }
+                goto case "/help";
             case "/help":
                 await SendAsync(input, fromUserId, HelpText);
                 break;
@@ -403,6 +423,19 @@ public partial class BotFatherBotService(
                 await EditMessageAsync(input, fromUserId, msgId, $"Threaded mode is {(forum.View ? "enabled" : "disabled")} for @{username}.",
                     BackToSettings(username, Btn(forum.View ? "Disable threaded mode" : "Enable threaded mode", $"{(forum.View ? "forum_disable" : "forum_enable")}:{username}"),
                         Btn(forum.Manage ? "Disallow users to create new threads" : "Allow users to create new threads", $"{(forum.Manage ? "forum_disallow" : "forum_allow")}:{username}")));
+                break;
+            case "modes":
+            case "guest_on" or "guest_off" or "bots_on" or "bots_off" or "geo_on" or "geo_off" or "manager_on" or "manager_off":
+                bool? Mode(string prefix) => action == prefix + "_on" ? true : action == prefix + "_off" ? false : null;
+                await BotForumSettings.SetAsync(mongoDatabase, fromUserId, BotUserIdOf(bot), null, null, null,
+                    Mode("guest"), Mode("bots"), Mode("geo"), Mode("manager"));
+                var modes = await GetBotAsync(fromUserId, username);
+                if (modes == null) RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+                TKeyboardInlineButton Toggle(string label, string prefix, string field) => GetBool(modes!, field)
+                    ? Btn("Disable " + label, $"{prefix}_off:{username}") : Btn("Enable " + label, $"{prefix}_on:{username}");
+                await EditMessageAsync(input, fromUserId, msgId, $"Modes for @{username}.", BackToSettings(username,
+                    Toggle("Guest Mode", "guest", "Guestchat"), Toggle("Bot-to-Bot", "bots", "BotToBot"),
+                    Toggle("Inline Location", "geo", "InlineGeo"), Toggle("Managed Bots", "manager", "CanManageBots")));
                 break;
             case "bot_settings":
                 await ClearStateAsync(fromUserId);
@@ -1011,14 +1044,13 @@ public partial class BotFatherBotService(
         string? url = null;
         if (!IsEmpty(text))
         {
-            if (!Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            if (!IsPolicyUrl(text.Trim()))
             {
                 await SendAsync(input, fromUserId, "Please send me a valid URL or use /empty to remove the current one.");
                 return;
             }
 
-            url = uri.ToString();
+            url = new Uri(text.Trim()).ToString();
         }
 
         await UpdateBotInfoAsync(BotUserIdOf(bot), url == null
@@ -1217,6 +1249,7 @@ public partial class BotFatherBotService(
 
     private static TReplyInlineMarkup SettingsMarkup(string username) => InlineRows(
         InlineRow(Btn("Threaded Mode", $"forum_settings:{username}")),
+        InlineRow(Btn("Guest Mode, Bot-to-Bot & More", $"modes:{username}")),
         InlineRow(Btn("Inline Mode", $"inline_mode:{username}")),
         InlineRow(Btn("Secretary Mode", $"business_mode:{username}")),
         InlineRow(Btn("Allow Groups?", $"groups:{username}"), Btn("Group Privacy", $"privacy:{username}")),
@@ -1438,7 +1471,7 @@ public partial class BotFatherBotService(
     }
 
     private async Task<(string Token, long BotUserId)> DoCreateBotInternalAsync(
-        long fromUserId, string name, string username, long? managerBotId)
+        long fromUserId, string name, string username, long? managerBotId, string about = "", long? avatarId = null)
     {
         var newUserId = await GetNextUserIdAsync();
         var accessHash = Random.Shared.NextInt64();
@@ -1481,7 +1514,7 @@ public partial class BotFatherBotService(
             { "UserName", username },
             { "Bot", true },
             { "CreatorUserId", fromUserId },
-            { "About", "" },
+            { "About", about },
             { "AccountTtl", 365 },
             { "Birthday", BsonNull.Value },
             { "BotActiveUsers", BsonNull.Value },
@@ -1521,8 +1554,8 @@ public partial class BotFatherBotService(
             { "Premium", false },
             { "ProfileColor", BsonNull.Value },
             { "ProfilePhoto", BsonNull.Value },
-            { "ProfilePhotoId", BsonNull.Value },
-            { "ProfilePhotoUpdateDate", BsonNull.Value },
+            { "ProfilePhotoId", avatarId.HasValue ? new BsonInt64(avatarId.Value) : BsonNull.Value },
+            { "ProfilePhotoUpdateDate", avatarId.HasValue ? new BsonInt32(now.ToTimestamp()) : BsonNull.Value },
             { "RecentEmojiStatuses", new BsonArray() },
             { "SensitiveCanChange", false },
             { "SensitiveEnabled", false },
