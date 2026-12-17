@@ -40,6 +40,7 @@ internal sealed class SendCodeHandler(
     IVerificationCodeGenerator verificationCodeGenerator,
     IEventBus eventBus,
     IApiAppService apiAppService,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard,
     ITwoFactorService? twoFactorService = null)
     : RpcResultObjectHandler<Schema.Auth.RequestSendCode, Schema.Auth.ISentCode>
 {
@@ -214,6 +215,7 @@ internal sealed class SendCodeHandler(
             var matchedToken = cachedFutureTokens.FirstOrDefault(p => p.Value.UserId == userReadModel.UserId);
             if (!string.IsNullOrEmpty(matchedToken.Key))
             {
+                await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel.UserId);
                 await cacheManager.RemoveAsync(matchedToken.Key);
 
                 var hasPassword = userReadModel.HasPassword ||

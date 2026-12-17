@@ -411,6 +411,7 @@ public sealed class MtprotoUpdatesPipelineFixesTests
             userConverter.Object,
             photoAppService.Object,
             NullLogger<ImportAuthorizationHandler>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             coLocatedOpts.Object);
 
         var auth = await okHandler.HandleAsync(
@@ -439,6 +440,7 @@ public sealed class MtprotoUpdatesPipelineFixesTests
             userConverter.Object,
             photoAppService.Object,
             NullLogger<ImportAuthorizationHandler>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             foreignOpts.Object);
 
         var ex = await Should.ThrowAsync<RpcException>(() => rejectHandler.HandleAsync(

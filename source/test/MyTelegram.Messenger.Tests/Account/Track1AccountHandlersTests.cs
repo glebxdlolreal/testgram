@@ -530,16 +530,31 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     public async Task AuthKeyBindingGuard_RejectsRebindingAnActiveKeyToAnotherAccount()
     {
         using var mongo = EmbeddedMongoServer.Start();
+        const long permAuthKeyId = 987654321L;
+        const long currentUserId = 2070001L;
+        const long previousUserId = 2070002L;
+        var aggregateId = DeviceId.Create(permAuthKeyId).Value;
         await mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel").InsertOneAsync(new BsonDocument
         {
-            ["AuthKeyId"] = 987654321L,
-            ["UserId"] = 2070001L,
-            ["IsActive"] = true
+            ["_id"] = aggregateId,
+            ["AuthKeyId"] = permAuthKeyId,
+            ["UserId"] = currentUserId,
+            ["IsActive"] = false
+        });
+
+        // Read models retain only the latest owner. A historical bind to a different user
+        // must still prevent the same key from being imported into the current user's account.
+        await mongo.Database.GetCollection<BsonDocument>("eventflow.events").InsertOneAsync(new BsonDocument
+        {
+            ["AggregateId"] = aggregateId,
+            ["Metadata"] = "{\"event_name\":\"BindUserIdToAuthKeyEvent\"}",
+            ["Data"] = System.Text.Json.JsonSerializer.Serialize(new { UserId = previousUserId })
         });
 
         var guard = new AuthKeyBindingGuard(mongo.Database);
-        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(987654321L, 2070002L));
-        await guard.EnsureCanBindAsync(987654321L, 2070001L);
+        var historyEx = await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, currentUserId));
+        historyEx.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
         await guard.EnsureCanBindAsync(123L, 2070002L);
     }
 

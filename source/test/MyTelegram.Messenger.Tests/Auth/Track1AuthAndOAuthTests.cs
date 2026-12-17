@@ -557,6 +557,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             hashHelper, cache, new Mock<IEventBus>().Object, importUserApp.Object,
             layered.Object, importUserConverter.Object, new Mock<IPhotoAppService>().Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportAuthorizationHandler>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions { ThisDcId = 1 }),
             null);
 
@@ -569,6 +570,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             hashHelper, cache, new Mock<IEventBus>().Object, importUserApp.Object,
             layered.Object, importUserConverter.Object, new Mock<IPhotoAppService>().Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportAuthorizationHandler>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(serverOpts),
             null);
 
@@ -691,6 +693,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
             new Mock<IApiAppService>().Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions { ThisDcId = 1 }));
 
         var res = await InvokeAsync(exportHandler, CreateInput(authKeyId: 100L),
@@ -711,6 +714,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             new Mock<ILayeredService<IAuthorizationConverter>>().Object,
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             new StaticOptionsMonitor<MyTelegramMessengerServerOptions>(new MyTelegramMessengerServerOptions { ThisDcId = 2 }));
 
         var expEx = await Should.ThrowAsync<RpcException>(() => InvokeAsync(importHandler, CreateInput(),

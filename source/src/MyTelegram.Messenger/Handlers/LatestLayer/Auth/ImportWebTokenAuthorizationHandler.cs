@@ -22,7 +22,8 @@ internal sealed class ImportWebTokenAuthorizationHandler(
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    IApiAppService apiAppService)
+    IApiAppService apiAppService,
+    IAuthKeyBindingGuard authKeyBindingGuard)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportWebTokenAuthorization, MyTelegram.Schema.Auth.IAuthorization>
 {
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(
@@ -58,6 +59,8 @@ internal sealed class ImportWebTokenAuthorizationHandler(
             RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
             return null!;
         }
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
 
         // 3. Enforce 2FA before granting session authorization.
         var hasPassword = (userReadModel?.HasPassword ?? false) || await twoFactorService.HasPasswordAsync(userId);

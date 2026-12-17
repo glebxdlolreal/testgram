@@ -24,6 +24,7 @@ internal sealed class ImportLoginTokenHandler(
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard,
     IOptionsMonitor<MyTelegramMessengerServerOptions>? options = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportLoginToken, MyTelegram.Schema.Auth.ILoginToken>
 {
@@ -70,6 +71,8 @@ internal sealed class ImportLoginTokenHandler(
             RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
             return null!;
         }
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
 
         var hasPassword = (userReadModel?.HasPassword ?? false) || await twoFactorService.HasPasswordAsync(userId);
         if (hasPassword)

@@ -12,7 +12,8 @@ internal sealed class FinishPasskeyLoginHandler(
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
     IEventBus eventBus,
-    ILogger<FinishPasskeyLoginHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestFinishPasskeyLogin, MyTelegram.Schema.Auth.IAuthorization>
+    ILogger<FinishPasskeyLoginHandler> logger,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestFinishPasskeyLogin, MyTelegram.Schema.Auth.IAuthorization>
 {
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestFinishPasskeyLogin obj)
     {
@@ -54,6 +55,8 @@ internal sealed class FinishPasskeyLoginHandler(
             RpcErrors.RpcErrors400.CredentialInvalid.ThrowRpcError();
             return null!;
         }
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel.UserId);
 
         var hasPassword = userReadModel.HasPassword || await twoFactorService.HasPasswordAsync(userReadModel.UserId);
         if (hasPassword)

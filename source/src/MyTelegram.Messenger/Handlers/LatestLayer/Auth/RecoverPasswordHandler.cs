@@ -23,6 +23,7 @@ internal sealed class RecoverPasswordHandler(
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
     IEventBus eventBus,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard,
     IPassportValueStore? passportValueStore = null,
     IPassportErrorStore? passportErrorStore = null,
     IPassportVerificationStore? passportVerificationStore = null)
@@ -36,6 +37,8 @@ internal sealed class RecoverPasswordHandler(
         var passwordDoc = await twoFactorService.GetPasswordAsync(input.UserId);
         if (passwordDoc == null)
             RpcErrors.RpcErrors400.PasswordEmpty.ThrowRpcError();
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, input.UserId);
 
         var checkResult = await twoFactorService.ConsumeRecoveryCodeAsync(input.UserId, obj.Code);
         if (checkResult == RecoveryCodeCheckResult.ExpiredOrMissing)

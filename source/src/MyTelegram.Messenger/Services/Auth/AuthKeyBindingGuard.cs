@@ -15,13 +15,86 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
     {
         if (permAuthKeyId == 0) return;
 
-        var filter = Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId) &
-                     Builders<BsonDocument>.Filter.Gt("UserId", 0L);
-        var binding = await database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel")
-            .Find(filter).Project(Builders<BsonDocument>.Projection.Include("UserId"))
+        var authKeys = database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
+        var currentBinding = await authKeys.Find(Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId))
+            .Project(Builders<BsonDocument>.Projection.Include("_id").Include("UserId"))
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (binding != null && binding["UserId"].ToInt64() != targetUserId)
+        if (currentBinding == null)
+        {
+            return;
+        }
+
+        if (!TryGetUserId(currentBinding, out var currentUserId))
+        {
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
+
+        if (currentUserId > 0 && currentUserId != targetUserId)
+        {
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
+
+        // The read model reflects only the latest binding. A key that was once attached to
+        // another account must remain blocked even after it has been revoked or rebound.
+        if (!currentBinding.TryGetValue("_id", out var aggregateIdValue) || !aggregateIdValue.IsString)
+        {
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
+
+        var aggregateId = aggregateIdValue.AsString;
+        var bindingEvents = await database.GetCollection<BsonDocument>("eventflow.events")
+            .Find(Builders<BsonDocument>.Filter.Eq("AggregateId", aggregateId) &
+                  Builders<BsonDocument>.Filter.Regex("Metadata", new BsonRegularExpression(
+                      "\\\"event_name\\\"\\s*:\\s*\\\"BindUserIdToAuthKeyEvent\\\"")))
+            .Project(Builders<BsonDocument>.Projection.Include("Data"))
+            .ToListAsync(cancellationToken);
+
+        foreach (var bindingEvent in bindingEvents)
+        {
+            if (!bindingEvent.TryGetValue("Data", out var dataValue) || !dataValue.IsString)
+            {
+                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            }
+
+            try
+            {
+                using var data = System.Text.Json.JsonDocument.Parse(dataValue.AsString);
+                if (data.RootElement.TryGetProperty("UserId", out var userIdValue) &&
+                    userIdValue.TryGetInt64(out var historicalUserId) &&
+                    historicalUserId > 0 && historicalUserId != targetUserId)
+                {
+                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            }
+        }
+    }
+
+    private static bool TryGetUserId(BsonDocument document, out long userId)
+    {
+        userId = 0;
+        if (!document.TryGetValue("UserId", out var value) || value.IsBsonNull)
+        {
+            return true;
+        }
+
+        switch (value.BsonType)
+        {
+            case BsonType.Int64:
+                userId = value.AsInt64;
+                return true;
+            case BsonType.Int32:
+                userId = value.AsInt32;
+                return true;
+            case BsonType.Double:
+                userId = (long)value.AsDouble;
+                return true;
+            default:
+                return false;
+        }
     }
 }

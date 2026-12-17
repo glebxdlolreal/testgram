@@ -11,7 +11,8 @@ internal sealed class ImportBotAuthorizationHandler(
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
     IMongoDatabase mongoDatabase,
-    IApiAppService apiAppService) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportBotAuthorization, MyTelegram.Schema.Auth.IAuthorization>
+    IApiAppService apiAppService,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard) : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportBotAuthorization, MyTelegram.Schema.Auth.IAuthorization>
 {
     private const string BotCollection = "botfather-bot-state";
 
@@ -30,6 +31,8 @@ internal sealed class ImportBotAuthorizationHandler(
         var userReadModel = await userAppService.GetAsync(botUserId);
         if (userReadModel == null)
             RpcErrors.RpcErrors400.AccessTokenInvalid.ThrowRpcError();
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel!.UserId);
 
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel!.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
 

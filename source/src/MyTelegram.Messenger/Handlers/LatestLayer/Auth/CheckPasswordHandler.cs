@@ -1,4 +1,5 @@
 using MyTelegram.Messenger.Services.TwoFactor;
+using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
@@ -9,7 +10,8 @@ internal sealed class CheckPasswordHandler(
     ILayeredService<IAuthorizationConverter> layeredService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    IEventBus eventBus)
+    IEventBus eventBus,
+    IAuthKeyBindingGuard authKeyBindingGuard)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestCheckPassword, MyTelegram.Schema.Auth.IAuthorization>
 {
     protected override async Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestCheckPassword obj)
@@ -31,6 +33,8 @@ internal sealed class CheckPasswordHandler(
         var userReadModel = await userAppService.GetAsync(userId.Value);
         if (userReadModel == null)
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel!.UserId);
 
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.None));

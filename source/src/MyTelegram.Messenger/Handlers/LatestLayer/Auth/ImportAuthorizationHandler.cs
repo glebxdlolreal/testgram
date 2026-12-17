@@ -25,6 +25,7 @@ internal sealed class ImportAuthorizationHandler(
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
     ILogger<ImportAuthorizationHandler> logger,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard,
     IOptionsMonitor<MyTelegramMessengerServerOptions>? options = null,
     IMongoDatabase? mongoDatabase = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestImportAuthorization, MyTelegram.Schema.Auth.IAuthorization>
@@ -66,6 +67,8 @@ internal sealed class ImportAuthorizationHandler(
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
 
         // Single-use: consume the exact Redis cacheKey so exported auth bytes cannot be replayed.
         await cacheManager.RemoveAsync(cacheKey);

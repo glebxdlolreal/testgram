@@ -287,6 +287,7 @@ public class LogFixesRegressionTests
             userConverter.Object,
             new Mock<IPhotoAppService>().Object,
             NullLogger<ImportAuthorizationHandler>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             opts.Object,
             mongoDb.Object);
 
