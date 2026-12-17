@@ -527,7 +527,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     }
 
     [RequiresMongoDbFact]
-    public async Task AuthKeyBindingGuard_RejectsRebindingAnActiveKeyToAnotherAccount()
+    public async Task AuthKeyBindingGuard_AllowsRevokedKeyRelogin_ButRejectsActiveKeyRebinding()
     {
         using var mongo = EmbeddedMongoServer.Start();
         const long permAuthKeyId = 987654321L;
@@ -542,8 +542,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
             ["IsActive"] = false
         });
 
-        // The current read-model owner is authoritative. A different historical owner must
-        // not prevent the account currently bound to the key from returning after revocation.
+        // A revoked key may be used for a fresh account login after phone-code verification.
         await mongo.Database.GetCollection<BsonDocument>("eventflow.events").InsertOneAsync(new BsonDocument
         {
             ["AggregateId"] = aggregateId,
@@ -553,6 +552,11 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
 
         var guard = new AuthKeyBindingGuard(mongo.Database);
         await guard.EnsureCanBindAsync(permAuthKeyId, currentUserId);
+        await guard.EnsureCanBindAsync(permAuthKeyId, previousUserId);
+
+        await mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel").UpdateOneAsync(
+            Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId),
+            Builders<BsonDocument>.Update.Set("IsActive", true));
         var otherOwnerEx = await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
         otherOwnerEx.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
         await guard.EnsureCanBindAsync(123L, 2070002L);

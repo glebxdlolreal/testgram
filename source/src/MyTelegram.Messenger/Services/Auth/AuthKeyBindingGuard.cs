@@ -17,7 +17,7 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
 
         var authKeys = database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
         var currentBinding = await authKeys.Find(Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId))
-            .Project(Builders<BsonDocument>.Projection.Include("_id").Include("UserId"))
+            .Project(Builders<BsonDocument>.Projection.Include("_id").Include("UserId").Include("IsActive"))
             .FirstOrDefaultAsync(cancellationToken);
 
         if (currentBinding == null)
@@ -28,6 +28,16 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
         if (!TryGetUserId(currentBinding, out var currentUserId))
         {
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
+
+        // A revoked key no longer grants access to its previous account. Allow the
+        // caller to complete a fresh phone-code login with it; the code (and 2FA, if
+        // enabled) still proves control of the destination account. Active keys remain
+        // pinned to their current owner to prevent cross-account rebinding.
+        if (currentBinding.TryGetValue("IsActive", out var isActive) &&
+            isActive.BsonType == BsonType.Boolean && !isActive.AsBoolean)
+        {
+            return;
         }
 
         if (currentUserId > 0 && currentUserId != targetUserId)
