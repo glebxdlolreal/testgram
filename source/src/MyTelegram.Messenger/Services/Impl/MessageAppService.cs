@@ -429,6 +429,15 @@ public class MessageAppService(
 
         return activeUserNames.Any(p => mentioned.Equals(p, StringComparison.OrdinalIgnoreCase));
     }
+
+    internal static async Task<bool> ShouldQueueVideoAsync(SendMessageInput input, IVideoProcessingService service)
+    {
+        // Flush clears ScheduleDate, including when conversion exhausted its retries. Both outcomes
+        // must deliver the message instead of creating a new job with a fresh retry budget.
+        return !input.FromScheduled && !input.ScheduleDate.HasValue &&
+               await service.ShouldProcessAsync(input.Media, input.ToPeer);
+    }
+
     public async Task SendMessageAsync(List<SendMessageInput> inputs)
     {
         if (inputs.Count == 0)
@@ -465,8 +474,7 @@ public class MessageAppService(
             // A video posted to a big channel is converted server side before it is delivered, so it
             // goes through the schedule queue even though the client never asked for a schedule date.
             // See https://corefork.telegram.org/api/scheduled-messages#automatic-video-processing
-            var videoProcessingPending = !input.ScheduleDate.HasValue &&
-                                         await videoProcessingService.ShouldProcessAsync(input.Media, input.ToPeer);
+            var videoProcessingPending = await ShouldQueueVideoAsync(input, videoProcessingService);
             var conversionDate = videoProcessingPending
                 ? CurrentDate + videoProcessingService.EstimateConversionSeconds(input.Media)
                 : (int?)null;
@@ -1355,6 +1363,7 @@ public class MessageAppService(
             GuestInlineId: input.GuestInlineId,
             BotInlineId: input.BotInlineId,
             ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId,
+            FromScheduled: input.FromScheduled,
             FromBoostsApplied: fromBoostsApplied,
             HasUrl: MessageContentUrlHelper.HasUrl(input.MessageType, input.Media, entities)
         );

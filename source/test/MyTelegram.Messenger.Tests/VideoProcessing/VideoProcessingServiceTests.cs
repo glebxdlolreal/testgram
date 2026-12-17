@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
+using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.VideoProcessing;
 using MyTelegram.ReadModel.Interfaces;
@@ -22,6 +24,27 @@ namespace MyTelegram.Messenger.Tests.VideoProcessing;
 public class VideoProcessingServiceTests
 {
     private const long ChannelId = 1000001;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Flushing_a_video_never_starts_another_conversion(bool converted)
+    {
+        var service = CreateService(participants: 100);
+        var media = (TMessageMediaDocument)Video(height: 1080);
+        var original = new SendMessageInput(RequestInfo.Empty, 2010001, Channel(), "", 42, media: media);
+        (await MessageAppService.ShouldQueueVideoAsync(original, service)).ShouldBeTrue();
+
+        if (converted)
+        {
+            var rendition = (TMessageMediaDocument)Video(height: 360);
+            media.AltDocuments = new TVector<IDocument>(rendition.Document!);
+        }
+
+        var flushed = new SendMessageInput(RequestInfo.Empty, 2010001, Channel(), "", 42,
+            media: media, fromScheduled: true);
+        (await MessageAppService.ShouldQueueVideoAsync(flushed, service)).ShouldBeFalse();
+    }
 
     [Fact]
     public async Task A_tall_video_posted_to_a_big_channel_is_processed()
