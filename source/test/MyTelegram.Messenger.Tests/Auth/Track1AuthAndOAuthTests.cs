@@ -64,6 +64,65 @@ namespace MyTelegram.Messenger.Tests.Auth;
 public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<MongoFixture>
 {
     [Fact]
+    public async Task CheckPasswordHandler_AllowsVerifiedSrpLogin_WhenTransportUserContextIsStale()
+    {
+        const long oldSessionUserId = 1474613640;
+        const long destinationUserId = 1474613641;
+        const long srpId = 987654321;
+
+        var redisDb = new Mock<IDatabase>();
+        redisDb.Setup(x => x.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
+                It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(RedisResult.Create((RedisValue)0));
+        var redis = new Mock<IConnectionMultiplexer>();
+        redis.Setup(x => x.GetDatabase(It.IsAny<int>(), It.IsAny<object?>())).Returns(redisDb.Object);
+
+        var twoFactor = new Mock<ITwoFactorService>();
+        twoFactor.Setup(x => x.GetUserIdBySrpIdAsync(srpId)).ReturnsAsync(destinationUserId);
+        twoFactor.Setup(x => x.VerifySrpAsync(destinationUserId, srpId, It.IsAny<byte[]>(), It.IsAny<byte[]>()))
+            .ReturnsAsync(true);
+
+        var userReadModel = new Mock<IUserReadModel>();
+        userReadModel.SetupGet(x => x.UserId).Returns(destinationUserId);
+        var userAppService = new Mock<IUserAppService>();
+        userAppService.Setup(x => x.GetAsync(destinationUserId)).ReturnsAsync(userReadModel.Object);
+
+        var guard = new Mock<IAuthKeyBindingGuard>();
+        var eventBus = new Mock<IEventBus>();
+        eventBus.Setup(x => x.PublishAsync(It.IsAny<BindUserIdToSessionEvent>(), It.IsAny<string?>()))
+            .Returns(Task.CompletedTask);
+        eventBus.Setup(x => x.PublishAsync(It.IsAny<UserSignInSuccessEvent>(), It.IsAny<string?>()))
+            .Returns(Task.CompletedTask);
+
+        var authorization = new Mock<MyTelegram.Schema.Auth.IAuthorization>();
+        var authConverter = new Mock<IAuthorizationConverter>();
+        authConverter.Setup(x => x.CreateAuthorization(It.IsAny<IUser>(), false)).Returns(authorization.Object);
+        var layered = new Mock<ILayeredService<IAuthorizationConverter>>();
+        layered.Setup(x => x.GetConverter(It.IsAny<int>())).Returns(authConverter.Object);
+
+        var userConverter = new Mock<IUserConverterService>();
+        userConverter.Setup(x => x.ToUser(It.IsAny<IRequestWithAccessHashKeyId>(), userReadModel.Object,
+                It.IsAny<IReadOnlyCollection<IPhotoReadModel>?>(), It.IsAny<IContactReadModel?>(),
+                It.IsAny<IContactReadModel?>(), It.IsAny<IReadOnlyCollection<IPrivacyReadModel>?>()))
+            .Returns(new TUser());
+        var photos = new Mock<IPhotoAppService>();
+        photos.Setup(x => x.GetPhotosAsync(userReadModel.Object, It.IsAny<IContactReadModel?>()))
+            .ReturnsAsync(Array.Empty<IPhotoReadModel>());
+
+        var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.CheckPasswordHandler",
+            redis.Object, twoFactor.Object, userAppService.Object, layered.Object, userConverter.Object,
+            photos.Object, eventBus.Object, guard.Object);
+        var result = await InvokeAsync(handler, CreateInput(oldSessionUserId), new RequestCheckPassword
+        {
+            Password = new TInputCheckPasswordSRP { SrpId = srpId, A = new byte[256], M1 = new byte[32] }
+        });
+
+        ((TRpcResult)result).Result.ShouldBe(authorization.Object);
+        guard.Verify(x => x.EnsureCanBindAsync(200L, destinationUserId, It.IsAny<CancellationToken>()), Times.Once);
+        twoFactor.Verify(x => x.VerifySrpAsync(destinationUserId, srpId, It.IsAny<byte[]>(), It.IsAny<byte[]>()), Times.Once);
+    }
+
+    [Fact]
     public async Task OAuthIdTokenVerifier_VerifiesValidGoogleRs256_AndRejectsInvalidTokens()
     {
         using var rsa = RSA.Create(2048);

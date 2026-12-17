@@ -21,11 +21,17 @@ internal sealed class CheckPasswordHandler(
 
         srp = (TInputCheckPasswordSRP)obj.Password;
         var userId = await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId);
-        if (userId == null || input.UserId <= 0 || userId != input.UserId)
+        if (userId == null)
             RpcErrors.RpcErrors400.SrpIdInvalid.ThrowRpcError();
 
+        // During login the transport may still carry the previous account context (or
+        // no account context for a fresh auth key). The SRP session is scoped to the
+        // destination account, and the binding guard prevents an active key from moving
+        // to a different account. Do not reject a valid login solely on stale context.
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId.Value);
+
         await LoginAttemptLimit.CheckAsync(redis, input.PermAuthKeyId, "password", 5, 60);
-        await LoginAttemptLimit.CheckAsync(redis, input.UserId, "account-password", 10, 600);
+        await LoginAttemptLimit.CheckAsync(redis, userId.Value, "account-password", 10, 600);
         var ok = await twoFactorService.VerifySrpAsync(userId!.Value, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
         if (!ok)
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
@@ -33,8 +39,6 @@ internal sealed class CheckPasswordHandler(
         var userReadModel = await userAppService.GetAsync(userId.Value);
         if (userReadModel == null)
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel!.UserId);
 
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.None));
