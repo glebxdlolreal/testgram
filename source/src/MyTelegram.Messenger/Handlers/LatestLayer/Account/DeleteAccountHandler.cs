@@ -2,6 +2,8 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Services.AccountDeletion;
 using MyTelegram.Messenger.Services.TwoFactor;
 
+using MyTelegram.Messenger.Services.Auth;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// <summary>
 /// Delete the user's account from the telegram servers.Can also be used to delete the account of a user that provided the login code, but forgot the 2FA password and no recovery method is configured, see <a href="https://corefork.telegram.org/api/srp#password-recovery">here »</a> for more info on password recovery, and <a href="https://corefork.telegram.org/api/account-deletion">here »</a> for more info on account deletion.
@@ -16,7 +18,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </remarks>
 internal sealed class DeleteAccountHandler(
     ITwoFactorService twoFactorService,
-    IAccountDeletionService accountDeletionService,
+    ISessionFreshnessChecker freshnessChecker, IAccountDeletionService accountDeletionService,
     IUserAppService userAppService,
     IObjectMessageSender objectMessageSender,
     IMongoDatabase database,
@@ -47,6 +49,7 @@ internal sealed class DeleteAccountHandler(
             RpcErrors.RpcErrors403.UserRestricted.ThrowRpcError();
         }
 
+        await freshnessChecker.EnsureMatureAsync(input);
         var reason = obj.Reason ?? string.Empty;
         var passwordDocument = await twoFactorService.GetPasswordAsync(userId);
 

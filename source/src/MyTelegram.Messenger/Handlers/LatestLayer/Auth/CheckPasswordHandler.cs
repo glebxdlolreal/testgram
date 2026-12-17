@@ -3,6 +3,7 @@ using MyTelegram.Messenger.Services.TwoFactor;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
 internal sealed class CheckPasswordHandler(
+    StackExchange.Redis.IConnectionMultiplexer redis,
     ITwoFactorService twoFactorService,
     IUserAppService userAppService,
     ILayeredService<IAuthorizationConverter> layeredService,
@@ -18,9 +19,11 @@ internal sealed class CheckPasswordHandler(
 
         srp = (TInputCheckPasswordSRP)obj.Password;
         var userId = await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId);
-        if (userId == null)
+        if (userId == null || input.UserId <= 0 || userId != input.UserId)
             RpcErrors.RpcErrors400.SrpIdInvalid.ThrowRpcError();
 
+        await LoginAttemptLimit.CheckAsync(redis, input.PermAuthKeyId, "password", 5, 60);
+        await LoginAttemptLimit.CheckAsync(redis, input.UserId, "account-password", 10, 600);
         var ok = await twoFactorService.VerifySrpAsync(userId!.Value, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
         if (!ok)
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();

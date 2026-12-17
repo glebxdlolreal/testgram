@@ -231,6 +231,8 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         var commandBus = new Mock<ICommandBus>();
         var qp = new Mock<IQueryProcessor>();
         var redisDb = new Mock<IDatabase>();
+        redisDb.Setup(x => x.ScriptEvaluateAsync(It.IsAny<string>(), It.IsAny<RedisKey[]>(),
+            It.IsAny<RedisValue[]>(), It.IsAny<CommandFlags>())).ReturnsAsync(RedisResult.Create((RedisValue)0));
         redisDb.Setup(x => x.StringIncrementAsync(It.IsAny<RedisKey>(), It.IsAny<long>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync(1L);
         var redis = new Mock<IConnectionMultiplexer>();

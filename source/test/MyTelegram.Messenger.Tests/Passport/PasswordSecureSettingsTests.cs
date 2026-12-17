@@ -142,7 +142,8 @@ public class PasswordSecureSettingsTests
     private static UpdatePasswordSettingsHandler CreateHandler(Mock<ITwoFactorService> twoFactor,
         Mock<IPassportValueStore>? valueStore = null)
     {
-        return new UpdatePasswordSettingsHandler(twoFactor.Object,
+        return new UpdatePasswordSettingsHandler(Mock.Of<MyTelegram.Messenger.Services.Auth.ISessionFreshnessChecker>(),
+            twoFactor.Object,
             new Mock<IEmailSender>(MockBehavior.Loose).Object,
             (valueStore ?? new Mock<IPassportValueStore>(MockBehavior.Loose)).Object,
             new Mock<IPassportErrorStore>(MockBehavior.Loose).Object,

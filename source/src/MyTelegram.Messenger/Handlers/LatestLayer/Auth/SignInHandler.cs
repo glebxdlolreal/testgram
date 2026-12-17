@@ -45,6 +45,7 @@ internal sealed class SignInHandler(
         }
 
         // Rate limiting by phone number
+        await LoginAttemptLimit.CheckAsync(redis, input.PermAuthKeyId, "signin", 10, 3600);
         await CheckRateLimitAsync(phoneNumber);
 
         var userId = 0L;

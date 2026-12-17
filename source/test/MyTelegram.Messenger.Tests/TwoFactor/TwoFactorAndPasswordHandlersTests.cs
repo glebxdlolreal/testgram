@@ -229,6 +229,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
 
         var emailSender = new Mock<IEmailSender>();
         var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.UpdatePasswordSettingsHandler",
+            Mock.Of<MyTelegram.Messenger.Services.Auth.ISessionFreshnessChecker>(),
             twoFactor.Object,
             emailSender.Object,
             new Mock<IPassportValueStore>().Object,

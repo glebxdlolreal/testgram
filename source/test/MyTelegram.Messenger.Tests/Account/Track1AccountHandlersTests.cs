@@ -526,23 +526,23 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         passportVerif.Verify(x => x.SetPhoneVerifiedAsync(uid, "+12025550555"), Times.Once);
     }
 
-    [Fact]
+    [RequiresMongoDbFact]
     public async Task SessionFreshnessChecker_Enforces24HourRule_WhenEnabled_AndRespectsConfigDisable()
     {
+        using var mongo = EmbeddedMongoServer.Start();
+        var events = mongo.Database.GetCollection<BsonDocument>("eventflow.events");
         var now = DateTime.UtcNow.ToTimestamp();
-        var freshDevice = new Mock<IDeviceReadModel>();
-        freshDevice.SetupGet(x => x.DateCreated).Returns(now - 3600); // only 1 hour old
+        BsonDocument Binding(long key, int sequence, long date) => new()
+        {
+            ["AggregateId"] = DeviceId.Create(key).Value,
+            ["AggregateSequenceNumber"] = sequence,
+            ["Metadata"] = """{"event_name":"BindUidToDeviceEvent"}""",
+            ["Data"] = System.Text.Json.JsonSerializer.Serialize(new { UserId = TestUserId, Date = date })
+        };
+        await events.InsertManyAsync([Binding(1001, 1, now - 100000), Binding(1001, 2, now - 3600),
+            Binding(1002, 1, now - 100000)]);
 
-        var oldDevice = new Mock<IDeviceReadModel>();
-        oldDevice.SetupGet(x => x.DateCreated).Returns(now - 100_000); // > 24 hours old
-
-        var qp = new Mock<IQueryProcessor>();
-        qp.Setup(x => x.ProcessAsync(It.Is<GetDeviceByAuthKeyIdQuery>(q => q.AuthKeyId == 1001L), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(freshDevice.Object);
-        qp.Setup(x => x.ProcessAsync(It.Is<GetDeviceByAuthKeyIdQuery>(q => q.AuthKeyId == 1002L), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(oldDevice.Object);
-
-        var enforced = new SessionFreshnessChecker(qp.Object,
+        var enforced = new SessionFreshnessChecker(mongo.Database,
             new StaticOptionsMonitor<SessionFreshnessOptions>(new SessionFreshnessOptions
             {
                 EnforceFreshness = true,
@@ -559,12 +559,26 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         resetEx.RpcError.ErrorCode.ShouldBe(406);
         resetEx.RpcError.Message.ShouldBe("FRESH_RESET_AUTHORISATION_FORBIDDEN");
 
+        var fresh = await Should.ThrowAsync<RpcException>(() =>
+            enforced.EnsureMatureAsync(CreateInput(TestUserId, permAuthKeyId: 1001L)));
+        fresh.RpcError.Message.ShouldStartWith("SESSION_TOO_FRESH_");
+        await Should.ThrowAsync<RpcException>(() =>
+            enforced.EnsureMatureAsync(CreateInput(TestUserId + 1, permAuthKeyId: 1002L)));
+        await Should.ThrowAsync<RpcException>(() =>
+            enforced.EnsureMatureAsync(CreateInput(TestUserId, permAuthKeyId: 1003L)));
+        await enforced.EnsureMatureAsync(CreateInput(TestUserId, permAuthKeyId: 1002L));
+        var revoked = Binding(1002, 2, now);
+        revoked["Metadata"] = """{"event_name":"DeviceAuthKeyUnRegisteredEvent"}""";
         // Old session (>24h) passes
         await enforced.EnsureFreshForChangePhoneAsync(CreateInput(TestUserId, permAuthKeyId: 1002L));
         await enforced.EnsureFreshForResetAuthorizationAsync(CreateInput(TestUserId, permAuthKeyId: 1002L));
 
+        await events.InsertOneAsync(revoked);
+        await Should.ThrowAsync<RpcException>(() =>
+            enforced.EnsureMatureAsync(CreateInput(TestUserId, permAuthKeyId: 1002L)));
+
         // Disabled via config -> fresh session passes
-        var disabled = new SessionFreshnessChecker(qp.Object,
+        var disabled = new SessionFreshnessChecker(mongo.Database,
             new StaticOptionsMonitor<SessionFreshnessOptions>(new SessionFreshnessOptions { EnforceFreshness = false }));
         await disabled.EnsureFreshForChangePhoneAsync(CreateInput(TestUserId, permAuthKeyId: 1001L));
     }

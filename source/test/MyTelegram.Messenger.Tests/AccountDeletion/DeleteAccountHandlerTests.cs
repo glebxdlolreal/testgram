@@ -237,6 +237,7 @@ public class DeleteAccountHandlerTests
 
         return new Handlers.LatestLayer.Account.DeleteAccountHandler(
             twoFactorService.Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.ISessionFreshnessChecker>(),
             deletionService.Object,
             userAppService.Object,
             (messageSender ?? new Mock<IObjectMessageSender>(MockBehavior.Loose)).Object,

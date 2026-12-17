@@ -2,6 +2,8 @@ using MyTelegram.Messenger.Services.Email;
 using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.TwoFactor;
 
+using MyTelegram.Messenger.Services.Auth;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
 /// <summary>
@@ -12,7 +14,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class UpdatePasswordSettingsHandler(
-    ITwoFactorService twoFactorService,
+    ISessionFreshnessChecker freshnessChecker, ITwoFactorService twoFactorService,
     IEmailSender emailSender,
     IPassportValueStore passportValueStore,
     IPassportErrorStore passportErrorStore,
@@ -23,6 +25,7 @@ internal sealed class UpdatePasswordSettingsHandler(
         IRequestInput input,
         MyTelegram.Schema.Account.RequestUpdatePasswordSettings obj)
     {
+        await freshnessChecker.EnsureMatureAsync(input);
         var currentPassword = await twoFactorService.GetPasswordAsync(input.UserId);
 
         // Verify current password if set
