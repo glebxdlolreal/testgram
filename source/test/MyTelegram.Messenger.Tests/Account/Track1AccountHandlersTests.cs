@@ -527,6 +527,23 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     }
 
     [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_RejectsRebindingAnActiveKeyToAnotherAccount()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel").InsertOneAsync(new BsonDocument
+        {
+            ["AuthKeyId"] = 987654321L,
+            ["UserId"] = 2070001L,
+            ["IsActive"] = true
+        });
+
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(987654321L, 2070002L));
+        await guard.EnsureCanBindAsync(987654321L, 2070001L);
+        await guard.EnsureCanBindAsync(123L, 2070002L);
+    }
+
+    [RequiresMongoDbFact]
     public async Task SessionFreshnessChecker_Enforces24HourRule_WhenEnabled_AndRespectsConfigDisable()
     {
         using var mongo = EmbeddedMongoServer.Start();

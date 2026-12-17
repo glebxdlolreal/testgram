@@ -261,11 +261,15 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         oauthVerifier.Setup(x => x.VerifyGoogleIdTokenAsync("bad-jwt", It.IsAny<CancellationToken>()))
             .ReturnsAsync((OAuthVerifiedIdentity?)null);
 
+        var bindingGuard = new Mock<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>();
+        bindingGuard.Setup(x => x.EnsureCanBindAsync(200L, 0L, It.IsAny<CancellationToken>()))
+            .Callback(() => RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError());
         var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.SignInHandler",
             commandBus.Object,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.SignInHandler>.Instance,
             qp.Object,
             redis.Object,
+            bindingGuard.Object,
             oauthVerifier.Object);
 
         // Invalid Google token -> 400 CODE_INVALID
@@ -304,15 +308,16 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         qp.Setup(x => x.ProcessAsync(It.IsAny<GetUserByPhoneNumberQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(deletedUser.Object);
 
-        await InvokeAsync(handler, CreateInput(), new RequestSignIn
+        var deletedSignIn = await Should.ThrowAsync<RpcException>(() => InvokeAsync(handler, CreateInput(), new RequestSignIn
         {
             PhoneNumber = "12025550112",
             PhoneCodeHash = "hash2",
             PhoneCode = "12345"
-        });
+        }));
+        deletedSignIn.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
         commandBus.Verify(x => x.PublishAsync(
-            It.Is<CheckSignInCodeCommand>(c => c.UserId == 0L && c.Code == "12345"),
-            It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<CheckSignInCodeCommand>(c => c.UserId == 0L),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [RequiresMongoDbFact]
@@ -486,7 +491,8 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         signUpQp.Setup(x => x.ProcessAsync(It.IsAny<GetUserByPhoneNumberQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IUserReadModel?)null);
         var signUpHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.SignUpHandler",
-            signUpBus.Object, new Mock<IRandomHelper>().Object, signUpQp.Object, Mock.Of<IRegistrationCooldown>());
+            signUpBus.Object, new Mock<IRandomHelper>().Object, signUpQp.Object, Mock.Of<IRegistrationCooldown>(),
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
         await InvokeAsync(signUpHandler, CreateInput(), new RequestSignUp
         {
             PhoneNumber = "12025550177",

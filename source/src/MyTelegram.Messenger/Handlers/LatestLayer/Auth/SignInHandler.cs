@@ -25,6 +25,7 @@ internal sealed class SignInHandler(
     ILogger<SignInHandler> logger,
     IQueryProcessor queryProcessor,
     StackExchange.Redis.IConnectionMultiplexer redis,
+    IAuthKeyBindingGuard authKeyBindingGuard,
     IOAuthIdTokenVerifier? oauthVerifier = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignIn, MyTelegram.Schema.Auth.IAuthorization>
 {
@@ -63,6 +64,8 @@ internal sealed class SignInHandler(
         {
             userId = userReadModel.UserId;
         }
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
 
         string codeToVerify;
         if (obj.EmailVerification != null)

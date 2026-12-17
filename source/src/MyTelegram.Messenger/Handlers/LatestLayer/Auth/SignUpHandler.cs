@@ -20,7 +20,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✔]
 /// </remarks>
 internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper randomHelper, IQueryProcessor queryProcessor,
-    IRegistrationCooldown cooldown)
+    IRegistrationCooldown cooldown, MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestSignUp, MyTelegram.Schema.Auth.IAuthorization>
 {
     private const int MaxNameLength = 64;
@@ -57,6 +57,8 @@ internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper random
         }
 
         await cooldown.EnsureAvailableAsync(phoneNumber);
+
+        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, 0);
 
         var command = new CheckSignUpCodeCommand(
             AppCodeId.Create(phoneNumber, obj.PhoneCodeHash),
