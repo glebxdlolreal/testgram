@@ -425,6 +425,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--convert-stars", type=int, default=None, help="Convert-to-Stars payout (default: 85%% of --stars)")
     p.add_argument("--upgrade-stars", type=int, default=25, help="Upgrade price in Stars; 0 = non-upgradable (default: 25)")
     p.add_argument("--supply", type=int, default=None, help="Total limited supply (enables limited=true)")
+    p.add_argument("--auction", action="store_true", help="Create/keep a Star Gift auction for this gift")
+    p.add_argument("--auction-slug", default=None, help="Auction slug (default: gift title without spaces)")
+    p.add_argument("--auction-start-delay", type=int, default=900, help="Seconds from import until auction starts (default: 900)")
+    p.add_argument("--auction-min-bid", type=int, default=500, help="Minimum bid in Stars (default: 500)")
+    p.add_argument("--auction-supply", type=int, default=100, help="Total auction gifts (default: 100)")
+    p.add_argument("--auction-gifts-per-round", type=int, default=10, help="Gifts awarded per round (default: 10)")
+    p.add_argument("--auction-rounds", type=int, default=10, help="Number of auction rounds (default: 10)")
+    p.add_argument("--auction-round-hours", type=int, default=24, help="Duration of each round in hours (default: 24)")
     p.add_argument("--unlimited", action="store_true", help="Force unlimited gift even if --supply was set")
     p.add_argument("--per-user", type=int, default=None, help="Max purchases per user (enables limited_per_user=true)")
     p.add_argument("--premium", action="store_true", help="Require Telegram Premium to buy")
@@ -466,6 +474,21 @@ def main() -> int:
         raise SystemExit("--supply must be positive")
     convert_stars = args.convert_stars if args.convert_stars is not None else max(1, round(args.stars * 0.85))
     upgrade_stars: Optional[int] = args.upgrade_stars if args.upgrade_stars > 0 else None
+
+    if args.auction:
+        if args.unlimited:
+            raise SystemExit("--auction cannot be combined with --unlimited")
+        if args.auction_start_delay < 0 or args.auction_min_bid <= 0 or args.auction_supply <= 0 or args.auction_gifts_per_round <= 0 or args.auction_rounds <= 0 or args.auction_round_hours <= 0:
+            raise SystemExit("Auction delay must be nonnegative; bid, supply, gifts/round, rounds and hours must be positive")
+        if args.auction_gifts_per_round * args.auction_rounds < args.auction_supply:
+            raise SystemExit("--auction-supply cannot exceed gifts-per-round × rounds")
+        if args.supply is not None and args.supply != args.auction_supply:
+            raise SystemExit("When using --auction, --supply must match --auction-supply")
+        args.supply = args.auction_supply
+        limited = True
+    auction_slug = args.auction_slug or "".join(ch for ch in title if ch.isalnum())
+    if args.auction and not auction_slug:
+        raise SystemExit("Could not derive auction slug; set --auction-slug")
 
     cache_root = args.cache_dir or (Path(tempfile.gettempdir()) / "star-gift-cache")
     print(f"Selected gift: {title} (GiftId={gift_id}, alt={alt})")
@@ -782,16 +805,41 @@ def main() -> int:
         "SortOrder": int(args.sort_order),
         "Hidden": False,
         "DropOriginalDetailsStars": None,
-        "IsAuction": False,
-        "AuctionSlug": None,
-        "GiftsPerRound": None,
-        "AuctionStartDate": None,
+        "IsAuction": bool(args.auction),
+        "AuctionSlug": auction_slug if args.auction else None,
+        "GiftsPerRound": int(args.auction_gifts_per_round) if args.auction else None,
+        "AuctionStartDate": int(now_ts + args.auction_start_delay) if args.auction else None,
         # ThemeAvailable=true with ThemeSettings=null makes StarGiftThemeHelper
         # derive each collectible's light+dark chat theme from its own backdrop.
         "ThemeAvailable": bool(args.theme),
         "ThemeSettings": None,
     }
     gifts_col.update_one({"GiftId": Int64(gift_id)}, {"$set": gift_doc}, upsert=True)
+
+    if args.auction:
+        from bson import ObjectId
+        auctions_col = db["star-gift-auctions"]
+        start_date = int(now_ts + args.auction_start_delay)
+        round_duration = int(args.auction_round_hours * 3600)
+        auction_doc = {
+            "GiftId": Int64(gift_id), "Slug": auction_slug, "Version": 1,
+            "StartDate": start_date,
+            "EndDate": start_date + round_duration * args.auction_rounds,
+            "MinBidAmount": Int64(args.auction_min_bid),
+            "GiftsPerRound": int(args.auction_gifts_per_round),
+            "TotalRounds": int(args.auction_rounds), "CurrentRound": 1,
+            "GiftsLeft": int(args.auction_supply), "AvailabilityTotal": int(args.auction_supply),
+            "NextRoundAt": 0, "RoundDurationSeconds": round_duration,
+            "RoundExtendWindowSeconds": 300, "RoundExtendTopCount": 3,
+            "Finished": False, "AveragePrice": Int64(0), "AveragePriceCount": 0,
+            "Bids": [],
+            "RoundConfigs": [{"RoundNumber": n, "DurationSeconds": round_duration,
+                              "ExtendWindowSeconds": 300, "ExtendTopCount": 3}
+                             for n in range(1, args.auction_rounds + 1)],
+        }
+        # Idempotent: never reset bids, progress or version of an existing auction.
+        auctions_col.update_one({"GiftId": Int64(gift_id)}, {"$setOnInsert": {"_id": ObjectId(), **auction_doc}}, upsert=True)
+        print(f"Auction: slug={auction_slug}, starts={start_date}, supply={args.auction_supply}, min_bid={args.auction_min_bid}, rounds={args.auction_rounds}×{args.auction_round_hours}h")
 
     # 8. Replace gift-specific entries in star-gift-upgrade-config
     upgrade_entries: List[Dict[str, Any]] = []
