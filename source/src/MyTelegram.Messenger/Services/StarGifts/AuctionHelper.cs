@@ -45,8 +45,15 @@ public static class AuctionHelper
         }
 
         var ranked = Ranked(doc).ToList();
-        var levels = LevelPositions(Math.Min(ranked.Count, Math.Max(doc.GiftsLeft, 1)))
-            .Select(pos => (IAuctionBidLevel)new TAuctionBidLevel { Pos = pos, Amount = ranked[pos - 1].Amount, Date = ranked[pos - 1].Date })
+        var levelCount = Math.Min(ranked.Count, Math.Max(doc.GiftsLeft, 0));
+        var levels = LevelPositions(levelCount)
+            .Where(pos => pos > 0 && pos <= ranked.Count)
+            .Select(pos => (IAuctionBidLevel)new TAuctionBidLevel
+            {
+                Pos = pos,
+                Amount = ranked[pos - 1].Amount,
+                Date = ranked[pos - 1].Date,
+            })
             .ToList();
 
         var rounds = new List<IStarGiftAuctionRound>();
