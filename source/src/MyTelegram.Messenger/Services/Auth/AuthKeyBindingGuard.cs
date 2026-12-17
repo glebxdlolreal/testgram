@@ -35,43 +35,9 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
         }
 
-        // The read model reflects only the latest binding. A key that was once attached to
-        // another account must remain blocked even after it has been revoked or rebound.
-        if (!currentBinding.TryGetValue("_id", out var aggregateIdValue) || !aggregateIdValue.IsString)
-        {
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-        }
-
-        var aggregateId = aggregateIdValue.AsString;
-        var bindingEvents = await database.GetCollection<BsonDocument>("eventflow.events")
-            .Find(Builders<BsonDocument>.Filter.Eq("AggregateId", aggregateId) &
-                  Builders<BsonDocument>.Filter.Regex("Metadata", new BsonRegularExpression(
-                      "\\\"event_name\\\"\\s*:\\s*\\\"BindUserIdToAuthKeyEvent\\\"")))
-            .Project(Builders<BsonDocument>.Projection.Include("Data"))
-            .ToListAsync(cancellationToken);
-
-        foreach (var bindingEvent in bindingEvents)
-        {
-            if (!bindingEvent.TryGetValue("Data", out var dataValue) || !dataValue.IsString)
-            {
-                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-            }
-
-            try
-            {
-                using var data = System.Text.Json.JsonDocument.Parse(dataValue.AsString);
-                if (data.RootElement.TryGetProperty("UserId", out var userIdValue) &&
-                    userIdValue.TryGetInt64(out var historicalUserId) &&
-                    historicalUserId > 0 && historicalUserId != targetUserId)
-                {
-                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-                }
-            }
-            catch (System.Text.Json.JsonException)
-            {
-                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-            }
-        }
+        // The latest binding is authoritative for the legitimate account to which a
+        // permanent key can return. Historical bindings are retained for audit, but must
+        // not permanently lock that account out after a key has been revoked.
     }
 
     private static bool TryGetUserId(BsonDocument document, out long userId)

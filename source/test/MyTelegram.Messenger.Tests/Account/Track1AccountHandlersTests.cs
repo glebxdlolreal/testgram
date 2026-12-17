@@ -542,8 +542,8 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
             ["IsActive"] = false
         });
 
-        // Read models retain only the latest owner. A historical bind to a different user
-        // must still prevent the same key from being imported into the current user's account.
+        // The current read-model owner is authoritative. A different historical owner must
+        // not prevent the account currently bound to the key from returning after revocation.
         await mongo.Database.GetCollection<BsonDocument>("eventflow.events").InsertOneAsync(new BsonDocument
         {
             ["AggregateId"] = aggregateId,
@@ -552,9 +552,9 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         });
 
         var guard = new AuthKeyBindingGuard(mongo.Database);
-        var historyEx = await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, currentUserId));
-        historyEx.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
-        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
+        await guard.EnsureCanBindAsync(permAuthKeyId, currentUserId);
+        var otherOwnerEx = await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
+        otherOwnerEx.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
         await guard.EnsureCanBindAsync(123L, 2070002L);
     }
 
