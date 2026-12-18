@@ -99,16 +99,23 @@ add the observed integer `RecreatedVersion` of the same user's device to
 the private case. Preview and review this new digest separately. This creates
 a child journal, preserving the original revocation record.
 
-## Profile and primary username correction
+## Profile, primary username and account lifetime correction
 
 Use a one-off command server with the same configuration, a quiesced application,
 and only one operator. Back up first. Supply `--IncidentAccount:Mode=dry-run`
 and `--IncidentAccount:Case=/private/case.json`. The file contains integer
-`User`, integer `Event` (the user aggregate's UserNameUpdatedEvent or
-UserProfileUpdatedEvent, not the reservation event), `Evidence` and
+`User`, integer `Event` (the user aggregate's UserNameUpdatedEvent,
+UserProfileUpdatedEvent or UserAccountTtlUpdatedEvent, not the reservation event), `Evidence` and
 `Classification`. Protect stdout: it contains both profile states. Confirm
 the account, timeline, prior rights and current name ownership independently.
 The case must say `confirmed` before the final review and digest calculation.
+
+For an unauthorized shortening of the inactivity period, review the prior
+creation or TTL event and the current `AccountTtl` in days. Only an increase
+back to that recorded value (30–730 days) is supported. A later TTL event
+blocks correction, even if it selected the same number of days. A later
+profile or photo edit is preserved. This does not cancel pending deletions,
+restore deleted accounts, or change a login credential.
 
 Use `Mode=apply` with `--IncidentAccount:Digest=...` and
 `--IncidentAccount:Attestation=...` identifying the review and writer freeze.

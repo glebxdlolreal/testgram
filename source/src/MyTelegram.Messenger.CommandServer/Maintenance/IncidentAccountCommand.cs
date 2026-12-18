@@ -13,12 +13,14 @@ internal static class IncidentAccountCommand
     private static readonly FilterDefinitionBuilder<BsonDocument> F = Builders<BsonDocument>.Filter;
     private static readonly string[] Profile = ["FirstName", "LastName", "About"];
     private static readonly string[] Names = ["UserName", "Usernames"];
+    private const string TtlEvent = "UserAccountTtlUpdatedEvent";
     private static string Name(BsonDocument e) => BsonDocument.Parse(e["Metadata"].AsString)["event_name"].AsString;
     private static BsonDocument Data(BsonDocument e) => BsonDocument.Parse(e["Data"].AsString);
     private static string Field(BsonDocument doc, string field) =>
         doc.GetValue(field, BsonNull.Value) is BsonString s ? s.Value : string.Empty;
-    private static BsonDocument Fields(BsonDocument user, bool rename) =>
-        new((rename ? Names : Profile).Select(k => new BsonElement(k, user.GetValue(k, BsonNull.Value))));
+    private static BsonDocument Fields(BsonDocument user, bool rename, bool ttl) =>
+        ttl ? new BsonDocument("AccountTtl", user["AccountTtl"]) :
+            new((rename ? Names : Profile).Select(k => new BsonElement(k, user.GetValue(k, BsonNull.Value))));
     private static void Check(bool valid)
     {
         if (!valid) throw new InvalidOperationException("Unverified account history or conflicting state");
@@ -28,7 +30,16 @@ internal static class IncidentAccountCommand
     {
         var target = history[^1];
         var data = Data(target);
-        var before = Fields(current, rename);
+        if (Name(target) == TtlEvent)
+        {
+            var previous = Data(history.SkipLast(1).Last(e => Name(e) is "UserCreatedEvent" or TtlEvent));
+            var days = previous["AccountTtl"].AsInt32;
+            Check(data["UserId"] == current["UserId"] && previous["UserId"] == current["UserId"] &&
+                  data["AccountTtl"] == current["AccountTtl"] && days is >= 30 and <= 730 &&
+                  days > data["AccountTtl"].AsInt32);
+            return new BsonDocument("AccountTtl", days);
+        }
+        var before = Fields(current, rename, false);
         if (rename)
         {
             Check(Name(target) == "UserNameUpdatedEvent" &&
@@ -92,6 +103,7 @@ internal static class IncidentAccountCommand
             var events = db.GetCollection<BsonDocument>("eventflow.events");
             var target = await events.Find(F.Eq("_id", id)).SingleAsync();
             var rename = Name(target) == "UserNameUpdatedEvent";
+            var ttl = Name(target) == TtlEvent;
             var uid = request["User"].ToInt64();
             var aggregate = UserId.Create(uid);
             Check(uid > 0 && target["AggregateId"] == aggregate.Value &&
@@ -110,7 +122,7 @@ internal static class IncidentAccountCommand
             Check(history.Count > 0 && Name(history[0]) == "UserCreatedEvent" &&
                   history.Select((e, i) => e["AggregateSequenceNumber"].ToInt32() == i + 1).All(x => x));
             var index = target["AggregateSequenceNumber"].ToInt32();
-            var current = Fields(user, rename);
+            var current = Fields(user, rename, ttl);
             var plan = entry?["Plan"].AsBsonDocument ?? new BsonDocument
             {
                 ["Request"] = request, ["Before"] = current, ["After"] = Previous(history.Take(index).ToList(), user, rename),
@@ -126,6 +138,14 @@ internal static class IncidentAccountCommand
             // subsequent correction only if it belongs to a completed sibling journal.
             foreach (var other in history.Skip(index).Where(e => e["AggregateSequenceNumber"].ToInt32() != version + 1))
             {
+                // TTL is independent of profile edits, but never replay across
+                // a later TTL decision, deletion or restoration.
+                if (ttl)
+                {
+                    Check(Name(other) is "CheckUserStatusCompletedEvent" or "UserProfileUpdatedEvent" or
+                        "UserProfilePhotoChangedEvent" or "UserProfilePhotoUploadedEvent" or "UserNameUpdatedEvent");
+                    continue;
+                }
                 if (Name(other) == "CheckUserStatusCompletedEvent" ||
                     (!rename && Name(other) is "UserNameUpdatedEvent" or "UserHasPasswordUpdatedEvent"))
                     continue;
@@ -196,6 +216,8 @@ internal static class IncidentAccountCommand
             await publisher.ConnectPublisherOnlyAsync(timeout.Token);
             if (restore.Length > 0 && !reserved)
                 await bus.PublishAsync(new CreateUserNameCommand(UserNameId.Create(restore), peer, restore, checked((int)requestInfo.Date)));
+            else if (ttl)
+                await bus.PublishAsync(new UpdateAccountTtlCommand(aggregate, requestInfo, after["AccountTtl"].AsInt32));
             else if (!rename)
                 await bus.PublishAsync(new UpdateProfileCommand(aggregate, requestInfo,
                     Field(after, "FirstName"), Field(after, "LastName"), Field(after, "About")));
