@@ -105,7 +105,7 @@ public class Property12_WebTokenImportAuthorizationTests
 
         // Constructor arg order:
         // (IWebTokenAuthStore, ITwoFactorService, IEventBus, IUserAppService,
-        //  ILayeredService<IAuthorizationConverter>, IUserConverterService, IPhotoAppService, IApiAppService)
+        //  ILayeredService<IAuthorizationConverter>, IUserConverterService, IPhotoAppService, IApiAppService, IAuthKeyBindingGuard)
         var handler = CreateMessengerHandler(
             "MyTelegram.Messenger.Handlers.LatestLayer.Auth.ImportWebTokenAuthorizationHandler",
             tokenStore,
@@ -115,7 +115,8 @@ public class Property12_WebTokenImportAuthorizationTests
             layeredService.Object,
             userConverterService.Object,
             photoAppService.Object,
-            apiAppService.Object);
+            apiAppService.Object,
+            new Mock<IAuthKeyBindingGuard>().Object);
 
         var request = new RequestImportWebTokenAuthorization
         {
