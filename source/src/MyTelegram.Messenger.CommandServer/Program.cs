@@ -190,6 +190,16 @@ if (channelPtsMigration.Exists())
     return exitCode;
 }
 
+var authKeyOwnerRegistryMigration = app.Services.GetRequiredService<IConfiguration>()
+    .GetSection(MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.SectionName);
+if (authKeyOwnerRegistryMigration.Exists())
+{
+    var exitCode = await MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.RunAsync(
+        app.Services, authKeyOwnerRegistryMigration);
+    await Log.CloseAndFlushAsync();
+    return exitCode;
+}
+
 Log.Information("Messenger command server starting RunAsync...");
 _ = app.RunAsync();
 Log.Information("Messenger command server running, waiting...");
