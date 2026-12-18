@@ -587,6 +587,31 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     }
 
     [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_UsesOriginalDeviceCreatedOwnerWhenNoBindEventExists()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const long permAuthKeyId = 987654325L;
+        const long originalOwner = 2070001L;
+        var aggregateId = DeviceId.Create(permAuthKeyId).Value;
+        await mongo.Database.GetCollection<BsonDocument>("eventflow.events").InsertOneAsync(new BsonDocument
+        {
+            ["AggregateId"] = aggregateId,
+            ["Metadata"] = "{\"event_name\":\"DeviceCreatedEvent\"}",
+            ["Data"] = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                PermAuthKeyId = permAuthKeyId,
+                UserId = originalOwner
+            })
+        });
+
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        await guard.EnsureCanBindAsync(permAuthKeyId, originalOwner);
+        await Should.ThrowAsync<RpcException>(() => guard.ClaimVerifiedOwnershipAsync(permAuthKeyId, 2070002L));
+        (await mongo.Database.GetCollection<BsonDocument>("authkey-owner-registry")
+            .CountDocumentsAsync(Builders<BsonDocument>.Filter.Empty)).ShouldBe(0);
+    }
+
+    [RequiresMongoDbFact]
     public async Task AuthKeyBindingGuard_ConcurrentFirstClaimsCannotAssignTwoOwners()
     {
         using var mongo = EmbeddedMongoServer.Start();

@@ -163,7 +163,9 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
             var metadata = item.TryGetValue("Metadata", out var metadataValue) && metadataValue.IsString
                 ? metadataValue.AsString
                 : string.Empty;
-            if (!metadata.Contains("BindUidToDeviceEvent", StringComparison.Ordinal) &&
+            var isDeviceCreated = metadata.Contains("DeviceCreatedEvent", StringComparison.Ordinal);
+            if (!isDeviceCreated &&
+                !metadata.Contains("BindUidToDeviceEvent", StringComparison.Ordinal) &&
                 !metadata.Contains("BindUserIdToAuthKey", StringComparison.Ordinal))
             {
                 continue;
@@ -176,6 +178,13 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
 
             if (data.IsBsonDocument)
             {
+                if (isDeviceCreated &&
+                    (!TryGetUserId(data.AsBsonDocument, "PermAuthKeyId", out var eventKeyId) ||
+                     eventKeyId != permAuthKeyId))
+                {
+                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+                }
+
                 if (!TryGetUserId(data.AsBsonDocument, "UserId", out var documentOwner))
                 {
                     RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
@@ -188,6 +197,13 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
                 try
                 {
                     using var json = System.Text.Json.JsonDocument.Parse(data.AsString);
+                    if (isDeviceCreated &&
+                        (!json.RootElement.TryGetProperty("PermAuthKeyId", out var eventKey) ||
+                         !eventKey.TryGetInt64(out var eventKeyId) || eventKeyId != permAuthKeyId))
+                    {
+                        RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+                    }
+
                     var jsonOwner = 0L;
                     if (!json.RootElement.TryGetProperty("UserId", out var userId) ||
                         !userId.TryGetInt64(out jsonOwner))
