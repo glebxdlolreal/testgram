@@ -396,6 +396,7 @@ public sealed class StarGiftCollectibleService(
             StarGiftErrors.NotOwner();
         }
 
+        unique.EnsureMovable();
         return (gift, owner, unique);
     }
 
@@ -509,7 +510,8 @@ public sealed class StarGiftCollectibleService(
         var now = Now;
 
         var filter = Builders<UniqueStarGiftDocument>.Filter.Where(d => d.Id == unique.Id &&
-            d.OwnerUserId == unique.OwnerUserId && d.OwnerChannelId == unique.OwnerChannelId && !d.Burned);
+            d.OwnerUserId == unique.OwnerUserId && d.OwnerChannelId == unique.OwnerChannelId && !d.Burned &&
+            (d.IncidentHoldUntil == null || d.IncidentHoldUntil <= now));
         if (listed)
         {
             filter &= resaleStars.HasValue
@@ -601,6 +603,7 @@ public sealed class StarGiftCollectibleService(
             RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
         }
 
+        unique.EnsureMovable();
         var useTon = ton || unique.ResaleTonOnly;
         var price = useTon ? unique.ResellTon : unique.ResellStars;
         if (price <= 0)
@@ -782,7 +785,8 @@ public sealed class StarGiftCollectibleService(
                 StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
             }
 
-            if (unique!.Crafted)
+            if (unique!.IncidentHoldUntil > Now) StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
+            if (unique.Crafted)
             {
                 StarGiftErrors.Throw("STARGIFT_ALREADY_CRAFTED");
             }
@@ -825,6 +829,7 @@ public sealed class StarGiftCollectibleService(
             foreach (var (_, unique) in parts.OrderBy(p => p.Unique.Id))
             {
                 var result = await Uniques.UpdateOneAsync(d => d.Id == unique.Id && !d.Burned && !d.Crafted &&
+                    (d.IncidentHoldUntil == null || d.IncidentHoldUntil <= now) &&
                     d.OwnerUserId == input.UserId && d.OwnerChannelId == 0, Builders<UniqueStarGiftDocument>.Update.Set(d => d.Burned, true));
                 if (result.ModifiedCount != 1) StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");
                 claimed.Add(unique.Id);

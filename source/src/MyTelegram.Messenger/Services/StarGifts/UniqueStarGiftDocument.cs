@@ -51,6 +51,16 @@ public class UniqueStarGiftDocument
     // Transfer restrictions (from telelakel findings)
     public long TransferStars { get; set; }
     public int? TransferLockedUntil { get; set; }  // Unix timestamp - can't transfer before this date
+    // Separate from the catalogue cooldown; only set by quiesced incident maintenance.
+    [BsonIgnoreIfNull]
+    public long? IncidentHoldUntil { get; set; }
+
+    internal void EnsureMovable()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (IncidentHoldUntil is long until && until > now)
+            RpcErrors.RpcErrors400.StargiftTransferTooEarlyX.ThrowRpcError((int)Math.Min(int.MaxValue, until - now));
+    }
     public bool WasOnBlockchain { get; set; }      // If true, can't be used in first crafting slot
     public bool IsFromBlockchain { get; set; }     // Bot API 9.2+ - blockchain-assigned gift
 

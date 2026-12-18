@@ -47,7 +47,7 @@ public sealed class StarGiftOfferService(
             RpcErrors.RpcErrors400.StargiftSlugInvalid.ThrowRpcError();
         }
 
-        if (unique!.Burned || unique.OfferMinStars <= 0 || unique.OwnerUserId <= 0 || unique.OwnerUserId == input.UserId)
+        if (unique!.Burned || unique.IncidentHoldUntil > Now || unique.OfferMinStars <= 0 || unique.OwnerUserId <= 0 || unique.OwnerUserId == input.UserId)
         {
             StarGiftErrors.Throw("STARGIFT_OFFER_NOT_ALLOWED");
         }
@@ -173,6 +173,7 @@ public sealed class StarGiftOfferService(
             StarGiftErrors.OwnerInvalid();
         }
 
+        if (!decline) unique!.EnsureMovable();
         if ((await Offers.UpdateOneAsync(o => o.Id == offer.Id && !o.Resolved,
                 Builders<StarGiftOfferDocument>.Update.Set(o => o.Resolved, true))).ModifiedCount == 0)
         {

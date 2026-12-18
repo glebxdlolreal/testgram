@@ -285,6 +285,33 @@ public class StarGiftFlowTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Incident_hold_blocks_movement_and_craft_without_charging_or_consuming_inputs()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var db = mongo.Database;
+        var held = Gift(1);
+        held.IncidentHoldUntil = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600;
+        await Seed(db, held, Gift(2));
+        await StarsBalanceHelper.AddBalanceAsync(db, Owner, 100);
+        var service = Service(db);
+        var to = new TInputPeerUser { UserId = Buyer };
+        var error = await Should.ThrowAsync<RpcException>(() => service.TransferAsync(input, Ref(1), to, true, 20));
+        error.RpcError.Message.ShouldStartWith("STARGIFT_TRANSFER_TOO_EARLY_");
+        await Should.ThrowAsync<RpcException>(() => service.ResalePriceAsync(input, held.Slug, false));
+        await Should.ThrowAsync<RpcException>(() => service.CraftAsync(input, [Ref(2), Ref(1)]));
+        var stale = Gift(1);
+        stale.Id = held.Id;
+        await Should.ThrowAsync<RpcException>(() => service.MoveToBuyerAsync(stale, Buyer, 200));
+        (await Uniques(db).CountDocumentsAsync(d => d.OwnerUserId == Owner && !d.Burned)).ShouldBe(2);
+        (await StarsBalanceHelper.GetBalanceAsync(db, Owner)).ShouldBe(100);
+        await Uniques(db).UpdateOneAsync(d => d.Slug == held.Slug,
+            Builders<UniqueStarGiftDocument>.Update.Set(d => d.IncidentHoldUntil, 1L));
+        await service.TransferAsync(input, Ref(1), to, true, 20);
+        (await StarsBalanceHelper.GetBalanceAsync(db, Owner)).ShouldBe(80);
+        (await Uniques(db).Find(d => d.Slug == held.Slug).SingleAsync()).OwnerUserId.ShouldBe(Buyer);
+    }
+
+    [RequiresMongoDbFact]
     public async Task Paid_transfer_needs_a_form_and_only_debits_the_sender_once()
     {
         using var mongo = EmbeddedMongoServer.Start();
