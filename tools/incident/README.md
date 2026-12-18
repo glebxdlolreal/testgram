@@ -13,6 +13,8 @@ A craft also requires `consumed` (all still-burned slugs) and `result`
 (the reused slug, null on failure). Do not infer membership from time alone.
 A successful craft reuses an existing ID. Never reinstate just one of its
 materials. Only a reviewed "confirmed" case is eligible for apply.
+Snapshot recovery keeps the live issuance counters and incident hold. Simple
+transfers reject later edits, including new sale listings and theme assignments.
 
     python3 tools/incident/collectibles.py dry-run CASE --database TARGET --snapshot-db HISTORICAL
 

@@ -183,11 +183,25 @@ def plan_group(db, source, case):
         require((not current_saved and current.get("Burned")) or
                 (current_saved and not current.get("Burned") and owner(current_saved) == owner(current)),
                 "Invalid current saved gift")
+        # Later upgrades advance issuance for every gift of this type. Neither
+        # a transfer nor a craft reversal may rewind the catalogue or a hold.
         restored = dict(original)
-        if "IncidentHoldUntil" in current:
-            restored["IncidentHoldUntil"] = current["IncidentHoldUntil"]
-        else:
-            restored.pop("IncidentHoldUntil", None)
+        for field in ("AvailabilityIssued", "AvailabilityTotal", "IncidentHoldUntil"):
+            if field in current:
+                restored[field] = current[field]
+            else:
+                restored.pop(field, None)
+        if case["kind"] == "transfer":
+            # Only MoveCollectibleAsync's ownership and cleared fields may differ.
+            # A new listing, theme or unrelated edit needs separate review.
+            expected = dict(restored, OwnerUserId=current["OwnerUserId"],
+                            OwnerChannelId=current["OwnerChannelId"])
+            for field, cleared in (("ResellStars", 0), ("ResellTon", 0), ("ResaleTonOnly", False),
+                                   ("Until", None), ("ThemePeerType", None), ("ThemePeerId", None),
+                                   ("ThemeOwnerUserId", None)):
+                if field in current or field in expected:
+                    expected[field] = cleared
+            require(expected == current, "Later change to transferred collectible")
         add(UNIQUE, current, restored)
 
     require(len(type_ids) == 1 and crafted <= 1, "Inconsistent craft group")
