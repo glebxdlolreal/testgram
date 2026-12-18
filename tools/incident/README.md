@@ -27,3 +27,22 @@ With one operator, use `apply` in place of `dry-run` and append
 same digest. Repeat apply must return zero pending changes. Keep writers stopped
 until every step verifies. Resume an interrupted apply only with the same case
 and digest. Resolve conflicting states separately; never delete a journal.
+
+## Temporary holds and permanent retirement
+
+Use `containment.py dry-run CASE --database TARGET` with the same target URI,
+backup, private output, digest, apply/verify and writer-freeze rules above.
+Each JSON file covers one object. Include an independent evidence reference
+in `evidence` and a `classification` of `suspected` or `confirmed`.
+
+* `kind: hold` requires `slug`, current numeric `owner` and `channel` (0 for
+  a personal gift), and absolute Unix seconds `until` within the next 24 hours.
+  Only movement is restricted. Expiry needs no write. Never renew on retry.
+* `kind: retire` requires a **confirmed** compromise and numeric permanent
+  `key`. Never paste this identifier into tickets or command arguments.
+  Retirement denies messenger authorization even after a fresh login.
+  Separately revoke active sessions via the normal authorization service and
+  verify vendor-managed routes. Registry retirement cannot evict vendor caches.
+
+Verification checks the full original document plus the requested changes.
+Verify immediately while quiesced. Later unrelated edits will report drift.
