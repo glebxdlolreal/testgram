@@ -81,3 +81,28 @@ projection catch-up, inspect before retry, then rerun apply with the same
 case and digest to close the journal. Run `Mode=verify` with the digest.
 Neither a submitted command nor inactive projections prove vendor cache
 eviction; check subsequent requests and remaining temporary keys separately.
+
+## Profile and primary username correction
+
+Use a one-off command server with the same configuration, a quiesced application,
+and only one operator. Back up first. Supply `--IncidentAccount:Mode=dry-run`
+and `--IncidentAccount:Case=/private/case.json`. The file contains integer
+`User`, integer `Event` (the user aggregate's UserNameUpdatedEvent or
+UserProfileUpdatedEvent, not the reservation event), `Evidence` and
+`Classification`. Protect stdout: it contains both profile states. Confirm
+the account, timeline, prior rights and current name ownership independently.
+The case must say `confirmed` before the final review and digest calculation.
+
+Use `Mode=apply` with `--IncidentAccount:Digest=...` and
+`--IncidentAccount:Attestation=...` identifying the review and writer freeze.
+Each invocation executes at most one domain command. Exit 3 means check the
+event and projection and rerun with identical arguments. Reservation precedes
+renaming; the old reservation is released last and only for its recorded owner.
+Exit 0 from apply means the journal is closed. Run `Mode=verify` with the
+same case and digest. On error inspect the journal and event history; never
+delete the journal to force a retry. Recheck caches and client views after restart.
+
+This mode handles an existing editable slot without reordering collectibles.
+It refuses Fragment conflicts, deleted accounts and intervening changes to
+the same fields. It does not restore login credentials, deleted documents,
+photo bodies, removed collectible slots or channel usernames.
