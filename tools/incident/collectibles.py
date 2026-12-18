@@ -6,7 +6,7 @@ import os
 import sys
 import time
 
-from bson import BSON, json_util
+from bson import BSON, Int64, json_util
 from pymongo import MongoClient
 from pymongo.write_concern import WriteConcern
 
@@ -45,13 +45,42 @@ def read_group(db, slugs):
     return groups
 
 
-EVENT_CASES = ("self-craft-transfer", "incoming-transfer")
+EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer")
+
+
+def upgrade_links(db, gift, uid, msg, peer, notice_date):
+    """Prove both sides of a non-auction upgrade from another user's gift."""
+    messages = "eventflow-messagereadmodel"
+    other = one(db, messages, {"OwnerPeerId": peer, "SenderPeerId": uid,
+                               "SenderMessageId": msg, "Out": False, "Date": notice_date,
+                               "MessageAction.Upgrade": True, "MessageAction.Gift.Slug": gift["Slug"],
+                               "MessageAction.Gift._id": gift["UniqueId"]})
+    original = one(db, messages, {"OwnerPeerId": uid, "SenderPeerId": peer, "Out": False,
+                                  "MessageAction.UpgradeMsgId": msg, "MessageAction.Upgraded": True})
+    action = original["MessageAction"]
+    require(original["Date"] <= gift["Date"] and gift["FromUserId"] == peer != uid and
+            gift["OriginalRecipientUserId"] == uid and action["Saved"] and
+            not action.get("Refunded") and not action.get("Converted") and
+            not action["Gift"].get("Auction") and action["Gift"]["_id"] == gift["GiftId"] and
+            action["Gift"]["Stars"] == gift["InitialSaleStars"] > 0 and
+            min(other["MessageId"], original["MessageId"], original["SenderMessageId"]) > 0,
+            "Inconsistent original gift or upgrade")
+    require(not db[SAVED].find_one({"$or": [
+        {"SenderMessageOwnerId": peer, "SenderMessageId": other["MessageId"]},
+        {"OwnerUserId": uid, "MessageId": original["MessageId"]},
+        {"OwnerUserId": uid, "UpgradedFromMessageId": original["MessageId"]},
+        {"UpgradedFromSenderOwnerId": peer, "UpgradedFromSenderMessageId": original["SenderMessageId"]}]}),
+        "Upgrade reference conflict")
+    return dict(FromUserId=Int64(0), Date=gift["Date"], MessagePeerUserId=peer, SenderMessageOwnerId=peer,
+                SenderMessageId=other["MessageId"], GiftNum=None,
+                UpgradedFromMessageId=original["MessageId"], UpgradedFromSenderOwnerId=peer,
+                UpgradedFromSenderMessageId=original["SenderMessageId"])
 
 
 def plan_delivery(db, case):
     """Re-anchor an intact gift using its actual delivery event."""
-    from bson import Int64
     incoming = case["kind"] == "incoming-transfer"
+    upgrade = case["kind"] == "upgrade-transfer"
     slug, = case["slugs"]
     ids = case["events"]
     require(case["evidence"].strip() and len(ids) >= 2 and ids == sorted(set(ids)) and
@@ -61,7 +90,7 @@ def plan_delivery(db, case):
     gift, = live[UNIQUE].values()
     saved, = live[SAVED].values()
     require(owner(gift) == owner(saved) and owner(gift)[1] == 0 and saved["IsUnique"] and
-            (incoming or gift["Crafted"]) and not gift["Burned"] and not gift["IsFromBlockchain"] and
+            (incoming or gift["Crafted"] == (not upgrade)) and not gift["Burned"] and not gift["IsFromBlockchain"] and
             not gift["WasOnBlockchain"] and not gift["ThemePeerId"] and not gift["ResellStars"] and
             not gift["ResellTon"] and not saved["Stars"] and not saved["PinnedToTop"] and
             saved["RandomId"] == gift["UniqueId"] and saved["GiftId"] == gift["GiftId"],
@@ -76,18 +105,23 @@ def plan_delivery(db, case):
         obj = action["Gift"]
         sender = item["SenderPeer"]["PeerId"]
         recipient = item["ToPeer"]["PeerId"]
+        owner_id = sender if upgrade and previous is None else recipient
         require(sender == data["RequestInfo"]["UserId"] == item["OwnerPeer"]["PeerId"] and
-                recipient == obj["OwnerId"]["UserId"] and not action.get("ResaleAmount") and
+                owner_id == obj["OwnerId"]["UserId"] and not action.get("ResaleAmount") and
                 not action.get("FromOffer") and not action.get("Refunded") and
                 obj["Id"] == gift["UniqueId"] and obj["GiftId"] == gift["GiftId"] and
                 obj["Num"] == gift["Num"] and obj["Slug"] == slug and
                 bool(obj.get("Crafted")) == gift["Crafted"], "Inconsistent chain")
         if previous is None:
-            require(action.get("Saved") and recipient == case["owner"], "Invalid original recipient")
+            require(action.get("Saved") and owner_id == case["owner"], "Invalid original recipient")
             if incoming:
                 require(action.get("Transferred") and not action.get("TransferStars") and sender != recipient
                         and action["FromId"]["UserId"] == sender and not action.get("Craft")
                         and item["Date"] >= gift["Date"], "Invalid incoming transfer")
+            elif upgrade:
+                require(action.get("Upgrade") and not action.get("Craft") and not action.get("Transferred")
+                        and not action.get("PrepaidUpgrade") and 0 <= item["Date"] - gift["Date"] <= 1
+                        and not saved.get("IsAuction"), "Invalid original upgrade")
             else:
                 require(action.get("Craft") and sender == recipient and
                         item["Date"] == gift["Date"], "Invalid original delivery")
@@ -101,7 +135,7 @@ def plan_delivery(db, case):
                 departure = item["Date"]
             require(action.get("Transferred") and previous == sender and sender != recipient and
                     obj["Attributes"] == attrs and not action.get("TransferStars"), "Transfer chain broken")
-        previous = recipient
+        previous = owner_id
     require(previous == saved["OwnerUserId"] != case["owner"] and
             item["RandomId"] == saved["MessageRandomId"] and item["MessageId"] == saved["SenderMessageId"] and
             saved["SenderMessageOwnerId"] == sender and saved["Date"] == item["Date"], "Later movement")
@@ -112,6 +146,9 @@ def plan_delivery(db, case):
     if incoming:
         anchor.update({"Out": False, "SenderPeerId": originator, "SenderMessageId": original["MessageId"],
                        "MessageAction.Transferred": True, "Date": original["Date"]})
+    elif upgrade:
+        anchor.update({"Out": True, "MessageId": original["MessageId"], "Date": original["Date"],
+                       "ToPeerId": original["ToPeer"]["PeerId"], "MessageAction.Upgrade": True})
     else:
         anchor.update({"MessageId": original["MessageId"], "MessageAction.Craft": True})
     msg = one(db, "eventflow-messagereadmodel", anchor)["MessageId"]
@@ -132,6 +169,8 @@ def plan_delivery(db, case):
                     MessageRandomId=Int64(original["RandomId"]), SenderMessageId=original["MessageId"] if incoming else 0,
                     SenderMessageOwnerId=originator if incoming else Int64(0),
                     Stars=Int64(0 if incoming else gift["InitialSaleStars"]), Saved=True, Date=original["Date"])
+    if upgrade:
+        restored.update(upgrade_links(db, gift, uid, msg, Int64(original["ToPeer"]["PeerId"]), original["Date"]))
     return dict(case=case, scope={k: list(v.values()) for k, v in live.items()},
                 steps=[dict(name=UNIQUE, before=gift, after=dict(gift, OwnerUserId=uid)),
                        dict(name=SAVED, before=saved, after=restored)])

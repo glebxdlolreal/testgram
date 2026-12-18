@@ -47,6 +47,16 @@ The sender and recipient have independent message numbers. Never substitute
 the sender's number for a missing inbox record. Confirm the original saved
 visibility and check all intervening events before approving the digest.
 
+For an intact personal gift upgraded by the original recipient, use
+`kind: upgrade-transfer`, the upgrading user as `owner`, and `events` starting
+with the outbox upgrade notice followed by every free transfer. This covers
+ordinary gifts from another user, not auctions or prepaid upgrades. The original
+incoming message must point to the upgrade notice, and both copies of the notice
+must exist. The original gift date comes from the unique record: its service
+message may be created in the next second. As with other event cases, confirm
+visibility, pins and historical collection membership independently. Do not
+combine this with a snapshot recovery for the same slug.
+
 ## Temporary holds and permanent retirement
 
 Use `containment.py dry-run CASE --database TARGET` with the same target URI,
