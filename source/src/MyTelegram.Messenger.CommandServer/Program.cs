@@ -16,8 +16,13 @@ using Serilog.Sinks.SystemConsole.Themes;
 using MyTelegramConsts = MyTelegram.MyTelegramConsts;
 
 // Offline registry maintenance needs only MongoDB. Never initialize or run a service host.
-var maintenance = new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build()
-    .GetSection(MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.SectionName);
+var configuration = new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build();
+var recovery = configuration.GetSection("IncidentPaidMessages");
+if (recovery.Exists())
+{
+    return await MyTelegram.Messenger.CommandServer.Maintenance.IncidentPaidMessagesCommand.RunAsync(recovery);
+}
+var maintenance = configuration.GetSection(MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.SectionName);
 if (maintenance.Exists())
 {
     return await MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.RunAsync(maintenance);

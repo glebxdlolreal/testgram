@@ -6,6 +6,26 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 public static class StarsBalanceHelper
 {
+    // Offline compensation only. A crash after the debit but before the journal advances
+    // must leave a receipt in the same atomic write as the balance change.
+    internal static async Task<bool> ApplyRecoveryDeltaAsync(IMongoDatabase db, BsonDocument before,
+        long delta, string receipt)
+    {
+        var balance = before["Balance"].ToInt64();
+        if (delta == 0 || checked(balance + delta) < 0) return false;
+        await WalletIndexes.EnsureAsync(db);
+        var filter = new BsonDocument
+        {
+            { "UserId", before["UserId"] }, { "_id", before["_id"] },
+            { "Balance", new BsonDocument { { "$eq", balance }, { "$gte", Math.Max(0L, -delta) } } },
+            { "RecoveryReceipts", new BsonDocument("$ne", receipt) },
+            { "$expr", new BsonDocument("$eq", new BsonArray { "$$ROOT", new BsonDocument("$literal", before) }) }
+        };
+        var result = await db.GetCollection<BsonDocument>("star-balances").UpdateOneAsync(filter,
+            Builders<BsonDocument>.Update.Inc("Balance", delta).AddToSet("RecoveryReceipts", receipt));
+        return result.ModifiedCount == 1;
+    }
+
     public static async Task<TStarsAmount> GetRevenueAmountAsync(IMongoDatabase db, long userId)
     {
         var filter = Builders<BsonDocument>.Filter.Eq("UserId", userId) &
