@@ -17,7 +17,7 @@ public sealed class SessionAuthorizationPolicy(IAuthKeyBindingGuard guard, RpcFe
         // These methods either have no account access or enforce login proofs themselves.
         if (input.UserId != 0 && inner is not (AuthApi.RequestSendCode or AuthApi.RequestSignIn
             or AuthApi.RequestResendCode or AuthApi.RequestCancelCode or AuthApi.RequestCheckPassword
-            or MyTelegram.Schema.Account.RequestGetPassword or AuthApi.RequestLogOut))
+            or MyTelegram.Schema.Account.RequestGetPassword))
             await guard.EnsureActiveAsync(input.PermAuthKeyId, input.UserId);
 
         await features.CheckAsync(input, request);

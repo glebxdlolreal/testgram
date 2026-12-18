@@ -14,6 +14,7 @@ using Moq;
 using MyTelegram.Messenger.Handlers;
 using MyTelegram.Messenger.Handlers.LatestLayer.Feed;
 using MyTelegram.Messenger.Services.AppConfig;
+using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Schema;
@@ -26,6 +27,22 @@ public class RpcFeaturePolicyTests
 {
     private readonly IRequestInput _input = Mock.Of<IRequestInput>(i => i.UserId == 42);
     private readonly Mock<IUserAppService> _users = new(MockBehavior.Strict);
+
+    [Fact]
+    public async Task Revoked_session_cannot_mint_future_tokens_through_wrapped_logout()
+    {
+        var features = new RpcFeaturePolicy(Mock.Of<IAppConfigHelper>(), _users.Object,
+            Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IStarsPurchaseGate>());
+        var guard = new Mock<IAuthKeyBindingGuard>(MockBehavior.Strict);
+        var input = Mock.Of<IRequestInput>(i => i.UserId == 42 && i.PermAuthKeyId == 11 && i.AuthKeyId == 12);
+        guard.Setup(g => g.EnsureActiveAsync(11, 42, It.IsAny<CancellationToken>()))
+            .Returns(() => { RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError(); return Task.CompletedTask; });
+        var policy = new SessionAuthorizationPolicy(guard.Object, features);
+        var logout = new RequestInvokeWithoutUpdates { Query = new Schema.Auth.RequestLogOut() };
+        await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input, logout).AsTask());
+        await policy.CheckAsync(input, new Schema.Auth.RequestSendCode());
+        guard.Verify(g => g.EnsureActiveAsync(11, 42, It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     [Fact]
     public async Task Dispatch_checks_inner_requests_and_reloads_permissions()
