@@ -45,7 +45,80 @@ def read_group(db, slugs):
     return groups
 
 
+def plan_self_craft(db, case):
+    """Re-anchor an intact, previously self-crafted gift using its actual delivery event."""
+    from bson import Int64
+    slug, = case["slugs"]
+    ids = case["events"]
+    require(case["evidence"].strip() and len(ids) >= 2 and ids == sorted(set(ids)) and
+            all(type(i) is int and i > 0 for i in ids), "Ordered craft and transfer events required")
+    live = read_group(db, [slug])
+    require(not live[SETS] and not live[THEMES], "Linked theme or collection")
+    gift, = live[UNIQUE].values()
+    saved, = live[SAVED].values()
+    require(owner(gift) == owner(saved) and owner(gift)[1] == 0 and saved["IsUnique"] and
+            gift["Crafted"] and not gift["Burned"] and not gift["IsFromBlockchain"] and
+            not gift["WasOnBlockchain"] and not gift["ThemePeerId"] and not gift["ResellStars"] and
+            not gift["ResellTon"] and not saved["Stars"] and not saved["PinnedToTop"] and
+            saved["RandomId"] == gift["UniqueId"] and saved["GiftId"] == gift["GiftId"],
+            "Not an intact personal gift")
+    previous = None
+    for i in ids:
+        event = one(db, "eventflow.events", {"_id": i})
+        require(json.loads(event["Metadata"])["event_name"] == "OutboxMessageCreatedEvent", "Wrong event")
+        data = json.loads(event["Data"])
+        item = data["OutboxMessageItem"]
+        action = item["MessageAction"]
+        obj = action["Gift"]
+        sender = item["SenderPeer"]["PeerId"]
+        recipient = item["ToPeer"]["PeerId"]
+        require(sender == data["RequestInfo"]["UserId"] == item["OwnerPeer"]["PeerId"] and
+                recipient == obj["OwnerId"]["UserId"] and not action.get("ResaleAmount") and
+                not action.get("FromOffer") and not action.get("Refunded") and
+                obj["Id"] == gift["UniqueId"] and obj["GiftId"] == gift["GiftId"] and
+                obj["Num"] == gift["Num"] and obj["Slug"] == slug and obj["Crafted"], "Inconsistent chain")
+        if previous is None:
+            require(action.get("Craft") and action.get("Saved") and sender == recipient == case["owner"] and
+                    item["Date"] == gift["Date"], "Invalid original delivery")
+            original = item
+            attrs = obj["Attributes"]
+            require(len(attrs) == len(gift["Attributes"]) > 0 and all(
+                a.get("Name") == b.get("Name") and a.get("Document", {}).get("Id") == b.get("DocumentId")
+                for a, b in zip(attrs, gift["Attributes"])), "Attributes changed")
+        else:
+            if previous == case["owner"] and i == ids[1]:
+                departure = item["Date"]
+            require(action.get("Transferred") and previous == sender and sender != recipient and
+                    obj["Attributes"] == attrs and not action.get("TransferStars"), "Transfer chain broken")
+        previous = recipient
+    require(previous == saved["OwnerUserId"] != case["owner"] and
+            item["RandomId"] == saved["MessageRandomId"] and item["MessageId"] == saved["SenderMessageId"] and
+            saved["SenderMessageOwnerId"] == sender and saved["Date"] == item["Date"], "Later movement")
+    uid = Int64(case["owner"])
+    msg = original["MessageId"]
+    one(db, "eventflow-userreadmodel", {"UserId": uid, "IsDeleted": {"$ne": True}, "Bot": False})
+    one(db, "eventflow-messagereadmodel", {"OwnerPeerId": uid, "MessageId": msg,
+        "MessageAction.Craft": True, "MessageAction.Gift.Slug": slug, "MessageAction.Gift._id": gift["UniqueId"]})
+    require(not db[SAVED].find_one({"$or": [{"OwnerUserId": uid, "MessageId": msg},
+            {"MessageRandomId": original["RandomId"]}]}) and not db[SETS].find_one({"$or": [
+            {"OwnerUserId": uid, "Items.MsgId": msg},
+            {"OwnerUserId": previous, "Items.MsgId": saved["MessageId"]}]}), "Message reference conflict")
+    # Prior offers while the confirmed original owner held the gift do not accompany its movement.
+    since = {"$gte": departure}
+    for name in ("star-transactions", "ton-transactions"):
+        require(not db[name].find_one({"Date": since, "$or": [{"StargiftSlug": slug}, {"Gift.Slug": slug}]}),
+                "Review related payments separately")
+    restored = dict(saved, OwnerUserId=uid, FromUserId=uid, MessageId=msg, MessagePeerUserId=uid,
+                    MessageRandomId=Int64(original["RandomId"]), SenderMessageId=0, SenderMessageOwnerId=Int64(0),
+                    Stars=Int64(gift["InitialSaleStars"]), Saved=True, Date=original["Date"])
+    return dict(case=case, scope={k: list(v.values()) for k, v in live.items()},
+                steps=[dict(name=UNIQUE, before=gift, after=dict(gift, OwnerUserId=uid)),
+                       dict(name=SAVED, before=saved, after=restored)])
+
+
 def plan_group(db, source, case):
+    if case["kind"] == "self-craft-transfer":
+        return plan_self_craft(db, case)
     slugs = sorted(case["slugs"])
     require(slugs and all(isinstance(x, str) and x for x in slugs) and
             len(slugs) == len(set(slugs)) <= 4, "Expected one transfer or one craft group")
@@ -199,14 +272,20 @@ def main():
     parser.add_argument("mode", choices=["dry-run", "apply", "verify"])
     parser.add_argument("case_file")
     parser.add_argument("--database", required=True)
-    parser.add_argument("--snapshot-db", required=True)
+    parser.add_argument("--snapshot-db")
     parser.add_argument("--digest")
     parser.add_argument("--attestation")
     args = parser.parse_args()
     with open(args.case_file, encoding="utf8") as f:
         case = json.load(f)
-    with MongoClient(os.environ["INCIDENT_MONGO_URI"]) as target, MongoClient(os.environ["SNAPSHOT_MONGO_URI"]) as source:
-        sha, plan, count = execute(target[args.database], source[args.snapshot_db], case, args.mode,
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        target = stack.enter_context(MongoClient(os.environ["INCIDENT_MONGO_URI"]))
+        source = None
+        if case["kind"] != "self-craft-transfer":
+            require(args.snapshot_db, "Snapshot required")
+            source = stack.enter_context(MongoClient(os.environ["SNAPSHOT_MONGO_URI"]))[args.snapshot_db]
+        sha, plan, count = execute(target[args.database], source, case, args.mode,
                                    args.digest, args.attestation)
         print(json_util.dumps(dict(digest=sha, pending=count, plan=plan if args.mode == "dry-run" else None),
                               json_options=json_util.CANONICAL_JSON_OPTIONS))

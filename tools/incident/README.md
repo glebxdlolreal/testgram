@@ -28,6 +28,15 @@ same digest. Repeat apply must return zero pending changes. Keep writers stopped
 until every step verifies. Resume an interrupted apply only with the same case
 and digest. Resolve conflicting states separately; never delete a journal.
 
+For a previously self-crafted personal gift still intact after free transfers,
+`kind: self-craft-transfer` can instead use the original delivery event. Omit
+the snapshot and supply `owner`, one slug, and `events` (ordered EventFlow IDs:
+the original self-craft, then every outgoing transfer through the current
+owner). Check for intervening operations independently. This retains the current
+saved document ID and restores the original message anchor and issuance value.
+It cannot reconstruct lost collection membership or past chat themes. Do not
+use for sales, destroyed gifts, or an intervening change to the attributes.
+
 ## Temporary holds and permanent retirement
 
 Use `containment.py dry-run CASE --database TARGET` with the same target URI,
