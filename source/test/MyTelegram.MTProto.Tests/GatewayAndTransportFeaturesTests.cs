@@ -367,6 +367,7 @@ public class GatewayAndTransportFeaturesTests
             sessionStore,
             messageIdHelper,
             Options.Create(new MyTelegramGatewayServerOption { ThisDcId = 2, HttpWaitTimeoutMs = 5000 }),
+            Mock.Of<IGatewayKeyGuard>(),
             NullLogger<MtProtoHttpMiddleware>.Instance);
 
         var reqBody = new byte[20 + 8];
@@ -415,6 +416,7 @@ public class GatewayAndTransportFeaturesTests
             sessionStore,
             new MessageIdHelper(),
             Options.Create(new MyTelegramGatewayServerOption { ThisDcId = 2, HttpWaitTimeoutMs = 5000 }),
+            Mock.Of<IGatewayKeyGuard>(),
             NullLogger<MtProtoHttpMiddleware>.Instance);
 
         var reqBody = new byte[40];

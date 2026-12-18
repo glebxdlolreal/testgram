@@ -5,6 +5,7 @@ public class ClientDataSender(
     ILogger<ClientDataSender> logger,
     IMessageQueueProcessor<ClientDisconnectedEvent> messageQueueProcessor,
     IMtpMessageEncoder messageEncoder,
+    IGatewayKeyGuard guard,
     IMtProtoHttpSessionStore? httpSessionStore = null)
     : IClientDataSender, ITransientDependency
 {
@@ -90,7 +91,9 @@ public class ClientDataSender(
 
     public int EncodeData(EncryptedMessageResponse data, ClientData d, Memory<byte> encodedBytes)
     {
-        return messageEncoder.Encode(d, data, encodedBytes.Span);
+        // A TCP or WebSocket response could already be queued at revocation.
+        var error = guard.CheckResponse(data);
+        return messageEncoder.Encode(d, error.IsEmpty ? data : data with { Data = error }, encodedBytes.Span);
     }
 
     public int EncodeData(UnencryptedMessageResponse data, ClientData d, Memory<byte> encodedBytes)

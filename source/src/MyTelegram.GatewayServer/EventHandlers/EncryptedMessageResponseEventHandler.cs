@@ -4,11 +4,18 @@ namespace MyTelegram.GatewayServer.EventHandlers;
 
 public class EncryptedMessageResponseEventHandler(
     IClientDataSender clientDataSender,
+    IGatewayKeyGuard guard,
     MtProtoLayerProxy? layerProxy = null)
     : IEventHandler<EncryptedMessageResponse>, ITransientDependency
 {
     public async Task HandleEventAsync(EncryptedMessageResponse eventData)
     {
+        if (!guard.CheckResponse(eventData).IsEmpty)
+        {
+            eventData.MemoryOwner?.Dispose();
+            return;
+        }
+
         var outbound = layerProxy != null
             ? await layerProxy.TransformServerToClientAsync(eventData).ConfigureAwait(false)
             : eventData;

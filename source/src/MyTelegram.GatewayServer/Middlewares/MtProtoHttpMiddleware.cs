@@ -17,6 +17,7 @@ public sealed class MtProtoHttpMiddleware(
     IMtProtoHttpSessionStore httpSessionStore,
     IMessageIdHelper messageIdHelper,
     IOptions<MyTelegramGatewayServerOption> options,
+    IGatewayKeyGuard guard,
     ILogger<MtProtoHttpMiddleware> logger) : IMiddleware
 {
     private const int MaxHttpBodyBytes = 1024 * 1024 * 2; // 2 MiB max single HTTP MTProto POST
@@ -68,6 +69,13 @@ public sealed class MtProtoHttpMiddleware(
         }
 
         var authKeyId = BinaryPrimitives.ReadInt64LittleEndian(body);
+        var error = authKeyId == 0 ? ReadOnlyMemory<byte>.Empty : guard.Check(authKeyId);
+        if (!error.IsEmpty)
+        {
+            context.Response.ContentType = "application/octet-stream";
+            await context.Response.Body.WriteAsync(error, context.RequestAborted);
+            return;
+        }
         IMtpMessage mtpMessage;
         try
         {
@@ -160,8 +168,11 @@ public sealed class MtProtoHttpMiddleware(
             {
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = "application/octet-stream";
-                context.Response.ContentLength = encryptedResponse.Data.Length;
-                await context.Response.Body.WriteAsync(encryptedResponse.Data, context.RequestAborted).ConfigureAwait(false);
+                error = guard.Check(authKeyId);
+                if (error.IsEmpty) error = guard.CheckResponse(encryptedResponse);
+                var payload = error.IsEmpty ? encryptedResponse.Data : error;
+                context.Response.ContentLength = payload.Length;
+                await context.Response.Body.WriteAsync(payload, context.RequestAborted).ConfigureAwait(false);
             }
             finally
             {

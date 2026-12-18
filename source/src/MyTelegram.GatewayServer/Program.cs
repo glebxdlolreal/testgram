@@ -97,7 +97,7 @@ if (!string.IsNullOrWhiteSpace(redisConfig))
     }
 }
 
-// Optional MongoDB read-model database for loading pre-existing permanent auth keys & device layers
+// The gateway requires MongoDB for the revocation filter.
 var mongoConn = builder.Configuration.GetConnectionString("Default");
 var mongoDbName = appConfig?.ReadModelDatabaseName ?? appConfig?.DatabaseName;
 if (!string.IsNullOrWhiteSpace(mongoConn) && !string.IsNullOrWhiteSpace(mongoDbName))
@@ -115,6 +115,10 @@ if (!string.IsNullOrWhiteSpace(mongoConn) && !string.IsNullOrWhiteSpace(mongoDbN
     }
 }
 
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<GatewayKeyGuard>();
+builder.Services.AddSingleton<IGatewayKeyGuard>(sp => sp.GetRequiredService<GatewayKeyGuard>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayKeyGuard>());
 builder.Services.AddHostedService<EncryptedDataProcessorBackgroundService>();
 builder.Services.AddHostedService<UnencryptedDataProcessorBackgroundService>();
 builder.Services.AddHostedService<ClientDisconnectedDataProcessorBackgroundService>();
