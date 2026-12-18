@@ -33,13 +33,16 @@ internal sealed class ResetAuthorizationHandler(
         }
 
         var deviceReadModel = await queryProcessor.ProcessAsync(new GetDeviceByHashQuery(input.UserId, obj.Hash));
-        if (deviceReadModel == null || deviceReadModel.PermAuthKeyId == input.PermAuthKeyId)
+        if (obj.Hash == 0 || deviceReadModel is not { IsActive: true } ||
+            deviceReadModel.UserId != input.UserId || deviceReadModel.PermAuthKeyId == 0 ||
+            deviceReadModel.PermAuthKeyId == input.PermAuthKeyId)
         {
-            logger.LogWarning("Cannot find target device data, userId: {UserId}, hash: {Hash}", input.UserId, obj.Hash);
+            logger.LogWarning("Invalid target device for user {UserId}", input.UserId);
             RpcErrors.RpcErrors400.HashInvalid.ThrowRpcError();
         }
 
-        await eventBus.PublishAsync(new UnRegisterAuthKeyEvent(deviceReadModel!.PermAuthKeyId, input.UserId));
+        // Publish before hiding the device so a failed publication can be retried by hash.
+        await eventBus.PublishAsync(new SessionRevokedEvent(input.PermAuthKeyId, input.UserId, [deviceReadModel!.PermAuthKeyId]));
         var command = new UnRegisterDeviceForAuthKeyCommand(
             DeviceId.Create(deviceReadModel.PermAuthKeyId),
             deviceReadModel.PermAuthKeyId,

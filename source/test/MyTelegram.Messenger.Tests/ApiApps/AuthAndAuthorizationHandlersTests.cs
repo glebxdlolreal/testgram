@@ -276,6 +276,48 @@ public class AuthAndAuthorizationHandlersTests
         hashEx.RpcError.Message.ShouldBe("HASH_INVALID");
     }
 
+    [Theory]
+    [InlineData(2010001, 301, true, 777, true)]
+    [InlineData(2010002, 301, true, 777, false)]
+    [InlineData(2010001, 200, true, 777, false)]
+    [InlineData(2010001, 301, false, 777, false)]
+    [InlineData(2010001, 0, true, 777, false)]
+    [InlineData(2010001, 301, true, 0, false)]
+    public async Task ResetAuthorization_revokes_only_another_active_session_of_the_caller(
+        long owner, long key, bool active, long hash, bool allowed)
+    {
+        var input = CreateInput(2010001);
+        var device = Mock.Of<IDeviceReadModel>(d => d.UserId == owner && d.PermAuthKeyId == key &&
+                                                    d.IsActive == active && d.Hash == hash);
+        var qp = new Mock<IQueryProcessor>();
+        qp.Setup(x => x.ProcessAsync(new GetDeviceByHashQuery(input.UserId, hash), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(device);
+        var commands = new Mock<ICommandBus>();
+        var events = new Mock<IEventBus>();
+        var handler = new MyTelegram.Messenger.Handlers.LatestLayer.Account.ResetAuthorizationHandler(
+            commands.Object, qp.Object, new Mock<IObjectMessageSender>().Object,
+            NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Account.ResetAuthorizationHandler>.Instance,
+            events.Object);
+        var request = new RequestResetAuthorization { Hash = hash };
+        if (!allowed)
+        {
+            var error = await Should.ThrowAsync<RpcException>(() => InvokeAsync(handler, input, request));
+            error.RpcError.Message.ShouldBe("HASH_INVALID");
+            events.Verify(x => x.PublishAsync(It.IsAny<SessionRevokedEvent>(), It.IsAny<string?>()), Times.Never);
+            commands.Verify(x => x.PublishAsync(It.IsAny<UnRegisterDeviceForAuthKeyCommand>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+            return;
+        }
+
+        ((TRpcResult)await InvokeAsync(handler, input, request)).Result.ShouldBeOfType<TBoolTrue>();
+        events.Verify(x => x.PublishAsync(It.Is<SessionRevokedEvent>(e =>
+            e.UserId == input.UserId && e.PermAuthKeyId == input.PermAuthKeyId &&
+            e.RevokedPermAuthKeyIdList.Count == 1 && e.RevokedPermAuthKeyIdList[0] == key),
+            It.IsAny<string?>()), Times.Once);
+        commands.Verify(x => x.PublishAsync(It.Is<UnRegisterDeviceForAuthKeyCommand>(c => c.PermAuthKeyId == key),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static RequestInput CreateInput(long userId = 0) => new(
         ConnectionId: "conn-1",
         ConnectionType: default,
