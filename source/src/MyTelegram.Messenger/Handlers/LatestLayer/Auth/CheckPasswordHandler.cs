@@ -28,6 +28,7 @@ internal sealed class CheckPasswordHandler(
         // no account context for a fresh auth key). The SRP session is scoped to the
         // destination account, and the binding guard prevents an active key from moving
         // to a different account. Do not reject a valid login solely on stale context.
+        await authKeyBindingGuard.EnsurePasswordContextAsync(input.PermAuthKeyId, userId.Value, requirePending: true);
         await LoginAttemptLimit.CheckAsync(redis, input.PermAuthKeyId, "password", 5, 60);
         await LoginAttemptLimit.CheckAsync(redis, userId.Value, "account-password", 10, 600);
         var ok = await twoFactorService.VerifySrpAsync(userId!.Value, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());

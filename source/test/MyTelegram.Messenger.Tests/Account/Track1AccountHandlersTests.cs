@@ -552,15 +552,22 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         ]);
         await guard.ClaimVerifiedOwnershipAsync(key, user);
         await guard.EnsureActiveAsync(key, user);
+        await guard.EnsurePasswordContextAsync(key, user, false);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsurePasswordContextAsync(key, user, true));
         await Should.ThrowAsync<RpcException>(() => guard.EnsureActiveAsync(key, user + 1));
         await keys.UpdateOneAsync(new BsonDocument("_id", "authkey-a"), Builders<BsonDocument>.Update.Set("IsActive", false));
         await Should.ThrowAsync<RpcException>(() => guard.EnsureActiveAsync(key, user));
         await Should.ThrowAsync<RpcException>(() => guard.EnsureAlternativeLoginAsync(key, user));
+        await Should.ThrowAsync<RpcException>(() => guard.EnsurePasswordContextAsync(key, user, false));
         await guard.EnsureCanBindAsync(key, user);
         await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user));
         await guard.BeginPasswordLoginAsync(key, user);
+        await guard.EnsurePasswordContextAsync(key, user, true);
+        await guard.EnsurePasswordContextAsync(key, user, false);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsurePasswordContextAsync(key, user + 1, false));
         await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user + 1));
         await guard.ConsumePasswordLoginAsync(key, user);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsurePasswordContextAsync(key, user, false));
         await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user));
         await guard.BeginPasswordLoginAsync(key, user);
         await events.InsertOneAsync(new BsonDocument

@@ -10,6 +10,7 @@ public interface IAuthKeyBindingGuard
     Task<bool> IsRevokedAsync(long key);
     Task BeginPasswordLoginAsync(long key, long user, CancellationToken ct = default);
     Task ConsumePasswordLoginAsync(long key, long user);
+    Task EnsurePasswordContextAsync(long key, long user, bool requirePending);
     Task EnsureActiveAsync(long key, long user, CancellationToken cancellationToken = default);
     Task EnsureAlternativeLoginAsync(long key, long user, CancellationToken cancellationToken = default);
     Task EnsureCanBindAsync(long permAuthKeyId, long targetUserId, CancellationToken cancellationToken = default);
@@ -55,15 +56,34 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
             new ReplaceOptions { IsUpsert = true }, ct);
     }
 
-    public async Task ConsumePasswordLoginAsync(long key, long user)
+    private async Task<FilterDefinition<BsonDocument>> PasswordProofAsync(long key, long user)
     {
         var binding = await GetBindingAsync(key, default);
         if (binding == null || key == 0 || user <= 0)
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
         var f = Builders<BsonDocument>.Filter;
-        var challenge = await Pending.FindOneAndDeleteAsync(f.Eq("_id", key) & f.Eq("UserId", user) &
+        return f.Eq("_id", key) & f.Eq("UserId", user) &
             f.Gt("ExpiresAt", DateTime.UtcNow) &
-            f.Eq("Revocation", await LastRevocationAsync(binding!["_id"], default)));
+            f.Eq("Revocation", await LastRevocationAsync(binding!["_id"], default));
+    }
+
+    public async Task EnsurePasswordContextAsync(long key, long user, bool requirePending)
+    {
+        // The transport can carry a stale user even before the first factor succeeds.
+        // Resolve the proof against the SRP destination before touching password attempts.
+        if (await Pending.Find(await PasswordProofAsync(key, user)).AnyAsync())
+        {
+            await EnsureCanBindAsync(key, user);
+            return;
+        }
+        if (requirePending)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        await EnsureActiveAsync(key, user);
+    }
+
+    public async Task ConsumePasswordLoginAsync(long key, long user)
+    {
+        var challenge = await Pending.FindOneAndDeleteAsync(await PasswordProofAsync(key, user));
         if (challenge == null)
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
     }
