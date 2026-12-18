@@ -439,6 +439,24 @@ public sealed class RabbitMqEventBus(
         }
     }
 
+    private static Task<IConnection> CreateConnectionAsync(RabbitMqOptions opts, CancellationToken ct) =>
+        new ConnectionFactory
+        {
+            HostName = opts.HostName,
+            Port = opts.Port,
+            UserName = opts.UserName,
+            Password = opts.Password,
+            AutomaticRecoveryEnabled = true
+        }.CreateConnectionAsync(ct);
+
+    /// <summary>For a single offline maintenance process. Never subscribe to the live worker queue.</summary>
+    public async Task ConnectPublisherOnlyAsync(CancellationToken ct)
+    {
+        if (_connectTask != null || _rabbitMQConnection != null)
+            throw new InvalidOperationException("Bus is already started");
+        _rabbitMQConnection = await CreateConnectionAsync(rabbitmqOptions.CurrentValue, ct).ConfigureAwait(false);
+    }
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _startupCts = new CancellationTokenSource();
@@ -454,15 +472,7 @@ public sealed class RabbitMqEventBus(
             {
                 logger.LogInformation("Starting RabbitMQ connection on a background thread");
                 var opts = rabbitmqOptions.CurrentValue;
-                var connectionFactory = new ConnectionFactory
-                {
-                    HostName = opts.HostName,
-                    Port = opts.Port,
-                    UserName = opts.UserName,
-                    Password = opts.Password,
-                    AutomaticRecoveryEnabled = true
-                };
-                _rabbitMQConnection = await connectionFactory.CreateConnectionAsync(ct).ConfigureAwait(false);
+                _rabbitMQConnection = await CreateConnectionAsync(opts, ct).ConfigureAwait(false);
                 if (!_rabbitMQConnection.IsOpen)
                 {
                     await Task.Delay(2000, ct).ConfigureAwait(false);

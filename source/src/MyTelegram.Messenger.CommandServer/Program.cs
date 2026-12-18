@@ -192,6 +192,15 @@ builder.ConfigureServices((ctx,
 
 var app = builder.Build();
 
+var incidentSession = app.Services.GetRequiredService<IConfiguration>().GetSection("IncidentSession");
+if (incidentSession.Exists())
+{
+    var result = await MyTelegram.Messenger.CommandServer.Maintenance.IncidentSessionCommand.RunAsync(
+        app.Services, incidentSession);
+    await Log.CloseAndFlushAsync();
+    return result;
+}
+
 var channelPtsMigration = app.Services.GetRequiredService<IConfiguration>()
     .GetSection(MyTelegram.Messenger.CommandServer.Maintenance.ChannelPtsMigrationCommand.SectionName);
 if (channelPtsMigration.Exists())

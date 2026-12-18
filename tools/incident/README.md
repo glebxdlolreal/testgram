@@ -55,3 +55,21 @@ in `evidence` and a `classification` of `suspected` or `confirmed`.
 
 Verification checks the full original document plus the requested changes.
 Verify immediately while quiesced. Later unrelated edits will report drift.
+
+## Session eviction
+
+Use a one-off command-server process with the deployment configuration and
+`--IncidentSession:Mode=dry-run --IncidentSession:Case=/private/case.json`.
+The process builds the normal services without starting hosted workers. Pass
+canonical MongoDB Extended JSON fields `Key` (Int64), `User` (the *current*
+numeric account), and `Evidence`. Never enter secrets or IDs on the command line.
+Both projections must agree on the user, and the permanent key must already be
+quarantined or retired. Keep the vendor session service running to consume events.
+
+Review the state and digest. Use one operator and `Mode=apply` with
+`--IncidentSession:Digest=...` and `--IncidentSession:Attestation=...`.
+Exit 3 means the command was sent but projections are unverified. Wait for
+projection catch-up, inspect before retry, then rerun apply with the same
+case and digest to close the journal. Run `Mode=verify` with the digest.
+Neither a submitted command nor inactive projections prove vendor cache
+eviction; check subsequent requests and remaining temporary keys separately.
