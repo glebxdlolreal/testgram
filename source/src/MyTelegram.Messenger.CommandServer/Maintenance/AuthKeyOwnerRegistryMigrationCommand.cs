@@ -1,10 +1,10 @@
-using System.Text.Json;
+using MyTelegram.Messenger.Services.Auth;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MyTelegram.Domain.Aggregates.Device;
+
 
 namespace MyTelegram.Messenger.CommandServer.Maintenance;
 
@@ -18,7 +18,7 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
     private const string RegistryCollection = "authkey-owner-registry";
     private const string JournalCollection = "authkey-owner-registry-migration-journal";
 
-    public static async Task<int> RunAsync(IServiceProvider services, IConfigurationSection section,
+    public static async Task<int> RunAsync(IConfigurationSection section,
         CancellationToken cancellationToken = default)
     {
         var mode = section["Mode"];
@@ -28,14 +28,23 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
             return 2;
         }
 
-        var database = services.GetRequiredService<IMongoDatabase>();
+        var connection = Environment.GetEnvironmentVariable("AUTH_OWNER_MONGO_URI");
+        var name = section["Database"];
+        if (string.IsNullOrWhiteSpace(connection) || string.IsNullOrWhiteSpace(name))
+        {
+            Console.Error.WriteLine("Specify AUTH_OWNER_MONGO_URI and AuthKeyOwnerRegistryMigration:Database.");
+            return 2;
+        }
+
+        using var client = new MongoClient(connection);
+        var database = client.GetDatabase(name);
         var owners = await DiscoverAsync(database, cancellationToken);
         var conflicts = owners.Where(x => x.Value.Count > 1).ToArray();
         Console.WriteLine($"Discovered {owners.Count} permanent keys, {conflicts.Length} historical conflicts.");
 
         if (mode == "Discover")
         {
-            PrintSummary(owners);
+            if (owners.Count == 0) return 1;
             return 0;
         }
 
@@ -61,40 +70,41 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
     {
         var result = new Dictionary<long, SortedSet<long>>();
         var events = database.GetCollection<BsonDocument>("eventflow.events");
-        using var cursor = await events.Find(Builders<BsonDocument>.Filter.Empty)
-            .Project(Builders<BsonDocument>.Projection.Include("AggregateId").Include("Metadata").Include("Data"))
-            .ToCursorAsync(cancellationToken);
-
+        using var cursor = await events.Find(AuthKeyHistory.BindingFilter)
+            .Project(AuthKeyHistory.Projection).ToCursorAsync(cancellationToken);
         while (await cursor.MoveNextAsync(cancellationToken))
         {
             foreach (var item in cursor.Current)
             {
-                var metadata = item.GetValue("Metadata", "").AsString;
-                var eventName = ReadEventName(metadata);
-                if (eventName is not ("DeviceCreatedEvent" or "BindUidToDeviceEvent" or "BindUserIdToAuthKeyEvent"))
-                    continue;
-
-                if (!TryReadData(item.GetValue("Data", BsonNull.Value), out var data))
-                    throw new InvalidDataException($"Unreadable {eventName} payload in eventflow history.");
-
-                if (!TryReadLong(data, "PermAuthKeyId", out var permAuthKeyId) || permAuthKeyId == 0)
-                {
-                    if (eventName == "DeviceCreatedEvent")
-                        throw new InvalidDataException("DeviceCreatedEvent is missing PermAuthKeyId.");
-                    continue;
-                }
-
-                if (eventName == "DeviceCreatedEvent" &&
-                    !TryReadAggregateKey(item.GetValue("AggregateId", "").AsString, permAuthKeyId))
-                    throw new InvalidDataException("DeviceCreatedEvent aggregate does not match PermAuthKeyId.");
-
-                if (TryReadLong(data, "UserId", out var userId) && userId > 0)
-                {
-                    if (!result.TryGetValue(permAuthKeyId, out var users))
-                        result[permAuthKeyId] = users = [];
-                    users.Add(userId);
-                }
+                if (!AuthKeyHistory.TryRead(item, out var key, out var user))
+                    throw new InvalidDataException($"Invalid binding evidence at event {item["_id"]}.");
+                Add(key, user);
             }
+        }
+
+        if (result.Count == 0)
+            throw new InvalidDataException("No ownership history. Check the database before migration.");
+
+        foreach (var (collection, keyField) in new[] { ("eventflow-authkeyreadmodel", "AuthKeyId"),
+                     ("eventflow-devicereadmodel", "PermAuthKeyId") })
+        {
+            var rows = await database.GetCollection<BsonDocument>(collection).Find(FilterDefinition<BsonDocument>.Empty)
+                .Project(Builders<BsonDocument>.Projection.Include(keyField).Include("UserId"))
+                .ToListAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                if (!AuthKeyHistory.TryReadLong(row, keyField, out var key) || key == 0 ||
+                    !AuthKeyHistory.TryReadLong(row, "UserId", out var user) || user < 0)
+                    throw new InvalidDataException($"Invalid binding in {collection}.");
+                Add(key, user);
+            }
+        }
+
+        void Add(long key, long user)
+        {
+            if (user == 0) return;
+            if (!result.TryGetValue(key, out var users)) result[key] = users = [];
+            users.Add(user);
         }
 
         return result;
@@ -113,131 +123,85 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
             Builders<BsonDocument>.IndexKeys.Ascending("OperationId").Ascending("PermAuthKeyId"),
             new CreateIndexOptions { Unique = true, Name = "ux_authkey_owner_migration_key" }), cancellationToken: cancellationToken);
 
-        var operationId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(attestation))).ToLowerInvariant();
+        var before = await ReadRegistryAsync(registry, cancellationToken);
+        var prepare = new List<WriteModel<BsonDocument>>();
+        var writes = new List<WriteModel<BsonDocument>>();
+        var operations = new Dictionary<long, string>();
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var f = Builders<BsonDocument>.Filter;
 
         foreach (var (key, users) in owners)
         {
-            var journalFilter = Builders<BsonDocument>.Filter.Eq("OperationId", operationId) &
-                Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key);
-            await journal.UpdateOneAsync(journalFilter,
-                Builders<BsonDocument>.Update.SetOnInsert("OperationId", operationId)
-                    .SetOnInsert("PermAuthKeyId", key)
-                    .SetOnInsert("State", "Pending")
-                    .SetOnInsert("Attestation", attestation)
-                    .SetOnInsert("StartedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
-                new UpdateOptions { IsUpsert = true }, cancellationToken);
+            var evidence = FormattableString.Invariant($"v1:{key}:{string.Join(',', users)}");
+            var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidence)));
+            operations.Add(key, id);
+            before.TryGetValue(key, out var row);
+            if (Matches(row, users)) continue;
 
-            var filter = Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key);
-            var update = Builders<BsonDocument>.Update
-                .SetOnInsert("PermAuthKeyId", key)
-                .SetOnInsert("FirstClaimedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                .SetOnInsert("MigrationAttestation", attestation);
+            var next = row?.DeepClone().AsBsonDocument ?? new BsonDocument
+            {
+                ["PermAuthKeyId"] = key, ["FirstClaimedAt"] = now,
+                ["MigrationAttestation"] = attestation
+            };
+            if (row != null && (users.Count == 1 || row.GetValue("State", "") != "Active"))
+                continue; // unexpected owner or a stronger restriction: verify will report conflicts
             if (users.Count > 1)
             {
-                update = update.Set("State", "Quarantined")
-                    .Set("HistoricalOwners", new BsonArray(users.Select(userId => BsonValue.Create(userId))))
-                    .Set("QuarantinedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                next["State"] = "Quarantined";
+                next["HistoricalOwners"] = new BsonArray(users.Select(x => (BsonValue)x));
+                next["QuarantinedAt"] = now;
             }
             else
             {
-                update = update.SetOnInsert("OwnerUserId", users.Single())
-                    .SetOnInsert("State", "Active");
+                next["State"] = "Active";
+                next["OwnerUserId"] = users.Single();
             }
 
-            await registry.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, cancellationToken);
-            await journal.UpdateOneAsync(journalFilter,
-                Builders<BsonDocument>.Update.Set("State", "Completed")
-                    .Set("CompletedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
-                cancellationToken: cancellationToken);
+            prepare.Add(new UpdateOneModel<BsonDocument>(f.Eq("OperationId", id) & f.Eq("PermAuthKeyId", key),
+                Builders<BsonDocument>.Update.SetOnInsert("State", "Pending")
+                    .SetOnInsert("Attestation", attestation)
+                    .SetOnInsert("StartedAt", now)
+                    .SetOnInsert("Before", (BsonValue?)row ?? BsonNull.Value)
+                    .SetOnInsert("Expected", next)) { IsUpsert = true });
+            writes.Add(row == null ? new InsertOneModel<BsonDocument>(next) :
+                new ReplaceOneModel<BsonDocument>(row, next));
         }
+
+        if (prepare.Count > 0)
+        {
+            await journal.BulkWriteAsync(prepare, cancellationToken: cancellationToken);
+            await registry.BulkWriteAsync(writes, cancellationToken: cancellationToken);
+        }
+        var after = await ReadRegistryAsync(registry, cancellationToken);
+        var completed = operations.Where(x => Matches(after.GetValueOrDefault(x.Key), owners[x.Key]))
+            .Select(x => x.Value).ToArray();
+        var done = await journal.UpdateManyAsync(f.In("OperationId", completed) & f.Eq("State", "Pending"),
+            Builders<BsonDocument>.Update.Set("State", "Completed")
+                .Set("CompletedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds()), cancellationToken: cancellationToken);
+        Console.WriteLine($"Registry writes: {writes.Count}; journal completions: {done.ModifiedCount}.");
+    }
+
+    private static async Task<Dictionary<long, BsonDocument>> ReadRegistryAsync(
+        IMongoCollection<BsonDocument> registry, CancellationToken ct) =>
+        (await registry.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync(ct))
+            .ToDictionary(row => row["PermAuthKeyId"].ToInt64());
+
+    private static bool Matches(BsonDocument? row, SortedSet<long> users)
+    {
+        if (row == null) return false;
+        var state = row.GetValue("State", "");
+        if (state == "Retired") return true;
+        if (state == "Quarantined")
+            return row.GetValue("HistoricalOwners", BsonNull.Value) is BsonArray history &&
+                   users.All(id => history.Any(x => x.IsNumeric && x.ToInt64() == id));
+        return state == "Active" && users.Count == 1 &&
+               AuthKeyHistory.TryReadLong(row, "OwnerUserId", out var owner) && owner == users.Single();
     }
 
     private static async Task<(int Checked, int Errors)> VerifyAsync(IMongoDatabase database,
         IReadOnlyDictionary<long, SortedSet<long>> owners, CancellationToken cancellationToken)
     {
-        var registry = database.GetCollection<BsonDocument>(RegistryCollection);
-        var errors = 0;
-        foreach (var (key, users) in owners)
-        {
-            var row = await registry.Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
-                .FirstOrDefaultAsync(cancellationToken);
-            var state = row?.GetValue("State", "").AsString;
-            var valid = users.Count > 1
-                ? state == "Quarantined"
-                : state == "Active" && TryReadLong(row!, "OwnerUserId", out var owner) && owner == users.Single();
-            if (!valid)
-            {
-                errors++;
-                Console.Error.WriteLine($"registry mismatch for key {key}: owners={string.Join(',', users)} state={state ?? "missing"}");
-            }
-        }
-
-        return (owners.Count, errors);
+        var rows = await ReadRegistryAsync(database.GetCollection<BsonDocument>(RegistryCollection), cancellationToken);
+        return (owners.Count, owners.Count(x => !Matches(rows.GetValueOrDefault(x.Key), x.Value)));
     }
-
-    private static void PrintSummary(IReadOnlyDictionary<long, SortedSet<long>> owners)
-    {
-        foreach (var (key, users) in owners.Where(x => x.Value.Count > 1).OrderBy(x => x.Key))
-            Console.WriteLine($"quarantine key={key} owners={string.Join(',', users)}");
-    }
-
-    private static string ReadEventName(string metadata)
-    {
-        try
-        {
-            using var json = JsonDocument.Parse(metadata);
-            return json.RootElement.TryGetProperty("event_name", out var name) ? name.GetString() ?? "" : "";
-        }
-        catch (JsonException)
-        {
-            throw new InvalidDataException("Malformed EventFlow metadata.");
-        }
-    }
-
-    private static bool TryReadData(BsonValue value, out BsonDocument data)
-    {
-        if (value.IsBsonDocument)
-        {
-            data = value.AsBsonDocument;
-            return true;
-        }
-
-        if (value.IsString)
-        {
-            try
-            {
-                data = BsonDocument.Parse(value.AsString);
-                return true;
-            }
-            catch (FormatException)
-            {
-            }
-        }
-
-        data = null!;
-        return false;
-    }
-
-    private static bool TryReadLong(BsonDocument data, string name, out long value)
-    {
-        if (!data.TryGetValue(name, out var raw))
-        {
-            value = 0;
-            return false;
-        }
-
-        try
-        {
-            value = raw.ToInt64();
-            return true;
-        }
-        catch (InvalidCastException)
-        {
-            value = 0;
-            return false;
-        }
-    }
-
-    private static bool TryReadAggregateKey(string aggregateId, long key) =>
-        aggregateId == DeviceId.Create(key).Value;
 }

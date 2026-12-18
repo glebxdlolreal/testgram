@@ -15,6 +15,14 @@ using Serilog;
 using Serilog.Sinks.SystemConsole.Themes;
 using MyTelegramConsts = MyTelegram.MyTelegramConsts;
 
+// Offline registry maintenance needs only MongoDB. Never initialize or run a service host.
+var maintenance = new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build()
+    .GetSection(MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.SectionName);
+if (maintenance.Exists())
+{
+    return await MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.RunAsync(maintenance);
+}
+
 Console.Title = $"MyTelegram messenger command server (layer {MyTelegramConsts.Layer})";
 
 Log.Logger = new LoggerConfiguration()
@@ -186,16 +194,6 @@ if (channelPtsMigration.Exists())
     // An offline maintenance run must never also start serving traffic.
     var exitCode = await MyTelegram.Messenger.CommandServer.Maintenance.ChannelPtsMigrationCommand.RunAsync(app.Services,
         channelPtsMigration);
-    await Log.CloseAndFlushAsync();
-    return exitCode;
-}
-
-var authKeyOwnerRegistryMigration = app.Services.GetRequiredService<IConfiguration>()
-    .GetSection(MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.SectionName);
-if (authKeyOwnerRegistryMigration.Exists())
-{
-    var exitCode = await MyTelegram.Messenger.CommandServer.Maintenance.AuthKeyOwnerRegistryMigrationCommand.RunAsync(
-        app.Services, authKeyOwnerRegistryMigration);
     await Log.CloseAndFlushAsync();
     return exitCode;
 }
