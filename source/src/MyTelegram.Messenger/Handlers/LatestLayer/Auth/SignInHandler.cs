@@ -67,6 +67,14 @@ internal sealed class SignInHandler(
 
         await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
 
+        if (await authKeyBindingGuard.IsRevokedAsync(input.PermAuthKeyId))
+        {
+            var code = await queryProcessor.ProcessAsync(new GetLatestAppCodeQuery(phoneNumber, obj.PhoneCodeHash));
+            if (obj.EmailVerification != null || code?.AppCodeType != AppCodeType.SignInSmsCode ||
+                code.UserId != userId || userId <= 0)
+                RpcErrors.RpcErrors400.PhoneCodeInvalid.ThrowRpcError();
+        }
+
         string codeToVerify;
         if (obj.EmailVerification != null)
         {

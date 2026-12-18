@@ -7,6 +7,11 @@ namespace MyTelegram.Messenger.Services.Auth;
 /// <summary>Prevents a permanent MTProto key from being rebound to a different account during login.</summary>
 public interface IAuthKeyBindingGuard
 {
+    Task<bool> IsRevokedAsync(long key);
+    Task BeginPasswordLoginAsync(long key, long user, CancellationToken ct = default);
+    Task ConsumePasswordLoginAsync(long key, long user);
+    Task EnsureActiveAsync(long key, long user, CancellationToken cancellationToken = default);
+    Task EnsureAlternativeLoginAsync(long key, long user, CancellationToken cancellationToken = default);
     Task EnsureCanBindAsync(long permAuthKeyId, long targetUserId, CancellationToken cancellationToken = default);
     Task ClaimVerifiedOwnershipAsync(long permAuthKeyId, long targetUserId,
         CancellationToken cancellationToken = default);
@@ -17,76 +22,147 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
     private const string OwnerRegistryCollection = "authkey-owner-registry";
     private Task? _ownerRegistryIndexTask;
 
+    private async Task<BsonDocument?> GetBindingAsync(long key, CancellationToken ct) =>
+        await database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel")
+            .Find(Builders<BsonDocument>.Filter.Eq("AuthKeyId", key))
+            .Project(Builders<BsonDocument>.Projection.Include("UserId").Include("IsActive"))
+            .SingleOrDefaultAsync(ct);
+
+    public async Task<bool> IsRevokedAsync(long key)
+    {
+        var current = await GetBindingAsync(key, default);
+        return current?.GetValue("IsActive", false) != true;
+    }
+
+    private IMongoCollection<BsonDocument> Pending =>
+        database.GetCollection<BsonDocument>("authkey-password-challenges");
+
+    // Called only AFTER first-factor verification. A password proof from a different
+    // permanent key, or from before the latest revocation, cannot complete login.
+    public async Task BeginPasswordLoginAsync(long key, long user, CancellationToken ct = default)
+    {
+        await EnsureCanBindAsync(key, user, ct);
+        var binding = await GetBindingAsync(key, ct);
+        if (binding == null || user <= 0)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        var challenge = new BsonDocument
+        {
+            ["_id"] = key, ["UserId"] = user,
+            ["Revocation"] = await LastRevocationAsync(binding!["_id"], ct),
+            ["ExpiresAt"] = DateTime.UtcNow.AddMinutes(10)
+        };
+        await Pending.ReplaceOneAsync(new BsonDocument("_id", key), challenge,
+            new ReplaceOptions { IsUpsert = true }, ct);
+    }
+
+    public async Task ConsumePasswordLoginAsync(long key, long user)
+    {
+        var binding = await GetBindingAsync(key, default);
+        if (binding == null || key == 0 || user <= 0)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        var f = Builders<BsonDocument>.Filter;
+        var challenge = await Pending.FindOneAndDeleteAsync(f.Eq("_id", key) & f.Eq("UserId", user) &
+            f.Gt("ExpiresAt", DateTime.UtcNow) &
+            f.Eq("Revocation", await LastRevocationAsync(binding!["_id"], default)));
+        if (challenge == null)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+    }
+
+    private async Task<long> LastRevocationAsync(BsonValue id, CancellationToken ct)
+    {
+        var f = Builders<BsonDocument>.Filter;
+        var latest = await database.GetCollection<BsonDocument>("eventflow.events")
+            .Find(f.Eq("AggregateId", id) & f.Regex("Metadata", new BsonRegularExpression("AuthKeyUnRegisteredEvent")))
+            .SortByDescending(x => x["AggregateSequenceNumber"])
+            .Project(Builders<BsonDocument>.Projection.Include("AggregateSequenceNumber"))
+            .FirstOrDefaultAsync(ct);
+        return latest?["AggregateSequenceNumber"].ToInt64() ?? 0;
+    }
+
+    // Recheck both projections at execution time. The session-server's cached user
+    // (including a restored session or a sibling PFS connection) is not authority.
+    public async Task EnsureActiveAsync(long key, long user, CancellationToken cancellationToken = default)
+    {
+        if (key == 0 || user <= 0)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        var current = await GetBindingAsync(key, cancellationToken);
+        if (current == null || current.GetValue("IsActive", false) != true ||
+            !TryGetUserId(current, "UserId", out var bound) || bound != user)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        var registered = await database.GetCollection<BsonDocument>(OwnerRegistryCollection)
+            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (registered == null || registered.GetValue("State", "") != "Active" ||
+            !TryGetUserId(registered, "OwnerUserId", out var owner) || owner != user)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+    }
+
+    // Token, bot and passkey logins may use a fresh unbound key, never a revoked one.
+    public async Task EnsureAlternativeLoginAsync(long key, long user, CancellationToken cancellationToken = default)
+    {
+        await EnsureCanBindAsync(key, user, cancellationToken);
+        var current = await GetBindingAsync(key, cancellationToken);
+        if (current == null || current.GetValue("IsActive", false) != true)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+    }
+
     public async Task EnsureCanBindAsync(long permAuthKeyId, long targetUserId,
         CancellationToken cancellationToken = default)
     {
-        if (permAuthKeyId == 0) return;
+        if (permAuthKeyId == 0 || targetUserId < 0)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
 
-        var authKeys = database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
-        var currentBinding = await authKeys.Find(Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId))
-            .Project(Builders<BsonDocument>.Projection.Include("_id").Include("UserId").Include("IsActive"))
-            .FirstOrDefaultAsync(cancellationToken);
-
+        var currentBinding = await GetBindingAsync(permAuthKeyId, cancellationToken);
         var currentUserId = 0L;
         if (currentBinding != null && !TryGetUserId(currentBinding, "UserId", out currentUserId))
         {
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
         }
 
-        var historicalOwners = await GetHistoricalOwnersAsync(permAuthKeyId, cancellationToken);
-        if (currentUserId > 0)
-        {
-            historicalOwners.Add(currentUserId);
-            historicalOwners.Sort();
-        }
-
-        if (historicalOwners.Count > 1)
-        {
-            await QuarantineAsync(permAuthKeyId, historicalOwners, cancellationToken);
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-        }
-
-        if (historicalOwners.Count == 1 && historicalOwners[0] != targetUserId)
-        {
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-        }
-
-        // Revocation removes access, not ownership. A revoked key remains pinned to its
-        // recorded owner and can return only through that owner's normal login flow.
-        if (currentBinding != null && currentUserId > 0 && currentUserId != targetUserId)
-        {
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-        }
-
-        var registry = database.GetCollection<BsonDocument>(OwnerRegistryCollection);
-        var registered = await registry.Find(
-                Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId))
+        var registered = await database.GetCollection<BsonDocument>(OwnerRegistryCollection)
+            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId))
             .FirstOrDefaultAsync(cancellationToken);
+        var owners = new SortedSet<long>();
         if (registered != null)
         {
-            if (!registered.TryGetValue("State", out var state) || !state.IsString ||
-                !string.Equals(state.AsString, "Active", StringComparison.Ordinal))
-            {
+            if (registered.GetValue("State", "") != "Active" ||
+                !TryGetUserId(registered, "OwnerUserId", out var owner) || owner <= 0)
                 RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-            }
-
-            if (!TryGetUserId(registered, "OwnerUserId", out var registeredOwner) ||
-                registeredOwner != targetUserId)
-            {
-                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-            }
+            owners.Add(registered["OwnerUserId"].ToInt64());
         }
 
+        if (currentUserId > 0) owners.Add(currentUserId);
+        var aggregates = new List<string> { DeviceId.Create(permAuthKeyId).Value };
+        if (currentBinding?.GetValue("_id", BsonNull.Value) is BsonString authId)
+            aggregates.Add(authId.Value);
+
+        var events = database.GetCollection<BsonDocument>("eventflow.events");
+        var history = await events.Find(Builders<BsonDocument>.Filter.In("AggregateId", aggregates) &
+                AuthKeyHistory.BindingFilter)
+            .Project(AuthKeyHistory.Projection).ToListAsync(cancellationToken);
+        foreach (var item in history)
+        {
+            if (!AuthKeyHistory.TryRead(item, out var key, out var user) || key != permAuthKeyId)
+                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            if (user > 0) owners.Add(user);
+        }
+
+        if (owners.Count > 1)
+        {
+            await QuarantineAsync(permAuthKeyId, owners, cancellationToken);
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
+
+        if (owners.Count != 0 && !owners.Contains(targetUserId))
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
     }
 
     public async Task ClaimVerifiedOwnershipAsync(long permAuthKeyId, long targetUserId,
         CancellationToken cancellationToken = default)
     {
         await EnsureCanBindAsync(permAuthKeyId, targetUserId, cancellationToken);
-        if (permAuthKeyId == 0 || targetUserId <= 0)
-        {
-            return;
-        }
+        if (targetUserId <= 0)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
 
         await EnsureOwnerRegistryIndexAsync(cancellationToken);
         var registry = database.GetCollection<BsonDocument>(OwnerRegistryCollection);
@@ -148,85 +224,6 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
             cancellationToken: CancellationToken.None);
     }
 
-    private async Task<List<long>> GetHistoricalOwnersAsync(long permAuthKeyId, CancellationToken cancellationToken)
-    {
-        var owners = new HashSet<long>();
-        var events = database.GetCollection<BsonDocument>("eventflow.events");
-        var aggregateId = DeviceId.Create(permAuthKeyId).Value;
-        var filter = Builders<BsonDocument>.Filter.Eq("AggregateId", aggregateId);
-        var history = await events.Find(filter)
-            .Project(Builders<BsonDocument>.Projection.Include("Metadata").Include("Data"))
-            .ToListAsync(cancellationToken);
-
-        foreach (var item in history)
-        {
-            var metadata = item.TryGetValue("Metadata", out var metadataValue) && metadataValue.IsString
-                ? metadataValue.AsString
-                : string.Empty;
-            var isDeviceCreated = metadata.Contains("DeviceCreatedEvent", StringComparison.Ordinal);
-            if (!isDeviceCreated &&
-                !metadata.Contains("BindUidToDeviceEvent", StringComparison.Ordinal) &&
-                !metadata.Contains("BindUserIdToAuthKey", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (!item.TryGetValue("Data", out var data))
-            {
-                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-            }
-
-            if (data.IsBsonDocument)
-            {
-                if (isDeviceCreated &&
-                    (!TryGetUserId(data.AsBsonDocument, "PermAuthKeyId", out var eventKeyId) ||
-                     eventKeyId != permAuthKeyId))
-                {
-                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-                }
-
-                if (!TryGetUserId(data.AsBsonDocument, "UserId", out var documentOwner))
-                {
-                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-                }
-
-                AddOwner(owners, documentOwner);
-            }
-            else if (data.IsString)
-            {
-                try
-                {
-                    using var json = System.Text.Json.JsonDocument.Parse(data.AsString);
-                    if (isDeviceCreated &&
-                        (!json.RootElement.TryGetProperty("PermAuthKeyId", out var eventKey) ||
-                         !eventKey.TryGetInt64(out var eventKeyId) || eventKeyId != permAuthKeyId))
-                    {
-                        RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-                    }
-
-                    var jsonOwner = 0L;
-                    if (!json.RootElement.TryGetProperty("UserId", out var userId) ||
-                        !userId.TryGetInt64(out jsonOwner))
-                    {
-                        RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-                    }
-
-                    AddOwner(owners, jsonOwner);
-                }
-                catch (System.Text.Json.JsonException)
-                {
-                    RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-                }
-            }
-            else
-            {
-                RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-            }
-        }
-
-        return owners.Order().ToList();
-    }
-
     private async Task QuarantineAsync(long permAuthKeyId, IReadOnlyCollection<long> owners,
         CancellationToken cancellationToken)
     {
@@ -240,7 +237,8 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
         try
         {
             await registry.UpdateOneAsync(
-                Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId),
+                Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId) &
+                Builders<BsonDocument>.Filter.Eq("State", "Active"),
                 update,
                 new UpdateOptions { IsUpsert = true },
                 cancellationToken);
@@ -251,35 +249,6 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
         }
     }
 
-    private static void AddOwner(HashSet<long> owners, long owner)
-    {
-        if (owner > 0)
-        {
-            owners.Add(owner);
-        }
-    }
-
-    private static bool TryGetUserId(BsonDocument document, string fieldName, out long userId)
-    {
-        userId = 0;
-        if (!document.TryGetValue(fieldName, out var value) || value.IsBsonNull)
-        {
-            return true;
-        }
-
-        switch (value.BsonType)
-        {
-            case BsonType.Int64:
-                userId = value.AsInt64;
-                return true;
-            case BsonType.Int32:
-                userId = value.AsInt32;
-                return true;
-            case BsonType.Double:
-                userId = (long)value.AsDouble;
-                return true;
-            default:
-                return false;
-        }
-    }
+    private static bool TryGetUserId(BsonDocument document, string fieldName, out long userId) =>
+        AuthKeyHistory.TryReadLong(document, fieldName, out userId) && userId >= 0;
 }

@@ -35,9 +35,10 @@ internal sealed class CheckPasswordHandler(
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
 
         var userReadModel = await userAppService.GetAsync(userId.Value);
-        if (userReadModel == null)
+        if (userReadModel == null || userReadModel.IsDeleted == true)
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
 
+        await authKeyBindingGuard.ConsumePasswordLoginAsync(input.PermAuthKeyId, userReadModel.UserId);
         await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userReadModel.UserId);
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.None));

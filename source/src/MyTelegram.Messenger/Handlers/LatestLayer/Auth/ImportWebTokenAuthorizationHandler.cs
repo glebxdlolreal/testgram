@@ -60,12 +60,13 @@ internal sealed class ImportWebTokenAuthorizationHandler(
             return null!;
         }
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
+        await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, userId);
 
         // 3. Enforce 2FA before granting session authorization.
         var hasPassword = (userReadModel?.HasPassword ?? false) || await twoFactorService.HasPasswordAsync(userId);
         if (hasPassword)
         {
+            await authKeyBindingGuard.BeginPasswordLoginAsync(input.PermAuthKeyId, userId);
             await eventBus.PublishAsync(new UserSignInSuccessEvent(
                 input.ReqMsgId,
                 input.AuthKeyId,

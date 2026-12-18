@@ -38,7 +38,7 @@ internal sealed class RecoverPasswordHandler(
         if (passwordDoc == null)
             RpcErrors.RpcErrors400.PasswordEmpty.ThrowRpcError();
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, input.UserId);
+        await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, input.UserId);
         var checkResult = await twoFactorService.ConsumeRecoveryCodeAsync(input.UserId, obj.Code);
         if (checkResult == RecoveryCodeCheckResult.ExpiredOrMissing)
             RpcErrors.RpcErrors400.PasswordRecoveryExpired.ThrowRpcError();

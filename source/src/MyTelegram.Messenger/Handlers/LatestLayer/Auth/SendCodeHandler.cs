@@ -139,7 +139,7 @@ internal sealed class SendCodeHandler(
         var appCodeType = AppCodeType.SignInSmsCode;
         string? loginEmail = null;
 
-        if (userReadModel != null)
+        if (userReadModel != null && !await authKeyBindingGuard.IsRevokedAsync(input.PermAuthKeyId))
         {
             var devices = await queryProcessor.ProcessAsync(new GetDeviceByUserIdQuery(userId));
             var hasOtherActiveSession = devices != null &&
@@ -205,7 +205,7 @@ internal sealed class SendCodeHandler(
         RequestSendCode obj,
         IUserReadModel userReadModel)
     {
-        if (obj.Settings.LogoutTokens?.Count > 0)
+        if (obj.Settings.LogoutTokens?.Count > 0 && !await authKeyBindingGuard.IsRevokedAsync(input.PermAuthKeyId))
         {
             var cacheKeys = obj.Settings.LogoutTokens
                 .Take(_maxFutureAuthTokens)
@@ -222,6 +222,7 @@ internal sealed class SendCodeHandler(
                                   (twoFactorService != null && await twoFactorService.HasPasswordAsync(userReadModel.UserId));
                 if (hasPassword)
                 {
+                    await authKeyBindingGuard.BeginPasswordLoginAsync(input.PermAuthKeyId, userReadModel.UserId);
                     await eventBus.PublishAsync(new UserSignInSuccessEvent(
                         input.ReqMsgId,
                         input.AuthKeyId,

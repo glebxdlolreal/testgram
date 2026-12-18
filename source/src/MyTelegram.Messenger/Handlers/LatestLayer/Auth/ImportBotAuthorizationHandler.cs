@@ -32,7 +32,7 @@ internal sealed class ImportBotAuthorizationHandler(
         if (userReadModel == null)
             RpcErrors.RpcErrors400.AccessTokenInvalid.ThrowRpcError();
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel!.UserId);
+        await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, userReadModel!.UserId);
         await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userReadModel.UserId);
 
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel!.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));

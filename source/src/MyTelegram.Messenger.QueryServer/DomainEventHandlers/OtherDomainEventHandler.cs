@@ -108,6 +108,11 @@ public class OtherDomainEventHandler(
         var userId = domainEvent.AggregateEvent.UserId;
         // Check both event-sourced HasPassword and MongoDB user-password for backward compatibility with existing accounts.
         var hasPassword = domainEvent.AggregateEvent.HasPassword || await twoFactorService.HasPasswordAsync(userId);
+        if (hasPassword)
+            await authKeyBindingGuard.BeginPasswordLoginAsync(domainEvent.AggregateEvent.PermAuthKeyId, userId, cancellationToken);
+        else
+            await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(domainEvent.AggregateEvent.PermAuthKeyId, userId, cancellationToken);
+
         await eventBus.PublishAsync(new UserSignInSuccessEvent(
                 domainEvent.AggregateEvent.RequestInfo.ReqMsgId,
                 tempAuthKeyId,
@@ -122,8 +127,6 @@ public class OtherDomainEventHandler(
             return;
         }
 
-        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(domainEvent.AggregateEvent.PermAuthKeyId, userId,
-            cancellationToken);
         var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId);
         var r = layeredAuthorizationService.GetConverter(Layers.LayerLatest)
             .CreateAuthorization(user);

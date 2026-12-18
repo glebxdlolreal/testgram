@@ -17,7 +17,8 @@ internal sealed class ExportAuthorizationHandler(
     IRandomHelper randomHelper,
     IHashHelper hashHelper,
     ILogger<ExportAuthorizationHandler> logger,
-    ICacheManager<AuthorizationCacheItem> cacheManager)
+    ICacheManager<AuthorizationCacheItem> cacheManager,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestExportAuthorization, MyTelegram.Schema.Auth.IExportedAuthorization>
 {
     private const int ExportTtlSeconds = 600;
@@ -26,17 +27,18 @@ internal sealed class ExportAuthorizationHandler(
         IRequestInput input,
         MyTelegram.Schema.Auth.RequestExportAuthorization obj)
     {
-        var dataCenter = options.Value.DcOptions.FirstOrDefault(p => p.Id == obj.DcId);
+        var dataCenter = options.Value.DcOptions.FirstOrDefault(p => p.Enabled && p.Id == obj.DcId);
         if (dataCenter == null)
         {
             RpcErrors.RpcErrors400.DcIdInvalid.ThrowRpcError();
         }
 
+        await authKeyBindingGuard.EnsureActiveAsync(input.PermAuthKeyId, input.UserId);
         var bytes = RandomNumberGenerator.GetBytes(128);
         var keyBytes = SHA1.HashData(bytes);
         var key = BitConverter.ToString(keyBytes).Replace("-", string.Empty);
         var cacheKey = AuthorizationCacheItem.GetCacheKey(key);
-        var cacheItem = new AuthorizationCacheItem(input.UserId, input.AccessHashKeyId, obj.DcId);
+        var cacheItem = new AuthorizationCacheItem(input.UserId, input.AccessHashKeyId, obj.DcId, input.PermAuthKeyId);
         await cacheManager.SetAsync(cacheKey, cacheItem, ExportTtlSeconds);
 
         logger.LogDebug("Exported authorization for user {UserId} targeting DC {DcId}", input.UserId, obj.DcId);

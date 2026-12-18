@@ -41,6 +41,7 @@ internal sealed class ExportLoginTokenHandler(
         var loginToken = await loginTokenStore.ConsumeByAuthKeyIdAsync(keyAuthKeyId);
         if (loginToken != null && (loginToken.ExpireDate == 0 || loginToken.ExpireDate >= now))
         {
+            await authKeyBindingGuard.EnsureActiveAsync(loginToken.SourcePermAuthKeyId, loginToken.UserId);
             var thisDcId = options?.CurrentValue.ThisDcId ?? 0;
             if (loginToken.DcId > 0 && thisDcId > 0 && loginToken.DcId != thisDcId)
             {
@@ -55,11 +56,12 @@ internal sealed class ExportLoginTokenHandler(
             }
 
             var userId = loginToken.UserId;
-            await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
+            await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, userId);
             var userReadModel = await userAppService.GetAsync(userId);
             var hasPassword = (userReadModel?.HasPassword ?? false) || await twoFactorService.HasPasswordAsync(userId);
             if (hasPassword)
             {
+                await authKeyBindingGuard.BeginPasswordLoginAsync(input.PermAuthKeyId, userId);
                 await eventBus.PublishAsync(new UserSignInSuccessEvent(
                     input.ReqMsgId,
                     input.AuthKeyId,

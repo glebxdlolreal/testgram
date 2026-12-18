@@ -527,6 +527,51 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     }
 
     [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_MatchesAnonymousCreationAndDuplicateOwnerAcrossBothAggregates()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const long key = -9007199254740997L, user = 2070001L;
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        var keys = mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
+        await keys.InsertOneAsync(new BsonDocument
+            { ["_id"] = "authkey-a", ["AuthKeyId"] = key, ["UserId"] = user, ["IsActive"] = true });
+        var events = mongo.Database.GetCollection<BsonDocument>("eventflow.events");
+        await events.InsertManyAsync([
+            new BsonDocument
+            {
+                ["AggregateId"] = DeviceId.Create(key).Value,
+                ["Metadata"] = "{\"event_name\":\"DeviceCreatedEvent\"}",
+                ["Data"] = System.Text.Json.JsonSerializer.Serialize(new { PermAuthKeyId = key })
+            },
+            new BsonDocument
+            {
+                ["AggregateId"] = "authkey-a",
+                ["Metadata"] = "{\"event_name\":\"BindUserIdToAuthKeyEvent\"}",
+                ["Data"] = new BsonDocument { ["PermAuthKeyId"] = key, ["UserId"] = user }
+            }
+        ]);
+        await guard.ClaimVerifiedOwnershipAsync(key, user);
+        await guard.EnsureActiveAsync(key, user);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureActiveAsync(key, user + 1));
+        await keys.UpdateOneAsync(new BsonDocument("_id", "authkey-a"), Builders<BsonDocument>.Update.Set("IsActive", false));
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureActiveAsync(key, user));
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureAlternativeLoginAsync(key, user));
+        await guard.EnsureCanBindAsync(key, user);
+        await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user));
+        await guard.BeginPasswordLoginAsync(key, user);
+        await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user + 1));
+        await guard.ConsumePasswordLoginAsync(key, user);
+        await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user));
+        await guard.BeginPasswordLoginAsync(key, user);
+        await events.InsertOneAsync(new BsonDocument
+        {
+            ["AggregateId"] = "authkey-a", ["AggregateSequenceNumber"] = 4,
+            ["Metadata"] = "{\"event_name\":\"AuthKeyUnRegisteredEvent\"}"
+        });
+        await Should.ThrowAsync<RpcException>(() => guard.ConsumePasswordLoginAsync(key, user));
+    }
+
+    [RequiresMongoDbFact]
     public async Task AuthKeyBindingGuard_RevokedKeyCanReturnOnlyToOriginalOwner()
     {
         using var mongo = EmbeddedMongoServer.Start();
@@ -547,7 +592,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         {
             ["AggregateId"] = aggregateId,
             ["Metadata"] = "{\"event_name\":\"BindUserIdToAuthKeyEvent\"}",
-            ["Data"] = System.Text.Json.JsonSerializer.Serialize(new { UserId = previousUserId })
+            ["Data"] = System.Text.Json.JsonSerializer.Serialize(new { PermAuthKeyId = permAuthKeyId, UserId = previousUserId })
         });
 
         var guard = new AuthKeyBindingGuard(mongo.Database);

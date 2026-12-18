@@ -65,12 +65,13 @@ public class Property07_BindRejectionTests
         var queryProcessor = new StubQueryProcessor(device);
         var commandBus = new CapturingCommandBus();
 
-        // NOTE: BindTempAuthKeyHandler(ICommandBus, IQueryProcessor, IMongoDatabase?, IAesHelper?)
+        // NOTE: BindTempAuthKeyHandler(ICommandBus, IQueryProcessor, IAuthKeyBindingGuard, IMongoDatabase?, IAesHelper?)
         // -- commandBus is the FIRST constructor argument.
         var handler = CreateMessengerHandler(
             "MyTelegram.Messenger.Handlers.LatestLayer.Auth.BindTempAuthKeyHandler",
             commandBus,
             queryProcessor,
+            null,
             null,
             null);
 

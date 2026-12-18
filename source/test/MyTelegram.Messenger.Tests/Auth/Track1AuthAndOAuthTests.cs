@@ -576,7 +576,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             DcOptions =
             [
                 new DcOption { Id = 1, IpAddress = "127.0.0.1", Port = 8001 },
-                new DcOption { Id = 2, IpAddress = "127.0.0.1", Port = 8002 }
+                new DcOption { Id = 2, Enabled = true, IpAddress = "127.0.0.1", Port = 8002 }
             ]
         };
 
@@ -585,7 +585,11 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             new Mock<IRandomHelper>().Object,
             hashHelper,
             NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.ExportAuthorizationHandler>.Instance,
-            cache);
+            cache, Mock.Of<IAuthKeyBindingGuard>());
+
+        var disabled = await Should.ThrowAsync<RpcException>(() => InvokeAsync(exportHandler, CreateInput(userId: 2060020L),
+            new RequestExportAuthorization { DcId = 1 }));
+        disabled.RpcError.Message.ShouldBe("DC_ID_INVALID");
 
         var exportedObj = await InvokeAsync(exportHandler, CreateInput(userId: 2060020L),
             new RequestExportAuthorization { DcId = 2 });
@@ -660,6 +664,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         {
             ["_id"] = $"authkey-{permKeyId}",
             ["AuthKeyId"] = permKeyId,
+            ["UserId"] = 0L, ["IsActive"] = true,
             ["Data"] = new BsonBinaryData(permAuthKeyBytes)
         });
 
@@ -705,9 +710,13 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         var commandBus = new Mock<ICommandBus>();
 
         var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.BindTempAuthKeyHandler",
-            commandBus.Object, qp.Object, fixture.Server.Database, aesHelper);
+            commandBus.Object, qp.Object, new AuthKeyBindingGuard(fixture.Server.Database), fixture.Server.Database, aesHelper);
 
-        var input = CreateInput(authKeyId: tempKeyId, sessionId: sessionId);
+        var input = CreateInput(userId: 0, authKeyId: tempKeyId, sessionId: sessionId);
+        await Should.ThrowAsync<RpcException>(() => InvokeAsync(handler, input, new RequestBindTempAuthKey
+        {
+            PermAuthKeyId = permKeyId, Nonce = nonce, ExpiresAt = expiresAt, EncryptedMessage = innerBytes
+        }));
         var result = await InvokeAsync(handler, input, new RequestBindTempAuthKey
         {
             PermAuthKeyId = permKeyId,

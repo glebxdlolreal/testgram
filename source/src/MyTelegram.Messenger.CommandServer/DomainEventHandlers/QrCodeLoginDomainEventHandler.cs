@@ -19,7 +19,8 @@ public class QrCodeLoginDomainEventHandler(
             domainEvent.AggregateEvent.UserId,
             domainEvent.AggregateEvent.Token,
             expireDate,
-            options.CurrentValue.ThisDcId);
+            options.CurrentValue.ThisDcId,
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId);
 
         await loginTokenStore.StoreAcceptedTokenAsync(item, TimeSpan.FromSeconds(ttlSeconds), cancellationToken);
     }

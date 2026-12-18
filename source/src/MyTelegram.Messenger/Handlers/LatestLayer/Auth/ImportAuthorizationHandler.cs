@@ -68,7 +68,8 @@ internal sealed class ImportAuthorizationHandler(
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
+        await authKeyBindingGuard.EnsureActiveAsync(cachedAuthItem.SourcePermAuthKeyId, userId);
+        await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, userId);
 
         // Single-use: consume the exact Redis cacheKey so exported auth bytes cannot be replayed.
         await cacheManager.RemoveAsync(cacheKey);

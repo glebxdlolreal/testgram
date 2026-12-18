@@ -56,9 +56,11 @@ internal sealed class FinishPasskeyLoginHandler(
             return null!;
         }
 
+        await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, userReadModel.UserId);
         var hasPassword = userReadModel.HasPassword || await twoFactorService.HasPasswordAsync(userReadModel.UserId);
         if (hasPassword)
         {
+            await authKeyBindingGuard.BeginPasswordLoginAsync(input.PermAuthKeyId, userReadModel.UserId);
             await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.WaitingForVerify, true));
             RpcErrors.RpcErrors401.SessionPasswordNeeded.ThrowRpcError();
             return null!;

@@ -16,6 +16,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 internal sealed class BindTempAuthKeyHandler(
     ICommandBus commandBus,
     IQueryProcessor queryProcessor,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard guard,
     IMongoDatabase? database = null,
     IAesHelper? aesHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestBindTempAuthKey, IBool>
@@ -31,7 +32,14 @@ internal sealed class BindTempAuthKeyHandler(
             RpcErrors.RpcErrors400.EncryptedMessageInvalid.ThrowRpcError();
         }
 
-        TBindAuthKeyInner? inner = await TryParseOrDecryptInnerAsync(obj);
+        // Perm-key existence: the perm key must correspond to an existing session/device.
+        var device = await queryProcessor.ProcessAsync(new GetDeviceByAuthKeyIdQuery(obj.PermAuthKeyId));
+        if (device == null)
+        {
+            RpcErrors.RpcErrors401.AuthKeyPermEmpty.ThrowRpcError();
+        }
+
+        TBindAuthKeyInner? inner = await DecryptInnerAsync(obj);
 
         if (inner == null
             || inner.TempAuthKeyId != input.AuthKeyId
@@ -43,12 +51,9 @@ internal sealed class BindTempAuthKeyHandler(
             RpcErrors.RpcErrors400.EncryptedMessageInvalid.ThrowRpcError();
         }
 
-        // Perm-key existence: the perm key must correspond to an existing session/device.
-        var device = await queryProcessor.ProcessAsync(new GetDeviceByAuthKeyIdQuery(obj.PermAuthKeyId));
-        if (device == null)
-        {
-            RpcErrors.RpcErrors401.AuthKeyPermEmpty.ThrowRpcError();
-        }
+        await guard.EnsureAlternativeLoginAsync(obj.PermAuthKeyId, device!.UserId);
+        if (input.UserId != 0 && input.UserId != device.UserId)
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
 
         if (obj.ExpiresAt <= DateTime.UtcNow.ToTimestamp())
         {
@@ -65,13 +70,8 @@ internal sealed class BindTempAuthKeyHandler(
         return new TBoolTrue();
     }
 
-    private async Task<TBindAuthKeyInner?> TryParseOrDecryptInnerAsync(MyTelegram.Schema.Auth.RequestBindTempAuthKey obj)
+    private async Task<TBindAuthKeyInner?> DecryptInnerAsync(MyTelegram.Schema.Auth.RequestBindTempAuthKey obj)
     {
-        if (TryParsePlaintextInner(obj.EncryptedMessage, out var plainInner))
-        {
-            return plainInner;
-        }
-
         // Encrypted MTProto 1.0 message path: perm_auth_key_id(8) + msg_key(16) + AES-256-IGE ciphertext(>=48, multiple of 16).
         // See https://corefork.telegram.org/api/pfs#binding-temporary-and-permanent-authorization-keys
         if (database == null || aesHelper == null || !TryReadEncryptedHeaderAuthKeyId(obj.EncryptedMessage.Span, out var messageAuthKeyId))
@@ -91,27 +91,6 @@ internal sealed class BindTempAuthKeyHandler(
         }
 
         return DecryptInnerMessage(obj.EncryptedMessage.Span, permAuthKeyBytes, aesHelper);
-    }
-
-    private static bool TryParsePlaintextInner(ReadOnlyMemory<byte> encryptedMessage, out TBindAuthKeyInner? inner)
-    {
-        var span = encryptedMessage.Span;
-        if (span.Length >= 40 && BinaryPrimitives.ReadUInt32LittleEndian(span) == BindAuthKeyInnerConstructorId)
-        {
-            try
-            {
-                inner = encryptedMessage.ToTObject<TBindAuthKeyInner>();
-                return true;
-            }
-            catch
-            {
-                inner = null;
-                return false;
-            }
-        }
-
-        inner = null;
-        return false;
     }
 
     private static bool TryReadEncryptedHeaderAuthKeyId(ReadOnlySpan<byte> span, out long authKeyId)
@@ -145,7 +124,8 @@ internal sealed class BindTempAuthKeyHandler(
 
             // Inner MTProto 1.0 header: salt(8) + session_id(8) + msg_id(8) + seq_no(4) + msg_len(4) = 32 bytes
             var messageDataLength = BinaryPrimitives.ReadInt32LittleEndian(plaintext.AsSpan(28, 4));
-            if (messageDataLength < 40 || 32 + messageDataLength > plaintext.Length)
+            if (messageDataLength != 40 || 32 + messageDataLength > plaintext.Length ||
+                BinaryPrimitives.ReadUInt32LittleEndian(plaintext.AsSpan(32)) != BindAuthKeyInnerConstructorId)
             {
                 return null;
             }

@@ -8,7 +8,8 @@ public sealed record LoginTokenCacheItem(
     long UserId,
     byte[] Token,
     int ExpireDate,
-    int DcId);
+    int DcId,
+    long SourcePermAuthKeyId = 0);
 
 /// <summary>
 /// Shared Redis-backed store for accepted QR-code login tokens (<c>auth.exportLoginToken</c>,
