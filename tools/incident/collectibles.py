@@ -45,19 +45,23 @@ def read_group(db, slugs):
     return groups
 
 
-def plan_self_craft(db, case):
-    """Re-anchor an intact, previously self-crafted gift using its actual delivery event."""
+EVENT_CASES = ("self-craft-transfer", "incoming-transfer")
+
+
+def plan_delivery(db, case):
+    """Re-anchor an intact gift using its actual delivery event."""
     from bson import Int64
+    incoming = case["kind"] == "incoming-transfer"
     slug, = case["slugs"]
     ids = case["events"]
     require(case["evidence"].strip() and len(ids) >= 2 and ids == sorted(set(ids)) and
-            all(type(i) is int and i > 0 for i in ids), "Ordered craft and transfer events required")
+            all(type(i) is int and i > 0 for i in ids), "Ordered delivery and transfer events required")
     live = read_group(db, [slug])
     require(not live[SETS] and not live[THEMES], "Linked theme or collection")
     gift, = live[UNIQUE].values()
     saved, = live[SAVED].values()
     require(owner(gift) == owner(saved) and owner(gift)[1] == 0 and saved["IsUnique"] and
-            gift["Crafted"] and not gift["Burned"] and not gift["IsFromBlockchain"] and
+            (incoming or gift["Crafted"]) and not gift["Burned"] and not gift["IsFromBlockchain"] and
             not gift["WasOnBlockchain"] and not gift["ThemePeerId"] and not gift["ResellStars"] and
             not gift["ResellTon"] and not saved["Stars"] and not saved["PinnedToTop"] and
             saved["RandomId"] == gift["UniqueId"] and saved["GiftId"] == gift["GiftId"],
@@ -76,10 +80,17 @@ def plan_self_craft(db, case):
                 recipient == obj["OwnerId"]["UserId"] and not action.get("ResaleAmount") and
                 not action.get("FromOffer") and not action.get("Refunded") and
                 obj["Id"] == gift["UniqueId"] and obj["GiftId"] == gift["GiftId"] and
-                obj["Num"] == gift["Num"] and obj["Slug"] == slug and obj["Crafted"], "Inconsistent chain")
+                obj["Num"] == gift["Num"] and obj["Slug"] == slug and
+                bool(obj.get("Crafted")) == gift["Crafted"], "Inconsistent chain")
         if previous is None:
-            require(action.get("Craft") and action.get("Saved") and sender == recipient == case["owner"] and
-                    item["Date"] == gift["Date"], "Invalid original delivery")
+            require(action.get("Saved") and recipient == case["owner"], "Invalid original recipient")
+            if incoming:
+                require(action.get("Transferred") and not action.get("TransferStars") and sender != recipient
+                        and action["FromId"]["UserId"] == sender and not action.get("Craft")
+                        and item["Date"] >= gift["Date"], "Invalid incoming transfer")
+            else:
+                require(action.get("Craft") and sender == recipient and
+                        item["Date"] == gift["Date"], "Invalid original delivery")
             original = item
             attrs = obj["Attributes"]
             require(len(attrs) == len(gift["Attributes"]) > 0 and all(
@@ -95,10 +106,19 @@ def plan_self_craft(db, case):
             item["RandomId"] == saved["MessageRandomId"] and item["MessageId"] == saved["SenderMessageId"] and
             saved["SenderMessageOwnerId"] == sender and saved["Date"] == item["Date"], "Later movement")
     uid = Int64(case["owner"])
-    msg = original["MessageId"]
+    originator = Int64(original["SenderPeer"]["PeerId"])
     one(db, "eventflow-userreadmodel", {"UserId": uid, "IsDeleted": {"$ne": True}, "Bot": False})
-    one(db, "eventflow-messagereadmodel", {"OwnerPeerId": uid, "MessageId": msg,
-        "MessageAction.Craft": True, "MessageAction.Gift.Slug": slug, "MessageAction.Gift._id": gift["UniqueId"]})
+    anchor = {"OwnerPeerId": uid, "MessageAction.Gift.Slug": slug, "MessageAction.Gift._id": gift["UniqueId"]}
+    if incoming:
+        anchor.update({"Out": False, "SenderPeerId": originator, "SenderMessageId": original["MessageId"],
+                       "MessageAction.Transferred": True, "Date": original["Date"]})
+    else:
+        anchor.update({"MessageId": original["MessageId"], "MessageAction.Craft": True})
+    msg = one(db, "eventflow-messagereadmodel", anchor)["MessageId"]
+    require(msg > 0, "Missing original message")
+    if incoming:
+        require(not db[SAVED].find_one({"SenderMessageOwnerId": originator,
+                                        "SenderMessageId": original["MessageId"]}), "Sender reference conflict")
     require(not db[SAVED].find_one({"$or": [{"OwnerUserId": uid, "MessageId": msg},
             {"MessageRandomId": original["RandomId"]}]}) and not db[SETS].find_one({"$or": [
             {"OwnerUserId": uid, "Items.MsgId": msg},
@@ -108,17 +128,18 @@ def plan_self_craft(db, case):
     for name in ("star-transactions", "ton-transactions"):
         require(not db[name].find_one({"Date": since, "$or": [{"StargiftSlug": slug}, {"Gift.Slug": slug}]}),
                 "Review related payments separately")
-    restored = dict(saved, OwnerUserId=uid, FromUserId=uid, MessageId=msg, MessagePeerUserId=uid,
-                    MessageRandomId=Int64(original["RandomId"]), SenderMessageId=0, SenderMessageOwnerId=Int64(0),
-                    Stars=Int64(gift["InitialSaleStars"]), Saved=True, Date=original["Date"])
+    restored = dict(saved, OwnerUserId=uid, FromUserId=originator, MessageId=msg, MessagePeerUserId=originator,
+                    MessageRandomId=Int64(original["RandomId"]), SenderMessageId=original["MessageId"] if incoming else 0,
+                    SenderMessageOwnerId=originator if incoming else Int64(0),
+                    Stars=Int64(0 if incoming else gift["InitialSaleStars"]), Saved=True, Date=original["Date"])
     return dict(case=case, scope={k: list(v.values()) for k, v in live.items()},
                 steps=[dict(name=UNIQUE, before=gift, after=dict(gift, OwnerUserId=uid)),
                        dict(name=SAVED, before=saved, after=restored)])
 
 
 def plan_group(db, source, case):
-    if case["kind"] == "self-craft-transfer":
-        return plan_self_craft(db, case)
+    if case["kind"] in EVENT_CASES:
+        return plan_delivery(db, case)
     slugs = sorted(case["slugs"])
     require(slugs and all(isinstance(x, str) and x for x in slugs) and
             len(slugs) == len(set(slugs)) <= 4, "Expected one transfer or one craft group")
@@ -282,7 +303,7 @@ def main():
     with ExitStack() as stack:
         target = stack.enter_context(MongoClient(os.environ["INCIDENT_MONGO_URI"]))
         source = None
-        if case["kind"] != "self-craft-transfer":
+        if case["kind"] not in EVENT_CASES:
             require(args.snapshot_db, "Snapshot required")
             source = stack.enter_context(MongoClient(os.environ["SNAPSHOT_MONGO_URI"]))[args.snapshot_db]
         sha, plan, count = execute(target[args.database], source, case, args.mode,

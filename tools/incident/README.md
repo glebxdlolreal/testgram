@@ -37,6 +37,14 @@ saved document ID and restores the original message anchor and issuance value.
 It cannot reconstruct lost collection membership or past chat themes. Do not
 use for sales, destroyed gifts, or an intervening change to the attributes.
 
+For an intact gift previously received by free personal transfer, use
+`kind: incoming-transfer` with the same fields, starting at the inbound
+sender's outbox event. The recipient's matching inbox record must still
+exist with the original sender, sender message ID, gift ID, slug and date.
+The sender and recipient have independent message numbers. Never substitute
+the sender's number for a missing inbox record. Confirm the original saved
+visibility and check all intervening events before approving the digest.
+
 ## Temporary holds and permanent retirement
 
 Use `containment.py dry-run CASE --database TARGET` with the same target URI,
