@@ -77,11 +77,13 @@ internal static class IncidentSessionCommand
             if (bus is not MyTelegram.EventBus.RabbitMQ.RabbitMqEventBus publisher) return 1;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await publisher.ConnectPublisherOnlyAsync(timeout.Token);
-            if (active)
-                await bus.PublishAsync(new UnRegisterAuthKeyEvent(key, user));
             if (registered)
                 await services.GetRequiredService<ICommandBus>().PublishAsync(
                     new UnRegisterDeviceForAuthKeyCommand(DeviceId.Create(key), key, device["TempAuthKeyId"].ToInt64()));
+            // Match AccountDeletionService.RevokeSessionAsync and the expiry sweeper:
+            // invalidate just this key in the session server after device removal.
+            if (active)
+                await bus.PublishAsync(new SessionRevokedEvent(0, user, [key]));
             // Publishing does not prove the session server accepted the revocation.
             // Run again after projection catch-up to finalize and verify.
             Console.WriteLine("Pending projection verification");
