@@ -30,6 +30,7 @@
     <ProjectReference Include="..\..\src\MyTelegram.MyPortal\MyTelegram.MyPortal.csproj" Aliases="MyPortal" />
     <ProjectReference Include="..\..\src\MyTelegram.SmsSender\MyTelegram.SmsSender.csproj" Aliases="SmsSender" />
     <ProjectReference Include="..\..\src\MyTelegram.Messenger\MyTelegram.Messenger.csproj" />
+    <ProjectReference Include="..\..\src\MyTelegram.Messenger.CommandServer\MyTelegram.Messenger.CommandServer.csproj" Aliases="CommandServer" />
     <ProjectReference Include="..\..\src\MyTelegram.Messenger.QueryServer\MyTelegram.Messenger.QueryServer.csproj" />
     <ProjectReference Include="..\..\src\MyTelegram.Schema\MyTelegram.Schema.csproj" />
     <ProjectReference Include="..\..\src\MyTelegram.TestBase\MyTelegram.TestBase.csproj" />

@@ -81,6 +81,11 @@ projection catch-up, inspect before retry, then rerun apply with the same
 case and digest to close the journal. Run `Mode=verify` with the digest.
 Neither a submitted command nor inactive projections prove vendor cache
 eviction; check subsequent requests and remaining temporary keys separately.
+If a later metadata event reactivated the device, first stop the source of
+the replay. Only for an already closed case whose key is still inactive,
+add the observed integer `RecreatedVersion` of the same user's device to
+the private case. Preview and review this new digest separately. This creates
+a child journal, preserving the original revocation record.
 
 ## Profile and primary username correction
 

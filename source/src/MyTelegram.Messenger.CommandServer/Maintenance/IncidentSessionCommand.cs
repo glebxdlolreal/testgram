@@ -41,7 +41,18 @@ internal static class IncidentSessionCommand
                 return 1;
             var journal = db.GetCollection<BsonDocument>("incident-session-revocations")
                 .WithWriteConcern(WriteConcern.WMajority.With(journal: true));
-            var entry = await journal.Find(f.Eq("_id", key)).SingleOrDefaultAsync();
+            BsonValue journalId = new BsonInt64(key);
+            if (request.TryGetValue("RecreatedVersion", out var replay))
+            {
+                var parent = await journal.Find(f.Eq("_id", key)).SingleAsync();
+                if (!parent["Complete"].AsBoolean || auth["IsActive"].AsBoolean ||
+                    parent["Before"]["Request"]["User"].ToInt64() != user ||
+                    replay.ToInt64() <= parent["Before"]["Device"]["Version"].ToInt64() ||
+                    (device["IsActive"].AsBoolean && device["Version"].ToInt64() != replay.ToInt64()))
+                    return 1;
+                journalId = new BsonDocument { ["Key"] = key, ["RecreatedVersion"] = replay.ToInt64() };
+            }
+            var entry = await journal.Find(f.Eq("_id", journalId)).SingleOrDefaultAsync();
             var before = new BsonDocument
             {
                 ["Request"] = request, ["Registry"] = registry, ["Auth"] = auth, ["Device"] = device
@@ -60,7 +71,7 @@ internal static class IncidentSessionCommand
             {
                 if (entry == null) return 1;
                 if (!entry["Complete"].AsBoolean && mode == "apply")
-                    await journal.UpdateOneAsync(f.Eq("_id", key) & f.Eq("Digest", digest),
+                    await journal.UpdateOneAsync(f.Eq("_id", journalId) & f.Eq("Digest", digest),
                         Builders<BsonDocument>.Update.Set("Complete", true));
                 return mode == "apply" || entry["Complete"].AsBoolean ? 0 : 1;
             }
@@ -70,7 +81,7 @@ internal static class IncidentSessionCommand
             if (entry == null)
                 await journal.InsertOneAsync(new BsonDocument
                 {
-                    ["_id"] = key, ["Before"] = plan, ["Digest"] = digest,
+                    ["_id"] = journalId, ["Before"] = plan, ["Digest"] = digest,
                     ["Attestation"] = config["Attestation"], ["Complete"] = false
                 });
             var bus = services.GetRequiredService<IEventBus>();
