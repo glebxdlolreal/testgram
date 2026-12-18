@@ -115,7 +115,8 @@ public class Property12_WebTokenImportAuthorizationTests
             layeredService.Object,
             userConverterService.Object,
             photoAppService.Object,
-            apiAppService.Object);
+            apiAppService.Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
 
         var request = new RequestImportWebTokenAuthorization
         {

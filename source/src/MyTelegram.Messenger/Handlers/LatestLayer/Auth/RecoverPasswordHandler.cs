@@ -39,12 +39,13 @@ internal sealed class RecoverPasswordHandler(
             RpcErrors.RpcErrors400.PasswordEmpty.ThrowRpcError();
 
         await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, input.UserId);
-
         var checkResult = await twoFactorService.ConsumeRecoveryCodeAsync(input.UserId, obj.Code);
         if (checkResult == RecoveryCodeCheckResult.ExpiredOrMissing)
             RpcErrors.RpcErrors400.PasswordRecoveryExpired.ThrowRpcError();
         if (checkResult == RecoveryCodeCheckResult.CodeInvalid)
             RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+
+        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, input.UserId);
 
         var newSettings = obj.NewSettings as TPasswordInputSettings;
         if (newSettings != null)

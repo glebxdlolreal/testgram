@@ -71,6 +71,7 @@ internal sealed class ExportLoginTokenHandler(
                 return null!;
             }
 
+            await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userId);
             await eventBus.PublishAsync(new BindUserIdToSessionEvent(userId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
             await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userId, PasswordState.None));
 

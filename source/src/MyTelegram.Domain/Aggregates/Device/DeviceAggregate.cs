@@ -14,6 +14,11 @@ public class DeviceAggregate : SnapshotAggregateRoot<DeviceAggregate, DeviceId, 
         long permAuthKeyId)
     {
         //Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (_state.UserId > 0 && _state.UserId != userId)
+        {
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
+
         var date = DateTime.UtcNow.ToTimestamp();
         Emit(new BindUidToDeviceEvent(userId, permAuthKeyId, date));
     }

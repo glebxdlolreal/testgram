@@ -118,7 +118,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         });
 
         ((TRpcResult)result).Result.ShouldBe(authorization.Object);
-        guard.Verify(x => x.EnsureCanBindAsync(200L, destinationUserId, It.IsAny<CancellationToken>()), Times.Once);
+        guard.Verify(x => x.ClaimVerifiedOwnershipAsync(200L, destinationUserId, It.IsAny<CancellationToken>()), Times.Once);
         twoFactor.Verify(x => x.VerifySrpAsync(destinationUserId, srpId, It.IsAny<byte[]>(), It.IsAny<byte[]>()), Times.Once);
     }
 

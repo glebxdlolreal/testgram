@@ -233,6 +233,7 @@ internal sealed class SendCodeHandler(
                     return (null, true);
                 }
 
+                await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userReadModel.UserId);
                 var user = userConverterService.ToUser(input, userReadModel, null);
                 await eventBus.PublishAsync(new UserSignInSuccessEvent(
                     input.ReqMsgId,

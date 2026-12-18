@@ -527,7 +527,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     }
 
     [RequiresMongoDbFact]
-    public async Task AuthKeyBindingGuard_AllowsRevokedKeyRelogin_ButRejectsActiveKeyRebinding()
+    public async Task AuthKeyBindingGuard_RevokedKeyCanReturnOnlyToOriginalOwner()
     {
         using var mongo = EmbeddedMongoServer.Start();
         const long permAuthKeyId = 987654321L;
@@ -542,7 +542,7 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
             ["IsActive"] = false
         });
 
-        // A revoked key may be used for a fresh account login after phone-code verification.
+        // A revoked key remains pinned to its original owner.
         await mongo.Database.GetCollection<BsonDocument>("eventflow.events").InsertOneAsync(new BsonDocument
         {
             ["AggregateId"] = aggregateId,
@@ -551,15 +551,94 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         });
 
         var guard = new AuthKeyBindingGuard(mongo.Database);
-        await guard.EnsureCanBindAsync(permAuthKeyId, currentUserId);
-        await guard.EnsureCanBindAsync(permAuthKeyId, previousUserId);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
 
         await mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel").UpdateOneAsync(
             Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId),
             Builders<BsonDocument>.Update.Set("IsActive", true));
-        var otherOwnerEx = await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
-        otherOwnerEx.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, previousUserId));
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, currentUserId));
+        var quarantined = await mongo.Database.GetCollection<BsonDocument>("authkey-owner-registry")
+            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId)).SingleAsync();
+        quarantined["State"].AsString.ShouldBe("Quarantined");
+        quarantined["HistoricalOwners"].AsBsonArray.Count.ShouldBe(2);
         await guard.EnsureCanBindAsync(123L, 2070002L);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_ClaimsUnboundKeyAtomicallyAndAllowsOnlySameOwner()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const long permAuthKeyId = 987654323L;
+        const long ownerUserId = 2070001L;
+        const long otherUserId = 2070002L;
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+
+        await guard.ClaimVerifiedOwnershipAsync(permAuthKeyId, ownerUserId);
+        await guard.EnsureCanBindAsync(permAuthKeyId, ownerUserId);
+        await Should.ThrowAsync<RpcException>(() => guard.ClaimVerifiedOwnershipAsync(permAuthKeyId, otherUserId));
+
+        var registry = await mongo.Database.GetCollection<BsonDocument>("authkey-owner-registry")
+            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId)).SingleAsync();
+        registry["OwnerUserId"].ToInt64().ShouldBe(ownerUserId);
+        registry["State"].AsString.ShouldBe("Active");
+        (await mongo.Database.GetCollection<BsonDocument>("authkey-owner-registry").CountDocumentsAsync(
+            Builders<BsonDocument>.Filter.Empty)).ShouldBe(1);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_ConcurrentFirstClaimsCannotAssignTwoOwners()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const long permAuthKeyId = 987654324L;
+        var firstGuard = new AuthKeyBindingGuard(mongo.Database);
+        var secondGuard = new AuthKeyBindingGuard(mongo.Database);
+
+        var first = CaptureAsync(() => firstGuard.ClaimVerifiedOwnershipAsync(permAuthKeyId, 2070001L));
+        var second = CaptureAsync(() => secondGuard.ClaimVerifiedOwnershipAsync(permAuthKeyId, 2070002L));
+        var outcomes = await Task.WhenAll(first, second);
+
+        outcomes.Count(result => result == null).ShouldBe(1);
+        outcomes.Count(result => result is RpcException).ShouldBe(1);
+        var registry = await mongo.Database.GetCollection<BsonDocument>("authkey-owner-registry")
+            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permAuthKeyId)).SingleAsync();
+        registry["OwnerUserId"].ToInt64().ShouldBeOneOf(2070001L, 2070002L);
+
+        static async Task<Exception?> CaptureAsync(Func<Task> action)
+        {
+            try
+            {
+                await action();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex;
+            }
+        }
+    }
+
+    [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_RejectsMalformedOwnerWithoutChangingBinding()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const long permAuthKeyId = 987654322L;
+        var aggregateId = DeviceId.Create(permAuthKeyId).Value;
+        var authKeys = mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
+        await authKeys.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = aggregateId,
+            ["AuthKeyId"] = permAuthKeyId,
+            ["UserId"] = "unknown",
+            ["IsActive"] = false
+        });
+
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        await Should.ThrowAsync<RpcException>(() => guard.EnsureCanBindAsync(permAuthKeyId, 2070002L));
+
+        var binding = await authKeys.Find(Builders<BsonDocument>.Filter.Eq("AuthKeyId", permAuthKeyId)).SingleAsync();
+        binding["UserId"].AsString.ShouldBe("unknown");
+        binding["IsActive"].AsBoolean.ShouldBeFalse();
     }
 
     [RequiresMongoDbFact]

@@ -365,6 +365,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             userConverter.Object,
             new Mock<IPhotoAppService>().Object,
             new Mock<IEventBus>().Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             null, null, null);
 
         var req = new RequestRecoverPassword
@@ -496,6 +497,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             new Mock<ILayeredService<IPeerNotifySettingsConverter>>().Object,
             new Mock<ICacheManager<GlobalPrivacySettingsCacheItem>>().Object,
             twoFactor.Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             NullLogger<OtherDomainEventHandler>.Instance);
 
         var signInEvent = new SignInSuccessSagaEvent(
@@ -557,6 +559,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             new Mock<IVerificationCodeGenerator>().Object,
             sendCodeEventBus.Object,
             new Mock<IApiAppService>().Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             twoFactor.Object);
 
         var sendCodeEx = await Should.ThrowAsync<RpcException>(() => InvokeAsync(sendCodeHandler, CreateInput(),
@@ -583,6 +586,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             new Mock<ILayeredService<IAuthorizationConverter>>().Object,
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             null);
 
         var qrEx = await Should.ThrowAsync<RpcException>(() => InvokeAsync(importQrHandler, CreateInput(),
@@ -602,7 +606,8 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             new Mock<ILayeredService<IAuthorizationConverter>>().Object,
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
-            new Mock<IApiAppService>().Object);
+            new Mock<IApiAppService>().Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
 
         var webEx = await Should.ThrowAsync<RpcException>(() => InvokeAsync(importWebHandler, CreateInput(),
             new RequestImportWebTokenAuthorization { ApiId = 1, ApiHash = "hash", WebAuthToken = "web-tok" }));
@@ -623,7 +628,8 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
             new Mock<IEventBus>().Object,
-            NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.FinishPasskeyLoginHandler>.Instance);
+            NullLogger<MyTelegram.Messenger.Handlers.LatestLayer.Auth.FinishPasskeyLoginHandler>.Instance,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
 
         var passkeyEx = await Should.ThrowAsync<RpcException>(() => InvokeAsync(passkeyHandler, CreateInput(),
             new RequestFinishPasskeyLogin

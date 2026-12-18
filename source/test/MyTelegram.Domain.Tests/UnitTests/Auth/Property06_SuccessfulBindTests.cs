@@ -30,6 +30,27 @@ namespace MyTelegram.Domain.Tests.UnitTests.Auth;
 
 public class Property06_SuccessfulBindTests
 {
+    [Fact]
+    public void Device_owner_cannot_be_rebound_after_first_bind()
+    {
+        var aggregateId = DeviceId.Create(987654321L);
+        var aggregate = new DeviceAggregate(aggregateId);
+        aggregate.ApplyEvents(new IDomainEvent[]
+        {
+            new DomainEvent<DeviceAggregate, DeviceId, DeviceCreatedEvent>(
+                new DeviceCreatedEvent(true, 987654321L, 123L, 0L, 1, "app", "1.0", 123L,
+                    false, false, "model", "platform", "1.0", "en", "", "en", "127.0.0.1", 237,
+                    DateTime.UtcNow.ToTimestamp(), null),
+                Metadata.Empty, DateTimeOffset.UtcNow, aggregateId, 1)
+        });
+
+        aggregate.BindUserIdToDevice(2070001L, 987654321L);
+
+        var ex = Should.Throw<RpcException>(() => aggregate.BindUserIdToDevice(2070002L, 987654321L));
+        ex.RpcError.Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+        GetState(aggregate).UserId.ShouldBe(2070001L);
+    }
+
     // Property 6: A successful bind records the exact ids and expiry and overwrites prior bindings
     // Validates: Requirements 3.1, 3.2, 3.3
     [Property(Arbitrary = new[] { typeof(BindSequenceArbitraries) }, MaxTest = 100)]

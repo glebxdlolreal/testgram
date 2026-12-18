@@ -56,8 +56,6 @@ internal sealed class FinishPasskeyLoginHandler(
             return null!;
         }
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel.UserId);
-
         var hasPassword = userReadModel.HasPassword || await twoFactorService.HasPasswordAsync(userReadModel.UserId);
         if (hasPassword)
         {
@@ -66,6 +64,7 @@ internal sealed class FinishPasskeyLoginHandler(
             return null!;
         }
 
+        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userReadModel.UserId);
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userReadModel.UserId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userReadModel.UserId, PasswordState.None));
 

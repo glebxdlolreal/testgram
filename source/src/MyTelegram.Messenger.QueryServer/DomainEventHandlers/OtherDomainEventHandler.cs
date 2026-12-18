@@ -20,6 +20,7 @@ public class OtherDomainEventHandler(
     ILayeredService<IPeerNotifySettingsConverter> layeredPeerNotifySettingsService,
     ICacheManager<GlobalPrivacySettingsCacheItem> cacheManager,
     ITwoFactorService twoFactorService,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard,
     ILogger<OtherDomainEventHandler> logger)
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
@@ -121,6 +122,8 @@ public class OtherDomainEventHandler(
             return;
         }
 
+        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(domainEvent.AggregateEvent.PermAuthKeyId, userId,
+            cancellationToken);
         var user = await userConverterService.GetUserAsync(domainEvent.AggregateEvent.RequestInfo, userId);
         var r = layeredAuthorizationService.GetConverter(Layers.LayerLatest)
             .CreateAuthorization(user);

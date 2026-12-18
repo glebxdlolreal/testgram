@@ -77,6 +77,7 @@ internal sealed class ImportWebTokenAuthorizationHandler(
             return null!;
         }
 
+        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userId);
         // 4. Bind the resolved user to the current session and notify SignInSuccess.
         await eventBus.PublishAsync(new BindUserIdToSessionEvent(userId, input.AuthKeyId, input.PermAuthKeyId, input.AccessHashKeyId));
         await eventBus.PublishAsync(new UserSignInSuccessEvent(input.ReqMsgId, input.AuthKeyId, input.PermAuthKeyId, userId, PasswordState.None));

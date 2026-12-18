@@ -79,6 +79,7 @@ internal sealed class ImportAuthorizationHandler(
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
 
+        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, userReadModel!.UserId);
         // Publish UserSignInSuccessEvent before BindUserIdToSessionEvent so the exported
         // AccessHashKeyId is applied last and is never overwritten by a keyless sign-in event.
         await eventBus.PublishAsync(new UserSignInSuccessEvent(

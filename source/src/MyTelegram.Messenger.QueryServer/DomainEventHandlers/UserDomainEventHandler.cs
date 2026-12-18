@@ -18,7 +18,8 @@ public class UserDomainEventHandler(
     IEmojiStatusResolver emojiStatusResolver,
     IUserConverterService userConverterService,
     IUsernameUpdateNotifier usernameUpdateNotifier,
-    IUserAppService userAppService)
+    IUserAppService userAppService,
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard)
     : DomainEventHandlerBase(objectMessageSender,
             commandBus,
             idGenerator,
@@ -50,6 +51,11 @@ public class UserDomainEventHandler(
         );
 
         var userId = domainEvent.AggregateEvent.UserId;
+
+        await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(
+            domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId,
+            userId,
+            cancellationToken);
 
         await eventBus.PublishAsync(new UserSignUpSuccessIntegrationEvent(
             domainEvent.AggregateEvent.RequestInfo.AuthKeyId,

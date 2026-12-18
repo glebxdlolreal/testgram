@@ -83,6 +83,7 @@ public class AuthAndAuthorizationHandlersTests
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
             apiAppService.Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             null);
         var ex2 = await Should.ThrowAsync<RpcException>(() =>
             InvokeAsync(exportHandler, CreateInput(), new RequestExportLoginToken { ApiId = 123, ApiHash = "bad", ExceptIds = [] }));
@@ -95,7 +96,8 @@ public class AuthAndAuthorizationHandlersTests
             new Mock<IUserConverterService>().Object,
             new Mock<IPhotoAppService>().Object,
             new Mock<IMongoDatabase>().Object,
-            apiAppService.Object);
+            apiAppService.Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
         var ex3 = await Should.ThrowAsync<RpcException>(() =>
             InvokeAsync(botHandler, CreateInput(), new RequestImportBotAuthorization { ApiId = 123, ApiHash = "bad", BotAuthToken = "1:abc" }));
         ex3.RpcError.Message.ShouldBe("API_ID_INVALID");
@@ -136,6 +138,7 @@ public class AuthAndAuthorizationHandlersTests
             new Mock<IVerificationCodeGenerator>().Object,
             new Mock<IEventBus>().Object,
             apiAppService.Object,
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             null);
 
         var ex = await Should.ThrowAsync<RpcException>(() =>
