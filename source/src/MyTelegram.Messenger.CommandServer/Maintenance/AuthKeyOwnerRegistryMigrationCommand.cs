@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Configuration;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -14,6 +16,7 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
 {
     public const string SectionName = "AuthKeyOwnerRegistryMigration";
     private const string RegistryCollection = "authkey-owner-registry";
+    private const string JournalCollection = "authkey-owner-registry-migration-journal";
 
     public static async Task<int> RunAsync(IServiceProvider services, IConfigurationSection section,
         CancellationToken cancellationToken = default)
@@ -102,12 +105,28 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
         CancellationToken cancellationToken)
     {
         var registry = database.GetCollection<BsonDocument>(RegistryCollection);
+        var journal = database.GetCollection<BsonDocument>(JournalCollection);
         await registry.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
             Builders<BsonDocument>.IndexKeys.Ascending("PermAuthKeyId"),
             new CreateIndexOptions { Unique = true, Name = "ux_authkey_owner_key" }), cancellationToken: cancellationToken);
+        await journal.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+            Builders<BsonDocument>.IndexKeys.Ascending("OperationId").Ascending("PermAuthKeyId"),
+            new CreateIndexOptions { Unique = true, Name = "ux_authkey_owner_migration_key" }), cancellationToken: cancellationToken);
+
+        var operationId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(attestation))).ToLowerInvariant();
 
         foreach (var (key, users) in owners)
         {
+            var journalFilter = Builders<BsonDocument>.Filter.Eq("OperationId", operationId) &
+                Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key);
+            await journal.UpdateOneAsync(journalFilter,
+                Builders<BsonDocument>.Update.SetOnInsert("OperationId", operationId)
+                    .SetOnInsert("PermAuthKeyId", key)
+                    .SetOnInsert("State", "Pending")
+                    .SetOnInsert("Attestation", attestation)
+                    .SetOnInsert("StartedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                new UpdateOptions { IsUpsert = true }, cancellationToken);
+
             var filter = Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key);
             var update = Builders<BsonDocument>.Update
                 .SetOnInsert("PermAuthKeyId", key)
@@ -126,6 +145,10 @@ internal static class AuthKeyOwnerRegistryMigrationCommand
             }
 
             await registry.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, cancellationToken);
+            await journal.UpdateOneAsync(journalFilter,
+                Builders<BsonDocument>.Update.Set("State", "Completed")
+                    .Set("CompletedAt", DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+                cancellationToken: cancellationToken);
         }
     }
 
