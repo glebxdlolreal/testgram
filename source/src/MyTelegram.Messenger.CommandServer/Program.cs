@@ -192,6 +192,15 @@ builder.ConfigureServices((ctx,
 
 var app = builder.Build();
 
+var incidentHistory = app.Services.GetRequiredService<IConfiguration>().GetSection("IncidentHistory");
+if (incidentHistory.Exists())
+{
+    var result = await MyTelegram.Messenger.CommandServer.Maintenance.IncidentHistoryCommand.RunAsync(
+        app.Services, incidentHistory);
+    await Log.CloseAndFlushAsync();
+    return result;
+}
+
 var incidentPush = app.Services.GetRequiredService<IConfiguration>().GetSection("IncidentPush");
 if (incidentPush.Exists())
 {

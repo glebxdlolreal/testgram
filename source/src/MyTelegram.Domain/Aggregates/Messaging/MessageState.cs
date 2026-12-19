@@ -27,6 +27,8 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
     IApply<ReplyChannelMessageCompletedEvent>,
     IApply<ChannelMessagePinnedEvent>,
     IApply<ChannelMessageDeletedEvent>,
+    IApply<IncidentMessageRestoredEvent>,
+    IApply<IncidentReplyCountRestoredEvent>,
     IApply<ChannelMessageDeletionAcknowledgedEvent>,
     IApply<AntiSpamDeletionCancelledEvent>,
     IApply<MessageReplyUpdatedEvent>,
@@ -80,6 +82,18 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
         }
         IsChannelDeleted = true;
         IsDeleted = true;
+    }
+
+    public void Apply(IncidentMessageRestoredEvent aggregateEvent)
+    {
+        IsChannelDeleted = false;
+        IsDeleted = false;
+        ChannelDeletionRequestId = null;
+    }
+
+    public void Apply(IncidentReplyCountRestoredEvent aggregateEvent)
+    {
+        MessageItem.Reply!.Replies = aggregateEvent.Replies;
     }
 
     public void Apply(ChannelMessageDeletionAcknowledgedEvent aggregateEvent)

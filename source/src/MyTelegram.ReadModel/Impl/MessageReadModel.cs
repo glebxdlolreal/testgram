@@ -26,6 +26,8 @@ public class MessageReadModel : IMessageReadModel,
     IAmReadModelFor<MessageAggregate, MessageId, AntiSpamReplyDeletionAppliedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageReplyCountDecrementedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, ChannelMessageDeletedEvent>,
+    IAmReadModelFor<MessageAggregate, MessageId, IncidentMessageRestoredEvent>,
+    IAmReadModelFor<MessageAggregate, MessageId, IncidentReplyCountRestoredEvent>,
     IAmReadModelFor<SendMessageSaga, SendMessageSagaId, PostChannelIdUpdatedSagaEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessageUnpinnedEvent>,
     IAmReadModelFor<MessageAggregate, MessageId, MessagePinnedUpdatedEvent>,
@@ -177,8 +179,33 @@ public class MessageReadModel : IMessageReadModel,
         IDomainEvent<MessageAggregate, MessageId, OutboxMessageCreatedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var messageItem = domainEvent.AggregateEvent.OutboxMessageItem;
-        Id = domainEvent.AggregateIdentity.Value;
+        PopulateOutbox(domainEvent.AggregateIdentity.Value, domainEvent.AggregateEvent.OutboxMessageItem,
+            domainEvent.AggregateEvent.LinkedChannelId);
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<MessageAggregate, MessageId, IncidentMessageRestoredEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var restored = domainEvent.AggregateEvent;
+        PopulateOutbox(domainEvent.AggregateIdentity.Value, restored.Item, restored.Item.LinkedChannelId);
+        if (restored.Reactions.Count > 0) PopulateReactions(restored.Reactions);
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<MessageAggregate, MessageId, IncidentReplyCountRestoredEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        if (Reply != null && AcceptReplyCount(domainEvent.AggregateIdentity.Value, domainEvent.AggregateSequenceNumber))
+            Reply.Replies = domainEvent.AggregateEvent.Replies;
+        return Task.CompletedTask;
+    }
+
+    private void PopulateOutbox(string id, MessageItem messageItem, long? linkedChannelId)
+    {
+        Id = id;
         OwnerPeerId = messageItem.OwnerPeer.PeerId;
         SenderPeerId = messageItem.SenderPeer.PeerId;
         SenderUserId = messageItem.SenderUserId;
@@ -209,12 +236,12 @@ public class MessageReadModel : IMessageReadModel,
         NoForwards = messageItem.NoForwards;
         Views = messageItem.Views;
         Post = messageItem.Post;
-        LinkedChannelId = domainEvent.AggregateEvent.LinkedChannelId;
+        LinkedChannelId = linkedChannelId;
         PostAuthor = messageItem.PostAuthor;
 
-        if (domainEvent.AggregateEvent.OutboxMessageItem.FwdHeader != null)
+        if (messageItem.FwdHeader != null)
         {
-            var fwdHeader = domainEvent.AggregateEvent.OutboxMessageItem.FwdHeader;
+            var fwdHeader = messageItem.FwdHeader;
             if (fwdHeader.SavedFromPeer != null)
             {
                 SavedFromPeerId = fwdHeader.SavedFromPeer.PeerId;
@@ -261,8 +288,6 @@ public class MessageReadModel : IMessageReadModel,
         IsQuickReplyMessage = messageItem.QuickReplyItem != null;
         ShortcutId = messageItem.QuickReplyItem?.ShortcutId;
         HasUrl = messageItem.HasUrl;
-
-        return Task.CompletedTask;
     }
 
     public Task ApplyAsync(IReadModelContext context,
@@ -617,7 +642,13 @@ public class MessageReadModel : IMessageReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<MessageAggregate, MessageId, MessageReactionsUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        var reactions = Reaction.CompactPaid(domainEvent.AggregateEvent.Reactions);
+        PopulateReactions(domainEvent.AggregateEvent.Reactions);
+        return Task.CompletedTask;
+    }
+
+    private void PopulateReactions(IEnumerable<Reaction> source)
+    {
+        var reactions = Reaction.CompactPaid(source);
         var counts = new Dictionary<long, ReactionCount>();
         foreach (var r in reactions)
         {
@@ -647,8 +678,6 @@ public class MessageReadModel : IMessageReadModel,
         }).ToList();
 
         TopReactors = BuildTopReactors(reactions);
-
-        return Task.CompletedTask;
     }
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<MessageAggregate, MessageId, MessageTodoUpdatedEvent> domainEvent, CancellationToken cancellationToken)

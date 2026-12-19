@@ -11,6 +11,32 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
     public Guid? ChannelDeletionRequestId => _state.ChannelDeletionRequestId;
     public Guid? AntiSpamDeletionCancelledRequestId => _state.AntiSpamDeletionCancelledRequestId;
 
+    internal void RestoreIncidentMessage(int expectedVersion, Guid deletion, long sender, long evidence)
+    {
+        var item = _state.MessageItem;
+        if (IsNew || Version != expectedVersion || !HasChannelDeletionProof || !IsChannelDeleted ||
+            deletion == Guid.Empty || ChannelDeletionRequestId != deletion || evidence <= 0 ||
+            sender <= 0 || item.SenderUserId != sender || item.OwnerPeer.PeerType != PeerType.Channel ||
+            item.OwnerPeer.PeerId != item.ToPeer.PeerId || item.MessageType != MessageType.Text ||
+            item.Post || item.Media != null || item.MessageAction != null || item.TtlPeriod is > 0 ||
+            item.FwdHeader != null || item.PaidMessageStars is > 0 || item.EncryptedData is not { Length: > 0 } ||
+            _state.Edited || _state.RecentReactions.Any(r => r.IsPaid))
+            throw new InvalidOperationException("Message no longer matches the reviewed deletion");
+
+        Emit(new IncidentMessageRestoredEvent(evidence, deletion, item, [.. _state.RecentReactions]));
+    }
+
+    internal void RestoreIncidentReplyCount(int expectedVersion, int previousCount, long evidence)
+    {
+        var item = _state.MessageItem;
+        if (IsNew || Version != expectedVersion || _state.IsDeleted || evidence <= 0 ||
+            item.OwnerPeer.PeerType != PeerType.Channel || item.IsForwardFromChannelPost ||
+            item.Reply == null || previousCount <= 0 || item.Reply.Replies != previousCount - 1)
+            throw new InvalidOperationException("Thread no longer matches the reviewed decrement");
+
+        Emit(new IncidentReplyCountRestoredEvent(evidence, previousCount));
+    }
+
     public MessageAggregate(MessageId id) : base(id, SnapshotEveryFewVersionsStrategy.Default)
     {
         Register(_state);
