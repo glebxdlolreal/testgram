@@ -30,12 +30,14 @@ public class UserSnapshot(
     string? about = null,
     string? mainProfileTab = null,
     bool sensitiveEnabled = false,
-    string? email = null
+    string? email = null,
+    bool support = false
     )
     : ISnapshot
 {
     public string? About { get; } = about;
     public string? Email { get; } = email;
+    public bool Support { get; } = support;
     public string? MainProfileTab { get; } = mainProfileTab;
     public bool SensitiveEnabled { get; } = sensitiveEnabled;
     public long AccessHash { get; } = accessHash;

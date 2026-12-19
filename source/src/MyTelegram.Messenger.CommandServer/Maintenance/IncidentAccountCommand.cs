@@ -18,6 +18,11 @@ internal static partial class IncidentAccountCommand
     private static BsonDocument Data(BsonDocument e) => BsonDocument.Parse(e["Data"].AsString);
     private static string Field(BsonDocument doc, string field) =>
         doc.GetValue(field, BsonNull.Value) is BsonString s ? s.Value : string.Empty;
+    private static IncidentProfile ReadProfile(BsonDocument doc)
+    {
+        Check(Profile.All(k => doc[k] is BsonString or BsonNull));
+        return new(Field(doc, "FirstName"), Field(doc, "LastName"), Field(doc, "About"));
+    }
     private static BsonDocument Fields(BsonDocument user, bool rename, bool ttl) =>
         ttl ? new BsonDocument("AccountTtl", user["AccountTtl"]) :
             new((rename ? Names : Profile).Select(k => new BsonElement(k, user.GetValue(k, BsonNull.Value))));
@@ -126,6 +131,15 @@ internal static partial class IncidentAccountCommand
             var id = request["Event"].ToInt64();
             Check(id > 0 && !string.IsNullOrWhiteSpace(Field(request, "Evidence")));
             var db = services.GetRequiredService<IMongoDatabase>();
+            // This tool reads both the stream and its projection from the journal database.
+            // A partial override during a rehearsal must not publish into another database.
+            var settings = services.GetRequiredService<IConfiguration>();
+            if (settings["App:DatabaseName"] != db.DatabaseNamespace.DatabaseName ||
+                settings["App:ReadModelDatabaseName"] != db.DatabaseNamespace.DatabaseName)
+            {
+                Console.Error.WriteLine("IncidentAccount requires events and read models in the same database");
+                return 1;
+            }
             var events = db.GetCollection<BsonDocument>("eventflow.events");
             var target = await events.Find(F.Eq("_id", id)).SingleAsync();
             var rename = Name(target) == "UserNameUpdatedEvent";
@@ -149,7 +163,9 @@ internal static partial class IncidentAccountCommand
                   history.Select((e, i) => e["AggregateSequenceNumber"].ToInt32() == i + 1).All(x => x));
             if (request.Contains("AccountDeletion"))
                 return await RepairDeletedGallery(services, config, db, request, user, history);
-            Check(user["IsDeleted"] != true);
+            // Older active projections store null. Reject a deletion even if its projection is behind.
+            Check((user["IsDeleted"].IsBsonNull || user["IsDeleted"] == false) &&
+                  !history.Any(e => Name(e) == "UserDeletedEvent"));
             if (request.Contains("PhotoDeletion"))
                 return await RestorePhotos(services, config, db, request, user, history);
             var index = target["AggregateSequenceNumber"].ToInt32();
@@ -260,8 +276,8 @@ internal static partial class IncidentAccountCommand
             else if (ttl)
                 await bus.PublishAsync(new UpdateAccountTtlCommand(aggregate, requestInfo, after["AccountTtl"].AsInt32));
             else if (!rename)
-                await bus.PublishAsync(new UpdateProfileCommand(aggregate, requestInfo,
-                    Field(after, "FirstName"), Field(after, "LastName"), Field(after, "About")));
+                await bus.PublishAsync(new RestoreAccountProfileCommand(aggregate, requestInfo, version,
+                    ReadProfile(before), ReadProfile(after)), timeout.Token);
             else if (!changed)
                 await bus.PublishAsync(new UpdateUserNameCommand2(aggregate, requestInfo, restore));
             else

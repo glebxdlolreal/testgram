@@ -223,6 +223,22 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
         Emit(new UserContactSignUpNotificationUpdatedEvent(requestInfo, _state.UserId, showContactSignUpNotification));
     }
 
+    internal void RestoreAccountProfile(RequestInfo request, int expectedVersion,
+        IncidentProfile before, IncidentProfile after)
+    {
+        if (IsNew || Version != expectedVersion || _state.IsDeleted || _state.IsBot || _state.Support ||
+            request.RequestId == Guid.Empty || request.UserId <= 0 || request.UserId != _state.UserId ||
+            !Id.Equals(UserId.Create(request.UserId)) ||
+            before != new IncidentProfile(_state.FirstName, _state.LastName ?? "", _state.About ?? "") ||
+            before == after || string.IsNullOrWhiteSpace(after.FirstName) ||
+            after.LastName == null || after.About == null)
+        {
+            throw new InvalidOperationException("Profile no longer matches the reviewed recovery plan");
+        }
+
+        UpdateProfile(request, after.FirstName, after.LastName, after.About);
+    }
+
     public void UpdateProfile(RequestInfo requestInfo,
         string? firstName,
         string? lastName,
@@ -381,7 +397,8 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
             _state.About,
             _state.MainProfileTab,
             _state.SensitiveEnabled,
-            _state.Email
+            _state.Email,
+            _state.Support
         ));
     }
 

@@ -192,6 +192,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         MainProfileTab = snapshot.MainProfileTab;
         SensitiveEnabled = snapshot.SensitiveEnabled;
         Email = snapshot.Email;
+        Support = snapshot.Support;
     }
 
     public void Apply(UserProfilePhotoUploadedEvent aggregateEvent)
