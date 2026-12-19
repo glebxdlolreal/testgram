@@ -139,7 +139,7 @@ internal static partial class IncidentAccountCommand
             Check(!PeerKindHelper.IsSystemUserId(uid) &&
                   (!long.TryParse(services.GetRequiredService<IOptionsMonitor<MyTelegram.Messenger.MyTelegramMessengerServerOptions>>().CurrentValue.SupportUserId,
                       out var supportId) || uid != supportId) &&
-                  user["IsDeleted"] != true && !user["Bot"].AsBoolean && !user["Support"].AsBoolean);
+                  !user["Bot"].AsBoolean && !user["Support"].AsBoolean);
             var journal = db.GetCollection<BsonDocument>("incident-accounts")
                 .WithWriteConcern(WriteConcern.WMajority.With(journal: true));
             var entry = await journal.Find(F.Eq("_id", id)).SingleOrDefaultAsync();
@@ -147,6 +147,9 @@ internal static partial class IncidentAccountCommand
                 .Sort(Builders<BsonDocument>.Sort.Ascending("AggregateSequenceNumber")).ToListAsync();
             Check(history.Count > 0 && Name(history[0]) == "UserCreatedEvent" &&
                   history.Select((e, i) => e["AggregateSequenceNumber"].ToInt32() == i + 1).All(x => x));
+            if (request.Contains("AccountDeletion"))
+                return await RepairDeletedGallery(services, config, db, request, user, history);
+            Check(user["IsDeleted"] != true);
             if (request.Contains("PhotoDeletion"))
                 return await RestorePhotos(services, config, db, request, user, history);
             var index = target["AggregateSequenceNumber"].ToInt32();

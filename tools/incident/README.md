@@ -162,3 +162,22 @@ This mode handles an existing editable slot without reordering collectibles.
 It refuses Fragment conflicts, deleted accounts and intervening changes to
 the same fields. It does not restore login credentials, deleted documents,
 photo bodies, removed collectible slots or channel usernames.
+
+## Album repair before account recovery
+
+Use the same offline `IncidentAccount` procedure with one case per still-deleted
+user. Specify `AccountDeletion` (the user deletion event), `Event` (the final
+unauthorized profile photo upload), `Defacement` (an independently reviewed
+profile edit in the same session), `User`, `Evidence` and `Classification`.
+For a confirmed removal of the previous photo, also supply `Original` (user
+photo selection event) and `PhotoDeletion` (photo aggregate deletion event).
+Check the original file exists first. This mode supports only a single remaining
+foreign upload, not an album containing other photos. Verify the retired key,
+absence of active authorizations and exact history independently. Back up the
+affected records and test on a copy before running with writers stopped.
+
+Only the photo aggregates change. A restored photo is added back to the album;
+the deleted user remains hidden, with no selected photo or login restored.
+Reconcile selection at account recovery. Keep the same digest across all
+steps, checking projections after each exit 3. Require verify and repeat apply
+to show zero pending operations. File bodies are retained.
