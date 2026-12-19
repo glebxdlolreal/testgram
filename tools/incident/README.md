@@ -99,6 +99,28 @@ add the observed integer `RecreatedVersion` of the same user's device to
 the private case. Preview and review this new digest separately. This creates
 a child journal, preserving the original revocation record.
 
+## Remove an incident push registration
+
+Use an offline command server with the deployment configuration. Back up the
+affected documents and preserve BSON types. Confirm the transfer independently
+and ensure the registration cannot be updated during the operation. Run:
+
+    --IncidentPush:Mode=dry-run --IncidentPush:Registration=REGISTRATION_EVENT_ID --IncidentPush:Transfer=TRANSFER_EVENT_ID
+
+Both numbers are EventFlow global sequence numbers. The first must identify
+the current per-account push registration. The second must identify a later
+outgoing gift transfer on the same account, keys, session and connection.
+Only permanently retired, inactive keys qualify. A match alone does not
+establish misconduct. Verify the digest on an isolated copy first.
+
+Use one operator. For apply, switch Mode to apply and add
+`--IncidentPush:Digest=...` and `--IncidentPush:Attestation=...` referencing
+the review. Exit 3 means the command was submitted. Check projection catch-up,
+then repeat apply with the original digest to close the journal. Use verify
+with the same digest; require Pending=0 and exit 0. If anything differs,
+inspect the journal before proceeding. Never clear it for a retry. The
+command unregisters one push binding and does not revoke a session.
+
 ## Profile, primary username and account lifetime correction
 
 Use a one-off command server with the same configuration, a quiesced application,
