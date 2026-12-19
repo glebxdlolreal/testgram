@@ -46,7 +46,8 @@ def read_group(db, slugs):
 
 
 TOMBSTONE = "deleted-owner-transfer"
-EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer", TOMBSTONE)
+CHANNEL_OFFER = "offer-recipient-channel"
+EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer", TOMBSTONE, CHANNEL_OFFER)
 
 
 def deleted_anchor(db, case):
@@ -222,7 +223,122 @@ def plan_delivery(db, case):
                        dict(name=SAVED, before=saved, after=restored)])
 
 
+def plan_offer_channel(db, case, initial=None):
+    """Recover an intact accepted offer sent on to the recipient's own new single-member channel."""
+    slug, = case["slugs"]
+    uid = Int64(case["owner"])
+    ids = case["events"]
+    types = ["MessageServiceActionUpdatedEvent", "OutboxMessageCreatedEvent", "InboxMessageCreatedEvent",
+             "OutboxMessageCreatedEvent", "UserNameChangedEvent", "ChannelCreatedEvent",
+             "ChannelUserNameChangedEvent", "UserProfileUpdatedEvent", "OutboxMessageCreatedEvent"]
+    require(case["evidence"].strip() and ids == sorted(set(ids)) and len(ids) == len(types)
+            and all(type(i) is int and i > 0 for i in ids), "Missing chain")
+    rows = list(db["eventflow.events"].find({"_id": {"$in": ids}}).sort("_id"))
+    require([json.loads(r["Metadata"])["event_name"] for r in rows] == types, "Wrong evidence")
+    accepted, sale, inbox, sent, released, created, renamed, mark, notice = [json.loads(r["Data"]) for r in rows]
+    out, copy = sale["OutboxMessageItem"], inbox["InboxMessageItem"]
+    move, alert = sent["OutboxMessageItem"], notice["OutboxMessageItem"]
+    seller = Int64(out["SenderPeer"]["PeerId"])
+    recipient = move["ToPeer"]["PeerId"]
+    channel = created["ChannelId"]
+    actor = sent["RequestInfo"]
+    require(len({seller, uid, recipient}) == 3 and uid == actor["UserId"] == move["SenderPeer"]["PeerId"]
+            == move["OwnerPeer"]["PeerId"] == released["Peer"]["PeerId"] == mark["UserId"] and
+            all(e["RequestInfo"][k] == actor[k] and actor[k] for e in (released, mark)
+                for k in ("UserId", "SessionId", "ConnectionId", "PermAuthKeyId", "AuthKeyId")),
+            "Unrelated incident")
+    one(db, "authkey-owner-registry", {"PermAuthKeyId": actor["PermAuthKeyId"], "State": "Retired"})
+    one(db, "eventflow-userreadmodel", {"UserId": uid, "IsDeleted": {"$ne": True}, "Bot": False})
+    require(recipient == created["CreatorId"] == created["RequestInfo"]["UserId"] ==
+            renamed["RequestInfo"]["UserId"] == alert["ToPeer"]["PeerId"] and
+            created["RequestInfo"]["SessionId"] == renamed["RequestInfo"]["SessionId"] and
+            rows[5]["AggregateId"] == rows[6]["AggregateId"] and channel == renamed["ChannelId"] and
+            not released.get("UserName") and released["OldUserName"] == renamed["UserName"] and
+            0 <= renamed["RequestInfo"]["Date"] - released["RequestInfo"]["Date"] <= 60000,
+            "New channel not linked to recipient and released name")
+    ch = one(db, "eventflow-channelreadmodel", {"ChannelId": channel, "CreatorId": recipient,
+             "ParticipantsCount": 1, "UserName": renamed["UserName"], "IsDeleted": False})
+    require([d["UserId"] for d in ch["AdminList"]] == [recipient] and
+            not db["channel-revenue-transactions"].find_one({"PeerId": channel}), "Channel rights changed")
+    # On resume the two ownership records may already disagree. Reconstruct from
+    # the reviewed images; execute() independently checks each actual record.
+    live = read_group(db, [slug]) if initial is None else {
+        k: {r["_id"]: r for r in records} for k, records in initial.items()}
+    gift, = live[UNIQUE].values()
+    saved, = live[SAVED].values()
+    require(not live[SETS] and not live[THEMES] and not db[SETS].find_one({"$or": [
+        {"OwnerUserId": {"$in": [uid, recipient]}}, {"OwnerChannelId": channel}]}),
+        "Review collections or themes")
+
+    require(owner(gift) == owner(saved) == (0, channel) and saved["FromUserId"] == recipient and
+            saved["IsUnique"] and saved["Saved"] and saved["RandomId"] == gift["UniqueId"] and
+            saved["Date"] == alert["Date"] and saved["GiftId"] == gift["GiftId"] and
+            saved["GiftNum"] == gift["Num"] and not any(saved.get(k) for k in
+                ("Stars", "MessageId", "SenderMessageId", "LocalMsgId", "Converted", "PinnedToTop")) and
+            not any(gift.get(k) for k in ("Burned", "IsFromBlockchain", "WasOnBlockchain", "ThemePeerId",
+                                         "ResellStars", "ResellTon", "TransferLockedUntil")) and
+            (gift.get("ResaleListedAt") or 0) < move["Date"], "Changed channel gift")
+    purchase = out["MessageAction"]
+    attrs = purchase["Gift"]["Attributes"]
+    require(len(attrs) == len(gift["Attributes"]) > 0 and all(
+        a.get("Name") == b.get("Name") and a.get("Document", {}).get("Id") == b.get("DocumentId")
+        for a, b in zip(attrs, gift["Attributes"])), "Attributes changed")
+    for item, sender, field, target in [(out, seller, "UserId", uid), (move, uid, "UserId", recipient),
+                                         (alert, recipient, "ChannelId", channel)]:
+        action = item["MessageAction"]
+        obj = action["Gift"]
+        require(action["Transferred"] and action["Saved"] and not action.get("Refunded") and
+                not action.get("TransferStars") and action["FromId"]["UserId"] == sender and
+                obj["OwnerId"][field] == target and obj["Slug"] == slug and obj["Id"] == gift["UniqueId"]
+                and obj["GiftId"] == gift["GiftId"] and obj["Num"] == gift["Num"] and
+                bool(obj.get("Crafted")) == gift["Crafted"] and obj["Attributes"] == attrs and
+                (item is out or not (action.get("ResaleAmount") or action.get("FromOffer"))),
+                "Inconsistent chain or later purchase")
+    require(alert["MessageAction"]["Peer"]["ChannelId"] == channel and
+            alert["MessageAction"]["SavedId"] == gift["UniqueId"] and alert["SenderPeer"]["PeerId"] == 777000
+            and out["Date"] < move["Date"] <= created["Date"] <= alert["Date"], "Wrong channel notification")
+    price = purchase["ResaleAmount"]["Amount"]
+    accept = accepted["MessageAction"]
+    require(accept["Accepted"] and accept["Gift"]["Slug"] == slug and accept["Gift"]["Id"] == gift["UniqueId"]
+            and accepted["MessageItem"]["OwnerPeer"]["PeerId"] == uid and purchase["FromOffer"] and
+            price == accept["Price"]["Amount"] == gift["LastResaleStars"] > 0, "Not the original sale")
+    offer = one(db, "star-gift-offers", {"Slug": slug, "SenderUserId": uid, "RecipientUserId": seller,
+                "SenderMessageId": accepted["MessageItem"]["MessageId"], "Resolved": True,
+                "PriceAmount": price, "Ton": False})
+    one(db, "star-transactions", {"UserId": uid, "PeerUserId": seller, "Date": offer["Date"],
+        "Amount": -price, "StargiftSlug": slug, "Offer": True, "Refund": False})
+    one(db, "star-transactions", {"UserId": seller, "PeerUserId": uid, "Date": out["Date"],
+        "Amount": {"$gt": 0, "$lte": price}, "StargiftSlug": slug, "Offer": True, "Refund": False})
+
+    for n in ("star-transactions", "ton-transactions"):
+        require(not db[n].find_one({"Date": {"$gte": move["Date"]}, "$or": [
+            {"StargiftSlug": slug}, {"Gift.Slug": slug}, {"PeerChannelId": channel}]}), "Review later payment")
+    msg = copy["MessageId"]
+    require(out["ToPeer"]["PeerId"] == copy["OwnerPeer"]["PeerId"] == uid and
+            sale["RequestInfo"]["UserId"] == copy["SenderPeer"]["PeerId"] == out["OwnerPeer"]["PeerId"] == seller
+            and copy["MessageAction"] == purchase and copy["Date"] == out["Date"] and
+            copy["RandomId"] == out["RandomId"] and inbox["SenderMessageId"] == out["MessageId"] > 0 and msg > 0,
+            "Missing purchase anchor")
+    for owner_id, number, outgoing in [(seller, out["MessageId"], True), (uid, msg, False)]:
+        one(db, "eventflow-messagereadmodel", {"OwnerPeerId": owner_id, "MessageId": number, "Out": outgoing,
+            "SenderPeerId": seller, "SenderMessageId": out["MessageId"], "MessageAction.FromOffer": True,
+            "MessageAction.Gift.Slug": slug, "MessageAction.Gift._id": gift["UniqueId"],
+            "MessageAction.Saved": True, "Date": out["Date"]})
+    require(not db[SAVED].find_one({"_id": {"$ne": saved["_id"]}, "$or": [
+        {"MessageRandomId": out["RandomId"]}, {"SenderMessageOwnerId": seller, "SenderMessageId": out["MessageId"]},
+        {"OwnerUserId": uid, "$or": [{"MessageId": msg}, {"LocalMsgId": msg}, {"RandomId": msg}]}]}),
+        "Conflicting message number")
+    restored = dict(saved, OwnerUserId=uid, OwnerChannelId=Int64(0), FromUserId=seller, MessageId=msg,
+                    MessagePeerUserId=seller, MessageRandomId=Int64(out["RandomId"]), SenderMessageId=out["MessageId"],
+                    SenderMessageOwnerId=seller, Stars=Int64(price), Date=out["Date"])
+    return dict(case=case, scope={k: list(v.values()) for k, v in live.items()},
+                steps=[dict(name=UNIQUE, before=gift, after=dict(gift, OwnerUserId=uid, OwnerChannelId=Int64(0))),
+                       dict(name=SAVED, before=saved, after=restored)])
+
+
 def plan_group(db, source, case):
+    if case["kind"] == CHANNEL_OFFER:
+        return plan_offer_channel(db, case)
     if case["kind"] in EVENT_CASES:
         return plan_delivery(db, case)
     slugs = sorted(case["slugs"])
@@ -341,6 +457,8 @@ def execute(db, source, case, mode, approved, attestation):
     plan = entry["plan"] if entry else plan_group(db, source, case)
     sha = digest(plan)
     require(case == plan["case"] and (not entry or sha == entry["digest"]), "Journal mismatch")
+    if entry and not entry["complete"] and case["kind"] == CHANNEL_OFFER:
+        require(digest(plan_offer_channel(db, case, plan["scope"])) == sha, "Channel evidence changed")
     require(mode == "dry-run" or sha == approved, "Review the dry-run digest")
     pending = []
     expected = {name: {r["_id"]: r for r in rows} for name, rows in plan["scope"].items()}

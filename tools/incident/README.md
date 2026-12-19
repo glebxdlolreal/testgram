@@ -57,6 +57,20 @@ rights and later transfers. The original inbox number must be independently
 recorded by both aggregates. Only the two gift documents change. This neither
 republishes the deleted message nor enables login. Verify while still frozen.
 
+For a personal purchase through an accepted Stars offer subsequently sent
+to a recipient and then to their own new single-member channel, use
+`kind: offer-recipient-channel`. Include the original buyer in `owner`,
+one slug, and nine ordered event IDs in `events`: the accepted offer
+update on the buyer's message, sale outbox and inbox, disputed transfer
+outbox, release of the buyer's name, channel creation, channel name
+assignment, defacement, and channel admin notification outbox. The
+channel notification has a different random ID from the saved gift.
+Review attribution, channel control, subsequent operations, original
+sale and both message copies independently. Keep the original settlement:
+`Stars` on the saved item records its purchase price, not a wallet credit.
+Only restore an intact item with unchanged attributes. A pre-existing
+crafted attribute does not mean the disputed transfer consumed craft inputs.
+
 For an intact personal gift upgraded by the original recipient, use
 `kind: upgrade-transfer`, the upgrading user as `owner`, and `events` starting
 with the outbox upgrade notice followed by every free transfer. This covers
