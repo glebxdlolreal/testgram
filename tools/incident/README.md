@@ -47,6 +47,16 @@ The sender and recipient have independent message numbers. Never substitute
 the sender's number for a missing inbox record. Confirm the original saved
 visibility and check all intervening events before approving the digest.
 
+For a single free transfer immediately following a confirmed defacement,
+`kind: deleted-owner-transfer` supports a still-deleted, inactive original
+account whose owner had already deleted the delivery message before the incident.
+Include the two outbox IDs in `events`, plus `inbox` (original delivery),
+`link` (outbox acknowledgement), `removed` (inbox deletion), `defacement`
+and `deletion` (user events). Verify absence of intervening sales, competing
+rights and later transfers. The original inbox number must be independently
+recorded by both aggregates. Only the two gift documents change. This neither
+republishes the deleted message nor enables login. Verify while still frozen.
+
 For an intact personal gift upgraded by the original recipient, use
 `kind: upgrade-transfer`, the upgrading user as `owner`, and `events` starting
 with the outbox upgrade notice followed by every free transfer. This covers

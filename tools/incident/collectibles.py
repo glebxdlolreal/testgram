@@ -45,7 +45,51 @@ def read_group(db, slugs):
     return groups
 
 
-EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer")
+TOMBSTONE = "deleted-owner-transfer"
+EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer", TOMBSTONE)
+
+
+def deleted_anchor(db, case):
+    """Return only the original saved-gift reference. Never recreate a message or enable login."""
+    uid = Int64(case["owner"])
+    delivery, departure = case["events"]
+    ids = [delivery, case["inbox"], case["link"], case["removed"], case["defacement"],
+           departure, case["deletion"]]
+    require(ids == sorted(set(ids)) and all(type(i) is int and i > 0 for i in ids), "Invalid history")
+    events = list(db["eventflow.events"].find({"_id": {"$in": ids}}).sort("_id"))
+    require([json.loads(e["Metadata"])["event_name"] for e in events] == [
+        "OutboxMessageCreatedEvent", "InboxMessageCreatedEvent", "InboxItemsAddedToOutboxMessageEvent",
+        "MessageDeleted4Event", "UserProfileUpdatedEvent", "OutboxMessageCreatedEvent", "UserDeletedEvent"
+    ], "Missing delivery or deletion evidence")
+    out, inbox, link, removed, mark, sent, deleted = [json.loads(e["Data"]) for e in events]
+    source, copy = out["OutboxMessageItem"], inbox["InboxMessageItem"]
+    sender, msg = source["SenderPeer"]["PeerId"], copy["MessageId"]
+    require(events[0]["AggregateId"] == events[2]["AggregateId"] and
+            events[1]["AggregateId"] == events[3]["AggregateId"] and
+            events[4]["AggregateId"] == events[6]["AggregateId"] and
+            uid == copy["OwnerPeer"]["PeerId"] == removed["OwnerPeerId"] == source["ToPeer"]["PeerId"] and
+            sender == copy["SenderPeer"]["PeerId"] == removed["SenderPeerId"] and
+            inbox["SenderMessageId"] == source["MessageId"] == removed["SenderMessageId"] and
+            msg == removed["MessageId"] > 0 and not removed.get("IsOut") and
+            link["InboxItems"] == [{"InboxOwnerPeerId": uid, "InboxMessageId": msg}] and
+            all(copy[k] == source[k] for k in ("Date", "RandomId", "MessageAction")) and
+            source["MessageAction"]["Gift"]["Slug"] == case["slugs"][0], "Delivery mismatch")
+    history = db["eventflow.events"].find({"AggregateId": events[1]["AggregateId"]}, {"_id": 1}).sort("_id")
+    require([e["_id"] for e in history] == [case["inbox"], case["removed"]] and
+            not db["eventflow-messagereadmodel"].find_one({"OwnerPeerId": uid, "MessageId": msg}),
+            "Inbox history changed")
+    request = sent["RequestInfo"]
+    require(uid == mark["UserId"] == deleted["UserId"] == request["UserId"] and
+            all(mark["RequestInfo"][k] == request[k] and request[k] for k in
+                ("UserId", "PermAuthKeyId", "AuthKeyId", "SessionId", "ConnectionId")) and
+            all(deleted["RequestInfo"][k] == request[k] for k in ("UserId", "PermAuthKeyId", "AuthKeyId")),
+            "Different incident")
+    one(db, "authkey-owner-registry", {"PermAuthKeyId": request["PermAuthKeyId"], "State": "Retired"})
+    one(db, "eventflow-userreadmodel", {"UserId": uid, "Bot": False, "IsDeleted": True,
+                                         "PhoneNumber": "", "HasPassword": False})
+    require(not any(db[n].find_one({"UserId": uid, "IsActive": True}) for n in
+                    ("eventflow-devicereadmodel", "eventflow-authkeyreadmodel")), "Active authorization")
+    return msg
 
 
 def upgrade_links(db, gift, uid, msg, peer, notice_date):
@@ -79,7 +123,7 @@ def upgrade_links(db, gift, uid, msg, peer, notice_date):
 
 def plan_delivery(db, case):
     """Re-anchor an intact gift using its actual delivery event."""
-    incoming = case["kind"] == "incoming-transfer"
+    incoming = case["kind"] in ("incoming-transfer", TOMBSTONE)
     upgrade = case["kind"] == "upgrade-transfer"
     slug, = case["slugs"]
     ids = case["events"]
@@ -141,7 +185,8 @@ def plan_delivery(db, case):
             saved["SenderMessageOwnerId"] == sender and saved["Date"] == item["Date"], "Later movement")
     uid = Int64(case["owner"])
     originator = Int64(original["SenderPeer"]["PeerId"])
-    one(db, "eventflow-userreadmodel", {"UserId": uid, "IsDeleted": {"$ne": True}, "Bot": False})
+    if case["kind"] != TOMBSTONE:
+        one(db, "eventflow-userreadmodel", {"UserId": uid, "IsDeleted": {"$ne": True}, "Bot": False})
     anchor = {"OwnerPeerId": uid, "MessageAction.Gift.Slug": slug, "MessageAction.Gift._id": gift["UniqueId"]}
     if incoming:
         anchor.update({"Out": False, "SenderPeerId": originator, "SenderMessageId": original["MessageId"],
@@ -151,7 +196,8 @@ def plan_delivery(db, case):
                        "ToPeerId": original["ToPeer"]["PeerId"], "MessageAction.Upgrade": True})
     else:
         anchor.update({"MessageId": original["MessageId"], "MessageAction.Craft": True})
-    msg = one(db, "eventflow-messagereadmodel", anchor)["MessageId"]
+    msg = deleted_anchor(db, case) if case["kind"] == TOMBSTONE else one(
+        db, "eventflow-messagereadmodel", anchor)["MessageId"]
     require(msg > 0, "Missing original message")
     if incoming:
         require(not db[SAVED].find_one({"SenderMessageOwnerId": originator,
@@ -290,6 +336,8 @@ def execute(db, source, case, mode, approved, attestation):
     require(not journal.find_one({"_id": {"$ne": key}, "plan.case.slugs": {"$in": case["slugs"]}}),
             "Another recovery already covers this collectible")
     entry = journal.find_one({"_id": key})
+    if entry and case["kind"] == TOMBSTONE:
+        deleted_anchor(db, case)
     plan = entry["plan"] if entry else plan_group(db, source, case)
     sha = digest(plan)
     require(case == plan["case"] and (not entry or sha == entry["digest"]), "Journal mismatch")
