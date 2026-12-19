@@ -177,6 +177,29 @@ It refuses Fragment conflicts, deleted accounts and intervening changes to
 the same fields. It does not restore login credentials, deleted documents,
 photo bodies, removed collectible slots or channel usernames.
 
+## Failed single-input auction craft after an unauthorized transfer
+
+For a self-won, self-upgraded auction gift, `kind: single-auction-loss` takes one
+slug, the original `owner`, and four ordered `events`: auction inbox, upgrade
+outbox, link updating the auction message, and free transfer outbox. Supply
+`results` with **every** successful craft outbox ID for that finished auction.
+Use the same dry-run, digest, freeze, backup and verification procedure above.
+No historical database is required for this narrowly constrained case.
+
+Check the transfer attribution independently. Check both participants' history
+for later settlement, resale, pins, themes and previously removed collection
+links. This procedure reconstructs a visible, unpinned saved gift with a new
+storage key. It keeps the original unique ID and both original message numbers.
+Do not use if the original presentation is disputed or cannot be reconciled.
+
+Each success must reconcile to precisely one disjoint group of 1–4 original
+bids, including the surviving serial. Consumed inputs retain the crafter as
+owner. The recipient must have exactly one burned serial, no successful craft
+of this type, and no payment conflict. Verify the issuance and remaining
+quantities separately. Only the catalogue total increases by one; the auction,
+payments, service messages and successful craft results stay intact. Perform
+all checks with writers stopped before reopening the service.
+
 ## Album repair before account recovery
 
 Use the same offline `IncidentAccount` procedure with one case per still-deleted

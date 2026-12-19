@@ -47,7 +47,8 @@ def read_group(db, slugs):
 
 TOMBSTONE = "deleted-owner-transfer"
 CHANNEL_OFFER = "offer-recipient-channel"
-EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer", TOMBSTONE, CHANNEL_OFFER)
+SINGLE_LOSS = "single-auction-loss"
+EVENT_CASES = ("self-craft-transfer", "incoming-transfer", "upgrade-transfer", TOMBSTONE, CHANNEL_OFFER, SINGLE_LOSS)
 
 
 def deleted_anchor(db, case):
@@ -336,7 +337,133 @@ def plan_offer_channel(db, case, initial=None):
                        dict(name=SAVED, before=saved, after=restored)])
 
 
+def single_loss(db, case, prior=None):
+    """Prove a failed one-input craft of a self-upgraded auction win after a free transfer."""
+    from itertools import combinations
+
+    slug, = case["slugs"]
+    uid = Int64(case["owner"])
+    require(uid > 0 and case["evidence"].strip(), "Missing original owner or evidence")
+    live = read_group(db, [slug])
+    require(not live[SETS] and not live[THEMES], "Linked theme or collection")
+    gift = (prior["steps"][0]["before"] if prior else next(iter(live[UNIQUE].values())))
+    require(len(live[UNIQUE]) == 1 and gift["Slug"] == slug and gift["Burned"] and
+            not any(gift.get(k) for k in ("Crafted", "OwnerChannelId", "IsFromBlockchain",
+                "WasOnBlockchain", "TransferStars", "LastResaleStars", "LastResaleTon", "ThemePeerId",
+                "ResellStars", "ResellTon", "Until")) and
+            gift["OriginalRecipientUserId"] == gift["FromUserId"] == uid != gift["OwnerUserId"] > 0,
+            "Not an isolated burned auction gift")
+    gid, num, recipient = gift["GiftId"], gift["Num"], gift["OwnerUserId"]
+    one(db, "eventflow-userreadmodel", {"UserId": uid, "IsDeleted": {"$in": [None, False]}, "Bot": False})
+    ids = case["events"]
+    require(len(ids) == 4 and ids == sorted(set(ids)) and all(type(i) is int and i > 0 for i in ids),
+            "Expected auction delivery, upgrade, link and transfer")
+    events = list(db["eventflow.events"].find({"_id": {"$in": ids}}).sort("_id"))
+    require([json.loads(e["Metadata"])["event_name"] for e in events] == [
+        "InboxMessageCreatedEvent", "OutboxMessageCreatedEvent", "MessageServiceActionUpdatedEvent",
+        "OutboxMessageCreatedEvent"], "Wrong event history")
+    receipt, upgraded, linked, moved = [json.loads(e["Data"]) for e in events]
+    inbox, notice, sent = receipt["InboxMessageItem"], upgraded["OutboxMessageItem"], moved["OutboxMessageItem"]
+    msg, old = notice["MessageId"], inbox["MessageId"]
+    link = linked["MessageAction"]
+    require(0 < old < msg and inbox["OwnerPeer"]["PeerId"] == linked["MessageItem"]["OwnerPeer"]["PeerId"] == uid
+            and inbox["SenderPeer"]["PeerId"] == 777000 and old == linked["MessageItem"]["MessageId"]
+            and inbox["MessageAction"]["GiftNum"] == link["GiftNum"] == num
+            and inbox["MessageAction"]["Gift"]["Id"] == link["Gift"]["Id"] == gid
+            and link["AuctionAcquired"] and link["Saved"] and link["Upgraded"] and link["UpgradeMsgId"] == msg,
+            "Wrong auction delivery")
+    for row, item, target, flag in [(upgraded, notice, uid, "Upgrade"), (moved, sent, recipient, "Transferred")]:
+        action = item["MessageAction"]
+        obj = action["Gift"]
+        require(row["RequestInfo"]["UserId"] == item["SenderPeer"]["PeerId"] == uid and
+                item["ToPeer"]["PeerId"] == obj["OwnerId"]["UserId"] == target and
+                action[flag] and action["Saved"] and not action.get("TransferStars") and
+                not action.get("ResaleAmount") and not action.get("FromOffer") and not obj.get("Crafted") and
+                (obj["Id"], obj["GiftId"], obj["Slug"], obj["Num"]) == (gift["UniqueId"], gid, slug, num) and
+                obj["Attributes"] == notice["MessageAction"]["Gift"]["Attributes"] and
+                [(v["Name"], v["RarityPermille"]) for v in obj["Attributes"]] ==
+                [(v["Name"], v["RarityPermille"]) for v in gift["Attributes"]], "Wrong upgrade or transfer")
+    require(gift["Date"] == notice["Date"] < sent["Date"], "Wrong upgrade date")
+    one(db, "eventflow-messagereadmodel", {"OwnerPeerId": uid, "MessageId": old, "Out": False,
+        "SenderPeerId": 777000, "SenderMessageId": receipt["SenderMessageId"], "MessageAction.GiftNum": num,
+        "MessageAction.UpgradeMsgId": msg, "MessageAction.Upgraded": True, "MessageAction.Saved": True})
+    one(db, "eventflow-messagereadmodel", {"OwnerPeerId": uid, "MessageId": msg, "Out": True,
+        "MessageAction.Upgrade": True, "MessageAction.Gift.Slug": slug,
+        "MessageAction.Gift._id": gift["UniqueId"], "MessageAction.Saved": True})
+    require(not db[SETS].find_one({"OwnerUserId": {"$in": [uid, recipient]}}) and
+            not db["star-gift-offers"].find_one({"Slug": slug}), "Collection or offer requires review")
+    for currency in ("star-transactions", "ton-transactions"):
+        require(not db[currency].find_one({"Date": {"$gte": sent["Date"]}, "$or": [
+            {"StargiftSlug": slug}, {"Gift.Slug": slug}, {"UserId": uid, "PeerUserId": recipient},
+            {"UserId": recipient, "PeerUserId": uid}]}), "Review later payments")
+
+    # Each success reuses its first serial and sums all original bids. A consumed serial
+    # stays burned under the crafter. Require a unique, disjoint solution for every result.
+    auction = one(db, "star-gift-auctions", {"GiftId": gid, "Finished": True})
+    catalogue = prior["steps"][1]["before"] if prior else one(db, TYPES, {"GiftId": gid})
+    bids = list(db["star-gift-auction-acquired"].find({"GiftId": gid}))
+    prices = {r["GiftNum"]: r["BidAmount"] for r in bids}
+    require(len(prices) == len(bids) == auction["AvailabilityTotal"] - auction["GiftsLeft"] and
+            all(p > 0 for p in prices.values()) and catalogue["AvailabilityRemains"] == auction["GiftsLeft"]
+            and any(r["GiftNum"] == num and r["UserId"] == r["PeerUserId"] == uid and
+                    r["Date"] == inbox["Date"] for r in bids), "Incomplete auction ledger")
+    series = list(db[UNIQUE].find({"GiftId": gid}))
+    by_num = {v["Num"]: v for v in series}
+    require(len(by_num) == len(series) and by_num[num]["_id"] == gift["_id"], "Duplicate serial")
+    by_num[num] = gift  # normalize an interrupted run; execute checks the actual step prefix
+    burned = {n for n, v in by_num.items() if v["Burned"]}
+    results = {n for n, v in by_num.items() if v.get("Crafted")}
+    require(len(burned) <= 64 and not burned & results and
+            auction["AvailabilityTotal"] - len(burned) == catalogue["AvailabilityTotal"] and
+            all(v["InitialSaleStars"] == prices[n] for n, v in by_num.items() if n not in results)
+            and [n for n in burned if owner(by_num[n]) == (recipient, 0)] == [num],
+            "Inconsistent supply, prices or multiple losses under this owner")
+    solutions, used = {}, set()
+    for event_id in case["results"]:
+        row = one(db, "eventflow.events", {"_id": event_id})
+        require(json.loads(row["Metadata"])["event_name"] == "OutboxMessageCreatedEvent", "Not a craft notice")
+        data = json.loads(row["Data"])
+        act = data["OutboxMessageItem"]["MessageAction"]
+        item, crafter = act["Gift"], data["RequestInfo"]["UserId"]
+        n = item["Num"]
+        require(act["Craft"] and n in results and str(n) not in solutions and item["GiftId"] == gid and
+                item["Id"] == by_num[n]["UniqueId"] and item["OwnerId"]["UserId"] == crafter != recipient,
+                "Missing craft or possible surviving result from this recipient")
+        pool = sorted(j for j in burned if owner(by_num[j]) == (crafter, 0))
+        delta = by_num[n]["InitialSaleStars"] - prices[n]
+        choices = [list(part) for size in range(4) for part in combinations(pool, size)
+                   if sum(prices[j] for j in part) == delta]
+        require(len(choices) == 1 and not used.intersection(choices[0]), "Ambiguous craft inputs")
+        solutions[str(n)] = choices[0]
+        used.update(choices[0])
+    require(len(solutions) == len(results) and num not in used, "Incomplete craft accounting")
+    # A new storage key is required; the public identity and both historical message anchors are retained.
+    saved = dict(_id=gift["_id"], OwnerUserId=uid, OwnerChannelId=Int64(0), FromUserId=Int64(0),
+        MessageId=msg, SenderMessageId=0, SenderMessageOwnerId=Int64(0), MessagePeerUserId=uid,
+        PinnedOrder=0, UpgradeSeparate=False, Converted=False, UpgradedFromMessageId=old,
+        UpgradedFromSenderMessageId=0, UpgradedFromSenderOwnerId=Int64(0), FromChannelId=Int64(0),
+        LocalMsgId=0, GiftId=gid, Stars=gift["InitialSaleStars"], ConvertStars=Int64(0), UpgradeStars=None,
+        NameHidden=False, Saved=True, Date=gift["Date"], MessageText=None, MessageEntities=None,
+        RandomId=gift["UniqueId"], MessageRandomId=Int64(notice["RandomId"]), PinnedToTop=False,
+        ChatNotificationsEnabled=None, IsUnique=True, UniqueSlug=slug, IsAuction=True, GiftNum=num,
+        PrepaidUpgrade=False, PrepaidUpgradeHash=None, CanTransferAt=None, CanResellAt=None, CanCraftAt=None)
+    for field in ("DocumentId", "DocumentAccessHash", "FileReference", "DocumentDate", "MimeType", "DocumentSize", "DcId"):
+        saved[field] = gift[field]
+    require(not db[SAVED].find_one({"_id": {"$ne": saved["_id"]}, "$or": [
+        {"RandomId": gift["UniqueId"]}, {"MessageRandomId": saved["MessageRandomId"]},
+        {"GiftId": gid, "GiftNum": num}, {"OwnerUserId": uid, "$or": [
+            {"MessageId": {"$in": [old, msg]}}, {"LocalMsgId": {"$in": [old, msg]}},
+            {"UpgradedFromMessageId": old}]}]}), "Saved gift reference collision")
+    scope = {UNIQUE: [gift], SAVED: [], SETS: [], THEMES: []}
+    return dict(case=case, scope=scope, crafts=solutions, steps=[
+        dict(name=UNIQUE, before=gift, after=dict(gift, OwnerUserId=uid, Burned=False)),
+        dict(name=TYPES, before=catalogue, after=dict(catalogue, AvailabilityTotal=catalogue["AvailabilityTotal"] + 1)),
+        dict(name=SAVED, before=None, after=saved)])
+
+
 def plan_group(db, source, case):
+    if case["kind"] == SINGLE_LOSS:
+        return single_loss(db, case)
     if case["kind"] == CHANNEL_OFFER:
         return plan_offer_channel(db, case)
     if case["kind"] in EVENT_CASES:
@@ -457,6 +584,8 @@ def execute(db, source, case, mode, approved, attestation):
     plan = entry["plan"] if entry else plan_group(db, source, case)
     sha = digest(plan)
     require(case == plan["case"] and (not entry or sha == entry["digest"]), "Journal mismatch")
+    if entry and not entry["complete"] and case["kind"] == SINGLE_LOSS:
+        require(digest(single_loss(db, case, plan)) == sha, "Auction or craft evidence changed")
     if entry and not entry["complete"] and case["kind"] == CHANNEL_OFFER:
         require(digest(plan_offer_channel(db, case, plan["scope"])) == sha, "Channel evidence changed")
     require(mode == "dry-run" or sha == approved, "Review the dry-run digest")
