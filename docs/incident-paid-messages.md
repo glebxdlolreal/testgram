@@ -37,3 +37,25 @@ revenue markers allow the same approved apply to resume a matching prefix.
 An unexpected state stops the operation. Do not delete a journal or issue a new
 digest to bypass a conflict. A completed verification requires the exact resulting
 balances, including any subsequent completed operations from this tool.
+
+## Channel paid media
+
+For one purchase of a paid channel post, use the same offline command and add
+`--IncidentPaidMessages:Kind=channel-media` in every mode. Use a separate JSON
+case with `TransactionId` (32 hex digits), integer `Buyer`, `Channel`, `Post`
+(original broadcast message, not the linked discussion copy), `RefundDate`,
+`Evidence` and `Classification`. The original two ledger entries must share
+the transaction ID, timestamp, media, amount and parties. Fees, fractional
+amounts, multiple payments, conflicting claims and pre-existing refunds stop
+the operation. The amount comes from the ledger, never from the case.
+
+Use `suspected` for investigation; it cannot write. Only after independent
+attribution, use `confirmed` and review a fresh dry run on both the isolated
+copy and the frozen target. A read receipt is not proof of a purchase request.
+The operation debits the channel's current balance (preserving lifetime
+revenue), credits the buyer, adds two refund rows with the original transaction
+ID, and removes only that buyer's access to the post. No channel owner wallet
+is involved. Verify immediately while frozen: the exact wallet states and
+buyer list must match, even on retry. Resume only with the original case,
+digest and journal in `incident-paid-media-recovery`. Verify each case before
+any further changes to a shared wallet or publication.

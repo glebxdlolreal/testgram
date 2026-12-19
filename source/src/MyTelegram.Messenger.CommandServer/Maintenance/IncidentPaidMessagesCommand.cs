@@ -18,9 +18,20 @@ internal static class IncidentPaidMessagesCommand
         }
         try
         {
-            var request = JsonSerializer.Deserialize<PaidMessageRecovery.Case>(await File.ReadAllTextAsync(path))
-                ?? throw new InvalidDataException("Missing case");
+            var json = await File.ReadAllTextAsync(path);
             using var client = new MongoClient(uri);
+            if (config["Kind"] == "channel-media")
+            {
+                var purchase = JsonSerializer.Deserialize<PaidMediaRecovery.Case>(json)
+                    ?? throw new InvalidDataException("Missing purchase");
+                var result = await new PaidMediaRecovery(client.GetDatabase(name))
+                    .RunAsync(purchase, mode, config["Digest"], config["Attestation"]);
+                Console.WriteLine(JsonSerializer.Serialize(result));
+                return 0;
+            }
+            if (config["Kind"] != null) throw new InvalidDataException("Unknown recovery kind");
+            var request = JsonSerializer.Deserialize<PaidMessageRecovery.Case>(json)
+                ?? throw new InvalidDataException("Missing case");
             var report = await new PaidMessageRecovery(client.GetDatabase(name))
                 .RunAsync(request, mode, config["Digest"], config["Attestation"]);
             Console.WriteLine(JsonSerializer.Serialize(report));
