@@ -8,7 +8,7 @@ using System.Security.Cryptography;
 namespace MyTelegram.Messenger.CommandServer.Maintenance;
 
 /// <summary>Offline correction of a single reviewed user aggregate event. No session or credential writes.</summary>
-internal static class IncidentAccountCommand
+internal static partial class IncidentAccountCommand
 {
     private static readonly FilterDefinitionBuilder<BsonDocument> F = Builders<BsonDocument>.Filter;
     private static readonly string[] Profile = ["FirstName", "LastName", "About"];
@@ -26,7 +26,8 @@ internal static class IncidentAccountCommand
         if (!valid) throw new InvalidOperationException("Unverified account history or conflicting state");
     }
 
-    private static BsonDocument Previous(List<BsonDocument> history, BsonDocument current, bool rename)
+    private static BsonDocument Previous(List<BsonDocument> history, BsonDocument current, bool rename,
+        BsonDocument? lastProfile = null)
     {
         var target = history[^1];
         var data = Data(target);
@@ -81,6 +82,7 @@ internal static class IncidentAccountCommand
                 case "UserDeletedEvent": throw new InvalidOperationException();
             }
         }
+        data = lastProfile ?? data;
         Check(first.Length > 0 && Field(current, "FirstName") == Field(data, "FirstName") &&
               Field(current, "LastName") == Field(data, "LastName") &&
               Field(current, "About") == (data.Contains("About") && !data["About"].IsBsonNull ? Field(data, "About") : about));
@@ -88,6 +90,30 @@ internal static class IncidentAccountCommand
         before["LastName"] = last.Length == 0 ? BsonNull.Value : last;
         before["About"] = about.Length == 0 ? BsonNull.Value : about;
         return before;
+    }
+
+    // Only accept an explicitly reviewed sequence. A later save from another session
+    // must carry exactly the same values and must not have changed either field.
+    private static BsonDocument ReviewSeries(List<BsonDocument> history, int index, int version,
+        BsonArray reviewed, long userId)
+    {
+        var rows = history.Skip(index - 1).Take(version - index + 1)
+            .Where(e => Name(e) == "UserProfileUpdatedEvent").ToArray();
+        Check(rows.Length >= 2 && reviewed.Select(i => i.ToInt64()).SequenceEqual(rows.Select(r => r["_id"].ToInt64())));
+        var first = Data(rows[0])["RequestInfo"];
+        BsonDocument? previous = null;
+        foreach (var row in rows)
+        {
+            var next = Data(row);
+            var info = next["RequestInfo"];
+            Check(next["UserId"].ToInt64() == userId && info["UserId"].ToInt64() == userId &&
+                  next.Contains("About") && !next["About"].IsBsonNull);
+            if (new[] { "PermAuthKeyId", "AuthKeyId", "SessionId" }.Any(k => first[k].ToInt64() == 0 || info[k] != first[k]))
+                Check(previous != null && Profile.All(k => Field(next, k) == Field(previous, k)) &&
+                      !next.GetValue("NameChanged", false).AsBoolean && !next.GetValue("AboutChanged", false).AsBoolean);
+            previous = next;
+        }
+        return previous!;
     }
 
     public static async Task<int> RunAsync(IServiceProvider services, IConfigurationSection config)
@@ -121,11 +147,20 @@ internal static class IncidentAccountCommand
                 .Sort(Builders<BsonDocument>.Sort.Ascending("AggregateSequenceNumber")).ToListAsync();
             Check(history.Count > 0 && Name(history[0]) == "UserCreatedEvent" &&
                   history.Select((e, i) => e["AggregateSequenceNumber"].ToInt32() == i + 1).All(x => x));
+            if (request.Contains("PhotoDeletion"))
+                return await RestorePhotos(services, config, db, request, user, history);
             var index = target["AggregateSequenceNumber"].ToInt32();
+            BsonDocument? lastProfile = null;
+            if (request.TryGetValue("ProfileSeries", out var series))
+            {
+                Check(Name(target) == "UserProfileUpdatedEvent");
+                lastProfile = ReviewSeries(history, index, entry?["Plan"]["Version"].ToInt32() ?? history.Count,
+                    series.AsBsonArray, uid);
+            }
             var current = Fields(user, rename, ttl);
             var plan = entry?["Plan"].AsBsonDocument ?? new BsonDocument
             {
-                ["Request"] = request, ["Before"] = current, ["After"] = Previous(history.Take(index).ToList(), user, rename),
+                ["Request"] = request, ["Before"] = current, ["After"] = Previous(history.Take(index).ToList(), user, rename, lastProfile),
                 ["Version"] = history.Count
             };
             var digest = Convert.ToHexString(SHA256.HashData(plan.ToBson()));
@@ -138,6 +173,9 @@ internal static class IncidentAccountCommand
             // subsequent correction only if it belongs to a completed sibling journal.
             foreach (var other in history.Skip(index).Where(e => e["AggregateSequenceNumber"].ToInt32() != version + 1))
             {
+                if (lastProfile != null && (Name(other) is TtlEvent or "UserProfilePhotoUploadedEvent" or "UserProfilePhotoChangedEvent" ||
+                    Name(other) == "UserProfileUpdatedEvent" && other["AggregateSequenceNumber"].ToInt32() <= version))
+                    continue;
                 // TTL is independent of profile edits, but never replay across
                 // a later TTL decision, deletion or restoration.
                 if (ttl)

@@ -22,6 +22,14 @@ public class PhotoAggregate : AggregateRoot<PhotoAggregate, PhotoId>
         Emit(new PhotoCreatedEvent(userId, photo));
     }
 
+    internal void RestoreDeletedProfilePhoto(long owner, long photoId)
+    {
+        if (Version != 2 || !_state.Deleted || _state.UserId != owner || !_state.Photo.IsProfilePhoto ||
+            _state.Photo.Id != photoId || Id.Value != PhotoId.Create(photoId).Value)
+            throw new InvalidOperationException("The reviewed profile photo has changed");
+        Emit(new PhotoCreatedEvent(owner, _state.Photo));
+    }
+
     public void DeletePhoto(long userId/*,long accessHash*/)
     {
         Specs.AggregateIsCreated.ThrowFirstDomainErrorIfNotSatisfied(this);
