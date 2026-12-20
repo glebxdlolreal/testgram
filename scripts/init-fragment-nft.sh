@@ -71,6 +71,12 @@ print("Updating fragment_collectibles catalogue...");
     crypto_amount: NumberLong("70000000000"),
     url: "https://fragment.com/username/web3"
   },
+  {
+    _id: "fragment-username-official",
+    type: "username",
+    username: "official",
+    url: "https://fragment.com/username/official"
+  },
   // Premium phone numbers (888 prefix)
   {
     _id: "fragment-phone-888123456",
