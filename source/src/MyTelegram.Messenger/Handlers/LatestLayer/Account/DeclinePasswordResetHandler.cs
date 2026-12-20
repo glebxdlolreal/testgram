@@ -2,18 +2,17 @@ using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
+/// <summary>Cancel a pending reset. See https://core.telegram.org/method/account.declinePasswordReset</summary>
 internal sealed class DeclinePasswordResetHandler(ITwoFactorService twoFactorService)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestDeclinePasswordReset, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestDeclinePasswordReset obj)
     {
-        var resetState = await twoFactorService.GetPasswordResetStateAsync(input.UserId);
-        if (resetState == null)
+        if (!await twoFactorService.DeclinePasswordResetAsync(input.UserId))
         {
             RpcErrors.RpcErrors400.ResetRequestMissing.ThrowRpcError();
         }
 
-        await twoFactorService.DeclinePasswordResetAsync(input.UserId);
         return new TBoolTrue();
     }
 }

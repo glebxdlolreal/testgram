@@ -295,6 +295,43 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         pw.LoginEmailPattern.ShouldBe("l***n@company.org");
     }
 
+    [RequiresMongoDbFact]
+    public async Task PasswordReset_RequiresSamePendingRequestAndPasswordForSevenDays()
+    {
+        const long uid = 2050011;
+        var database = fixture.Server!.Database;
+        var service = new TwoFactorService(database, new InMemoryCacheManager<SrpSessionCache>());
+        var passwords = database.GetCollection<UserPasswordDocument>("user-password");
+        await service.SetPasswordAsync(uid, new byte[32], new byte[32], new byte[256], null);
+        var version = (await service.GetPasswordAsync(uid))!.PasswordUpdatedAt;
+        var starts = await Task.WhenAll(service.StartPasswordResetAsync(uid, version),
+            service.StartPasswordResetAsync(uid, version));
+        var started = starts.Single(t => t.HasValue)!.Value;
+        (await service.TryCompletePasswordResetAsync(uid, started)).ShouldBeFalse();
+        (await service.DeclinePasswordResetAsync(uid)).ShouldBeTrue();
+        (await service.DeclinePasswordResetAsync(uid)).ShouldBeFalse();
+        (await service.StartPasswordResetAsync(uid, version)).ShouldBeNull();
+
+        var old = DateTime.UtcNow.AddDays(-8);
+        async Task SeedMatureRequest() => await passwords.UpdateOneAsync(p => p.Id == uid,
+            Builders<UserPasswordDocument>.Update.Set(p => p.PasswordUpdatedAt, old.AddDays(-1))
+                .Set(p => p.PasswordResetRetryAt, null)
+                .Set(p => p.IsPasswordResetRequested, true).Set(p => p.PasswordResetRequestedAt, old));
+
+        await SeedMatureRequest();
+        await service.SetPasswordAsync(uid, new byte[32], new byte[32], new byte[256], "changed");
+        (await service.GetPasswordResetStateAsync(uid)).ShouldBeNull();
+        (await service.TryCompletePasswordResetAsync(uid, old)).ShouldBeFalse();
+        (await service.HasPasswordAsync(uid)).ShouldBeTrue();
+
+        await SeedMatureRequest();
+        (await service.TryCompletePasswordResetAsync(uid, old.AddDays(-1))).ShouldBeFalse();
+        var completions = await Task.WhenAll(service.TryCompletePasswordResetAsync(uid, old),
+            service.TryCompletePasswordResetAsync(uid, old));
+        completions.Count(success => success).ShouldBe(1);
+        (await service.HasPasswordAsync(uid)).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task ResetPasswordHandler_Requires2Fa_AndPushesSecurityNotificationToOtherSessions()
     {
@@ -310,13 +347,12 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
 
         // 2FA configured, fresh reset request -> starts 7-day wait and pushes TUpdateServiceNotification to other sessions
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument { Id = TestUserId });
-        twoFactor.Setup(x => x.GetPasswordResetStateAsync(TestUserId)).ReturnsAsync((DateTime?)null);
-        twoFactor.Setup(x => x.GetPasswordResetRetryAtAsync(TestUserId)).ReturnsAsync((DateTime?)null);
+        twoFactor.Setup(x => x.StartPasswordResetAsync(TestUserId, null)).ReturnsAsync(DateTime.UtcNow);
 
         var result = await InvokeAsync(handler, CreateInput(TestUserId, permAuthKeyId: 777L), new RequestResetPassword());
         ((TRpcResult)result).Result.ShouldBeOfType<TResetPasswordRequestedWait>();
 
-        twoFactor.Verify(x => x.StartPasswordResetAsync(TestUserId), Times.Once);
+        twoFactor.Verify(x => x.StartPasswordResetAsync(TestUserId, null), Times.Once);
         sender.Verify(x => x.PushMessageToPeerAsync(
             It.Is<Peer>(p => p.PeerType == PeerType.User && p.PeerId == TestUserId),
             It.Is<TUpdates>(u => u.Updates.OfType<TUpdateServiceNotification>().Any(n => n.Type == "PasswordResetRequested")),

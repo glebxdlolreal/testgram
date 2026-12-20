@@ -31,15 +31,17 @@ internal sealed class ResetPasswordHandler(
             RpcErrors.RpcErrors400.PasswordEmpty.ThrowRpcError();
         }
 
-        var resetState = await twoFactorService.GetPasswordResetStateAsync(input.UserId);
+        var resetState = passwordDoc.IsPasswordResetRequested ? passwordDoc.PasswordResetRequestedAt : null;
 
         if (resetState.HasValue)
         {
             var untilDate = resetState.Value.AddDays(7);
             if (untilDate <= DateTime.UtcNow)
             {
-                await twoFactorService.RemovePasswordAsync(input.UserId);
-                await twoFactorService.ClearPasswordResetStateAsync(input.UserId);
+                if (!await twoFactorService.TryCompletePasswordResetAsync(input.UserId, resetState.Value))
+                {
+                    RpcErrors.RpcErrors400.ResetRequestMissing.ThrowRpcError();
+                }
                 if (passportValueStore != null) await passportValueStore.DeleteAllAsync(input.UserId);
                 if (passportErrorStore != null) await passportErrorStore.ClearAllAsync(input.UserId);
                 if (passportVerificationStore != null) await passportVerificationStore.ClearAsync(input.UserId);
@@ -52,7 +54,7 @@ internal sealed class ResetPasswordHandler(
             };
         }
 
-        var retryAt = await twoFactorService.GetPasswordResetRetryAtAsync(input.UserId);
+        var retryAt = passwordDoc.PasswordResetRetryAt;
         if (retryAt.HasValue && retryAt.Value > DateTime.UtcNow)
         {
             return new MyTelegram.Schema.Account.TResetPasswordFailedWait
@@ -61,8 +63,17 @@ internal sealed class ResetPasswordHandler(
             };
         }
 
-        await twoFactorService.StartPasswordResetAsync(input.UserId);
-        var pendingUntil = DateTime.UtcNow.AddDays(7);
+        var startedAt = await twoFactorService.StartPasswordResetAsync(input.UserId, passwordDoc.PasswordUpdatedAt);
+        if (!startedAt.HasValue)
+        {
+            var pending = await twoFactorService.GetPasswordResetStateAsync(input.UserId);
+            if (!pending.HasValue) RpcErrors.RpcErrors400.ResetRequestMissing.ThrowRpcError();
+            return new MyTelegram.Schema.Account.TResetPasswordRequestedWait
+            {
+                UntilDate = (int)new DateTimeOffset(pending.Value.AddDays(7)).ToUnixTimeSeconds()
+            };
+        }
+        var pendingUntil = startedAt.Value.AddDays(7);
         var now = DateTime.UtcNow.ToTimestamp();
 
         // Notify other active sessions so the account owner can cancel an unauthorized 2FA reset.
@@ -70,7 +81,7 @@ internal sealed class ResetPasswordHandler(
         {
             InboxDate = now,
             Type = "PasswordResetRequested",
-            Message = "A request to reset your Two-Step Verification password was submitted. Your password will be reset in 7 days unless you cancel this request in Settings > Privacy and Security > Two-Step Verification.",
+            Message = "A request to reset your Two-Step Verification password was submitted. The reset can be completed in 7 days. To cancel, go to Settings > Privacy and Security > Two-Step Verification.",
             Media = new TMessageMediaEmpty(),
             Entities = []
         };

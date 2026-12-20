@@ -25,12 +25,10 @@ public interface ITwoFactorService
     Task<string?> GetRecoveryEmailAsync(long userId);
     Task SetPasswordRecoveryCodeAsync(long userId, string code);
     Task<RecoveryCodeCheckResult> ConsumeRecoveryCodeAsync(long userId, string code);
-    Task<bool> RequestPasswordResetAsync(long userId);
-    Task DeclinePasswordResetAsync(long userId);
-    Task<bool> CanResetPasswordAsync(long userId);
-    Task StartPasswordResetAsync(long userId);
+    Task<bool> DeclinePasswordResetAsync(long userId);
+    Task<bool> TryCompletePasswordResetAsync(long userId, DateTime requestedAt);
+    Task<DateTime?> StartPasswordResetAsync(long userId, DateTime? passwordUpdatedAt);
     Task<DateTime?> GetPasswordResetStateAsync(long userId);
-    Task<DateTime?> GetPasswordResetRetryAtAsync(long userId);
     Task ClearPasswordResetStateAsync(long userId);
     Task<bool> HasPendingRecoveryEmailCodeAsync(long userId);
     Task<RecoveryCodeCheckResult> CheckRecoveryCodeAsync(long userId, string code);
@@ -122,8 +120,7 @@ public class TwoFactorService(
             RecoveryEmailCode = existing?.RecoveryEmailCode,
             RecoveryEmailCodeExpire = existing?.RecoveryEmailCodeExpire,
             RecoveryEmailCodeFailedCount = existing?.RecoveryEmailCodeFailedCount ?? 0,
-            IsPasswordResetRequested = existing?.IsPasswordResetRequested ?? false,
-            PasswordResetRequestedAt = existing?.PasswordResetRequestedAt,
+            // A pending reset belongs only to the previous password.
             PasswordResetRetryAt = existing?.PasswordResetRetryAt,
             // A client changing the password re-encrypts the passport secret and sends the new
             // secureSecretSettings in the same account.updatePasswordSettings call, which lands after
@@ -402,46 +399,40 @@ public class TwoFactorService(
         return RecoveryCodeCheckResult.Ok;
     }
 
-    public async Task<bool> CanResetPasswordAsync(long userId)
+    public async Task<bool> TryCompletePasswordResetAsync(long userId, DateTime requestedAt)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null || string.IsNullOrEmpty(doc.RecoveryEmail)) return false;
-        if (!doc.PasswordResetRequestedAt.HasValue) return false;
-        var daysSinceRequested = (DateTime.UtcNow - doc.PasswordResetRequestedAt.Value).TotalDays;
-        return daysSinceRequested <= 7;
-    }
-
-    public async Task<bool> RequestPasswordResetAsync(long userId)
-    {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null || string.IsNullOrEmpty(doc.RecoveryEmail)) return false;
-        doc.IsPasswordResetRequested = true;
-        doc.PasswordResetRequestedAt = DateTime.UtcNow;
-        doc.PasswordResetRetryAt = null;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        if (requestedAt > DateTime.UtcNow.AddDays(-7)) return false;
+        var result = await Collection.DeleteOneAsync(p => p.Id == userId && p.IsPasswordResetRequested &&
+            p.PasswordResetRequestedAt == requestedAt &&
+            (p.PasswordUpdatedAt == null || p.PasswordUpdatedAt <= requestedAt));
+        if (result.DeletedCount != 1) return false;
+        await TmpPasswordsCollection.DeleteManyAsync(p => p.UserId == userId);
+        await SyncHasPasswordAsync(userId, hasPassword: false);
         return true;
     }
 
-    public async Task DeclinePasswordResetAsync(long userId)
+    public async Task<bool> DeclinePasswordResetAsync(long userId)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
-
-        var requestedAt = doc.PasswordResetRequestedAt ?? DateTime.UtcNow;
-        doc.IsPasswordResetRequested = false;
-        doc.PasswordResetRequestedAt = null;
-        doc.PasswordResetRetryAt = requestedAt.AddDays(7);
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        var requestedAt = await GetPasswordResetStateAsync(userId);
+        if (!requestedAt.HasValue) return false;
+        var result = await Collection.UpdateOneAsync(p => p.Id == userId && p.IsPasswordResetRequested &&
+            p.PasswordResetRequestedAt == requestedAt, Builders<UserPasswordDocument>.Update
+                .Set(p => p.IsPasswordResetRequested, false)
+                .Set(p => p.PasswordResetRequestedAt, null)
+                .Set(p => p.PasswordResetRetryAt, requestedAt.Value.AddDays(7)));
+        return result.ModifiedCount == 1;
     }
 
-    public async Task StartPasswordResetAsync(long userId)
+    public async Task<DateTime?> StartPasswordResetAsync(long userId, DateTime? passwordUpdatedAt)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
-        doc.IsPasswordResetRequested = true;
-        doc.PasswordResetRequestedAt = DateTime.UtcNow;
-        doc.PasswordResetRetryAt = null;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        var now = DateTime.UtcNow;
+        var result = await Collection.UpdateOneAsync(p => p.Id == userId && p.PasswordUpdatedAt == passwordUpdatedAt &&
+            p.IsPasswordResetRequested != true && (p.PasswordResetRetryAt == null || p.PasswordResetRetryAt <= now),
+            Builders<UserPasswordDocument>.Update
+                .Set(p => p.IsPasswordResetRequested, true)
+                .Set(p => p.PasswordResetRequestedAt, now)
+                .Set(p => p.PasswordResetRetryAt, null));
+        return result.ModifiedCount == 1 ? now : null;
     }
 
     public async Task<DateTime?> GetPasswordResetStateAsync(long userId)
@@ -452,20 +443,12 @@ public class TwoFactorService(
         return doc.PasswordResetRequestedAt.Value;
     }
 
-    public async Task<DateTime?> GetPasswordResetRetryAtAsync(long userId)
-    {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        return doc?.PasswordResetRetryAt;
-    }
-
     public async Task ClearPasswordResetStateAsync(long userId)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
-        doc.IsPasswordResetRequested = false;
-        doc.PasswordResetRequestedAt = null;
-        doc.PasswordResetRetryAt = null;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        await Collection.UpdateOneAsync(p => p.Id == userId, Builders<UserPasswordDocument>.Update
+            .Set(p => p.IsPasswordResetRequested, false)
+            .Set(p => p.PasswordResetRequestedAt, null)
+            .Set(p => p.PasswordResetRetryAt, null));
     }
 
     public async Task<bool> HasPendingRecoveryEmailCodeAsync(long userId)
