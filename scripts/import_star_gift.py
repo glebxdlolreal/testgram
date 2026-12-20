@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
 Import Telegram Star Gifts (base sticker + upgrade models, patterns, backdrops,
-and craft-only models when present) from https://cdn.changes.tg/gifts/ into
+and craft-only models when present) from https://api.changes.tg/ into
 MyTelegram (MinIO + MongoDB).
 
 Examples:
-  # List all gifts available on cdn.changes.tg/gifts/
+  # List all gifts available on Changes API
   python3 scripts/import_star_gift.py --list
 
   # Import Plush Pepe as a limited gift (500 stars, supply 500, upgrade 25 stars)
@@ -29,7 +29,6 @@ import hashlib
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -40,12 +39,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-CDN_BASE = "https://cdn.changes.tg/gifts"
+API_BASE = "https://api.changes.tg"
 USER_AGENT = "curl/8.0"
 MIME_TGS = "application/x-tgsticker"
 
 # Deterministic positive Int64 prefixes for documents that have no upstream Telegram
-# documentId in the CDN metadata (original gift sticker and rare unmapped patterns).
+# documentId in the API metadata (original gift sticker and rare unmapped patterns).
 ORIGINAL_DOC_ID_PREFIX = 0x5B00_0000_0000_0000
 PATTERN_DOC_ID_PREFIX = 0x5A00_0000_0000_0000
 MODEL_DOC_ID_PREFIX = 0x5C00_0000_0000_0000
@@ -208,61 +207,6 @@ def fetch_json(url: str) -> Any:
     return json.loads(http_get(url, accept="application/json").decode("utf-8"))
 
 
-def normalize_filename_key(name: str) -> str:
-    s = name.strip()
-    if s.lower().endswith(".tgs"):
-        s = s[:-4]
-    # Normalize curly quotes/apostrophes and dashes found in some CDN JSON entries
-    # (e.g., "Cupid’s Arrow" in patterns.json vs "Cupid's Arrow.tgs" on disk).
-    s = (
-        s.replace("\u2019", "'")
-        .replace("\u2018", "'")
-        .replace("\u02bc", "'")
-        .replace("`", "'")
-        .replace("\u201c", '"')
-        .replace("\u201d", '"')
-        .replace("\u2013", "-")
-        .replace("\u2014", "-")
-    )
-    s = re.sub(r"\s+", " ", s)
-    return s.casefold()
-
-
-def build_dir_tgs_lookup(dir_entries: List[Dict[str, Any]]) -> Tuple[Dict[str, str], Dict[str, str]]:
-    exact: Dict[str, str] = {}
-    normalized: Dict[str, str] = {}
-    for entry in dir_entries:
-        if entry.get("is_dir"):
-            continue
-        fname = entry.get("name") or ""
-        if not fname.endswith(".tgs"):
-            continue
-        rel_url = entry.get("url") or urllib.parse.quote(fname)
-        exact[fname] = rel_url
-        normalized[normalize_filename_key(fname)] = rel_url
-    return exact, normalized
-
-
-def resolve_tgs_rel_url(
-    item: Dict[str, Any],
-    exact: Dict[str, str],
-    normalized: Dict[str, str],
-) -> Optional[str]:
-    candidates = [item.get("name") or ""]
-    if item.get("telegramName") and item["telegramName"] != candidates[0]:
-        candidates.append(item["telegramName"])
-    for cand in candidates:
-        if not cand:
-            continue
-        fname = f"{cand}.tgs"
-        if fname in exact:
-            return exact[fname]
-        key = normalize_filename_key(cand)
-        if key in normalized:
-            return normalized[key]
-    return None
-
-
 def validate_tgs(data: bytes, label: str) -> None:
     if not data:
         raise ValueError(f"Empty TGS payload for {label}")
@@ -316,7 +260,7 @@ def resolve_gift(id_to_name: Dict[str, str], query: str) -> Tuple[int, str]:
     if matches:
         names = ", ".join(f"{t} ({g})" for g, t in matches[:10])
         raise SystemExit(f"Ambiguous gift '{query}'. Matches: {names}")
-    raise SystemExit(f"Gift '{query}' not found in {CDN_BASE}/id-to-name.json. Run --list to see all gifts.")
+    raise SystemExit(f"Gift '{query}' not found in {API_BASE}/ids. Run --list to see all gifts.")
 
 
 def build_document_row(
@@ -418,9 +362,9 @@ def upsert_document_row(doc_col, row: Dict[str, Any], allow_overwrite: bool = Fa
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Import a Star Gift + upgrades from https://cdn.changes.tg/gifts/")
+    p = argparse.ArgumentParser(description=f"Import a Star Gift + upgrades from {API_BASE}")
     p.add_argument("gift", nargs="?", help="Gift title (e.g. 'Plush Pepe') or Telegram gift ID")
-    p.add_argument("--list", action="store_true", help="List all available gifts on cdn.changes.tg/gifts/ and exit")
+    p.add_argument("--list", action="store_true", help="List available gifts on Changes API and exit")
     p.add_argument("--stars", type=int, default=500, help="Purchase price in Stars (default: 500)")
     p.add_argument("--convert-stars", type=int, default=None, help="Convert-to-Stars payout (default: 85%% of --stars)")
     p.add_argument("--upgrade-stars", type=int, default=25, help="Upgrade price in Stars; 0 = non-upgradable (default: 25)")
@@ -444,7 +388,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--alt", type=str, default=None, help="Emoji alt for the gift sticker (auto-selected if known, else 🎁)")
     p.add_argument("--sort-order", type=int, default=0, help="Catalogue sort order (lower appears first; default: 0)")
     p.add_argument("--dc-id", type=int, default=None, help="Media DC ID (default: App__MediaDcId or 2)")
-    p.add_argument("--workers", type=int, default=12, help="Concurrent CDN download workers (default: 12)")
+    p.add_argument("--workers", type=int, default=12, help="Concurrent download workers (default: 12)")
     p.add_argument("--cache-dir", type=Path, default=None, help="Cache directory for downloaded TGS files (default: $TMPDIR/star-gift-cache)")
     p.add_argument("--dry-run", action="store_true", help="Download and validate everything without writing to MinIO or MongoDB")
     return p.parse_args()
@@ -453,8 +397,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    print(f"Fetching catalogue from {CDN_BASE}/id-to-name.json ...")
-    id_to_name: Dict[str, str] = fetch_json(f"{CDN_BASE}/id-to-name.json")
+    print(f"Fetching catalogue from {API_BASE}/ids ...")
+    id_to_name: Dict[str, str] = fetch_json(f"{API_BASE}/ids")
 
     if args.list:
         for gid, name in sorted(id_to_name.items(), key=lambda kv: kv[1].casefold()):
@@ -466,7 +410,6 @@ def main() -> int:
         raise SystemExit("Provide a gift name/ID or pass --list")
 
     gift_id, title = resolve_gift(id_to_name, args.gift)
-    enc_title = urllib.parse.quote(title)
     alt = args.alt or DEFAULT_GIFT_EMOJI.get(title, "🎁")
 
     limited = (args.supply is not None) and (not args.unlimited)
@@ -493,71 +436,42 @@ def main() -> int:
     cache_root = args.cache_dir or (Path(tempfile.gettempdir()) / "star-gift-cache")
     print(f"Selected gift: {title} (GiftId={gift_id}, alt={alt})")
 
-    # 1. Fetch global CDN metadata
-    global_backdrops_list: List[Dict[str, Any]] = fetch_json(f"{CDN_BASE}/backdrops.json")
-    global_backdrop_ids: Dict[str, int] = {
-        b["name"]: int(b["backdropId"]) for b in global_backdrops_list if "backdropId" in b
+    manifest = fetch_json(f"{API_BASE}/gift/{gift_id}")
+    if int(manifest["gift"]["id"]) != gift_id:
+        raise ValueError("Changes API returned a different gift")
+    models_json = manifest["models"]
+    patterns_json = manifest["symbols"]
+    backdrops_json = manifest["backdrops"]
+    patterns_ce_map = {
+        item["name"]: int(item["customEmojiId"])
+        for item in (manifest.get("emoji") or {}).get("patterns", [])
+        if item.get("customEmojiId")
     }
-    patterns_md5_map: Dict[str, str] = fetch_json(f"{CDN_BASE}/patterns.json")
-    patterns_ce_list: List[Dict[str, Any]] = fetch_json(f"{CDN_BASE}/patterns-custom-emoji.json")
-    patterns_ce_map: Dict[str, int] = {
-        item["pattern"]: int(item["customEmojiId"]) for item in patterns_ce_list
-    }
-
-    # 2. Fetch gift-specific metadata & directory listings
-    models_base = f"{CDN_BASE}/models/{enc_title}/"
-    patterns_base = f"{CDN_BASE}/patterns/{enc_title}/"
-    backdrops_base = f"{CDN_BASE}/backdrops/{enc_title}/"
-
-    models_json: List[Dict[str, Any]] = fetch_json(f"{models_base}models.json")
-    models_dir_exact, models_dir_norm = build_dir_tgs_lookup(fetch_json(models_base))
-
-    patterns_json: List[Dict[str, Any]] = fetch_json(f"{patterns_base}patterns.json")
-    patterns_dir_exact, patterns_dir_norm = build_dir_tgs_lookup(fetch_json(patterns_base))
-
-    backdrops_json: List[Dict[str, Any]] = fetch_json(f"{backdrops_base}backdrops.json")
 
     regular_models = [m for m in models_json if not m.get("crafted")]
     crafted_models = [m for m in models_json if m.get("crafted")]
+    if upgrade_stars and not (regular_models and patterns_json and backdrops_json):
+        raise ValueError("Incomplete upgrade attributes in Changes API response")
     print(
-        f"CDN manifest: models={len(regular_models)} regular + {len(crafted_models)} crafted, "
+        f"API manifest: models={len(regular_models)} regular + {len(crafted_models)} crafted, "
         f"patterns={len(patterns_json)}, backdrops={len(backdrops_json)}"
     )
 
     # 3. Resolve download URLs for original + every model + every pattern
-    original_url = f"{CDN_BASE}/originals/{gift_id}/Original.tgs"
-    original_cache = cache_root / "originals" / str(gift_id) / "Original.tgs"
+    cache_root = cache_root / "api" / str(gift_id)
+    original_url = f"{API_BASE}/original/{gift_id}.tgs"
+    original_cache = cache_root / "Original.tgs"
 
     download_jobs: List[Tuple[str, str, Path]] = [("original", original_url, original_cache)]
 
-    model_rel_urls: Dict[str, str] = {}
-    missing_models: List[str] = []
-    for m in models_json:
-        rel = resolve_tgs_rel_url(m, models_dir_exact, models_dir_norm)
-        if not rel:
-            missing_models.append(m["name"])
-            continue
-        model_rel_urls[m["name"]] = rel
-        url = urllib.parse.urljoin(models_base, rel)
-        local_name = urllib.parse.unquote(rel.lstrip("./"))
-        download_jobs.append((f"model:{m['name']}", url, cache_root / "models" / title / local_name))
-
-    pattern_rel_urls: Dict[str, str] = {}
-    missing_patterns: List[str] = []
-    for pat in patterns_json:
-        rel = resolve_tgs_rel_url(pat, patterns_dir_exact, patterns_dir_norm)
-        if not rel:
-            missing_patterns.append(pat["name"])
-            continue
-        pattern_rel_urls[pat["name"]] = rel
-        url = urllib.parse.urljoin(patterns_base, rel)
-        local_name = urllib.parse.unquote(rel.lstrip("./"))
-        download_jobs.append((f"pattern:{pat['name']}", url, cache_root / "patterns" / title / local_name))
-
-    if missing_models or missing_patterns:
-        raise RuntimeError(
-            f"Unresolved CDN TGS files — missing models={missing_models}, missing patterns={missing_patterns}"
-        )
+    for kind, endpoint, items in (("model", "model", models_json), ("pattern", "symbol", patterns_json)):
+        for item in items:
+            name = item["name"]
+            filename = urllib.parse.quote(name, safe="") + ".tgs"
+            url = f"{API_BASE}/{endpoint}/{gift_id}/{filename}"
+            if kind == "model" and item.get("documentId"):
+                filename = f"{int(item['documentId'])}.tgs"
+            download_jobs.append((f"{kind}:{name}", url, cache_root / kind / filename))
 
     # 4. Download & validate all TGS files concurrently
     print(f"Downloading & validating {len(download_jobs)} TGS files (workers={args.workers}) ...")
@@ -565,13 +479,7 @@ def main() -> int:
 
     def fetch_one(job: Tuple[str, str, Path]) -> Tuple[str, bytes]:
         key, url, cpath = job
-        try:
-            return key, download_cached(url, cpath, key)
-        except urllib.error.HTTPError as e:
-            if key == "original" and e.code == 404:
-                fallback_url = f"{models_base}Original.tgs"
-                return key, download_cached(fallback_url, cpath, key)
-            raise
+        return key, download_cached(url, cpath, key)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futures = [pool.submit(fetch_one, job) for job in download_jobs]
@@ -645,17 +553,13 @@ def main() -> int:
     for pat in patterns_json:
         p_name = pat["name"]
         p_bytes = payloads[f"pattern:{p_name}"]
-        p_raw = gzip.decompress(p_bytes)
-        p_md5 = hashlib.md5(p_raw).hexdigest()
-        canon_rel = patterns_md5_map.get(p_md5)
-        ce_key = canon_rel[:-4] if canon_rel and canon_rel.endswith(".tgs") else None
-        if ce_key and ce_key in patterns_ce_map:
-            p_doc_id = patterns_ce_map[ce_key] & 0x7FFF_FFFF_FFFF_FFFF
+        if p_name in patterns_ce_map:
+            p_doc_id = patterns_ce_map[p_name] & 0x7FFF_FFFF_FFFF_FFFF
             matched_ce_patterns += 1
         else:
             p_doc_id = deterministic_doc_id(
                 PATTERN_DOC_ID_PREFIX,
-                b"gift-pattern:" + hashlib.sha256(p_raw).digest(),
+                b"gift-pattern:" + hashlib.sha256(gzip.decompress(p_bytes)).digest(),
             )
         p_access_hash = deterministic_access_hash(p_doc_id, "gift-pattern")
         files_to_publish[p_doc_id] = {
@@ -664,7 +568,7 @@ def main() -> int:
             "filename": f"{p_name}.tgs",
             "alt": "✨",
             "is_pattern": True,
-            "local_ref": f"gifts/patterns/{canon_rel or (title + '/' + p_name + '.tgs')}",
+            "local_ref": f"gifts/patterns/{title}/{p_name}.tgs",
         }
         pattern_records.append({
             "name": p_name,
@@ -675,16 +579,10 @@ def main() -> int:
         })
 
     backdrop_records: List[Dict[str, Any]] = []
-    next_fallback_bd_id = max(global_backdrop_ids.values(), default=0) + 1
     for bd in backdrops_json:
-        b_name = bd["name"]
-        bd_id = global_backdrop_ids.get(b_name)
-        if bd_id is None:
-            bd_id = next_fallback_bd_id
-            next_fallback_bd_id += 1
         backdrop_records.append({
-            "name": b_name,
-            "backdrop_id": bd_id,
+            "name": bd["name"],
+            "backdrop_id": int(bd["backdropId"]),
             "center_color": int(bd["centerColor"]),
             "edge_color": int(bd["edgeColor"]),
             "pattern_color": int(bd["patternColor"]),
