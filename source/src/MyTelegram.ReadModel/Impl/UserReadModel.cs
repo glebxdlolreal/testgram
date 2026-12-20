@@ -27,6 +27,8 @@ public class UserReadModel : IUserReadModel,
     IAmReadModelFor<UserAggregate, UserId, UserAboutUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, UserFirstNameUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, UserDeletedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, DeletedProfileHistoryAttachedEvent>,
+    IAmReadModelFor<UserAggregate, UserId, DeletedProfileReactivatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessWorkHoursUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessLocationUpdatedEvent>,
     IAmReadModelFor<UserAggregate, UserId, BusinessGreetingMessageUpdatedEvent>,
@@ -85,6 +87,38 @@ public class UserReadModel : IUserReadModel,
     public List<UsernameInfo>? Usernames { get; private set; }
     public int? UserNameUpdateDate { get; private set; }
     public bool? IsDeleted { get; set; }
+    public DeletedProfileHistory? HistoricalProfile { get; private set; }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<UserAggregate, UserId, DeletedProfileHistoryAttachedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var history = domainEvent.AggregateEvent.History;
+        if (IsDeleted != true || UserId != history.UserId || Id != domainEvent.AggregateIdentity.Value ||
+            Bot || Support || HasPassword || !string.IsNullOrEmpty(PhoneNumber))
+            throw new InvalidOperationException("History requires the matching deleted projection");
+        HistoricalProfile = history;
+        return Task.CompletedTask;
+    }
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<UserAggregate, UserId, DeletedProfileReactivatedEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        var restored = domainEvent.AggregateEvent;
+        if (IsDeleted != true || Id != domainEvent.AggregateIdentity.Value || UserId != restored.UserId ||
+            HistoricalProfile?.Deletion != restored.Deletion || HistoricalProfile.UserId != UserId ||
+            Bot || Support || HasPassword || !string.IsNullOrEmpty(PhoneNumber) || !string.IsNullOrEmpty(Email))
+            throw new InvalidOperationException("Reactivation requires the matching deleted projection");
+
+        FirstName = HistoricalProfile.FirstName;
+        LastName = HistoricalProfile.LastName;
+        NameChangeDate = HistoricalProfile.NameChangeDate;
+        About = HistoricalProfile.About;
+        LastUpdateDate = domainEvent.Timestamp.UtcDateTime;
+        IsDeleted = false;
+        return Task.CompletedTask;
+    }
+
     public virtual bool Verified { get; private set; }
 
     //public int? Color { get; private set; }

@@ -223,6 +223,43 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
         Emit(new UserContactSignUpNotificationUpdatedEvent(requestInfo, _state.UserId, showContactSignUpNotification));
     }
 
+    internal void AttachHistory(int expectedVersion, DeletedProfileHistory history)
+    {
+        if (IsNew || Version != expectedVersion || !_state.IsDeleted || _state.IsBot || _state.Support ||
+            _state.HasPassword || !string.IsNullOrEmpty(_state.PhoneNumber) || _state.HistoryAttached ||
+            history.UserId != _state.UserId || !Id.Equals(UserId.Create(history.UserId)) || history.Deletion <= 0)
+            throw new InvalidOperationException("Deleted profile no longer matches the reviewed history");
+
+        Emit(new DeletedProfileHistoryAttachedEvent(history));
+    }
+
+    internal void ReactivateDeletedProfile(long userId, string operatorId)
+    {
+        var (deletion, version) = ReactivateDeletedProfileCommand.Target(userId);
+        if (IsNew || Version != version || !Id.Equals(UserId.Create(userId)) || _state.UserId != userId ||
+            !_state.IsDeleted || _state.IsBot || _state.Support || _state.HasPassword ||
+            !string.IsNullOrEmpty(_state.PhoneNumber) || !string.IsNullOrEmpty(_state.Email) ||
+            _state.PendingProfile?.Deletion != deletion || _state.PendingProfile.UserId != userId ||
+            string.IsNullOrWhiteSpace(_state.PendingProfile.FirstName) || string.IsNullOrWhiteSpace(operatorId))
+            throw new InvalidOperationException("Profile is not eligible for incident reactivation");
+
+        Emit(new DeletedProfileReactivatedEvent(userId, deletion, operatorId));
+    }
+
+    internal void RestoreVerifiedPhone(long userId, string phone, long proofEvent, long expires)
+    {
+        var (deletion, version) = ReactivateDeletedProfileCommand.Target(userId);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (IsNew || Version != version + 1 || _state.UserId != userId || !Id.Equals(UserId.Create(userId)) ||
+            !_state.HistoryAttached || _state.IsDeleted || _state.IsBot || _state.Support || _state.HasPassword ||
+            !string.IsNullOrEmpty(_state.Email) || !string.IsNullOrEmpty(_state.PhoneNumber) ||
+            proofEvent <= deletion || expires <= now || expires > now + 600 ||
+            string.IsNullOrEmpty(phone) || phone.Length is < 5 or > 15 || !phone.All(char.IsAsciiDigit))
+            throw new InvalidOperationException("Profile or phone proof no longer eligible");
+
+        ChangePhoneNumber(phone);
+    }
+
     internal void RestoreAccountProfile(RequestInfo request, int expectedVersion,
         IncidentProfile before, IncidentProfile after)
     {
@@ -398,7 +435,9 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
             _state.MainProfileTab,
             _state.SensitiveEnabled,
             _state.Email,
-            _state.Support
+            _state.Support,
+            _state.HistoryAttached,
+            _state.PendingProfile
         ));
     }
 

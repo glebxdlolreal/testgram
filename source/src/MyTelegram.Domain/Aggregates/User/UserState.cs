@@ -29,6 +29,8 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     IApply<UserMainProfileTabUpdatedEvent>,
     IApply<UserPhoneNumberChangedEvent>,
     IApply<UserDeletedEvent>,
+    IApply<DeletedProfileHistoryAttachedEvent>,
+    IApply<DeletedProfileReactivatedEvent>,
     IApply<UserHasPasswordUpdatedEvent>,
     IApply<UserSensitiveEnabledUpdatedEvent>,
     IApply<UserLoginEmailUpdatedEvent>
@@ -171,6 +173,8 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         Photo = snapshot.Photo;
         IsBot = snapshot.IsBot;
         IsDeleted = snapshot.IsDeleted;
+        HistoryAttached = snapshot.HistoryAttached;
+        PendingProfile = snapshot.PendingProfile;
 
         EmojiStatusDocumentId = snapshot.EmojiStatusDocumentId;
         EmojiStatusValidUntil = snapshot.EmojiStatusValidUntil;
@@ -328,6 +332,29 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         Email = string.IsNullOrWhiteSpace(aggregateEvent.Email) ? null : aggregateEvent.Email;
     }
 
+    public bool HistoryAttached { get; private set; }
+
+    public DeletedProfileHistory? PendingProfile { get; private set; }
+
+    public void Apply(DeletedProfileHistoryAttachedEvent aggregateEvent)
+    {
+        HistoryAttached = true;
+        PendingProfile = aggregateEvent.History;
+    }
+
+    public void Apply(DeletedProfileReactivatedEvent aggregateEvent)
+    {
+        if (!IsDeleted || PendingProfile?.Deletion != aggregateEvent.Deletion ||
+            PendingProfile.UserId != aggregateEvent.UserId || UserId != aggregateEvent.UserId)
+            throw new InvalidOperationException("Missing matching deleted profile");
+
+        FirstName = PendingProfile.FirstName;
+        LastName = PendingProfile.LastName;
+        About = PendingProfile.About;
+        PendingProfile = null;
+        IsDeleted = false;
+    }
+
     /// <summary>
     /// Wipes the profile of a deleted account. Everything a client could render for the user is
     /// cleared here, so nothing survives in the aggregate snapshot after
@@ -336,6 +363,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     public void Apply(UserDeletedEvent aggregateEvent)
     {
         IsDeleted = true;
+        PendingProfile = null;
         FirstName = string.Empty;
         LastName = null;
         UserName = null;

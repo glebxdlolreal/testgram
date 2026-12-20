@@ -31,12 +31,16 @@ public class UserSnapshot(
     string? mainProfileTab = null,
     bool sensitiveEnabled = false,
     string? email = null,
-    bool support = false
+    bool support = false,
+    bool historyAttached = false,
+    DeletedProfileHistory? pendingProfile = null
     )
     : ISnapshot
 {
     public string? About { get; } = about;
     public string? Email { get; } = email;
+    public bool HistoryAttached { get; } = historyAttached;
+    public DeletedProfileHistory? PendingProfile { get; } = pendingProfile;
     public bool Support { get; } = support;
     public string? MainProfileTab { get; } = mainProfileTab;
     public bool SensitiveEnabled { get; } = sensitiveEnabled;

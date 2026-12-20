@@ -1,3 +1,87 @@
+# Historical profiles
+
+For the seven deleted profiles, run [profiles.py](profiles.py) from the repository
+root with Python 3 and PyMongo. It reads the pinned December archive and replay
+files and writes profiles.bson and audit.json under the private incident directory
+profiles-offline. These are historical records with IsDeleted preserved, without
+login numbers. Never import them into EventFlow projections. Reference counts
+include indirect matches; they are not instructions to reinsert related records.
+
+From the repository root, set HISTORY_MONGO_URI for the selected instance and run
+
+    dotnet run --project tools/incident/ProfileHistory -c Release -- check trial
+
+Run check, apply and verify first on trial, then on tg. Apply verifies the
+December 20 backup and the reviewed BSON. It publishes one command per deleted
+user. DeletedProfileHistoryAttachedEvent populates HistoricalProfile in the
+existing user projection; no phone, login, public name or entitlement is assigned.
+The previous incident_profile_history collection is not used. A matching replay
+is a no-op. An event without its matching projection requires projection repair,
+not a second command. Keep event readers on a build supporting this event before
+replaying the affected streams. Do not remove individual journal entries.
+
+## One-time profile reactivation (isolated rehearsal)
+
+Use a separate loopback mongod containing only the trial database and MongoDB
+system databases. Restore the scoped BSON dump (seven user projections, their
+streams, counters and related records) with mongorestore, mapping tg.* to
+trial.*. Preserve original BSON UUID subtypes. Do not import authentication data.
+
+    export HISTORY_MONGO_URI='mongodb://127.0.0.1:27841/?directConnection=true'
+    dotnet run --project tools/incident/ProfileHistory -c Release -- reactivate trial
+    dotnet run --project tools/incident/ProfileHistory -c Release -- verify-active trial
+
+The command pins seven deletion IDs and post-attachment stream versions. Each
+successful stream gets one DeletedProfileReactivatedEvent (operation, OS user
+and host, user ID, deletion ID, EventFlow timestamp). The batch is not atomic:
+rerun after interruption to skip completed streams. A projection mismatch
+requires repair, not a second event. The event restores display names and bio
+only. HistoricalProfile remains intact. No phone, username, photo, business
+location, entitlement or login material is assigned. This is not a login.
+
+The production profile-only operation was applied on 2026-12-20 after updating
+both messenger services. For read-only verification with HISTORY_MONGO_URI set:
+
+    dotnet run --project tools/incident/ProfileHistory -c Release -- verify-active tg incident-20261218-profiles7-v1
+
+Live modes require the pinned backup and reject active device/key bindings,
+passkeys, key ownership records and scheduled deletion. Verification checks
+the immediate post-operation versions, not future edits. Do not roll back
+readers to builds missing either event. Restoring access or associating a
+phone is a separate operation requiring normal owner verification.
+
+## Verified phone recovery
+
+`IncidentPhone` is an offline command-server mode, not an RPC. `Mode=status`
+and `User` (original numeric ID) check the reviewed stream, empty binding,
+number availability and registration cooldown without exposing the number.
+An active cooldown is not overridden.
+
+For each profile, an independent reviewer must first verify the original
+account owner, not just the current holder of a SIM. A trusted review system
+must supply an approved record in `incident-phone-owner-reviews` keyed by
+the review UUID (canonical D string), with `User`, `Deletion`, `Approved`,
+`Reviewer` and `ReviewedAt` (Unix seconds). No such approval is created by
+this command. Restrict write access to the review system. Without this
+evidence leave the profile unbound.
+
+The owner then requests a new login code and enters it in the official
+client on the same device. Stop at the signup prompt, do not register.
+Require first-attempt success without resend, within the code lifetime.
+Never collect the code, phone hash or device keys. The private case file
+contains `User`, `Deletion`, `OwnerReview`, `ReviewedAt` and `ProofEvent`
+(the successful CheckSignInCodeCompletedEvent sequence ID). Do not commit it.
+
+After draining and stopping registration and phone-change writers, use
+`IncidentPhone:Mode=apply`, `IncidentPhone:User`, `IncidentPhone:Case` and
+`IncidentPhone:WritersStopped=true` on one maintenance instance. The phone
+index is non-unique: the writer freeze is mandatory. The operation journals
+the review, cancels the signup challenge and emits UserPhoneNumberChangedEvent
+for the original aggregate only. A journal entry without a completed binding
+needs manual review, not a retry. Run `Mode=verify` before resuming writers,
+restart readers to discard cached profiles, and have the owner sign in anew.
+Neither restored sessions nor the proof challenge authorize this new login.
+
 # Offline collectible recovery
 
 Run with Python 3 and PyMongo. Restore an independently verified **pre-action**
