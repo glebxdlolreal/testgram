@@ -433,9 +433,9 @@ public sealed class TelegramLinkWebPageResolverTests
         var getConfig = new GetConfigHandler(
             Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions { JoinChatDomain = CustomDomain, ThisDcId = 1, DcOptions = [] }),
             Mock.Of<IDataCenterHelper>(),
-            Mock.Of<IUserAppService>(),
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
             layeredConfig.Object,
-            Mock.Of<IQueryProcessor>());
+            new Mock<IQueryProcessor>(MockBehavior.Strict).Object);
 
         var cfg = Unwrap<TConfig>(await getConfig.HandleAsync(CreateRequestInput(), new MyTelegram.Schema.Help.RequestGetConfig()));
         cfg.MeUrlPrefix.ShouldBe($"{CustomDomain}/");

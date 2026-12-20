@@ -1,5 +1,7 @@
 using MyTelegram.Messenger.Services.AppConfig;
 using AuthApi = MyTelegram.Schema.Auth;
+using HelpApi = MyTelegram.Schema.Help;
+using LangpackApi = MyTelegram.Schema.Langpack;
 
 namespace MyTelegram.Messenger.Services.Auth;
 
@@ -11,14 +13,23 @@ public sealed class SessionAuthorizationPolicy(IAuthKeyBindingGuard guard, RpcFe
     {
         var inner = request;
         while (inner is IHasSubQuery wrapper)
+        {
+            if (inner is RequestInvokeWithBusinessConnection or RequestInvokeWithTakeout)
+                break;
             inner = wrapper.Query;
+        }
 
         // The transport may retain the previous user while completing a fresh login.
         // These methods either have no account access or enforce login proofs themselves.
-        if (input.UserId != 0 && inner is MyTelegram.Schema.Account.RequestGetPassword)
+        if (inner is AuthApi.RequestSendCode or AuthApi.RequestSignIn or AuthApi.RequestResendCode
+            or AuthApi.RequestInitPasskeyLogin)
+            await guard.EnsureLoginKeyAsync(input.PermAuthKeyId);
+        else if (input.UserId != 0 && inner is MyTelegram.Schema.Account.RequestGetPassword)
             await guard.EnsurePasswordContextAsync(input.PermAuthKeyId, input.UserId, requirePending: false);
-        else if (input.UserId != 0 && inner is not (AuthApi.RequestSendCode or AuthApi.RequestSignIn
-            or AuthApi.RequestResendCode or AuthApi.RequestCancelCode or AuthApi.RequestCheckPassword))
+        // GetConfig checks ownership separately before adding the account's default reaction.
+        else if (input.UserId != 0 && inner is not (AuthApi.RequestCancelCode or AuthApi.RequestCheckPassword
+            or HelpApi.RequestGetConfig or HelpApi.RequestGetCountriesList or HelpApi.RequestGetNearestDc
+            or LangpackApi.RequestGetLanguages or LangpackApi.RequestGetStrings or RequestRpcDropAnswer))
             await guard.EnsureActiveAsync(input.PermAuthKeyId, input.UserId);
 
         await features.CheckAsync(input, request);

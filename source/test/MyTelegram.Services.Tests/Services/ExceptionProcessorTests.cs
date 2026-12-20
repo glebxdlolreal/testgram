@@ -59,6 +59,23 @@ public class ExceptionProcessorTests
         rpcError.ErrorMessage.ShouldBe(RpcErrors.RpcErrors400.CallAlreadyDeclined.Message);
     }
 
+    [Fact]
+    public async Task Quarantined_login_returns_reset_signal_without_logging_wrapped_credentials()
+    {
+        var logger = new TestLogger<ExceptionProcessor>();
+        var sender = new Mock<IObjectMessageSender>();
+        var sut = new ExceptionProcessor(logger, sender.Object, Mock.Of<IEventBus>());
+        var input = new RequestInput("test", ConnectionType.Generic, Guid.NewGuid(), 0, 1, 1,
+            42, 11, 12, 237, 0, DeviceType.Android, "127.0.0.1", 1, 0);
+        var request = new RequestInvokeWithoutUpdates { Query = new Schema.Auth.RequestSignIn { PhoneCode = "test" } };
+        await sut.HandleExceptionAsync(new RpcException(RpcErrors.RpcErrors406.AuthKeyDuplicated),
+            input, request, "SignInHandler");
+        sender.Verify(s => s.SendMessageToPeerAsync(It.IsAny<RequestInfo>(), It.Is<TRpcResult>(r =>
+            ((TRpcError)r.Result).ErrorCode == 406 && ((TRpcError)r.Result).ErrorMessage == "AUTH_KEY_DUPLICATED")));
+        logger.Entries.ShouldContain(e => e.Message.Contains("AUTH_KEY_DUPLICATED"));
+        logger.Entries.ShouldNotContain(e => e.HasRequestData);
+    }
+
     private sealed class TestLogger<T> : ILogger<T>
     {
         public List<LogEntry> Entries { get; } = [];
@@ -74,11 +91,13 @@ public class ExceptionProcessorTests
             Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            Entries.Add(new LogEntry(logLevel, formatter(state, exception), exception));
+            var hasRequestData = state is IEnumerable<KeyValuePair<string, object?>> fields &&
+                fields.Any(f => f.Key.TrimStart('@') == "RequestData" && f.Value != null);
+            Entries.Add(new LogEntry(logLevel, formatter(state, exception), exception, hasRequestData));
         }
     }
 
-    private sealed record LogEntry(LogLevel LogLevel, string Message, Exception? Exception);
+    private sealed record LogEntry(LogLevel LogLevel, string Message, Exception? Exception, bool HasRequestData);
 
     private sealed class NoopDisposable : IDisposable
     {

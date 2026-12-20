@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Auth;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 /// <summary>
 /// Returns current configuration, including data center configuration.
@@ -9,7 +11,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 internal sealed class GetConfigHandler(
     IOptions<MyTelegramMessengerServerOptions> optionsAccessor,
     IDataCenterHelper dataCenterHelper,
-    IUserAppService userAppService,
+    IAuthKeyBindingGuard guard,
     ILayeredService<IConfigConverter> layeredService,
     IQueryProcessor queryProcessor)
     : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetConfig, MyTelegram.Schema.IConfig>
@@ -25,7 +27,7 @@ internal sealed class GetConfigHandler(
             dataCenterHelper.GetMediaDcId());
         config.MeUrlPrefix = TelegramDeepLinkHelper.GetMeUrlPrefix(_options.JoinChatDomain);
 
-        if (input.UserId != 0)
+        if (input.UserId != 0 && await guard.CanPersonalizeConfigAsync(input.PermAuthKeyId, input.UserId))
         {
             var key = ((int)UserConfigType.DefaultReaction).ToString();
             var userConfig = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(input.UserId, key));

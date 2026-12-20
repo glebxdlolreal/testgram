@@ -16,6 +16,13 @@ public class ExceptionProcessor(
 
     private void LogException(Exception ex, IRequestInput input, IObject? requestData, string? handlerName)
     {
+        // Sign-in errors can carry phone codes, API hashes and login tokens, including in wrappers.
+        var inner = requestData;
+        while (inner is IHasSubQuery wrapper)
+            inner = wrapper.Query;
+        if (inner?.GetType().Namespace == typeof(MyTelegram.Schema.Auth.RequestSignIn).Namespace)
+            requestData = null;
+
         switch (ex)
         {
             case DuplicateOperationException:

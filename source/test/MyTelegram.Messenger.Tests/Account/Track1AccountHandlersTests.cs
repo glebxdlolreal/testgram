@@ -556,7 +556,10 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         await owners.UpdateOneAsync(ownerKey, Builders<BsonDocument>.Update.Set("State", "Active"));
         await keys.UpdateOneAsync(id, Builders<BsonDocument>.Update.Set("UserId", user));
         await guard.EnsureActiveAsync(key, user);
+        (await guard.CanPersonalizeConfigAsync(key, user)).ShouldBeTrue();
+        (await guard.CanPersonalizeConfigAsync(key, user + 1)).ShouldBeFalse();
         await keys.UpdateOneAsync(id, Builders<BsonDocument>.Update.Set("IsActive", false));
+        (await guard.CanPersonalizeConfigAsync(key, user)).ShouldBeFalse();
         (await Rejected(user)).Message.ShouldBe("AUTH_KEY_UNREGISTERED");
     }
 

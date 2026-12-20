@@ -40,8 +40,40 @@ public class RpcFeaturePolicyTests
         var policy = new SessionAuthorizationPolicy(guard.Object, features);
         var logout = new RequestInvokeWithoutUpdates { Query = new Schema.Auth.RequestLogOut() };
         await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input, logout).AsTask());
+        guard.Setup(g => g.EnsureLoginKeyAsync(11, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         await policy.CheckAsync(input, new Schema.Auth.RequestSendCode());
         guard.Verify(g => g.EnsureActiveAsync(11, 42, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Quarantined_key_can_bootstrap_but_must_be_replaced_before_login()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        var policy = new SessionAuthorizationPolicy(guard, new RpcFeaturePolicy(Mock.Of<IAppConfigHelper>(),
+            _users.Object, Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IStarsPurchaseGate>()));
+        var input = Mock.Of<IRequestInput>(i => i.UserId == 42 && i.PermAuthKeyId == 11 && i.AuthKeyId == 12);
+        var fresh = Mock.Of<IRequestInput>(i => i.PermAuthKeyId == 13);
+        var keys = mongo.Database.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-authkeyreadmodel");
+        await keys.InsertOneAsync(new() { ["AuthKeyId"] = 11L, ["IsActive"] = true, ["UserId"] = 42L });
+        var owners = mongo.Database.GetCollection<MongoDB.Bson.BsonDocument>("authkey-owner-registry");
+        await owners.InsertOneAsync(new() { ["PermAuthKeyId"] = 11L, ["State"] = "Quarantined" });
+
+        var config = new Schema.Help.RequestGetConfig();
+        await policy.CheckAsync(input, new RequestInvokeWithoutUpdates { Query = config });
+        await policy.CheckAsync(input, new Schema.Help.RequestGetNearestDc());
+        Assert.False(await guard.CanPersonalizeConfigAsync(11, 42));
+        await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input,
+            new RequestInvokeWithTakeout { Query = config }).AsTask());
+        await Assert.ThrowsAsync<RpcException>(() => guard.EnsureActiveAsync(11, 42));
+        foreach (var request in new IObject[] { new Schema.Auth.RequestSendCode(), new Schema.Auth.RequestSignIn(),
+                     new Schema.Auth.RequestInitPasskeyLogin() })
+        {
+            var error = await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input, request).AsTask());
+            Assert.Equal(RpcErrors.RpcErrors406.AuthKeyDuplicated, error.RpcError);
+            await policy.CheckAsync(fresh, request);
+        }
+        await Assert.ThrowsAsync<RpcException>(() => guard.EnsureActiveAsync(13, 42));
     }
 
     [Fact]

@@ -7,6 +7,8 @@ namespace MyTelegram.Messenger.Services.Auth;
 /// <summary>Prevents a permanent MTProto key from being rebound to a different account during login.</summary>
 public interface IAuthKeyBindingGuard
 {
+    Task EnsureLoginKeyAsync(long key, CancellationToken ct = default);
+    Task<bool> CanPersonalizeConfigAsync(long key, long user, CancellationToken ct = default);
     Task<bool> IsRevokedAsync(long key);
     Task BeginPasswordLoginAsync(long key, long user, CancellationToken ct = default);
     Task ConsumePasswordLoginAsync(long key, long user);
@@ -34,6 +36,35 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database, ILogger<AuthKey
     {
         var current = await GetBindingAsync(key, default);
         return current?.GetValue("IsActive", false) != true;
+    }
+
+    private Task<BsonDocument?> GetOwnerAsync(long key, CancellationToken ct) =>
+        database.GetCollection<BsonDocument>(OwnerRegistryCollection)
+            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
+            .Project(Builders<BsonDocument>.Projection.Include("State").Include("OwnerUserId"))
+            .SingleOrDefaultAsync(ct);
+
+    public async Task EnsureLoginKeyAsync(long key, CancellationToken ct = default)
+    {
+        var owner = await GetOwnerAsync(key, ct);
+        // A logged-out Android client keeps its permanent key on 401. Signal that a
+        // multi-owner key must be replaced before issuing a code or accepting proof.
+        if (owner?.GetValue("State", "") == "Quarantined")
+            RpcErrors.RpcErrors406.AuthKeyDuplicated.ThrowRpcError();
+        if (owner != null && owner.GetValue("State", "") != "Active")
+            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+    }
+
+    public async Task<bool> CanPersonalizeConfigAsync(long key, long user, CancellationToken ct = default)
+    {
+        if (key == 0 || user <= 0) return false;
+        var binding = await GetBindingAsync(key, ct);
+        if (binding == null || binding.GetValue("IsActive", false) != true ||
+            !TryGetUserId(binding, "UserId", out var bound) || bound != user)
+            return false;
+        var owner = await GetOwnerAsync(key, ct);
+        return owner != null && owner.GetValue("State", "") == "Active" &&
+               TryGetUserId(owner, "OwnerUserId", out var id) && id == user;
     }
 
     private IMongoCollection<BsonDocument> Pending =>
@@ -118,9 +149,7 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database, ILogger<AuthKey
             if (!TryGetUserId(current, "UserId", out var bound) || (bound != 0 && bound != user))
                 Reject("binding mismatch");
 
-            var registered = await database.GetCollection<BsonDocument>(OwnerRegistryCollection)
-                .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
-                .SingleOrDefaultAsync(cancellationToken);
+            var registered = await GetOwnerAsync(key, cancellationToken);
             if (registered != null && (registered.GetValue("State", "") != "Active" ||
                 !TryGetUserId(registered, "OwnerUserId", out var owner) || owner != user))
                 Reject("restricted or mismatched owner");
