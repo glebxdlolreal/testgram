@@ -43,7 +43,7 @@ public sealed class PaidMediaRecovery(IMongoDatabase database)
         var (tx, buyer, channel, post, date, evidence, classification) = request;
         Check(Guid.TryParseExact(tx, "N", out _) && buyer > 0 && channel > 0 && post > 0 &&
             date <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() && !string.IsNullOrWhiteSpace(evidence) &&
-            classification is "confirmed" or "suspected" && mode is "dry-run" or "apply" or "verify", "Invalid case");
+            classification is "confirmed" or "suspected" or "operator-approved" && mode is "dry-run" or "apply" or "verify", "Invalid case");
         var journal = Collection("incident-paid-media-recovery");
         var entry = await journal.Find(F.Eq("_id", tx)).SingleOrDefaultAsync();
         var prior = entry?["Plan"].AsBsonDocument;
@@ -150,13 +150,15 @@ public sealed class PaidMediaRecovery(IMongoDatabase database)
         var report = new Report(digest, amount, buyerStart, buyerStart + amount, sellerStart, sellerStart - amount,
             steps.Count + (entry == null ? 1 : 0) + (complete ? 0 : 1), complete);
         if (mode == "dry-run") return report;
-        Check(digest == approved && classification == "confirmed", "Review and confirm the case first");
+        Check(digest == approved && (classification is "confirmed" or "operator-approved"), "Review and confirm the case first");
         if (mode == "verify" || complete)
         {
             Check(complete, "Recovery incomplete");
             return report;
         }
-        Check(!string.IsNullOrWhiteSpace(attestation), "Attribution and writer freeze required");
+        Check(!string.IsNullOrWhiteSpace(attestation) &&
+              (classification != "operator-approved" || attestation.StartsWith("operator-approved:", StringComparison.Ordinal)),
+            "Attribution and writer freeze required");
         if (entry == null)
             await journal.InsertOneAsync(new BsonDocument
             {
