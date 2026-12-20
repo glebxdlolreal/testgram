@@ -22,7 +22,8 @@ public class NewDeviceCreatedEventDataProcessor(
             else
                 await bindingGuard.EnsureActiveAsync(eventData.PermAuthKeyId, eventData.UserId, cancellationToken);
         }
-        catch (RpcException error) when (error.RpcError.Message == "AUTH_KEY_UNREGISTERED")
+        catch (RpcException error) when (error.RpcError.Message is
+            "AUTH_KEY_UNREGISTERED" or "SESSION_PASSWORD_NEEDED" or "RPC_CALL_FAIL")
         {
             return;
         }

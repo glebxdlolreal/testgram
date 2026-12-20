@@ -527,6 +527,40 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
     }
 
     [RequiresMongoDbFact]
+    public async Task AuthKeyBindingGuard_DoesNotLogOutDuringSignInProjectionLag()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const long key = -9007199254740997L, user = 2070001L;
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        var keys = mongo.Database.GetCollection<BsonDocument>("eventflow-authkeyreadmodel");
+        var id = new BsonDocument("_id", "authkey-a");
+        await keys.InsertOneAsync(new BsonDocument
+            { ["_id"] = "authkey-a", ["AuthKeyId"] = key, ["UserId"] = 0L, ["IsActive"] = true });
+
+        async Task<RpcError> Rejected(long caller) =>
+            (await Should.ThrowAsync<RpcException>(() => guard.EnsureActiveAsync(key, caller))).RpcError;
+
+        (await Rejected(user)).Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+        await guard.BeginPasswordLoginAsync(key, user);
+        (await Rejected(user)).Message.ShouldBe("SESSION_PASSWORD_NEEDED");
+        (await Rejected(user + 1)).Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+        await guard.ConsumePasswordLoginAsync(key, user);
+        await guard.ClaimVerifiedOwnershipAsync(key, user);
+        (await Rejected(user)).ErrorCode.ShouldBe(500);
+        (await Rejected(user + 1)).Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+
+        var owners = mongo.Database.GetCollection<BsonDocument>("authkey-owner-registry");
+        var ownerKey = new BsonDocument("PermAuthKeyId", key);
+        await owners.UpdateOneAsync(ownerKey, Builders<BsonDocument>.Update.Set("State", "Quarantined"));
+        (await Rejected(user)).Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+        await owners.UpdateOneAsync(ownerKey, Builders<BsonDocument>.Update.Set("State", "Active"));
+        await keys.UpdateOneAsync(id, Builders<BsonDocument>.Update.Set("UserId", user));
+        await guard.EnsureActiveAsync(key, user);
+        await keys.UpdateOneAsync(id, Builders<BsonDocument>.Update.Set("IsActive", false));
+        (await Rejected(user)).Message.ShouldBe("AUTH_KEY_UNREGISTERED");
+    }
+
+    [RequiresMongoDbFact]
     public async Task AuthKeyBindingGuard_MatchesAnonymousCreationAndDuplicateOwnerAcrossBothAggregates()
     {
         using var mongo = EmbeddedMongoServer.Start();

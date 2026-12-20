@@ -18,7 +18,8 @@ public interface IAuthKeyBindingGuard
         CancellationToken cancellationToken = default);
 }
 
-public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindingGuard, ISingletonDependency
+public sealed class AuthKeyBindingGuard(IMongoDatabase database, ILogger<AuthKeyBindingGuard>? logger = null)
+    : IAuthKeyBindingGuard, ISingletonDependency
 {
     private const string OwnerRegistryCollection = "authkey-owner-registry";
     private Task? _ownerRegistryIndexTask;
@@ -56,15 +57,16 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
             new ReplaceOptions { IsUpsert = true }, ct);
     }
 
-    private async Task<FilterDefinition<BsonDocument>> PasswordProofAsync(long key, long user)
+    private async Task<FilterDefinition<BsonDocument>> PasswordProofAsync(long key, long user,
+        BsonDocument? binding = null, CancellationToken ct = default)
     {
-        var binding = await GetBindingAsync(key, default);
+        binding ??= await GetBindingAsync(key, ct);
         if (binding == null || key == 0 || user <= 0)
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
         var f = Builders<BsonDocument>.Filter;
         return f.Eq("_id", key) & f.Eq("UserId", user) &
             f.Gt("ExpiresAt", DateTime.UtcNow) &
-            f.Eq("Revocation", await LastRevocationAsync(binding!["_id"], default));
+            f.Eq("Revocation", await LastRevocationAsync(binding!["_id"], ct));
     }
 
     public async Task EnsurePasswordContextAsync(long key, long user, bool requirePending)
@@ -104,17 +106,49 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database) : IAuthKeyBindi
     public async Task EnsureActiveAsync(long key, long user, CancellationToken cancellationToken = default)
     {
         if (key == 0 || user <= 0)
+            Reject("invalid transport identity");
+
+        for (var attempt = 0; ; attempt++)
+        {
+            var current = await GetBindingAsync(key, cancellationToken);
+            if (current == null)
+                Reject("missing permanent key");
+            if (current!.GetValue("IsActive", false) != true)
+                Reject("inactive permanent key");
+            if (!TryGetUserId(current, "UserId", out var bound) || (bound != 0 && bound != user))
+                Reject("binding mismatch");
+
+            var registered = await database.GetCollection<BsonDocument>(OwnerRegistryCollection)
+                .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
+                .SingleOrDefaultAsync(cancellationToken);
+            if (registered != null && (registered.GetValue("State", "") != "Active" ||
+                !TryGetUserId(registered, "OwnerUserId", out var owner) || owner != user))
+                Reject("restricted or mismatched owner");
+            if (bound == user && registered != null)
+                return;
+
+            // A first-factor challenge is not authorization, nor is it a logout.
+            if (await Pending.Find(await PasswordProofAsync(key, user, current, cancellationToken))
+                .AnyAsync(cancellationToken))
+                RpcErrors.RpcErrors401.SessionPasswordNeeded.ThrowRpcError();
+            if (registered == null)
+                Reject("missing owner");
+
+            // Sign-in claims the owner before session-server projects the user ID.
+            // Never execute on the claim alone or tell Android to discard the session.
+            if (attempt == 2)
+            {
+                logger?.LogWarning("Sign-in pending: active owner but permanent key still unbound");
+                new RpcError(500, "RPC_CALL_FAIL").ThrowRpcError();
+            }
+            await Task.Delay(50, cancellationToken);
+        }
+
+        void Reject(string reason)
+        {
+            logger?.LogWarning("Session authorization rejected: {Reason}", reason);
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-        var current = await GetBindingAsync(key, cancellationToken);
-        if (current == null || current.GetValue("IsActive", false) != true ||
-            !TryGetUserId(current, "UserId", out var bound) || bound != user)
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
-        var registered = await database.GetCollection<BsonDocument>(OwnerRegistryCollection)
-            .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
-            .SingleOrDefaultAsync(cancellationToken);
-        if (registered == null || registered.GetValue("State", "") != "Active" ||
-            !TryGetUserId(registered, "OwnerUserId", out var owner) || owner != user)
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+        }
     }
 
     // Token, bot and passkey logins may use a fresh unbound key, never a revoked one.
