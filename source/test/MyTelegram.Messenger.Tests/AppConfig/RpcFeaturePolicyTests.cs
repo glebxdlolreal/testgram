@@ -28,6 +28,25 @@ public class RpcFeaturePolicyTests
     private readonly IRequestInput _input = Mock.Of<IRequestInput>(i => i.UserId == 42);
     private readonly Mock<IUserAppService> _users = new(MockBehavior.Strict);
 
+    [RequiresMongoDbFact]
+    public async Task Registration_with_stale_transport_user_is_not_an_authenticated_session()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        var policy = new SessionAuthorizationPolicy(guard, new RpcFeaturePolicy(Mock.Of<IAppConfigHelper>(),
+            _users.Object, Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IStarsPurchaseGate>()));
+        var input = Mock.Of<IRequestInput>(i => i.UserId == 42 && i.PermAuthKeyId == 11 && i.AuthKeyId == 12);
+        var keys = mongo.Database.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-authkeyreadmodel");
+        await keys.InsertOneAsync(new() { ["AuthKeyId"] = 11L, ["IsActive"] = true, ["UserId"] = 0L });
+        foreach (var signup in new IObject[] { new Schema.Auth.RequestSignUp(), new Schema.Auth.LayerN.RequestSignUp() })
+        {
+            var wrapped = new RequestInvokeWithoutUpdates { Query = signup };
+            Assert.False(await policy.ValidateSessionAsync(input, wrapped));
+            await policy.CheckAsync(input, signup);
+        }
+        await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input, new Schema.Auth.RequestLogOut()).AsTask());
+    }
+
     [Fact]
     public async Task Admission_only_charges_verified_accounts_and_execution_rechecks_revocation()
     {
@@ -86,6 +105,7 @@ public class RpcFeaturePolicyTests
             new RequestInvokeWithTakeout { Query = config }).AsTask());
         await Assert.ThrowsAsync<RpcException>(() => guard.EnsureActiveAsync(11, 42));
         foreach (var request in new IObject[] { new Schema.Auth.RequestSendCode(), new Schema.Auth.RequestSignIn(),
+                     new Schema.Auth.RequestSignUp(), new Schema.Auth.LayerN.RequestSignUp(),
                      new Schema.Auth.RequestInitPasskeyLogin() })
         {
             var error = await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input, request).AsTask());

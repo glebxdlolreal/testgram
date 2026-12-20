@@ -58,11 +58,13 @@ internal sealed class SignUpHandler(ICommandBus commandBus, IRandomHelper random
 
         await cooldown.EnsureAvailableAsync(phoneNumber);
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, 0);
+        // A prior login attempt can leave a transport user on an otherwise unbound key.
+        // Registration requires a live, unowned key; the saga allocates the new user ID.
+        await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, 0);
 
         var command = new CheckSignUpCodeCommand(
             AppCodeId.Create(phoneNumber, obj.PhoneCodeHash),
-            input.ToRequestInfo(),
+            input.ToRequestInfo() with { UserId = 0 },
             0,
             obj.PhoneCodeHash,
             randomHelper.NextInt64(),

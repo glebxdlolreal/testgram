@@ -549,10 +549,13 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
         var signUpQp = new Mock<IQueryProcessor>();
         signUpQp.Setup(x => x.ProcessAsync(It.IsAny<GetUserByPhoneNumberQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IUserReadModel?)null);
+        var signUpGuard = new Mock<IAuthKeyBindingGuard>(MockBehavior.Strict);
+        signUpGuard.Setup(g => g.EnsureAlternativeLoginAsync(200, 0, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
         var signUpHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.SignUpHandler",
             signUpBus.Object, new Mock<IRandomHelper>().Object, signUpQp.Object, Mock.Of<IRegistrationCooldown>(),
-            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
-        await InvokeAsync(signUpHandler, CreateInput(), new RequestSignUp
+            signUpGuard.Object);
+        await InvokeAsync(signUpHandler, CreateInput(userId: 42), new RequestSignUp
         {
             PhoneNumber = "12025550177",
             PhoneCodeHash = "h-signup",
@@ -560,8 +563,10 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             LastName = "Builder",
             NoJoinedNotifications = true
         });
+        signUpGuard.VerifyAll();
         signUpBus.Verify(x => x.PublishAsync(
-            It.Is<CheckSignUpCodeCommand>(c => c.NoJoinedNotifications == true && c.FirstName == "Bob"),
+            It.Is<CheckSignUpCodeCommand>(c => c.NoJoinedNotifications && c.FirstName == "Bob" &&
+                c.RequestInfo.UserId == 0 && c.RequestInfo.PermAuthKeyId == 200),
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
