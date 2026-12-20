@@ -12,7 +12,10 @@ public sealed class MessengerQueryDataProcessor : DefaultDataProcessor<Messenger
         IRequestHelper requestHelper,
         IInvokeAfterMsgProcessor invokeAfterMsgProcessor,
         ILogger<MessengerQueryDataProcessor> queryLogger,
-        IEnumerable<IFromMessageContextValidator> fromMessageContextValidators)
+        IEnumerable<IFromMessageContextValidator> fromMessageContextValidators,
+        IRpcAnswerStore rpcAnswerStore,
+        IRpcSessionGuard sessionGuard,
+        IRpcFloodLimiter floodLimiter)
         : base(
             handlerHelper,
             objectMessageSender,
@@ -20,7 +23,10 @@ public sealed class MessengerQueryDataProcessor : DefaultDataProcessor<Messenger
             exceptionProcessor,
             requestHelper,
             invokeAfterMsgProcessor,
-            fromMessageContextValidators)
+            fromMessageContextValidators,
+            rpcAnswerStore,
+            sessionGuard,
+            floodLimiter)
     {
         _queryLogger = queryLogger;
     }

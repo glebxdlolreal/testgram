@@ -45,6 +45,11 @@ public class ExceptionProcessor(
         }
 
         var rpcError = FindRpcError(ex);
+        if (rpcError is { ErrorCode: 420 } flood)
+        {
+            logger.LogDebug("RPC flood control: {HandlerName}, {ErrorMessage}", handlerName, flood.Message);
+            return;
+        }
         if (rpcError is { ErrorCode: < MyTelegramConsts.InternalErrorCode } clientError)
         {
             logger.LogWarning(

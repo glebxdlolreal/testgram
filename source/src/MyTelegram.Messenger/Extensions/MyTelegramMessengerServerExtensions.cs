@@ -4,6 +4,7 @@ using MyTelegram.Caching.Redis;
 using MyTelegram.Converters.Extensions;
 using MyTelegram.Messenger.NativeAot;
 using MyTelegram.Messenger.Services.ApiApps;
+using MyTelegram.Messenger.Services.RpcFlood;
 using MyTelegram.QueryHandlers.MongoDB;
 using MyTelegram.ReadModel.MongoDB;
 using MyTelegram.ReadModel.ReadModelLocators;
@@ -26,7 +27,13 @@ public static class MyTelegramMessengerServerExtensions
         services.RegisterServices();
         services.AddMyTelegramHandlerServices();
         services.AddSingleton<MyTelegram.Messenger.Services.AppConfig.RpcFeaturePolicy>();
-        services.AddSingleton<IRpcFeaturePolicy, MyTelegram.Messenger.Services.Auth.SessionAuthorizationPolicy>();
+        services.AddSingleton<MyTelegram.Messenger.Services.Auth.SessionAuthorizationPolicy>();
+        services.AddSingleton<IRpcFeaturePolicy>(sp => sp.GetRequiredService<MyTelegram.Messenger.Services.Auth.SessionAuthorizationPolicy>());
+        services.AddSingleton<IRpcSessionGuard>(sp => sp.GetRequiredService<MyTelegram.Messenger.Services.Auth.SessionAuthorizationPolicy>());
+        services.AddOptions<RpcFloodOptions>().BindConfiguration("App:RpcFlood")
+            .Validate(o => o.IsValid(), "RPC flood capacity must be 1..1000000 and period 1..86400 seconds.")
+            .ValidateOnStart();
+        services.AddSingleton<IRpcFloodLimiter, RedisRpcFloodLimiter>();
         services.AddMyEventFlow();
         services.AddMyTelegramConverters();
         services.AddSingleton<MyTelegram.Messenger.Services.Pts.IChannelPtsAllocator,

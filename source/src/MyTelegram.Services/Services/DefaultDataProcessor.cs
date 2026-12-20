@@ -13,7 +13,9 @@ public class DefaultDataProcessor<TData>(
     // Injected as a collection so hosts that serve requests without the messenger services
     // registered (which is where the validator lives) still resolve this processor.
     IEnumerable<IFromMessageContextValidator>? fromMessageContextValidators = null,
-    IRpcAnswerStore? rpcAnswerStore = null)
+    IRpcAnswerStore? rpcAnswerStore = null,
+    IRpcSessionGuard? sessionGuard = null,
+    IRpcFloodLimiter? floodLimiter = null)
     : IDataProcessor<TData>
     where TData : DataReceivedEvent
 {
@@ -27,11 +29,6 @@ public class DefaultDataProcessor<TData>(
         var isDuplicateRequest = false;
         try
         {
-            if (rpcAnswerStore != null && req.ReqMsgId != 0)
-            {
-                await rpcAnswerStore.MarkRunningAsync(req.AuthKeyId, req.ReqMsgId);
-            }
-
             if (!handlerHelper.TryGetHandler(obj.ObjectId, out handler))
             {
                 try
@@ -47,6 +44,9 @@ public class DefaultDataProcessor<TData>(
             }
 
             data = GetData(obj);
+
+            // Never touch account-scoped state or resolve cited messages before ownership checks.
+            var active = sessionGuard != null && await sessionGuard.ValidateSessionAsync(req, data);
 
             if (BotMethodPolicy.IsForbiddenForBot(req.UserId, data))
             {
@@ -89,6 +89,13 @@ public class DefaultDataProcessor<TData>(
 
                 acquiredRequestCheck = true;
             }
+
+            // A duplicate must not replace the original cached answer with Running.
+            if (rpcAnswerStore != null && req.ReqMsgId != 0)
+                await rpcAnswerStore.MarkRunningAsync(req.AuthKeyId, req.ReqMsgId);
+
+            if (active && floodLimiter != null)
+                await floodLimiter.CheckAsync(req.UserId, data);
 
             // The input*FromMessage constructors replace an access hash with a cited message
             // context, so they are the one input the access-hash check cannot cover. Proving

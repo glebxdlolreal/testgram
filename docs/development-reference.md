@@ -164,6 +164,29 @@ performs the operation, and reports errors through `RpcErrors`.
 
 ---
 
+## RPC flood control
+
+Both Messenger hosts register `SessionAuthorizationPolicy`. `DefaultDataProcessor` checks
+ownership before request tracking and context resolution, then charges one RPC after duplicate
+suppression. Nested, deferred and LayerN dispatch revalidate ownership without charging again.
+Redis keys `rpc-flood:{userId}:Global` and `rpc-flood:{userId}:<group>` share a cluster slot.
+Only a successful admission consumes tokens. A refusal returns `420 FLOOD_WAIT_N` with the
+longest time to the next token rounded up in seconds, without extending either deadline.
+Clients may retry automatically. No server delay, Premium bypass or AppConfig flag.
+
+`App__RpcFlood__<group>__Capacity` (1..1000000) and `PeriodSeconds` (1..86400)
+control burst size and time to fully refill. Testgram defaults, not published Telegram quotas:
+Global 120/10s for all active user RPCs including reads; Send 20/10s for messages.sendMessage,
+sendMedia, sendMultiMedia and forwardMessages; Edit 10/10s for messages.editMessage; Search
+10/30s for messages.search, messages.searchGlobal, contacts.search and channels.searchPosts.
+Use the same settings and Redis database on both hosts. An album costs one RPC.
+
+Login/bootstrap calls without active ownership checks, bots, transport and direct FileServer
+routes are outside this budget. Existing auth, bot and feature quotas still apply.
+Redis failure skips only this check; monitor `MyTelegram.RpcFlood` meter
+`rpc.flood.redis_failures` and the rate-limited warning. For integration tests set
+`TESTGRAM_TEST_REDIS` to a disposable Redis endpoint, never the deployment database.
+
 ## Common Patterns
 
 ### User validation

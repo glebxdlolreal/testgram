@@ -60,6 +60,18 @@ public class ExceptionProcessorTests
     }
 
     [Fact]
+    public async Task Flood_errors_do_not_log_request_content()
+    {
+        var logger = new TestLogger<ExceptionProcessor>();
+        var processor = new ExceptionProcessor(logger, Mock.Of<IObjectMessageSender>(), Mock.Of<IEventBus>());
+        var error = Assert.Throws<RpcException>(() => RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(3));
+        await processor.HandleExceptionAsync(error, Mock.Of<IRequestInput>(),
+            new Schema.Messages.RequestSendMessage { Message = "private text" }, "SendMessageHandler");
+        logger.Entries.ShouldContain(e => e.Message.Contains("FLOOD_WAIT_3"));
+        logger.Entries.ShouldNotContain(e => e.HasRequestData || e.Message.Contains("private text"));
+    }
+
+    [Fact]
     public async Task Quarantined_login_returns_reset_signal_without_logging_wrapped_credentials()
     {
         var logger = new TestLogger<ExceptionProcessor>();

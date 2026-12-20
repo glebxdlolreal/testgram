@@ -7,6 +7,15 @@
 # always match. Empty values leave AppConfigHelper defaults intact; App__AppConfig__OverridesJson
 # can override or remove (via JSON null) any of the 300+ keys without editing this file.
 x-app-config-env: &app-config-env
+  # Server-only RPC budgets shared by command and query workers.
+  App__RpcFlood__Global__Capacity: ${App__RpcFlood__Global__Capacity:-120}
+  App__RpcFlood__Global__PeriodSeconds: ${App__RpcFlood__Global__PeriodSeconds:-10}
+  App__RpcFlood__Send__Capacity: ${App__RpcFlood__Send__Capacity:-20}
+  App__RpcFlood__Send__PeriodSeconds: ${App__RpcFlood__Send__PeriodSeconds:-10}
+  App__RpcFlood__Edit__Capacity: ${App__RpcFlood__Edit__Capacity:-10}
+  App__RpcFlood__Edit__PeriodSeconds: ${App__RpcFlood__Edit__PeriodSeconds:-10}
+  App__RpcFlood__Search__Capacity: ${App__RpcFlood__Search__Capacity:-10}
+  App__RpcFlood__Search__PeriodSeconds: ${App__RpcFlood__Search__PeriodSeconds:-30}
   App__AppConfig__BroadcastOnChange: ${App__AppConfig__BroadcastOnChange:-true}
   App__AppConfig__BroadcastDelaySeconds: ${App__AppConfig__BroadcastDelaySeconds:-2}
   App__AppConfig__OverridesJson: ${App__AppConfig__OverridesJson:-}

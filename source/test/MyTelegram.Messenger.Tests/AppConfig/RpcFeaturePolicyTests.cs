@@ -29,6 +29,25 @@ public class RpcFeaturePolicyTests
     private readonly Mock<IUserAppService> _users = new(MockBehavior.Strict);
 
     [Fact]
+    public async Task Admission_only_charges_verified_accounts_and_execution_rechecks_revocation()
+    {
+        var guard = new Mock<IAuthKeyBindingGuard>(MockBehavior.Strict);
+        guard.Setup(g => g.EnsureLoginKeyAsync(11, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        guard.SetupSequence(g => g.EnsureActiveAsync(11, 42, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask)
+            .Returns(Task.FromException(new RpcException(RpcErrors.RpcErrors401.AuthKeyUnregistered)));
+        var policy = new SessionAuthorizationPolicy(guard.Object, new RpcFeaturePolicy(Mock.Of<IAppConfigHelper>(),
+            _users.Object, Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IStarsPurchaseGate>()));
+        var input = Mock.Of<IRequestInput>(i => i.UserId == 42 && i.PermAuthKeyId == 11);
+        var query = new RequestSendMessage();
+        (await policy.ValidateSessionAsync(input, new Schema.Auth.LayerN.RequestSendCode())).ShouldBeFalse();
+        (await policy.ValidateSessionAsync(input, new Schema.Help.RequestGetConfig())).ShouldBeFalse();
+        (await policy.ValidateSessionAsync(input, new RequestInvokeAfterMsg { Query = query })).ShouldBeTrue();
+        var error = await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input, query).AsTask());
+        error.RpcError.ErrorCode.ShouldBe(401);
+    }
+
+    [Fact]
     public async Task Revoked_session_cannot_mint_future_tokens_through_wrapped_logout()
     {
         var features = new RpcFeaturePolicy(Mock.Of<IAppConfigHelper>(), _users.Object,
