@@ -436,8 +436,10 @@ public class GatewayAndTransportFeaturesTests
         respStream.ToArray().ShouldBe(pushedPayload);
     }
 
-    [Fact]
-    public async Task MtpConnectionHandler_does_not_log_Error_on_ConnectionResetException()
+    [Theory]
+    [InlineData(SocketError.ConnectionReset)]
+    [InlineData(SocketError.TimedOut)]
+    public async Task MtpConnectionHandler_handles_peer_disconnect(SocketError error)
     {
         var logs = new List<(LogLevel Level, EventId EventId)>();
         var logger = new CapturingLogger<MtpConnectionHandler>(logs);
@@ -454,13 +456,48 @@ public class GatewayAndTransportFeaturesTests
             disconnectedQueue,
             Options.Create(new MyTelegramGatewayServerOption { ThisDcId = 2 }));
 
-        var connection = new ResettingConnectionContext(
-            new ConnectionResetException("Connection reset by peer", new SocketException((int)SocketError.ConnectionReset)));
+        var socketError = new SocketException((int)error);
+        var connection = new ResettingConnectionContext(error == SocketError.ConnectionReset
+            ? new ConnectionResetException("Connection reset by peer", socketError)
+            : socketError);
 
         await handler.OnConnectedAsync(connection);
 
         logs.ShouldNotContain(l => l.Level >= LogLevel.Error);
         logs.ShouldContain(l => l.Level == LogLevel.Debug && l.EventId.Name == "ConnectionResetByPeer");
+    }
+
+    [Fact]
+    public async Task MtpConnectionHandler_wakes_pending_read_when_send_worker_stops()
+    {
+        using var stopping = new CancellationTokenSource();
+        var lifetime = new Mock<IHostApplicationLifetime>();
+        lifetime.SetupGet(x => x.ApplicationStopping).Returns(stopping.Token);
+        var logs = new List<(LogLevel Level, EventId EventId)>();
+        var handler = new MtpConnectionHandler(
+            new ClientManager(), CreateMessageParser(), new DelegateDispatcher(_ => Task.CompletedTask),
+            new CapturingLogger<MtpConnectionHandler>(logs), new CapturingClientDataSender([]),
+            lifetime.Object, new NoopQueueProcessor<ClientDisconnectedEvent>(),
+            Options.Create(new MyTelegramGatewayServerOption { ThisDcId = 2 }));
+
+        // Simulate a transport that only responds to explicit CancelPendingRead.
+        var pipe = new Pipe();
+        var reader = new Mock<PipeReader>();
+        reader.Setup(x => x.ReadAsync(It.IsAny<CancellationToken>()))
+            .Returns(() => pipe.Reader.ReadAsync());
+        reader.Setup(x => x.CancelPendingRead()).Callback(pipe.Reader.CancelPendingRead);
+        var transport = new Mock<IDuplexPipe>();
+        transport.SetupGet(x => x.Input).Returns(reader.Object);
+        transport.SetupGet(x => x.Output).Returns(new Pipe().Writer);
+        var connection = new DefaultConnectionContext { Transport = transport.Object };
+
+        var processing = handler.OnConnectedAsync(connection);
+        reader.Verify(x => x.ReadAsync(It.IsAny<CancellationToken>()), Times.Once);
+        stopping.Cancel();
+        await processing.WaitAsync(TimeSpan.FromSeconds(3));
+
+        logs.ShouldNotContain(l => l.Level >= LogLevel.Error);
+        reader.Verify(x => x.CancelPendingRead(), Times.Once);
     }
 
     private sealed class CapturingLogger<T>(List<(LogLevel Level, EventId EventId)> logs) : ILogger<T>

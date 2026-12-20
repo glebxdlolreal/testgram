@@ -107,7 +107,15 @@ public sealed class MtpConnectionHandler(
             };
 
             // If any worker exits, stop the other workers.
-            var completedTask = await Task.WhenAny(tasks).ConfigureAwait(false);
+            Task? completedTask = null;
+            try
+            {
+                completedTask = await Task.WhenAny(tasks).WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Both workers may still be blocked in transport operations.
+            }
 
             if (completedTask == processReceiveDataTask &&
                 processReceiveDataTask.IsCompletedSuccessfully &&
@@ -123,7 +131,35 @@ public sealed class MtpConnectionHandler(
             // send loop would otherwise wait until Kestrel reports the connection as closed).
             await cts.CancelAsync().ConfigureAwait(false);
 
-            await StopConnectionAsync(connection, clientData, tasks).ConfigureAwait(false);
+            // Wake pending transport operations even if the pipe hasn't observed token cancellation.
+            if (!processReceiveDataTask.IsCompleted)
+            {
+                connection.Transport.Input.CancelPendingRead();
+            }
+            if (!processSendOutboundTask.IsCompleted || !processReceiveDataTask.IsCompleted)
+            {
+                connection.Transport.Output.CancelPendingFlush();
+            }
+
+            var stopped = StopConnectionAsync(connection, clientData, tasks);
+            try
+            {
+                await stopped.WaitAsync(WorkerStopTimeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                // The timeout and successful shutdown can race under scheduler load.
+                if (stopped.IsCompletedSuccessfully)
+                {
+                    return;
+                }
+
+                // Leave pipe and queue cleanup to StopConnectionAsync after the workers exit.
+                connection.Abort();
+                logger.ConnectionWorkerFailed(new TimeoutException(
+                    $"Connection workers did not stop in time. Send: {processSendOutboundTask.Status}, " +
+                    $"receive: {processReceiveDataTask.Status}."), clientData.ConnectionId);
+            }
         }
         finally
         {
@@ -174,14 +210,7 @@ public sealed class MtpConnectionHandler(
         // must not be completed while another thread is still reading from or writing to it.
         try
         {
-            await Task.WhenAll(tasks)
-                .WaitAsync(WorkerStopTimeout)
-                .ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            logger.ConnectionWorkerFailed(new TimeoutException("Connection workers did not stop in time."),
-                clientData.ConnectionId);
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -267,6 +296,11 @@ public sealed class MtpConnectionHandler(
                 }
                 catch (OperationCanceledException)
                 {
+                    break;
+                }
+                catch (SocketException ex) when (IsExpectedDisconnect(ex))
+                {
+                    logger.ConnectionResetByPeer(clientData.ConnectionId, ex.Message);
                     break;
                 }
 
@@ -516,7 +550,7 @@ public sealed class MtpConnectionHandler(
             {
                 var pendingBytes = 0;
 
-                while (queue.Reader.TryRead(out var item))
+                while (!cancellationToken.IsCancellationRequested && queue.Reader.TryRead(out var item))
                 {
                     clientData.ReleaseOutboundBytes(item.ByteLength);
                     try
@@ -555,6 +589,9 @@ public sealed class MtpConnectionHandler(
         catch (ConnectionAbortedException)
         {
         }
+        catch (SocketException ex) when (IsExpectedDisconnect(ex))
+        {
+        }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
         {
@@ -569,12 +606,13 @@ public sealed class MtpConnectionHandler(
         }
     }
 
-    private static bool IsExpectedDisconnect(IOException ex)
+    private static bool IsExpectedDisconnect(Exception ex)
     {
-        return ex.InnerException is SocketException
+        return (ex is IOException ? ex.InnerException : ex) is SocketException
         {
             SocketErrorCode: SocketError.ConnectionReset
                 or SocketError.ConnectionAborted
+                or SocketError.TimedOut
                 or SocketError.Shutdown
                 or SocketError.OperationAborted
         };
