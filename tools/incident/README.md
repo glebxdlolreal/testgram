@@ -82,6 +82,46 @@ needs manual review, not a retry. Run `Mode=verify` before resuming writers,
 restart readers to discard cached profiles, and have the owner sign in anew.
 Neither restored sessions nor the proof challenge authorize this new login.
 
+## Reviewed two-step verification recovery
+
+`IncidentTwoFactor` runs on a single offline command-server instance, not via
+an RPC. It removes 2FA immediately, even during a pending reset or retry
+delay. It does not grant a session or reveal a code. The owner loses Telegram
+Passport data, including files. No account deletion or phone change is involved.
+Use the normal settings timer or confirmed recovery email whenever possible.
+
+Use a dedicated authenticated MongoDB principal with the database role
+`incidentTwoFactorOperator`. Never give that role to the normal server.
+Restrict writes to `incident-two-factor-owner-reviews` to the independent
+review system; do not let operators issue their own approvals. The command
+does not provision roles or reviews. Without this separation do not run it.
+
+1. `IncidentTwoFactor:Mode=status` and `IncidentTwoFactor:User` (numeric ID)
+   report password presence, UTC version and projected flag. A legacy password
+   without a version is not eligible. Deleted, system, support and bot accounts
+   are excluded.
+2. Independently verify ownership, not merely possession of the SIM, and
+   obtain explicit consent to Passport loss. The trusted review record needs
+   `_id` (canonical GUID string), `User` (Int64), `PasswordUpdatedAt` (exact
+   BSON UTC date from status), `ReviewedAt` (BSON UTC date, within 30 minutes),
+   distinct `Reviewer` and `Operator` principals (`authDatabase/username`),
+   and boolean `Approved`, `OwnerVerified`, `PassportLossAccepted` all true.
+   Never request the owner's password, codes, keys or session.
+3. Drain and stop all competing account, password and Passport writers.
+   On the isolated instance use the same user, `IncidentTwoFactor:Mode=apply`,
+   `IncidentTwoFactor:Ticket` (review GUID) and `IncidentTwoFactor:WritersStopped=true`.
+   The flag attests to an operational freeze, it does not stop other instances.
+   Inspect `incident-two-factor-recovery` after any interruption. Keep writers
+   stopped. Retry only the same ticket and only after the prior process has
+   stopped and its five-minute cleanup lease has expired. A completed ticket
+   cannot be reused. Never edit the journal to retry.
+4. Run `Mode=verify` with the same user and ticket after EventFlow has projected
+   `HasPassword=false`. Check cleanup before returning to service. Restart
+   readers and the normal command server without maintenance settings. On
+   startup it submits a service message for each completed, unnotified ticket;
+   `NotifiedAt` records submission, not delivery. Ask the owner to review
+   devices and set a new password. Existing sessions are not revoked.
+
 # Offline collectible recovery
 
 Run with Python 3 and PyMongo. Restore an independently verified **pre-action**

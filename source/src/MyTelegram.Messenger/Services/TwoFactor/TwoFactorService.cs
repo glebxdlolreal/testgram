@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Passport;
 
 namespace MyTelegram.Messenger.Services.TwoFactor;
 
@@ -23,8 +24,8 @@ public interface ITwoFactorService
     Task CancelRecoveryEmailAsync(long userId);
     Task ClearRecoveryEmailAsync(long userId);
     Task<string?> GetRecoveryEmailAsync(long userId);
-    Task SetPasswordRecoveryCodeAsync(long userId, string code);
-    Task<RecoveryCodeCheckResult> ConsumeRecoveryCodeAsync(long userId, string code);
+    Task<bool> SetPasswordRecoveryCodeAsync(UserPasswordDocument password, string code);
+    Task<RecoveryCodeCheckResult> RecoverAsync(long userId, string code, RecoveryPassword? replacement);
     Task<bool> DeclinePasswordResetAsync(long userId);
     Task<bool> TryCompletePasswordResetAsync(long userId, DateTime requestedAt);
     Task<DateTime?> StartPasswordResetAsync(long userId, DateTime? passwordUpdatedAt);
@@ -56,6 +57,9 @@ public interface ITwoFactorService
     Task ClearSecureSettingsAsync(long userId);
 }
 
+public sealed record RecoveryPassword(byte[] Salt1, byte[] Salt2, byte[] Hash, string? Hint,
+    string? Email, string? ConfirmationCode);
+
 public enum RecoveryCodeCheckResult
 {
     Ok,
@@ -68,11 +72,15 @@ public class TwoFactorService(
     ICacheManager<SrpSessionCache> cacheManager,
     ICommandBus? commandBus = null,
     IUserAppService? userAppService = null,
-    IEventBus? eventBus = null)
+    IEventBus? eventBus = null,
+    IPassportValueStore? values = null,
+    IPassportErrorStore? errors = null,
+    IPassportVerificationStore? verifications = null)
     : ITwoFactorService, ISingletonDependency
 {
     private const string CollectionName = "user-password";
     private const string TmpPasswordsCollectionName = "tmp_passwords";
+    internal static readonly TimeSpan ResetDelay = TimeSpan.FromDays(7);
 
     /// <summary>Wrong recovery-code guesses tolerated before the pending code is discarded.</summary>
     private const int MaxRecoveryCodeFailedCount = 5;
@@ -117,9 +125,6 @@ public class TwoFactorService(
             UnconfirmedEmailCode = existing?.UnconfirmedEmailCode,
             UnconfirmedEmailCodeExpire = existing?.UnconfirmedEmailCodeExpire,
             UnconfirmedEmailCodeFailedCount = existing?.UnconfirmedEmailCodeFailedCount ?? 0,
-            RecoveryEmailCode = existing?.RecoveryEmailCode,
-            RecoveryEmailCodeExpire = existing?.RecoveryEmailCodeExpire,
-            RecoveryEmailCodeFailedCount = existing?.RecoveryEmailCodeFailedCount ?? 0,
             // A pending reset belongs only to the previous password.
             PasswordResetRetryAt = existing?.PasswordResetRetryAt,
             // A client changing the password re-encrypts the passport secret and sends the new
@@ -266,14 +271,11 @@ public class TwoFactorService(
 
     public async Task SetRecoveryEmailAsync(long userId, string email, string code)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
         // Keep confirmed RecoveryEmail untouched until the new address is confirmed via account.confirmPasswordEmail.
-        doc.UnconfirmedRecoveryEmail = email;
-        doc.UnconfirmedEmailCode = code;
-        doc.UnconfirmedEmailCodeExpire = DateTime.UtcNow.Add(CodeLifetime);
-        doc.UnconfirmedEmailCodeFailedCount = 0;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        await Collection.UpdateOneAsync(p => p.Id == userId, Builders<UserPasswordDocument>.Update
+            .Set(p => p.UnconfirmedRecoveryEmail, email).Set(p => p.UnconfirmedEmailCode, code)
+            .Set(p => p.UnconfirmedEmailCodeExpire, DateTime.UtcNow.Add(CodeLifetime))
+            .Set(p => p.UnconfirmedEmailCodeFailedCount, 0));
     }
 
     public async Task<string?> GetUnconfirmedRecoveryEmailAsync(long userId)
@@ -307,10 +309,6 @@ public class TwoFactorService(
 
         if (doc.UnconfirmedEmailCodeFailedCount >= MaxRecoveryCodeFailedCount)
         {
-            doc.UnconfirmedEmailCode = null;
-            doc.UnconfirmedEmailCodeExpire = null;
-            doc.UnconfirmedEmailCodeFailedCount = 0;
-            await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
             return RecoveryCodeCheckResult.ExpiredOrMissing;
         }
 
@@ -318,51 +316,38 @@ public class TwoFactorService(
             Encoding.UTF8.GetBytes(doc.UnconfirmedEmailCode),
             Encoding.UTF8.GetBytes(code ?? string.Empty));
 
+        var active = Builders<UserPasswordDocument>.Filter.Where(p => p.Id == userId &&
+            p.PasswordUpdatedAt == doc.PasswordUpdatedAt && p.UnconfirmedRecoveryEmail == doc.UnconfirmedRecoveryEmail &&
+            p.UnconfirmedEmailCode == doc.UnconfirmedEmailCode && p.UnconfirmedEmailCodeExpire == doc.UnconfirmedEmailCodeExpire &&
+            p.UnconfirmedEmailCodeFailedCount < MaxRecoveryCodeFailedCount);
         if (!isValid)
         {
-            doc.UnconfirmedEmailCodeFailedCount++;
-            await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+            await Collection.UpdateOneAsync(active, Builders<UserPasswordDocument>.Update.Inc(p => p.UnconfirmedEmailCodeFailedCount, 1));
             return RecoveryCodeCheckResult.CodeInvalid;
         }
 
-        doc.RecoveryEmail = doc.UnconfirmedRecoveryEmail;
-        doc.UnconfirmedRecoveryEmail = null;
-        doc.UnconfirmedEmailCode = null;
-        doc.UnconfirmedEmailCodeExpire = null;
-        doc.UnconfirmedEmailCodeFailedCount = 0;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
-        return RecoveryCodeCheckResult.Ok;
+        var result = await Collection.UpdateOneAsync(active, ClearPendingEmail()
+            .Set(p => p.RecoveryEmail, doc.UnconfirmedRecoveryEmail)
+            .Set(p => p.RecoveryEmailCode, null).Set(p => p.RecoveryEmailCodeExpire, null)
+            .Set(p => p.RecoveryEmailCodeFailedCount, 0));
+        return result.ModifiedCount == 1 ? RecoveryCodeCheckResult.Ok : RecoveryCodeCheckResult.ExpiredOrMissing;
     }
 
     public async Task<bool> ConfirmRecoveryEmailAsync(long userId, string code) =>
         await ConfirmUnconfirmedEmailAsync(userId, code) == RecoveryCodeCheckResult.Ok;
 
-    public async Task CancelRecoveryEmailAsync(long userId)
-    {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
-        // Only cancel the pending unconfirmed email; never wipe an already confirmed RecoveryEmail.
-        doc.UnconfirmedRecoveryEmail = null;
-        doc.UnconfirmedEmailCode = null;
-        doc.UnconfirmedEmailCodeExpire = null;
-        doc.UnconfirmedEmailCodeFailedCount = 0;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
-    }
+    private static UpdateDefinition<UserPasswordDocument> ClearPendingEmail() =>
+        Builders<UserPasswordDocument>.Update.Set(p => p.UnconfirmedRecoveryEmail, null)
+            .Set(p => p.UnconfirmedEmailCode, null).Set(p => p.UnconfirmedEmailCodeExpire, null)
+            .Set(p => p.UnconfirmedEmailCodeFailedCount, 0);
 
-    public async Task ClearRecoveryEmailAsync(long userId)
-    {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
-        doc.RecoveryEmail = null;
-        doc.UnconfirmedRecoveryEmail = null;
-        doc.UnconfirmedEmailCode = null;
-        doc.UnconfirmedEmailCodeExpire = null;
-        doc.UnconfirmedEmailCodeFailedCount = 0;
-        doc.RecoveryEmailCode = null;
-        doc.RecoveryEmailCodeExpire = null;
-        doc.RecoveryEmailCodeFailedCount = 0;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
-    }
+    public Task CancelRecoveryEmailAsync(long userId) =>
+        Collection.UpdateOneAsync(p => p.Id == userId, ClearPendingEmail());
+
+    public Task ClearRecoveryEmailAsync(long userId) =>
+        Collection.UpdateOneAsync(p => p.Id == userId, ClearPendingEmail()
+            .Set(p => p.RecoveryEmail, null).Set(p => p.RecoveryEmailCode, null)
+            .Set(p => p.RecoveryEmailCodeExpire, null).Set(p => p.RecoveryEmailCodeFailedCount, 0));
 
     public async Task<string?> GetRecoveryEmailAsync(long userId)
     {
@@ -370,44 +355,66 @@ public class TwoFactorService(
         return doc?.RecoveryEmail;
     }
 
-    public async Task SetPasswordRecoveryCodeAsync(long userId, string code)
+    public async Task<bool> SetPasswordRecoveryCodeAsync(UserPasswordDocument password, string code)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null) return;
-        // Password recovery code is separate from UnconfirmedRecoveryEmail so HasRecovery stays true.
-        doc.RecoveryEmailCode = code;
-        doc.RecoveryEmailCodeExpire = DateTime.UtcNow.Add(CodeLifetime);
-        doc.RecoveryEmailCodeFailedCount = 0;
-        await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+        if (string.IsNullOrWhiteSpace(password.RecoveryEmail)) return false;
+        var result = await Collection.UpdateOneAsync(p => p.Id == password.Id &&
+            p.PasswordUpdatedAt == password.PasswordUpdatedAt && p.RecoveryEmail == password.RecoveryEmail &&
+            p.RecoveryEmailCodeExpire == password.RecoveryEmailCodeExpire,
+            Builders<UserPasswordDocument>.Update.Set(p => p.RecoveryEmailCode, code)
+                .Set(p => p.RecoveryEmailCodeExpire, DateTime.UtcNow.AddMinutes(5))
+                .Set(p => p.RecoveryEmailCodeFailedCount, 0));
+        return result.ModifiedCount == 1;
     }
 
-    public async Task<RecoveryCodeCheckResult> ConsumeRecoveryCodeAsync(long userId, string code)
+    public async Task<RecoveryCodeCheckResult> RecoverAsync(long userId, string code, RecoveryPassword? replacement)
     {
-        var result = await CheckRecoveryCodeAsync(userId, code);
-        if (result != RecoveryCodeCheckResult.Ok)
+        var doc = await GetPasswordAsync(userId);
+        var result = await CheckCodeAsync(doc, code);
+        if (result != RecoveryCodeCheckResult.Ok) return result;
+
+        // Spending the challenge and changing the credential must be one conditional write.
+        var filter = ActiveCode(doc!);
+        if (replacement == null)
         {
-            return result;
+            if ((await Collection.DeleteOneAsync(filter)).DeletedCount != 1)
+                return RecoveryCodeCheckResult.ExpiredOrMissing;
         }
-
-        await Collection.UpdateOneAsync(
-            p => p.Id == userId,
-            Builders<UserPasswordDocument>.Update
-                .Set(p => p.RecoveryEmailCode, null)
-                .Set(p => p.RecoveryEmailCodeExpire, null)
-                .Set(p => p.RecoveryEmailCodeFailedCount, 0));
-
+        else
+        {
+            var updated = new UserPasswordDocument
+            {
+                Id = userId, Salt1 = replacement.Salt1, Salt2 = replacement.Salt2,
+                PasswordHash = replacement.Hash, Hint = replacement.Hint, PasswordUpdatedAt = DateTime.UtcNow,
+                RecoveryEmail = replacement.Email == "" ? null : doc!.RecoveryEmail,
+                UnconfirmedRecoveryEmail = replacement.ConfirmationCode == null ? null : replacement.Email,
+                UnconfirmedEmailCode = replacement.ConfirmationCode,
+                UnconfirmedEmailCodeExpire = replacement.ConfirmationCode == null ? null : DateTime.UtcNow.Add(CodeLifetime)
+            };
+            if ((await Collection.ReplaceOneAsync(filter, updated)).MatchedCount != 1)
+                return RecoveryCodeCheckResult.ExpiredOrMissing;
+        }
+        await FinishRecoveryAsync(userId, replacement != null);
         return RecoveryCodeCheckResult.Ok;
+    }
+
+    internal async Task FinishRecoveryAsync(long userId, bool hasPassword)
+    {
+        await TmpPasswordsCollection.DeleteManyAsync(p => p.UserId == userId);
+        await SyncHasPasswordAsync(userId, hasPassword);
+        if (values != null) await values.DeleteAllAsync(userId);
+        if (errors != null) await errors.ClearAllAsync(userId);
+        if (verifications != null) await verifications.ClearAsync(userId);
     }
 
     public async Task<bool> TryCompletePasswordResetAsync(long userId, DateTime requestedAt)
     {
-        if (requestedAt > DateTime.UtcNow.AddDays(-7)) return false;
+        if (requestedAt > DateTime.UtcNow - ResetDelay) return false;
         var result = await Collection.DeleteOneAsync(p => p.Id == userId && p.IsPasswordResetRequested &&
             p.PasswordResetRequestedAt == requestedAt &&
             (p.PasswordUpdatedAt == null || p.PasswordUpdatedAt <= requestedAt));
         if (result.DeletedCount != 1) return false;
-        await TmpPasswordsCollection.DeleteManyAsync(p => p.UserId == userId);
-        await SyncHasPasswordAsync(userId, hasPassword: false);
+        await FinishRecoveryAsync(userId, false);
         return true;
     }
 
@@ -419,7 +426,7 @@ public class TwoFactorService(
             p.PasswordResetRequestedAt == requestedAt, Builders<UserPasswordDocument>.Update
                 .Set(p => p.IsPasswordResetRequested, false)
                 .Set(p => p.PasswordResetRequestedAt, null)
-                .Set(p => p.PasswordResetRetryAt, requestedAt.Value.AddDays(7)));
+                .Set(p => p.PasswordResetRetryAt, requestedAt.Value + ResetDelay));
         return result.ModifiedCount == 1;
     }
 
@@ -456,27 +463,23 @@ public class TwoFactorService(
         return await GetUnconfirmedRecoveryEmailAsync(userId) != null;
     }
 
-    public async Task<RecoveryCodeCheckResult> CheckRecoveryCodeAsync(long userId, string code)
+    public async Task<RecoveryCodeCheckResult> CheckRecoveryCodeAsync(long userId, string code) =>
+        await CheckCodeAsync(await GetPasswordAsync(userId), code);
+
+    private static FilterDefinition<UserPasswordDocument> ActiveCode(UserPasswordDocument doc)
     {
-        var doc = await Collection.Find(p => p.Id == userId).FirstOrDefaultAsync();
-        if (doc == null || string.IsNullOrEmpty(doc.RecoveryEmailCode))
-        {
-            return RecoveryCodeCheckResult.ExpiredOrMissing;
-        }
+        var now = DateTime.UtcNow;
+        return Builders<UserPasswordDocument>.Filter.Where(p => p.Id == doc.Id &&
+            p.PasswordUpdatedAt == doc.PasswordUpdatedAt && p.RecoveryEmail == doc.RecoveryEmail &&
+            p.RecoveryEmailCode == doc.RecoveryEmailCode && p.RecoveryEmailCodeExpire == doc.RecoveryEmailCodeExpire &&
+            p.RecoveryEmailCodeExpire > now && p.RecoveryEmailCodeFailedCount < MaxRecoveryCodeFailedCount);
+    }
 
-        if (doc.RecoveryEmailCodeExpire.HasValue && doc.RecoveryEmailCodeExpire.Value < DateTime.UtcNow)
+    private async Task<RecoveryCodeCheckResult> CheckCodeAsync(UserPasswordDocument? doc, string code)
+    {
+        if (doc == null || string.IsNullOrEmpty(doc.RecoveryEmailCode) || string.IsNullOrEmpty(doc.RecoveryEmail) ||
+            !(doc.RecoveryEmailCodeExpire > DateTime.UtcNow) || doc.RecoveryEmailCodeFailedCount >= MaxRecoveryCodeFailedCount)
         {
-            return RecoveryCodeCheckResult.ExpiredOrMissing;
-        }
-
-        // Burn the code once too many wrong guesses have been made, so the recovery window cannot be
-        // used to brute-force it.
-        if (doc.RecoveryEmailCodeFailedCount >= MaxRecoveryCodeFailedCount)
-        {
-            doc.RecoveryEmailCode = null;
-            doc.RecoveryEmailCodeExpire = null;
-            doc.RecoveryEmailCodeFailedCount = 0;
-            await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
             return RecoveryCodeCheckResult.ExpiredOrMissing;
         }
 
@@ -488,8 +491,8 @@ public class TwoFactorService(
 
         if (!isValid)
         {
-            doc.RecoveryEmailCodeFailedCount++;
-            await Collection.ReplaceOneAsync(p => p.Id == userId, doc);
+            await Collection.UpdateOneAsync(ActiveCode(doc), Builders<UserPasswordDocument>.Update
+                .Inc(p => p.RecoveryEmailCodeFailedCount, 1));
             return RecoveryCodeCheckResult.CodeInvalid;
         }
 
@@ -506,7 +509,7 @@ public class TwoFactorService(
         var atIndex = email.IndexOf('@');
         if (atIndex <= 0 || atIndex >= email.Length - 1)
         {
-            return email;
+            return null;
         }
 
         return $"{email[0]}{new string('*', Math.Max(1, atIndex - 1))}@{email[(atIndex + 1)..]}";

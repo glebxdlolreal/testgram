@@ -1,5 +1,4 @@
 using MyTelegram.Messenger.Services.Email;
-using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.TwoFactor;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Account;
@@ -23,15 +22,12 @@ internal sealed class RecoverPasswordHandler(
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
     IEventBus eventBus,
-    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard,
-    IPassportValueStore? passportValueStore = null,
-    IPassportErrorStore? passportErrorStore = null,
-    IPassportVerificationStore? passportVerificationStore = null)
+    MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard)
     : RpcResultObjectHandler<RequestRecoverPassword, IAuthorization>
 {
     protected override async Task<IAuthorization> HandleCoreAsync(IRequestInput input, RequestRecoverPassword obj)
     {
-        if (string.IsNullOrEmpty(obj.Code))
+        if (string.IsNullOrWhiteSpace(obj.Code))
             RpcErrors.RpcErrors400.CodeEmpty.ThrowRpcError();
 
         var passwordDoc = await twoFactorService.GetPasswordAsync(input.UserId);
@@ -39,47 +35,33 @@ internal sealed class RecoverPasswordHandler(
             RpcErrors.RpcErrors400.PasswordEmpty.ThrowRpcError();
 
         await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, input.UserId);
-        var checkResult = await twoFactorService.ConsumeRecoveryCodeAsync(input.UserId, obj.Code);
-        if (checkResult == RecoveryCodeCheckResult.ExpiredOrMissing)
-            RpcErrors.RpcErrors400.PasswordRecoveryExpired.ThrowRpcError();
-        if (checkResult == RecoveryCodeCheckResult.CodeInvalid)
-            RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
-
+        RecoveryPassword? replacement = null;
+        if (obj.NewSettings != null)
+        {
+            if (obj.NewSettings is not TPasswordInputSettings settings ||
+                settings.NewAlgo is not TPasswordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo ||
+                algo.G != SrpConstants.G || !algo.P.Span.SequenceEqual(SrpConstants.P2048) ||
+                algo.Salt1.Length == 0 || algo.Salt2.Length == 0 || settings.NewPasswordHash is not { Length: 256 } ||
+                settings.Hint == null || settings.NewSecureSettings != null)
+            {
+                RpcErrors.RpcErrors400.NewSettingsInvalid.ThrowRpcError();
+                return null!;
+            }
+            string? confirmation = null;
+            if (!string.IsNullOrEmpty(settings.Email))
+            {
+                if (!System.Net.Mail.MailAddress.TryCreate(settings.Email, out var address) || address.Address != settings.Email)
+                    RpcErrors.RpcErrors400.EmailInvalid.ThrowRpcError();
+                RequireValidCode(await twoFactorService.CheckRecoveryCodeAsync(input.UserId, obj.Code));
+                confirmation = twoFactorService.GenerateNumericCode();
+                var delivery = await emailSender.SendVerificationCodeAsync(settings.Email,
+                    "Testgram Recovery Email Confirmation", confirmation);
+                if (!delivery.Sent) RpcErrors.RpcErrors406.SendCodeUnavailable.ThrowRpcError();
+            }
+            replacement = new(algo.Salt1, algo.Salt2, settings.NewPasswordHash, settings.Hint, settings.Email, confirmation);
+        }
+        RequireValidCode(await twoFactorService.RecoverAsync(input.UserId, obj.Code, replacement));
         await authKeyBindingGuard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, input.UserId);
-
-        var newSettings = obj.NewSettings as TPasswordInputSettings;
-        if (newSettings != null)
-        {
-            if (newSettings.NewAlgo is TPasswordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo
-                && newSettings.NewPasswordHash is { Length: > 0 })
-            {
-                await twoFactorService.SetPasswordAsync(
-                    input.UserId,
-                    algo.Salt1,
-                    algo.Salt2,
-                    newSettings.NewPasswordHash,
-                    newSettings.Hint);
-                await twoFactorService.ClearPasswordResetStateAsync(input.UserId);
-
-                if (!string.IsNullOrEmpty(newSettings.Email))
-                {
-                    var codeString = twoFactorService.GenerateNumericCode();
-                    await twoFactorService.SetRecoveryEmailAsync(input.UserId, newSettings.Email, codeString);
-                    await emailSender.SendVerificationCodeAsync(
-                        newSettings.Email,
-                        "Testgram Recovery Email Confirmation",
-                        codeString);
-                }
-            }
-            else if (newSettings.NewAlgo is TPasswordKdfAlgoUnknown || newSettings.NewPasswordHash == null || newSettings.NewPasswordHash.Length == 0)
-            {
-                await RemovePasswordAndPassportAsync(input.UserId);
-            }
-        }
-        else
-        {
-            await RemovePasswordAndPassportAsync(input.UserId);
-        }
 
         var userReadModel = await userAppService.GetAsync(input.UserId);
         if (userReadModel == null)
@@ -94,12 +76,9 @@ internal sealed class RecoverPasswordHandler(
         return layeredService.GetConverter(input.Layer).CreateAuthorization(user);
     }
 
-    private async Task RemovePasswordAndPassportAsync(long userId)
+    private static void RequireValidCode(RecoveryCodeCheckResult result)
     {
-        await twoFactorService.RemovePasswordAsync(userId);
-        await twoFactorService.ClearPasswordResetStateAsync(userId);
-        if (passportValueStore != null) await passportValueStore.DeleteAllAsync(userId);
-        if (passportErrorStore != null) await passportErrorStore.ClearAllAsync(userId);
-        if (passportVerificationStore != null) await passportVerificationStore.ClearAsync(userId);
+        if (result == RecoveryCodeCheckResult.CodeInvalid) RpcErrors.RpcErrors400.CodeInvalid.ThrowRpcError();
+        if (result != RecoveryCodeCheckResult.Ok) RpcErrors.RpcErrors400.PasswordRecoveryExpired.ThrowRpcError();
     }
 }

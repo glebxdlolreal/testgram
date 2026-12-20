@@ -156,12 +156,16 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         (await service.GetRecoveryEmailAsync(uid)).ShouldBe("confirmed@example.com");
 
         // 4. Requesting password recovery keeps confirmed RecoveryEmail (HasRecovery == true)
-        await service.SetPasswordRecoveryCodeAsync(uid, "789012");
+        (await service.SetPasswordRecoveryCodeAsync((await service.GetPasswordAsync(uid))!, "789012")).ShouldBeTrue();
         (await service.GetRecoveryEmailAsync(uid)).ShouldBe("confirmed@example.com");
-        (await service.ConsumeRecoveryCodeAsync(uid, "999999")).ShouldBe(RecoveryCodeCheckResult.CodeInvalid);
-        (await service.ConsumeRecoveryCodeAsync(uid, "789012")).ShouldBe(RecoveryCodeCheckResult.Ok);
+        (await service.RecoverAsync(uid, "999999", null)).ShouldBe(RecoveryCodeCheckResult.CodeInvalid);
+        (await service.CheckRecoveryCodeAsync(uid, "789012")).ShouldBe(RecoveryCodeCheckResult.Ok);
+        var replacement = new RecoveryPassword(new byte[32], new byte[32], new byte[256], null, null, null);
+        var results = await Task.WhenAll(service.RecoverAsync(uid, "789012", replacement),
+            service.RecoverAsync(uid, "789012", replacement));
+        results.Count(r => r == RecoveryCodeCheckResult.Ok).ShouldBe(1);
         // Single-use: second consume returns ExpiredOrMissing
-        (await service.ConsumeRecoveryCodeAsync(uid, "789012")).ShouldBe(RecoveryCodeCheckResult.ExpiredOrMissing);
+        (await service.RecoverAsync(uid, "789012", null)).ShouldBe(RecoveryCodeCheckResult.ExpiredOrMissing);
 
         // 5. Temporary payment password creation, validation, wrong user/bytes rejection, invalidation on password removal
         var (tmpPassword, validUntil) = await service.CreateTmpPasswordAsync(uid, 600);
@@ -181,7 +185,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         commandBus.Verify(x => x.PublishAsync(
             It.Is<UpdateUserHasPasswordCommand>(c => c.HasPassword == false && c.AggregateId == UserId.Create(uid)),
             It.IsAny<CancellationToken>()), Times.Once);
-        userAppService.Verify(x => x.InvalidateCache(uid), Times.Exactly(2));
+        userAppService.Verify(x => x.InvalidateCache(uid), Times.Exactly(3));
     }
 
     [Fact]
@@ -256,6 +260,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
     [Fact]
     public async Task GetPasswordHandler_UsesVerifiedLoginEmail_Not2FaRecoveryEmail_ForLoginEmailPattern()
     {
+        var requested = DateTime.UtcNow.AddDays(-2);
         var twoFactor = new Mock<ITwoFactorService>();
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument
         {
@@ -266,6 +271,8 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             G = SrpConstants.G,
             P = SrpConstants.P2048,
             RecoveryEmail = "recovery2fa@example.com",
+            IsPasswordResetRequested = true,
+            PasswordResetRequestedAt = requested,
             UnconfirmedRecoveryEmail = "pending@example.com"
         });
         twoFactor.Setup(x => x.GetUnconfirmedRecoveryEmailAsync(TestUserId)).ReturnsAsync("pending@example.com");
@@ -291,8 +298,58 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
 
         pw.HasPassword.ShouldBeTrue();
         pw.HasRecovery.ShouldBeTrue();
+        pw.PendingResetDate.ShouldBe(requested.AddDays(7).ToTimestamp());
         pw.EmailUnconfirmedPattern.ShouldBe("p***g@example.com");
         pw.LoginEmailPattern.ShouldBe("l***n@company.org");
+    }
+
+    [RequiresMongoDbFact]
+    public async Task RecoveryChallengeExpiresOnChangeAndLimitsConcurrentAttempts()
+    {
+        const long uid = 2050082;
+        var service = new TwoFactorService(fixture.Server!.Database, new InMemoryCacheManager<SrpSessionCache>());
+        await service.SetPasswordAsync(uid, new byte[32], new byte[32], new byte[256], null);
+        await service.SetRecoveryEmailAsync(uid, "first@example.com", "123456");
+        (await service.ConfirmRecoveryEmailAsync(uid, "123456")).ShouldBeTrue();
+        var original = (await service.GetPasswordAsync(uid))!;
+        (await service.SetPasswordRecoveryCodeAsync(original, "111111")).ShouldBeTrue();
+        await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => service.CheckRecoveryCodeAsync(uid, "222222")));
+        (await service.GetPasswordAsync(uid))!.RecoveryEmailCodeFailedCount.ShouldBe(5);
+        (await service.RecoverAsync(uid, "111111", null)).ShouldBe(RecoveryCodeCheckResult.ExpiredOrMissing);
+        (await service.SetPasswordRecoveryCodeAsync((await service.GetPasswordAsync(uid))!, "333333")).ShouldBeTrue();
+        await service.SetRecoveryEmailAsync(uid, "second@example.com", "654321");
+        (await service.ConfirmRecoveryEmailAsync(uid, "654321")).ShouldBeTrue();
+        (await service.SetPasswordRecoveryCodeAsync(original, "111111")).ShouldBeFalse();
+        (await service.CheckRecoveryCodeAsync(uid, "333333")).ShouldBe(RecoveryCodeCheckResult.ExpiredOrMissing);
+        (await service.SetPasswordRecoveryCodeAsync((await service.GetPasswordAsync(uid))!, "444444")).ShouldBeTrue();
+        await service.SetPasswordAsync(uid, new byte[32], new byte[32], new byte[256], "changed");
+        (await service.RecoverAsync(uid, "444444", null)).ShouldBe(RecoveryCodeCheckResult.ExpiredOrMissing);
+        (await service.GetPasswordAsync(uid))!.Hint.ShouldBe("changed");
+        (await service.SetPasswordRecoveryCodeAsync((await service.GetPasswordAsync(uid))!, "555555")).ShouldBeTrue();
+        (await service.RecoverAsync(uid, "555555", null)).ShouldBe(RecoveryCodeCheckResult.Ok);
+        (await service.HasPasswordAsync(uid)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task FailedDeliveryDoesNotActivateRecoveryCode()
+    {
+        var service = new Mock<ITwoFactorService>();
+        var sender = new Mock<IEmailSender>();
+        var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.RequestPasswordRecoveryHandler",
+            service.Object, sender.Object);
+        Task<RpcException> Request() => Should.ThrowAsync<RpcException>(() =>
+            InvokeAsync(handler, CreateInput(TestUserId), new RequestRequestPasswordRecovery()));
+        (await Request()).RpcError.Message.ShouldBe("PASSWORD_EMPTY");
+        var doc = new UserPasswordDocument { Id = TestUserId };
+        service.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(doc);
+        (await Request()).RpcError.Message.ShouldBe("PASSWORD_RECOVERY_NA");
+        doc.RecoveryEmail = "owner@example.com";
+        service.Setup(x => x.GetRecoveryEmailPattern(doc.RecoveryEmail)).Returns("o****@example.com");
+        service.Setup(x => x.GenerateNumericCode()).Returns("123456");
+        sender.Setup(x => x.SendVerificationCodeAsync(doc.RecoveryEmail, It.IsAny<string>(), "123456", It.IsAny<string?>()))
+            .ReturnsAsync(new EmailSendResult(true, false));
+        (await Request()).RpcError.Message.ShouldBe("SEND_CODE_UNAVAILABLE");
+        service.Verify(x => x.SetPasswordRecoveryCodeAsync(It.IsAny<UserPasswordDocument>(), It.IsAny<string>()), Times.Never);
     }
 
     [RequiresMongoDbFact]
@@ -338,7 +395,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         var twoFactor = new Mock<ITwoFactorService>();
         var sender = new Mock<IObjectMessageSender>();
         var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.ResetPasswordHandler",
-            twoFactor.Object, sender.Object, null, null, null);
+            twoFactor.Object, sender.Object);
 
         // No 2FA configured -> PASSWORD_EMPTY
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync((UserPasswordDocument?)null);
@@ -347,10 +404,24 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
 
         // 2FA configured, fresh reset request -> starts 7-day wait and pushes TUpdateServiceNotification to other sessions
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument { Id = TestUserId });
-        twoFactor.Setup(x => x.StartPasswordResetAsync(TestUserId, null)).ReturnsAsync(DateTime.UtcNow);
+        var started = DateTime.UtcNow;
+        twoFactor.Setup(x => x.StartPasswordResetAsync(TestUserId, null)).ReturnsAsync(started);
 
         var result = await InvokeAsync(handler, CreateInput(TestUserId, permAuthKeyId: 777L), new RequestResetPassword());
-        ((TRpcResult)result).Result.ShouldBeOfType<TResetPasswordRequestedWait>();
+        var until = ((TRpcResult)result).Result.ShouldBeOfType<TResetPasswordRequestedWait>().UntilDate;
+        until.ShouldBe(started.AddDays(7).ToTimestamp());
+        twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument
+        {
+            Id = TestUserId, IsPasswordResetRequested = true, PasswordResetRequestedAt = started
+        });
+        var again = await InvokeAsync(handler, CreateInput(TestUserId), new RequestResetPassword());
+        ((TRpcResult)again).Result.ShouldBeOfType<TResetPasswordRequestedWait>().UntilDate.ShouldBe(until);
+        twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument
+        {
+            Id = TestUserId, PasswordResetRetryAt = started.AddDays(7)
+        });
+        var retry = await InvokeAsync(handler, CreateInput(TestUserId), new RequestResetPassword());
+        ((TRpcResult)retry).Result.ShouldBeOfType<TResetPasswordFailedWait>().RetryDate.ShouldBe(until);
 
         twoFactor.Verify(x => x.StartPasswordResetAsync(TestUserId, null), Times.Once);
         sender.Verify(x => x.PushMessageToPeerAsync(
@@ -372,10 +443,12 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
     {
         var twoFactor = new Mock<ITwoFactorService>();
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument { Id = TestUserId });
-        twoFactor.Setup(x => x.ConsumeRecoveryCodeAsync(TestUserId, "654321")).ReturnsAsync(RecoveryCodeCheckResult.Ok);
+        twoFactor.Setup(x => x.RecoverAsync(TestUserId, "654321", It.IsAny<RecoveryPassword>())).ReturnsAsync(RecoveryCodeCheckResult.Ok);
         twoFactor.Setup(x => x.GenerateNumericCode()).Returns("112233");
 
         var emailSender = new Mock<IEmailSender>();
+        emailSender.Setup(x => x.SendVerificationCodeAsync("newrecovery@example.com", It.IsAny<string>(), "112233", null))
+            .ReturnsAsync(new EmailSendResult(true, true));
         var userRm = new Mock<IUserReadModel>();
         userRm.SetupGet(x => x.UserId).Returns(TestUserId);
         var userAppService = new Mock<IUserAppService>();
@@ -401,8 +474,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
             userConverter.Object,
             new Mock<IPhotoAppService>().Object,
             new Mock<IEventBus>().Object,
-            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>(),
-            null, null, null);
+            Mock.Of<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>());
 
         var req = new RequestRecoverPassword
         {
@@ -426,7 +498,8 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         var res = await InvokeAsync(handler, CreateInput(TestUserId), req);
         ((TRpcResult)res).Result.ShouldBeOfType<Schema.Auth.TAuthorization>();
 
-        twoFactor.Verify(x => x.SetRecoveryEmailAsync(TestUserId, "newrecovery@example.com", "112233"), Times.Once);
+        twoFactor.Verify(x => x.RecoverAsync(TestUserId, "654321", It.Is<RecoveryPassword>(p =>
+            p.Email == "newrecovery@example.com" && p.ConfirmationCode == "112233")), Times.Once);
         emailSender.Verify(x => x.SendVerificationCodeAsync(
             "newrecovery@example.com",
             It.IsAny<string>(),
@@ -446,14 +519,17 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         twoFactor.Setup(x => x.GetUnconfirmedRecoveryEmailAsync(TestUserId)).ReturnsAsync("unconfirmed@example.com");
         twoFactor.Setup(x => x.GenerateNumericCode()).Returns("847291");
         twoFactor.Setup(x => x.GetRecoveryEmailPattern("confirmed@example.com")).Returns("c***d@example.com");
+        twoFactor.Setup(x => x.SetPasswordRecoveryCodeAsync(It.IsAny<UserPasswordDocument>(), "847291")).ReturnsAsync(true);
 
         var emailSender = new Mock<IEmailSender>();
+        emailSender.Setup(x => x.SendVerificationCodeAsync("confirmed@example.com", It.IsAny<string>(), "847291", It.IsAny<string?>()))
+            .ReturnsAsync(new EmailSendResult(true, true));
 
         var reqRecHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.RequestPasswordRecoveryHandler",
             twoFactor.Object, emailSender.Object);
         var recResult = await InvokeAsync(reqRecHandler, CreateInput(TestUserId), new RequestRequestPasswordRecovery());
         ((TRpcResult)recResult).Result.ShouldBeOfType<TPasswordRecovery>().EmailPattern.ShouldBe("c***d@example.com");
-        twoFactor.Verify(x => x.SetPasswordRecoveryCodeAsync(TestUserId, "847291"), Times.Once);
+        twoFactor.Verify(x => x.SetPasswordRecoveryCodeAsync(It.Is<UserPasswordDocument>(p => p.Id == TestUserId), "847291"), Times.Once);
         emailSender.Verify(x => x.SendVerificationCodeAsync("confirmed@example.com", It.IsAny<string>(), "847291", It.IsAny<string?>()), Times.Once);
 
         var resendHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.ResendPasswordEmailHandler",

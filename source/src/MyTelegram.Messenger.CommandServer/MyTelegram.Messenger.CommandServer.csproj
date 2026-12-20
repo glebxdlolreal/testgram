@@ -13,6 +13,7 @@
 
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MyTelegram.Messenger.Tests" />
     <TrimmableAssembly Include="System.Private.CoreLib" />
   </ItemGroup>
   <ItemGroup>

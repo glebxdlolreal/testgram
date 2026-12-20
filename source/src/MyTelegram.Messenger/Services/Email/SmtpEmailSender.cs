@@ -11,7 +11,7 @@ public class SmtpEmailSender(IOptions<EmailSenderOptions> emailOptions, ILogger<
         var options = emailOptions.Value;
         if (!options.Enabled || string.IsNullOrWhiteSpace(options.SmtpEmailOptions.Host))
         {
-            logger.LogInformation("[EMAIL DISABLED] To={Email}, Subject={Subject}, Code={Code}", toEmail, subject, code);
+            logger.LogWarning("Verification email delivery is disabled");
             return new EmailSendResult(false, false);
         }
 
@@ -33,12 +33,12 @@ public class SmtpEmailSender(IOptions<EmailSenderOptions> emailOptions, ILogger<
             message.To.Add(toEmail);
 
             await client.SendMailAsync(message);
-            logger.LogInformation("Verification email sent to {Email}", toEmail);
+            logger.LogInformation("Verification email sent");
             return new EmailSendResult(true, true);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to send verification email to {Email}", toEmail);
+            logger.LogError("Verification email delivery failed ({ErrorType})", ex.GetType().Name);
             return new EmailSendResult(true, false, ex.Message);
         }
     }

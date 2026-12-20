@@ -1,4 +1,3 @@
-using MyTelegram.Messenger.Services.Passport;
 using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
@@ -15,10 +14,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 /// </remarks>
 internal sealed class ResetPasswordHandler(
     ITwoFactorService twoFactorService,
-    IObjectMessageSender objectMessageSender,
-    IPassportValueStore? passportValueStore = null,
-    IPassportErrorStore? passportErrorStore = null,
-    IPassportVerificationStore? passportVerificationStore = null)
+    IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestResetPassword, MyTelegram.Schema.Account.IResetPasswordResult>
 {
     protected override async Task<MyTelegram.Schema.Account.IResetPasswordResult> HandleCoreAsync(
@@ -35,16 +31,13 @@ internal sealed class ResetPasswordHandler(
 
         if (resetState.HasValue)
         {
-            var untilDate = resetState.Value.AddDays(7);
+            var untilDate = resetState.Value + TwoFactorService.ResetDelay;
             if (untilDate <= DateTime.UtcNow)
             {
                 if (!await twoFactorService.TryCompletePasswordResetAsync(input.UserId, resetState.Value))
                 {
                     RpcErrors.RpcErrors400.ResetRequestMissing.ThrowRpcError();
                 }
-                if (passportValueStore != null) await passportValueStore.DeleteAllAsync(input.UserId);
-                if (passportErrorStore != null) await passportErrorStore.ClearAllAsync(input.UserId);
-                if (passportVerificationStore != null) await passportVerificationStore.ClearAsync(input.UserId);
                 return new MyTelegram.Schema.Account.TResetPasswordOk();
             }
 
@@ -70,10 +63,10 @@ internal sealed class ResetPasswordHandler(
             if (!pending.HasValue) RpcErrors.RpcErrors400.ResetRequestMissing.ThrowRpcError();
             return new MyTelegram.Schema.Account.TResetPasswordRequestedWait
             {
-                UntilDate = (int)new DateTimeOffset(pending.Value.AddDays(7)).ToUnixTimeSeconds()
+                UntilDate = (pending.Value + TwoFactorService.ResetDelay).ToTimestamp()
             };
         }
-        var pendingUntil = startedAt.Value.AddDays(7);
+        var pendingUntil = startedAt.Value + TwoFactorService.ResetDelay;
         var now = DateTime.UtcNow.ToTimestamp();
 
         // Notify other active sessions so the account owner can cancel an unauthorized 2FA reset.

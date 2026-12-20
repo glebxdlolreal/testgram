@@ -10,6 +10,7 @@
     <!-- The RPC handlers are internal sealed (they are only ever resolved by ObjectId dispatch), so the
          test project cannot construct one without this. -->
     <InternalsVisibleTo Include="MyTelegram.Messenger.Tests" />
+    <InternalsVisibleTo Include="MyTelegram.Messenger.CommandServer" />
   </ItemGroup>
 
   <ItemGroup>

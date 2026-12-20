@@ -143,6 +143,7 @@ builder.ConfigureServices((ctx,
             ctx.Configuration.GetValue<string>("Redis:Configuration")!));
 
     services.AddHostedService<MyTelegramCommandServerBackgroundService>();
+    services.AddHostedService<TwoFactorRecoveryNotifications>();
     services.AddHostedService<MyTelegramInvokeAfterMsgProcessorBackgroundService>();
 
     services.AddHostedService<MessageQueueDataProcessorBackgroundService<MessengerCommandDataReceivedEvent>>();
@@ -191,6 +192,15 @@ builder.ConfigureServices((ctx,
 
 
 var app = builder.Build();
+
+var incidentTwoFactor = app.Services.GetRequiredService<IConfiguration>().GetSection("IncidentTwoFactor");
+if (incidentTwoFactor.Exists())
+{
+    var result = await MyTelegram.Messenger.CommandServer.Maintenance.IncidentAccountCommand.RunTwoFactorAsync(
+        app.Services, incidentTwoFactor);
+    await Log.CloseAndFlushAsync();
+    return result;
+}
 
 var incidentPhone = app.Services.GetRequiredService<IConfiguration>().GetSection("IncidentPhone");
 if (incidentPhone.Exists())

@@ -65,10 +65,10 @@ internal sealed class GetPasswordHandler(
                 : null;
             password.HasRecovery = !string.IsNullOrEmpty(doc.RecoveryEmail);
 
-            var resetState = await twoFactorService.GetPasswordResetStateAsync(input.UserId);
+            var resetState = doc.IsPasswordResetRequested ? doc.PasswordResetRequestedAt : null;
             if (resetState.HasValue)
             {
-                password.PendingResetDate = (int)new DateTimeOffset(resetState.Value.AddDays(7)).ToUnixTimeSeconds();
+                password.PendingResetDate = (resetState.Value + TwoFactorService.ResetDelay).ToTimestamp();
             }
 
             var (srpB, srpId) = await twoFactorService.GenerateSrpParamsAsync(input.UserId);
