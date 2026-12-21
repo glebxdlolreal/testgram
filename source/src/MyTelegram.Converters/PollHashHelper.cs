@@ -31,6 +31,8 @@ public static class PollHashHelper
                 sb.Append(voter.Option);
                 sb.Append(':');
                 sb.Append(voter.Voters);
+                if (pollReadModel.PublicVoters && voter.RecentVoterIds is { Length: > 0 })
+                    sb.Append(':').AppendJoin(',', voter.RecentVoterIds);
             }
         }
         else
@@ -54,6 +56,6 @@ public static class PollHashHelper
         }
 
         // Keep it non-negative: clients treat 0 as "no hash known" and re-request anyway.
-        return (long)(hash & 0x7FFFFFFFFFFFFFFF);
+        return Math.Max(1L, (long)(hash & 0x7FFFFFFFFFFFFFFF));
     }
 }

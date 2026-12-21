@@ -1,4 +1,5 @@
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.PaidMedia;
 using MyTelegram.Schema;
 using MyTelegram.Messenger.Services.VideoProcessing;
@@ -35,6 +36,8 @@ public sealed class StoryMediaInfo
 
 public interface IStoryMediaService
 {
+    Task<TDocument> ResolveMusicAsync(IInputDocument music);
+
     /// <summary>
     /// Persists story media on the file server and returns the resolved ids.
     /// Throws <c>MEDIA_EMPTY</c> / <c>MEDIA_TYPE_INVALID</c> rather than a bare exception on failure.
@@ -57,8 +60,21 @@ public class StoryMediaService(
     IMongoDatabase mongoDatabase,
     ILogger<StoryMediaService> logger,
     IStoredFileStorage storage,
-    IVideoTranscoder transcoder) : IStoryMediaService, ITransientDependency
+    IVideoTranscoder transcoder,
+    IDocumentReader documents) : IStoryMediaService, ITransientDependency
 {
+    public async Task<TDocument> ResolveMusicAsync(IInputDocument music)
+    {
+        var stored = music is TInputDocument { Id: > 0, AccessHash: not 0 } reference
+            ? await documents.GetAsync(reference.Id) : null;
+        if (stored == null || music is not TInputDocument id || stored.AccessHash != id.AccessHash)
+            RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
+        var document = documents.Map(stored!);
+        if (document.Attributes?.OfType<TDocumentAttributeAudio>().Any(audio => !audio.Voice) != true)
+            RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
+        return document;
+    }
+
     public Task<StoryMediaInfo> SaveStoryMediaAsync(IInputMedia media) =>
         SaveStoryMediaAsync(media, 0);
 

@@ -2,11 +2,57 @@ using System.Text;
 using MyTelegram.Converters;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
+using MyTelegram.Schema.Extensions;
+using MyTelegram.Messenger.Services.Notifications;
 
 namespace MyTelegram.Messenger.Tests.Polls;
 
 public class PollResultsBuilderTests
 {
+    [Fact]
+    public void MediaOnlyQuizExplanationIsPrivateUntilVoting()
+    {
+        var poll = CreatePoll(quiz: true, solutionMedia: new TMessageMediaPhoto { Photo = new TPhotoEmpty { Id = 41 } }.ToBytes());
+        PollResultsBuilder.Build(MappedResults(poll), poll, []).SolutionMedia.ShouldBeNull();
+        var voted = PollResultsBuilder.Build(MappedResults(poll), poll, ["1"]);
+        voted.SolutionMedia.ShouldBeOfType<TMessageMediaPhoto>().Photo.ShouldBeOfType<TPhotoEmpty>().Id.ShouldBe(41);
+        voted.Solution.ShouldBeNull();
+        voted.SolutionEntities.ShouldBeNull();
+    }
+
+    [Fact]
+    public void RecentVoterIdentitiesAreOnlySentForPublicVisibleTallies()
+    {
+        foreach (var (isPublic, hidden) in new[] { (true, false), (true, true), (false, false) })
+        {
+            var poll = CreatePoll(publicVoters: isPublic, hideResultsUntilClose: hidden, recent: [73]);
+            var results = PollResultsBuilder.Build(MappedResults(poll), poll, [], [73]);
+            var answer = OptionOf(results, "0");
+            if (isPublic && !hidden)
+                answer.RecentVoters!.Single().ShouldBeOfType<TPeerUser>().UserId.ShouldBe(73);
+            else
+            {
+                (answer.RecentVoters?.Count ?? 0).ShouldBe(0);
+                results.RecentVoters.ShouldBeNull();
+            }
+        }
+    }
+
+    [Fact]
+    public void VoteNotificationScopeIsIndependentOfReactions()
+    {
+        var settings = new TReactionsNotifySettings
+        {
+            Sound = new TNotificationSoundDefault(),
+            MessagesNotifyFrom = new TReactionNotificationsFromAll(),
+            PollVotesNotifyFrom = new TReactionNotificationsFromContacts()
+        };
+        var saved = ReactionsNotifySettingsDocument.FromTl(42, settings).ToTl();
+        saved.PollVotesNotifyFrom.ShouldBeOfType<TReactionNotificationsFromContacts>();
+        saved.MessagesNotifyFrom.ShouldBeOfType<TReactionNotificationsFromAll>();
+        saved.StoriesNotifyFrom.ShouldBeNull();
+    }
+
     [Fact]
     public void ShouldMarkChosenOptions()
     {
@@ -183,7 +229,7 @@ public class PollResultsBuilderTests
         bool quiz = false,
         IReadOnlyCollection<string>? correctAnswers = null,
         string? solution = null,
-        int? closeDate = null)
+        int? closeDate = null, byte[]? solutionMedia = null, long[]? recent = null)
     {
         return new FakePollReadModel
         {
@@ -193,11 +239,12 @@ public class PollResultsBuilderTests
             Quiz = quiz,
             CorrectAnswers = correctAnswers,
             Solution = solution,
+            SolutionMedia = solutionMedia,
             CloseDate = closeDate,
             Answers = [new PollAnswer("a", "0", null), new PollAnswer("b", "1", null)],
             AnswerVoters =
             [
-                new PollAnswerVoter(correctAnswers?.Contains("0") ?? false, "0", 3),
+                new PollAnswerVoter(correctAnswers?.Contains("0") ?? false, "0", 3) { RecentVoterIds = recent },
                 new PollAnswerVoter(correctAnswers?.Contains("1") ?? false, "1", 4)
             ],
             CreatorUserId = 111,
@@ -220,6 +267,8 @@ public class PollResultsBuilderTests
         public IReadOnlyCollection<PollAnswer> Answers { get; init; } = [];
         public IReadOnlyCollection<string>? CorrectAnswers { get; init; }
         public string? Solution { get; init; }
+        public byte[]? AttachedMedia { get; init; }
+        public byte[]? SolutionMedia { get; init; }
         public byte[]? SolutionEntities { get; init; }
         public IList<IMessageEntity>? SolutionEntities2 { get; init; }
         public bool Closed { get; init; }

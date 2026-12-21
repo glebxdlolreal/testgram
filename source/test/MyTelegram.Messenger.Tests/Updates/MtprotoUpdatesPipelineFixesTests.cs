@@ -185,7 +185,7 @@ public sealed class MtprotoUpdatesPipelineFixesTests
         var input = SecretChatTestHarness.Input(userId, permAuthKeyId: 555L);
 
         // ReadPollVotesHandler must query userId (NOT targetUserId) and return PtsCount = 0
-        var pollHandler = new ReadPollVotesHandler(ptsHelper.Object, peerHelper.Object, commandBus);
+        var pollHandler = new ReadPollVotesHandler(ptsHelper.Object, peerHelper.Object, Mock.Of<IAccessHashHelper2>(), commandBus);
         var pollResult = await pollHandler.HandleAsync(input, new RequestReadPollVotes { Peer = new TInputPeerUser { UserId = targetUserId } });
         var pollAffected = pollResult.ShouldBeOfType<TRpcResult>().Result.ShouldBeOfType<TAffectedHistory>();
         pollAffected.Pts.ShouldBe(77);

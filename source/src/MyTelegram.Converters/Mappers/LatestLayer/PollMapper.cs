@@ -33,6 +33,7 @@ internal sealed class PollMapper
         destination.Answers = new TVector<IPollAnswer>(source.Answers.Select(p => new TPollAnswer
         {
             Option = p.Option,
+            Media = p.Media.ToTObject<IMessageMedia>(),
             Text = new TTextWithEntities
             {
                 Text = p.Text,

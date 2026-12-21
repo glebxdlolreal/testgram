@@ -20,6 +20,8 @@ public class PollState : AggregateState<PollAggregate, PollId, PollState>, IAppl
     public bool RevotingDisabled { get; private set; }
     public bool ShuffleAnswers { get; private set; }
     public bool HideResultsUntilClose { get; private set; }
+    public byte[]? AttachedMedia { get; private set; }
+    public byte[]? SolutionMedia { get; private set; }
     public string Question { get; private set; } = default!;
     public string Solution { get; private set; } = default!;
     public byte[] SolutionEntities { get; private set; } = default!;
@@ -64,6 +66,8 @@ public class PollState : AggregateState<PollAggregate, PollId, PollState>, IAppl
         RevotingDisabled = aggregateEvent.RevotingDisabled;
         ShuffleAnswers = aggregateEvent.ShuffleAnswers;
         HideResultsUntilClose = aggregateEvent.HideResultsUntilClose;
+        AttachedMedia = aggregateEvent.AttachedMedia;
+        SolutionMedia = aggregateEvent.SolutionMedia;
 
         var answerVoters = new List<PollAnswerVoter>();
         foreach (var answer in Answers)

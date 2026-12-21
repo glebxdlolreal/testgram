@@ -23,6 +23,8 @@ internal sealed class DeletePollAnswerHandler(
     ICommandBus commandBus,
     IPeerHelper peerHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
+    IAccessHashHelper2 hashes,
+    IChannelAppService channels,
     IMessageAppService messageAppService,
     IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeletePollAnswer, MyTelegram.Schema.IUpdates>
@@ -30,7 +32,14 @@ internal sealed class DeletePollAnswerHandler(
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Messages.RequestDeletePollAnswer obj)
     {
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer.PeerType == PeerType.Channel)
+        {
+            var channel = await channels.GetAsync((long?)peer.PeerId);
+            if (channel == null) RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            if (await channels.SendRpcErrorIfNotChannelMemberAsync(input, channel!)) return null!;
+        }
 
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId, ownerPeerId));
@@ -81,6 +90,7 @@ internal sealed class DeletePollAnswerHandler(
             Answer = new TPollAnswer
             {
                 Option = answer!.Option,
+                Media = answer.Media.ToTObject<IMessageMedia>(),
                 Text = new TTextWithEntities
                 {
                     Text = answer.Text,

@@ -91,6 +91,7 @@ public class DialogReadModel : IDialogReadModel,
     public int UnreadMentionsCount { get; private set; }
     public int UnreadReactionsCount { get; private set; }
     public int UnreadPollVotesCount { get; private set; }
+    public List<UnreadPoll>? UnreadPolls { get; private set; }
     public int? FolderId { get; private set; }
     public bool ViewForumAsMessages { get; private set; }
     public bool UnreadMark { get; private set; }
@@ -100,6 +101,10 @@ public class DialogReadModel : IDialogReadModel,
         CancellationToken cancellationToken)
     {
         UnreadPollVotesCount = domainEvent.AggregateEvent.UnreadPollVotesCount;
+        var vote = domainEvent.AggregateEvent;
+        UnreadPolls ??= [];
+        if (!UnreadPolls.Any(p => p.MessageId == vote.MessageId))
+            UnreadPolls.Add(new UnreadPoll(vote.MessageId, vote.TopMsgId));
 
         return Task.CompletedTask;
     }
@@ -108,7 +113,9 @@ public class DialogReadModel : IDialogReadModel,
         IDomainEvent<DialogAggregate, DialogId, PollVotesReadEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        UnreadPollVotesCount = 0;
+        var read = domainEvent.AggregateEvent;
+        UnreadPolls?.RemoveAll(p => read.TopMsgId == null || p.TopMsgId == read.TopMsgId);
+        UnreadPollVotesCount = read.Remaining;
 
         return Task.CompletedTask;
     }

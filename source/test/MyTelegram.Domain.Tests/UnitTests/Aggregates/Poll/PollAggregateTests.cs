@@ -355,7 +355,9 @@ public class PollAggregateTests : TestsFor<PollAggregate>
             openAnswers,
             revotingDisabled,
             false,
-            false));
+            false,
+            null,
+            null));
     }
 
     /// <summary>Casts a vote and folds the resulting event back into the aggregate state.</summary>

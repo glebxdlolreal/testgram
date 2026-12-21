@@ -13,11 +13,14 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatConverterService chatConverterService, IUserConverterService userConverterService, IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollVotes, MyTelegram.Schema.Messages.IVotesList>
+internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatConverterService chatConverterService,
+    IUserConverterService userConverterService, IChannelAppService channelAppService, IPeerHelper peerHelper,
+    IAccessHashHelper2 hashes) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollVotes, MyTelegram.Schema.Messages.IVotesList>
 {
     protected override async Task<MyTelegram.Schema.Messages.IVotesList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetPollVotes obj)
     {
-        var peer = obj.Peer.ToPeer();
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
+        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         if (peer.PeerType == PeerType.Channel)
         {
@@ -42,7 +45,7 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         }
 
         var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.Id));
-        if (messageReadModel == null || messageReadModel.PollId == null)
+        if (messageReadModel == null || messageReadModel.PollId == null || messageReadModel.ToPeerId != peer.PeerId)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -59,7 +62,9 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         // participant — or the creator, who skips the participation check — could deanonymize every
         // voter. Return an empty list, matching GetPollResultsHandler, which omits recent voters unless
         // PublicVoters is set.
-        if (!pollReadModel!.PublicVoters)
+        if (!pollReadModel!.PublicVoters || (pollReadModel.HideResultsUntilClose &&
+            !pollReadModel.Closed && pollReadModel.CreatorUserId != input.UserId &&
+            (pollReadModel.CloseDate is null or 0 || pollReadModel.CloseDate > CurrentDate)))
         {
             return new TVotesList
             {

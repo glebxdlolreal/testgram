@@ -55,6 +55,27 @@ namespace MyTelegram.Messenger.Tests.LogAudit;
 
 public class LogFixesRegressionTests
 {
+    [Fact]
+    public void StoryMusicPreservesAudioMetadataAndAlbums()
+    {
+        var music = new TDocument
+        {
+            Id = 73, AccessHash = 55, DcId = 4, Size = 123456, MimeType = "audio/ogg",
+            Attributes = [new TDocumentAttributeAudio { Duration = 61, Title = "Track" }]
+        };
+        var story = new StoryDocument
+        {
+            MediaType = StoryHelper.MediaTypePhoto, MediaFileId = 91, OwnerPeerId = 42,
+            MusicDocumentId = music.Id, MusicDocument = music.ToBytes(), AlbumIds = [3, 7]
+        };
+        var item = StoryHelper.ConvertToStoryItem(Mock.Of<IFileReferenceHelper>(), story).ShouldBeOfType<TStoryItem>();
+        var audio = item.Music.ShouldBeOfType<TDocument>();
+        audio.Size.ShouldBe(123456);
+        audio.MimeType.ShouldBe("audio/ogg");
+        audio.Attributes.Single().ShouldBeOfType<TDocumentAttributeAudio>().Duration.ShouldBe(61);
+        item.Albums!.ToArray().ShouldBe(new[] { 3, 7 });
+    }
+
     private const long UserId = 1_474_613_449L;
     private const long ChannelId = 800_000_090_337L;
     private const long PermAuthKeyId = -8_492_515_062_238_551_677L;
@@ -169,7 +190,8 @@ public class LogFixesRegressionTests
             new Mock<IMongoDatabase>().Object,
             NullLogger<StoryMediaService>.Instance,
             Mock.Of<MyTelegram.Messenger.Services.VideoProcessing.IStoredFileStorage>(),
-            Mock.Of<MyTelegram.Messenger.Services.VideoProcessing.IVideoTranscoder>());
+            Mock.Of<MyTelegram.Messenger.Services.VideoProcessing.IVideoTranscoder>(),
+            Mock.Of<MyTelegram.Messenger.Services.Documents.IDocumentReader>());
 
         var info = await svc.SaveStoryMediaAsync(
             new TInputMediaUploadedPhoto
@@ -568,6 +590,7 @@ public class LogFixesRegressionTests
             Mock.Of<ICommandBus>(),
             queryProcessor.Object,
             new PeerHelper(),
+            Mock.Of<IAccessHashHelper2>(),
             Mock.Of<IMessageAppService>(),
             Mock.Of<IChannelAppService>());
 

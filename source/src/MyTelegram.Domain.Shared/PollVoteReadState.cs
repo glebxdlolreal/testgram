@@ -2,6 +2,8 @@ using System.Globalization;
 
 namespace MyTelegram;
 
+public record UnreadPoll(int MessageId, int? TopMsgId);
+
 /// <summary>
 /// Tracks when a user last read the votes cast on their own polls, so
 /// <c>messages.getUnreadPollVotes</c> and <c>unread_poll_votes_count</c> have a cutoff to compare
@@ -11,6 +13,16 @@ namespace MyTelegram;
 public static class PollVoteReadState
 {
     private const string KeyPrefix = "read_poll_votes";
+
+    public static List<int> Page(IEnumerable<UnreadPoll> polls, int? topic, int offset, int addOffset,
+        int maxId, int minId, int limit)
+    {
+        var ids = polls.Where(p => topic == null || p.TopMsgId == topic)
+            .Select(p => p.MessageId).Distinct().OrderDescending().ToList();
+        var anchor = offset == 0 ? 0 : ids.TakeWhile(id => id >= offset).Count();
+        return ids.Skip((int)Math.Clamp((long)anchor + addOffset, 0, ids.Count))
+            .Where(id => (maxId == 0 || id < maxId) && id > minId).Take(limit).ToList();
+    }
 
     public static string GetKey(Peer peer, int? topMsgId = null)
     {

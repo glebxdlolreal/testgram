@@ -10,11 +10,13 @@ public class GetPollMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadMod
         return await store.FindAsync(
             m => m.OwnerPeerId == query.OwnerPeerId &&
                  m.SenderUserId == query.SenderUserId &&
+                 (!query.ToPeerId.HasValue || m.ToPeerId == query.ToPeerId) &&
+                 (query.MessageIds == null || query.MessageIds.Contains(m.MessageId)) &&
                  m.PollId != null &&
                  (!query.TopMsgId.HasValue || m.TopMsgId == query.TopMsgId.Value) &&
                  (query.OffsetId == 0 || m.MessageId < query.OffsetId) &&
-                 (query.MaxId == 0 || m.MessageId <= query.MaxId) &&
-                 (query.MinId == 0 || m.MessageId >= query.MinId),
+                 (query.MaxId == 0 || m.MessageId < query.MaxId) &&
+                 (query.MinId == 0 || m.MessageId > query.MinId),
             Math.Max(0, query.AddOffset),
             query.Limit,
             new SortOptions<MessageReadModel>(m => m.MessageId, SortType.Descending),

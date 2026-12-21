@@ -50,10 +50,12 @@ public class PollClosedDomainEventHandler(
 
             foreach (var userId in userIds)
             {
-                var userUpdates = userId == creatorUserId
-                    ? pollConverterService.ToPollUpdates(pollReadModel, [], peer: toPeer, msgId: msgId,
-                        selfUserId: creatorUserId, includePoll: true)
-                    : updates;
+                var otherPeer = userId == creatorUserId || creatorUserId == 0
+                    ? toPeer : new Peer(PeerType.User, creatorUserId);
+                var localId = userId == toPeer.PeerId ? msgId : await queryProcessor.ProcessAsync(
+                    new GetMessageIdByPollIdQuery(userId, pollReadModel.PollId), cancellationToken);
+                var userUpdates = pollConverterService.ToPollUpdates(pollReadModel, [], peer: otherPeer,
+                    msgId: localId, selfUserId: userId, includePoll: true);
                 await PushMessageToPeerAsync(new Peer(PeerType.User, userId), userUpdates);
             }
         }

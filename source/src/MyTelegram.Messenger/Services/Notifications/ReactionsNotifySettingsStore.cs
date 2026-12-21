@@ -15,6 +15,7 @@ public sealed class ReactionsNotifySettingsDocument
 
     /// <summary>None, All, Contacts.</summary>
     public string? StoriesNotifyFrom { get; set; } = "All";
+    public string? PollVotesNotifyFrom { get; set; } = "All";
 
     public string SoundType { get; set; } = "Default";
     public string? SoundTitle { get; set; }
@@ -27,6 +28,7 @@ public sealed class ReactionsNotifySettingsDocument
         ShowPreviews = ShowPreviews,
         MessagesNotifyFrom = ToNotifyFrom(MessagesNotifyFrom),
         StoriesNotifyFrom = ToNotifyFrom(StoriesNotifyFrom),
+        PollVotesNotifyFrom = ToNotifyFrom(PollVotesNotifyFrom),
         Sound = ToSound()
     };
 
@@ -53,6 +55,7 @@ public sealed class ReactionsNotifySettingsDocument
             ShowPreviews = s.ShowPreviews,
             MessagesNotifyFrom = FromNotifyFrom(s.MessagesNotifyFrom),
             StoriesNotifyFrom = FromNotifyFrom(s.StoriesNotifyFrom),
+            PollVotesNotifyFrom = FromNotifyFrom(s.PollVotesNotifyFrom),
             UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
         };
 

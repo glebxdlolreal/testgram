@@ -375,7 +375,9 @@ public record GetPollMessagesQuery(
     int Limit,
     int MaxId,
     int MinId,
-    int? TopMsgId) : IQuery<IReadOnlyCollection<IMessageReadModel>>;
+    int? TopMsgId,
+    long? ToPeerId = null,
+    List<int>? MessageIds = null) : IQuery<IReadOnlyCollection<IMessageReadModel>>;
 
 public record GetPrivacyListQuery(
     IReadOnlyList<long> UserIdList,

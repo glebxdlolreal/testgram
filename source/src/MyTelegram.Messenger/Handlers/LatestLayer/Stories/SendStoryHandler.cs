@@ -122,6 +122,7 @@ internal sealed class SendStoryHandler(
         // whichever admin happened to post them.
         var storyId = await idGenerator.NextIdAsync(IdType.StoryId, ownerPeerId);
 
+        var music = obj.Music is null or TInputDocumentEmpty ? null : await storyMediaService.ResolveMusicAsync(obj.Music);
         var media = await storyMediaService.SaveStoryMediaAsync(obj.Media, input.UserId);
         var hashtags = StoryHelper.ExtractHashtags(obj.Caption);
         var privacyRules = StoryHelper.ParsePrivacyRules(obj.PrivacyRules);
@@ -158,7 +159,9 @@ internal sealed class SendStoryHandler(
         storyDocument.Hashtags = hashtags;
         storyDocument.HashtagTokens = BuildHashtagTokens(hashtags);
 
-        ApplyMusic(storyDocument, obj.Music);
+        storyDocument.MusicDocumentId = music?.Id;
+        storyDocument.MusicAccessHash = music?.AccessHash;
+        storyDocument.MusicDocument = music.ToBytes();
 
         await _storyCollection.InsertOneAsync(storyDocument);
 
@@ -295,15 +298,6 @@ internal sealed class SendStoryHandler(
         // is what the search actually matches on, so a null here is fine.
         var tokens = tokenizer.BuildSearchTokens(string.Join(' ', hashtags));
         return tokens ?? [];
-    }
-
-    private static void ApplyMusic(StoryDocument storyDocument, IInputDocument? music)
-    {
-        if (music is TInputDocument inputDocument)
-        {
-            storyDocument.MusicDocumentId = inputDocument.Id;
-            storyDocument.MusicAccessHash = inputDocument.AccessHash;
-        }
     }
 
     private async Task<StoryDocument?> ValidateAndApplyForwardSourceAsync(

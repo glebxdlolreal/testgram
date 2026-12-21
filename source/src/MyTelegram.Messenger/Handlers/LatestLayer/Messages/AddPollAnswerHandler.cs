@@ -1,4 +1,5 @@
 using MyTelegram.Domain.Aggregates.Poll;
+using MyTelegram.Messenger.Services.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -23,6 +24,10 @@ internal sealed class AddPollAnswerHandler(
     IPeerHelper peerHelper,
     IMessageAppService messageAppService,
     IChannelAppService channelAppService,
+    IMediaHelper mediaHelper,
+    IAccessHashHelper2 hashes,
+    IMessageEntityService entities,
+    IPremiumLimitGuard limits,
     IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestAddPollAnswer, MyTelegram.Schema.IUpdates>
 {
@@ -32,6 +37,7 @@ internal sealed class AddPollAnswerHandler(
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Messages.RequestAddPollAnswer obj)
     {
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer.PeerType == PeerType.Channel)
         {
@@ -62,6 +68,9 @@ internal sealed class AddPollAnswerHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
+        if (!pollReadModel!.OpenAnswers) RpcErrors.RpcErrors400.PollAnswerInvalid.ThrowRpcError();
+        if (pollReadModel.Closed || pollReadModel.CloseDate > 0 && pollReadModel.CloseDate <= CurrentDate)
+            RpcErrors.RpcErrors400.MessagePollClosed.ThrowRpcError();
         var text = obj.Answer.Text;
         if (text == null || string.IsNullOrWhiteSpace(text.Text))
         {
@@ -83,12 +92,16 @@ internal sealed class AddPollAnswerHandler(
             .DefaultIfEmpty(-1)
             .Max() + 1;
 
+        text.Entities = entities.ValidateAndNormalize(text.Text, text.Entities) ?? [];
+        var rawMedia = (obj.Answer as TInputPollAnswer)?.Media;
+        await limits.EnsureUploadPartsAsync(input.UserId, rawMedia);
+        var attachment = await PollMediaResolver.ResolveAsync(input, rawMedia, mediaHelper, hashes);
         var answer = new PollAnswer(
             text!.Text,
             nextOptionId.ToString(),
             text.Entities.ToBytes(),
             input.UserId,
-            CurrentDate);
+            CurrentDate, attachment.ToBytes());
 
         var maxVoteOptions = appConfigHelper?.GetInt32Value("poll_answers_max", MyTelegramConsts.MaxVoteOptions) ?? MyTelegramConsts.MaxVoteOptions;
 
@@ -114,6 +127,7 @@ internal sealed class AddPollAnswerHandler(
             Answer = new TPollAnswer
             {
                 Option = assignedAnswer.Option,
+                Media = attachment,
                 Text = new TTextWithEntities
                 {
                     Text = assignedAnswer.Text,

@@ -197,7 +197,7 @@ public class WebEventsMongoTests
             .Callback<BotRequestedPeerEvent, string?>((e, _) => publishedEvents.Add(e))
             .Returns(Task.CompletedTask);
 
-        var reqHandler = new RequestWebViewButtonHandler(queryProcessor.Object, buttonStore);
+        var reqHandler = new RequestWebViewButtonHandler(queryProcessor.Object, Mock.Of<IAccessHashHelper2>(), buttonStore);
         var getHandler = new GetRequestedWebViewButtonHandler(queryProcessor.Object, Mock.Of<IAccessHashHelper2>(), buttonStore);
         var sendHandler = new SendBotRequestedPeerHandler(
             queryProcessor.Object,
@@ -293,7 +293,7 @@ public class WebEventsMongoTests
                 Type = new TInputButtonTypeRequestPeer
                 {
                     ButtonId = 77,
-                    PeerType = new TRequestPeerTypeCreateBot { SuggestedName = "Helper", SuggestedUsername = "helper_bot" },
+                    PeerType = new TRequestPeerTypeCreateBot { BotManaged = true, SuggestedName = "Helper", SuggestedUsername = "helper_bot" },
                     MaxQuantity = 1
                 }
             }

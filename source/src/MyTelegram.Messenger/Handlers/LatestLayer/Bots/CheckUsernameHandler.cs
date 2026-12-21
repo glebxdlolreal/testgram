@@ -31,13 +31,20 @@ internal sealed partial class CheckUsernameHandler(
         IRequestInput input,
         MyTelegram.Schema.Bots.RequestCheckUsername obj)
     {
-        var username = (obj.Username ?? string.Empty).Trim();
+        await EnsureAvailableAsync(obj.Username, mongoDatabase, collectibleCatalog, appConfigHelper);
+        return new TBoolTrue();
+    }
+
+    internal static async Task<string> EnsureAvailableAsync(string? value, IMongoDatabase database,
+        IFragmentCollectibleCatalog catalog, IAppConfigHelper? config)
+    {
+        var username = (value ?? string.Empty).Trim();
         if (username.Length is < 5 or > 32 || !ValidUsernameSyntaxRegex().IsMatch(username))
         {
             RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
 
-        var allowedSuffixes = appConfigHelper?.GetStringListValue("bot_allowed_suffixes");
+        var allowedSuffixes = config?.GetStringListValue("bot_allowed_suffixes");
         if (allowedSuffixes == null || allowedSuffixes.Count == 0)
         {
             allowedSuffixes = ["bot"];
@@ -48,7 +55,7 @@ internal sealed partial class CheckUsernameHandler(
         }
 
         var lower = username.ToLowerInvariant();
-        var taken = await mongoDatabase.GetCollection<BsonDocument>("eventflow-usernamereadmodel")
+        var taken = await database.GetCollection<BsonDocument>("eventflow-usernamereadmodel")
             .Find(Builders<BsonDocument>.Filter.Or(
                 Builders<BsonDocument>.Filter.Eq("_id", $"username-{lower}"),
                 Builders<BsonDocument>.Filter.Regex("UserName", new BsonRegularExpression($"^{Regex.Escape(lower)}$", "i"))))
@@ -60,11 +67,11 @@ internal sealed partial class CheckUsernameHandler(
             RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
         }
 
-        if (await collectibleCatalog.FindUsernameAsync(lower) != null)
+        if (await catalog.FindUsernameAsync(lower) != null)
         {
             RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
         }
 
-        return new TBoolTrue();
+        return username;
     }
 }

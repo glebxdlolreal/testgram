@@ -1,7 +1,7 @@
-﻿using System.Text.RegularExpressions;
-using MongoDB.Bson;
+﻿using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Fragment;
 using MyTelegram.Messenger.Services.Premium;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
@@ -20,21 +20,20 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed partial class CreateBotHandler(
+internal sealed class CreateBotHandler(
     IMongoDatabase mongoDatabase,
     IUserAppService userAppService,
     IBotWriteAccessService botWriteAccessService,
     IBotFatherBotService botFatherBotService,
     IUserConverterService userConverterService,
     IEventBus eventBus,
+    IBotUpdatesSender updatesSender,
+    IFragmentCollectibleCatalog catalog,
     IPremiumLimitResolver? premiumLimitResolver = null,
     IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestCreateBot, MyTelegram.Schema.IUser>
 {
     private const int DefaultBotLimit = 20;
     private const int PremiumBotLimit = 40;
-
-    [GeneratedRegex("^[a-zA-Z][a-zA-Z0-9_]{3,31}$", RegexOptions.CultureInvariant)]
-    private static partial Regex ValidUsernameRegex();
 
     protected override async Task<MyTelegram.Schema.IUser> HandleCoreAsync(
         IRequestInput input, MyTelegram.Schema.Bots.RequestCreateBot obj)
@@ -47,18 +46,6 @@ internal sealed partial class CreateBotHandler(
         if (name.Length is < 1 or > 64)
         {
             RpcErrors.RpcErrors400.FirstnameInvalid.ThrowRpcError();
-        }
-
-        var username = (obj.Username ?? string.Empty).Trim().TrimStart('@');
-        var allowedSuffixes = appConfigHelper?.GetStringListValue("bot_allowed_suffixes");
-        if (allowedSuffixes == null || allowedSuffixes.Count == 0)
-        {
-            allowedSuffixes = ["bot"];
-        }
-        if (!ValidUsernameRegex().IsMatch(username) ||
-            !allowedSuffixes.Any(s => username.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
-        {
-            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         }
 
         var owner = await userAppService.GetAsync(input.UserId);
@@ -79,13 +66,7 @@ internal sealed partial class CreateBotHandler(
             WebEventsExtraRpcErrors.BotCreateLimitExceeded.ThrowRpcError();
         }
 
-        var usernameTaken = await mongoDatabase.GetCollection<BsonDocument>("eventflow-usernamereadmodel")
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", $"username-{username.ToLowerInvariant()}"))
-            .AnyAsync();
-        if (usernameTaken)
-        {
-            RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
-        }
+        var username = await CheckUsernameHandler.EnsureAvailableAsync(obj.Username, mongoDatabase, catalog, appConfigHelper);
 
         var newBotId = await botFatherBotService.CreateManagedBotAsync(
             input.UserId, managerBot.UserId, name, username);
@@ -99,6 +80,12 @@ internal sealed partial class CreateBotHandler(
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
         }
 
+        await updatesSender.PushUpdateToBotAsync(managerBot.UserId, qts => new TUpdateManagedBot
+        {
+            UserId = input.UserId,
+            BotId = newBotId,
+            Qts = qts
+        });
         return userConverterService.ToUser(input, createdBot!);
     }
 }

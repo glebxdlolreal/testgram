@@ -42,14 +42,20 @@ internal sealed class ReportMusicListenHandler(
             RpcErrors.RpcErrors400.SecondsInvalid.ThrowRpcError();
         }
 
-        await mongoDatabase.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(new BsonDocument
+        var metric = new BsonDocument
         {
             ["user_id"] = input.UserId,
             ["document_id"] = inputDocument.Id,
             ["listened_duration"] = obj.ListenedDuration,
             ["date"] = CurrentDate,
             ["created_at"] = DateTime.UtcNow
-        });
+        };
+        var collection = mongoDatabase.GetCollection<BsonDocument>(CollectionName);
+        if (input.ReqMsgId == 0)
+            await collection.InsertOneAsync(metric);
+        else
+            await collection.ReplaceOneAsync(new BsonDocument("_id", $"{input.UserId}:{input.SessionId}:{input.ReqMsgId}"),
+                metric, new ReplaceOptions { IsUpsert = true });
 
         return new TBoolTrue();
     }

@@ -68,6 +68,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     /// <summary>The messages counted by <see cref="UnreadReactionsCount"/>.</summary>
     public HashSet<int> UnreadReactionMessageIds { get; private set; } = [];
     public int UnreadPollVotesCount { get; private set; }
+    public List<UnreadPoll> UnreadPolls { get; private set; } = [];
     public bool ViewForumAsMessages { get; private set; }
     public int? TtlPeriod { get; private set; }
 
@@ -267,11 +268,14 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     public void Apply(PollVoteCreatedEvent aggregateEvent)
     {
         UnreadPollVotesCount = aggregateEvent.UnreadPollVotesCount;
+        if (!UnreadPolls.Any(p => p.MessageId == aggregateEvent.MessageId))
+            UnreadPolls.Add(new UnreadPoll(aggregateEvent.MessageId, aggregateEvent.TopMsgId));
     }
 
     public void Apply(PollVotesReadEvent aggregateEvent)
     {
-        UnreadPollVotesCount = 0;
+        UnreadPolls.RemoveAll(p => aggregateEvent.TopMsgId == null || p.TopMsgId == aggregateEvent.TopMsgId);
+        UnreadPollVotesCount = aggregateEvent.Remaining;
     }
 
     //public void Apply(OutboxAlreadyReadEvent aggregateEvent)
@@ -372,6 +376,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
         UnreadReactionsCount = snapshot.UnreadReactionsCount;
         UnreadReactionMessageIds = snapshot.UnreadReactionMessageIds == null ? [] : [.. snapshot.UnreadReactionMessageIds];
         UnreadPollVotesCount = snapshot.UnreadPollVotesCount;
+        UnreadPolls = snapshot.UnreadPolls ?? [];
         FolderId = snapshot.FolderId;
         ViewForumAsMessages = snapshot.ViewForumAsMessages;
         TtlPeriod = snapshot.TtlPeriod;

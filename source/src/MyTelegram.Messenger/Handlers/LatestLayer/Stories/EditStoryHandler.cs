@@ -132,10 +132,12 @@ internal sealed class EditStoryHandler(
                 privacyRules.Any(r => r.Type == StoryPrivacyRuleType.AllowCloseFriends)));
         }
 
-        if (obj.Music is TInputDocument music)
+        if (obj.Music != null)
         {
-            updates.Add(Builders<StoryDocument>.Update.Set(s => s.MusicDocumentId, music.Id));
-            updates.Add(Builders<StoryDocument>.Update.Set(s => s.MusicAccessHash, music.AccessHash));
+            var music = obj.Music is TInputDocumentEmpty ? null : await storyMediaService.ResolveMusicAsync(obj.Music);
+            updates.Add(Builders<StoryDocument>.Update.Set(s => s.MusicDocumentId, music?.Id));
+            updates.Add(Builders<StoryDocument>.Update.Set(s => s.MusicAccessHash, music?.AccessHash));
+            updates.Add(Builders<StoryDocument>.Update.Set(s => s.MusicDocument, music.ToBytes()));
         }
 
         if (updates.Count == 0)

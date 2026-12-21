@@ -66,6 +66,7 @@ public interface IStoryResponseBuilder
 /// </summary>
 public class StoryResponseBuilder(
     IMongoDatabase mongoDatabase,
+    IObjectMapper objectMapper,
     IUserConverterService userConverterService,
     IChatConverterService chatConverterService,
     IQueryProcessor queryProcessor)
@@ -278,9 +279,12 @@ public class StoryResponseBuilder(
 
     public async Task<Dictionary<long, IDocumentReadModel>> GetStoryDocumentsAsync(IEnumerable<StoryDocument> stories)
     {
-        var documentIds = stories
+        var batch = stories.ToList();
+        var legacyMusic = batch.Where(s => s.MusicDocumentId > 0 && s.MusicDocument == null).ToList();
+        var documentIds = batch
             .Where(s => s.MediaType == StoryHelper.MediaTypeVideo && s.MediaFileId != 0)
             .Select(s => s.MediaFileId)
+            .Concat(legacyMusic.Select(s => s.MusicDocumentId!.Value))
             .Distinct()
             .ToList();
 
@@ -295,8 +299,13 @@ public class StoryResponseBuilder(
             .Find(Builders<DocumentReadModel>.Filter.In(d => d.DocumentId, documentIds))
             .ToListAsync();
 
-        return documents
+        var byId = documents
             .GroupBy(d => d.DocumentId)
             .ToDictionary(g => g.Key, g => (IDocumentReadModel)g.First());
+        foreach (var story in legacyMusic)
+            if (byId.TryGetValue(story.MusicDocumentId!.Value, out var music) &&
+                music.AccessHash != 0 && music.AccessHash == story.MusicAccessHash)
+                story.MusicDocument = objectMapper.Map<IDocumentReadModel, TDocument>(music).ToBytes();
+        return byId;
     }
 }

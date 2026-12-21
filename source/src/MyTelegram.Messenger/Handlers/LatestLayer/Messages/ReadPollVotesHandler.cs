@@ -16,12 +16,14 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class ReadPollVotesHandler(
     IPtsHelper ptsHelper,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 hashes,
     ICommandBus commandBus)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadPollVotes, MyTelegram.Schema.Messages.IAffectedHistory>
 {
     protected override async Task<MyTelegram.Schema.Messages.IAffectedHistory> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Messages.RequestReadPollVotes obj)
     {
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
 
         // Reading is recorded as a timestamp cutoff rather than a flag per vote, so a vote
@@ -35,12 +37,7 @@ internal sealed class ReadPollVotesHandler(
             CurrentDate.ToString(CultureInfo.InvariantCulture));
         await commandBus.PublishAsync(command);
 
-        // Clear the dialog badge as well. Topic-scoped reads leave it alone: the counter is
-        // per dialog, so zeroing it from one topic would hide unread votes in the others.
-        if (obj.TopMsgId == null)
-        {
-            await commandBus.PublishAsync(new ReadPollVotesCommand(DialogId.Create(input.UserId, peer)));
-        }
+        await commandBus.PublishAsync(new ReadPollVotesCommand(DialogId.Create(input.UserId, peer), obj.TopMsgId));
 
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerPeerId)).Pts;

@@ -8,7 +8,8 @@ public class GetPollIdByMessageIdQueryHandler(IQueryOnlyReadModelStore<MessageRe
         if (query.OwnerPeerId.HasValue)
         {
             return await store.FirstOrDefaultAsync(
-                p => p.OwnerPeerId == query.OwnerPeerId.Value && p.MessageId == query.MessageId,
+                p => p.OwnerPeerId == query.OwnerPeerId.Value && p.MessageId == query.MessageId &&
+                     p.ToPeerId == query.PeerId,
                 p => p.PollId, cancellationToken: cancellationToken);
         }
 

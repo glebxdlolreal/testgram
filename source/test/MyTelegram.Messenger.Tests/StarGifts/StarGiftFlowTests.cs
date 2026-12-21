@@ -139,6 +139,9 @@ public class StarGiftFlowTests
         var page = await Search();
         page.Count.ShouldBe(2);
         page.Gifts.OfType<TStarGiftUnique>().Single(g => g.ResaleTonOnly).Num.ShouldBe(1);
+        var single = (TResaleStarGifts)await service.SearchAsync(input, request, merged: false);
+        single.Count.ShouldBe(1);
+        single.Gifts.OfType<TStarGiftUnique>().Single().Num.ShouldBe(2);
         wallet.Value = true;
         (await Search()).Count.ShouldBe(1);
         request.TonOnly = true;

@@ -127,7 +127,9 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
         bool shuffleAnswers = false,
         bool hideResultsUntilClose = false,
         int maxVoteOptions = MyTelegramConsts.MaxVoteOptions,
-        int maxClosePeriod = MyTelegramConsts.MaxPollClosePeriod
+        int maxClosePeriod = MyTelegramConsts.MaxPollClosePeriod,
+        byte[]? attachedMedia = null,
+        byte[]? solutionMedia = null
         )
     {
         Specs.AggregateIsNew.ThrowDomainErrorIfNotSatisfied(this);
@@ -191,7 +193,9 @@ public class PollAggregate : AggregateRoot<PollAggregate, PollId>
             openAnswers,
             revotingDisabled,
             shuffleAnswers,
-            hideResultsUntilClose
+            hideResultsUntilClose,
+            attachedMedia,
+            solutionMedia
             ));
     }
 

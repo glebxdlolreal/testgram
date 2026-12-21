@@ -23,6 +23,8 @@ public class PollReadModel : IPollReadModel,
     public IList<IMessageEntity>? QuestionEntities2 { get; private set; }
     public bool Quiz { get; private set; }
     public string? Solution { get; private set; }
+    public byte[]? AttachedMedia { get; private set; }
+    public byte[]? SolutionMedia { get; private set; }
     public byte[]? SolutionEntities { get; private set; }
     public long ToPeerId { get; private set; }
     public int TotalVoters { get; private set; }
@@ -47,6 +49,8 @@ public class PollReadModel : IPollReadModel,
         Question = domainEvent.AggregateEvent.Question;
         CorrectAnswers = domainEvent.AggregateEvent.CorrectAnswers;
         Solution = domainEvent.AggregateEvent.Solution;
+        AttachedMedia = domainEvent.AggregateEvent.AttachedMedia;
+        SolutionMedia = domainEvent.AggregateEvent.SolutionMedia;
         SolutionEntities2 = domainEvent.AggregateEvent.SolutionEntities;
         QuestionEntities2 = domainEvent.AggregateEvent.QuestionEntities;
         CreatorUserId = domainEvent.AggregateEvent.CreatorUserId;
@@ -64,7 +68,16 @@ public class PollReadModel : IPollReadModel,
         IDomainEvent<PollAggregate, PollId, VoteSucceededEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        AnswerVoters = domainEvent.AggregateEvent.AnswerVoters;
+        var vote = domainEvent.AggregateEvent;
+        var previous = AnswerVoters?.ToDictionary(v => v.Option);
+        AnswerVoters = vote.AnswerVoters.Select(tally =>
+        {
+            if (!PublicVoters) return tally;
+            var recent = previous?.GetValueOrDefault(tally.Option)?.RecentVoterIds ?? [];
+            var remaining = recent.Where(id => id != vote.VoteUserPeerId);
+            if (vote.Options.Contains(tally.Option)) remaining = remaining.Prepend(vote.VoteUserPeerId);
+            return tally with { RecentVoterIds = remaining.Take(MyTelegramConsts.MaxPollRecentVoters).ToArray() };
+        }).ToArray();
         if (domainEvent.AggregateEvent.TotalVoters.HasValue)
         {
             TotalVoters = domainEvent.AggregateEvent.TotalVoters.Value;
@@ -94,6 +107,8 @@ public class PollReadModel : IPollReadModel,
         IDomainEvent<PollAggregate, PollId, PollAnswerAddedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
+        // A poll may receive a new option before anyone has voted.
+        AnswerVoters ??= Answers.Select(a => new PollAnswerVoter(false, a.Option, 0)).ToArray();
         Answers = [.. Answers, domainEvent.AggregateEvent.Answer];
         AnswerVoters =
         [

@@ -1,4 +1,5 @@
 using MyTelegram.Converters;
+using MyTelegram.Domain.Aggregates.Dialog;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -12,11 +13,12 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, //ILayeredService<IPollConverter> layeredService,
+internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IAccessHashHelper2 hashes,
  IPollConverterService pollConverterService, IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollResults, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestGetPollResults obj)
     {
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer.PeerType == PeerType.Channel)
         {
@@ -35,8 +37,9 @@ internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPee
         }
 
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
-        var pollId = await queryProcessor.ProcessAsync(new GetPollIdByMessageIdQuery(peer.PeerId, obj.MsgId, ownerPeerId));
-        if (pollId == null)
+        var message = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.MsgId));
+        var pollId = message?.PollId;
+        if (pollId == null || message!.ToPeerId != peer.PeerId)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -78,7 +81,18 @@ internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPee
             peer: peer,
             msgId: obj.MsgId,
             recentVoterPeerIds: recentVoterPeerIds,
-            selfUserId: input.UserId);
+            selfUserId: input.UserId,
+            includePoll: true);
+        if (updates is TUpdateShort { Update: TUpdateMessagePoll update })
+        {
+            update.TopMsgId = message!.TopMsgId;
+            if (pollReadModel.PublicVoters && pollReadModel.CreatorUserId == input.UserId &&
+                update.Results is TPollResults results)
+            {
+                var dialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, peer).Value));
+                results.HasUnreadVotes = dialog?.UnreadPolls?.Any(v => v.MessageId == obj.MsgId) == true;
+            }
+        }
         return updates;
     }
 }

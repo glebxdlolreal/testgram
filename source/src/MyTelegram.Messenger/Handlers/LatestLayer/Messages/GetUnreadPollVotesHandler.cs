@@ -1,3 +1,5 @@
+using MyTelegram.Domain.Aggregates.Dialog;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Get your own polls that have received votes you haven't read yet. Only meaningful for
@@ -13,94 +15,101 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class GetUnreadPollVotesHandler(
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 hashes,
+    IChannelAppService channels,
+    IMessageAppService messageAppService,
+    IUserConverterService userConverter,
+    IChatConverterService chatConverter,
     IMessageConverterService messageConverterService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetUnreadPollVotes, MyTelegram.Schema.Messages.IMessages>
 {
     protected override async Task<MyTelegram.Schema.Messages.IMessages> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Messages.RequestGetUnreadPollVotes obj)
     {
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        if (peer.PeerType == PeerType.Channel)
+        {
+            var channel = await channels.GetAsync((long?)peer.PeerId);
+            if (channel == null) RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            if (await channels.SendRpcErrorIfNotChannelMemberAsync(input, channel!)) return null!;
+        }
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
 
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(input.UserId, PollVoteReadState.GetKey(peer, obj.TopMsgId)));
-        var readDate = PollVoteReadState.ParseReadDate(readState?.Value);
+        var dialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, peer).Value));
+        var ids = dialog?.UnreadPolls;
+        var limit = obj.Limit > 0 ? Math.Min(obj.Limit, 100) : 20;
+        var page = ids == null ? null : PollVoteReadState.Page(ids, obj.TopMsgId, obj.OffsetId,
+            obj.AddOffset, obj.MaxId, obj.MinId, limit);
+        if (page is { Count: 0 }) return EmptyMessages();
 
-        var limit = obj.Limit > 0 && obj.Limit <= 100 ? obj.Limit : 20;
-
-        // Two steps instead of a join: first this peer's own poll messages, then a single
-        // batched vote lookup over their poll ids.
-        var pollMessages = await queryProcessor.ProcessAsync(
-            new GetPollMessagesQuery(
-                ownerPeerId,
-                input.UserId,
-                obj.OffsetId,
-                obj.AddOffset,
-                limit,
-                obj.MaxId,
-                obj.MinId,
-                obj.TopMsgId));
-
-        if (pollMessages.Count == 0)
+        // Old projections only have a timestamp. Scan in bounded batches until the unread page is full.
+        var readDate = 0;
+        if (page == null)
         {
-            return EmptyMessages();
+            foreach (var topic in new int?[] { null, obj.TopMsgId }.Distinct())
+            {
+                var state = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(input.UserId, PollVoteReadState.GetKey(peer, topic)));
+                readDate = Math.Max(readDate, PollVoteReadState.ParseReadDate(state?.Value));
+            }
         }
-
-        var pollIds = pollMessages
-            .Where(p => p.PollId.HasValue)
-            .Select(p => p.PollId!.Value)
-            .Distinct()
-            .ToList();
-
-        if (pollIds.Count == 0)
+        var unreadMessages = new List<IMessageReadModel>();
+        var polls = new Dictionary<long, IPollReadModel>();
+        var offset = page == null ? obj.OffsetId : 0;
+        var skip = page == null ? Math.Max(0, obj.AddOffset) : 0;
+        while (unreadMessages.Count < limit)
         {
-            return EmptyMessages();
+            var batch = await queryProcessor.ProcessAsync(new GetPollMessagesQuery(ownerPeerId, input.UserId,
+                offset, 0, 100, obj.MaxId, obj.MinId, obj.TopMsgId, peer.PeerId, page));
+            if (batch.Count == 0) break;
+            var candidates = await queryProcessor.ProcessAsync(new GetPollsQuery(batch.Select(m => m.PollId!.Value).Distinct().ToList()));
+            var eligible = candidates.Where(p => p.PublicVoters && p.CreatorUserId == input.UserId).ToDictionary(p => p.PollId);
+            if (page == null && eligible.Count != 0)
+            {
+                var votes = await queryProcessor.ProcessAsync(new GetPollVotesByPollIdsQuery([.. eligible.Keys], readDate));
+                var voted = votes.Where(v => v.VoterPeerId != input.UserId).Select(v => v.PollId).ToHashSet();
+                eligible = eligible.Where(p => voted.Contains(p.Key)).ToDictionary();
+            }
+            foreach (var message in batch)
+            {
+                if (!eligible.TryGetValue(message.PollId!.Value, out var poll)) continue;
+                if (skip > 0) { skip--; continue; }
+                unreadMessages.Add(message);
+                polls[poll.PollId] = poll;
+                if (unreadMessages.Count == limit) break;
+            }
+            if (page != null || batch.Count < 100) break;
+            offset = batch.Last().MessageId;
         }
-
-        var polls = await queryProcessor.ProcessAsync(new GetPollsQuery(pollIds));
-
-        // Anonymous polls never surface unread votes: there is nobody to attribute them to.
-        var publicPollIds = polls
-            .Where(p => p.PublicVoters)
-            .Select(p => p.PollId)
-            .ToHashSet();
-        if (publicPollIds.Count == 0)
-        {
-            return EmptyMessages();
-        }
-
-        var recentVotes = await queryProcessor.ProcessAsync(
-            new GetPollVotesByPollIdsQuery([.. publicPollIds], readDate));
-
-        // A vote by the poll's own author isn't news to them.
-        var pollIdsWithUnreadVotes = recentVotes
-            .Where(p => p.VoterPeerId != input.UserId)
-            .Select(p => p.PollId)
-            .ToHashSet();
-        if (pollIdsWithUnreadVotes.Count == 0)
-        {
-            return EmptyMessages();
-        }
-
-        var unreadMessages = pollMessages
-            .Where(p => p.PollId.HasValue && pollIdsWithUnreadVotes.Contains(p.PollId.Value))
-            .ToList();
+        if (unreadMessages.Count == 0) return EmptyMessages();
 
         var chosenOptions = await queryProcessor.ProcessAsync(
-            new GetChosenVoteAnswersQuery([.. pollIdsWithUnreadVotes], input.UserId));
+            new GetChosenVoteAnswersQuery([.. polls.Keys], input.UserId));
 
         var messages = messageConverterService.ToMessageList(
             input.UserId,
             unreadMessages,
-            polls.Where(p => pollIdsWithUnreadVotes.Contains(p.PollId)).ToList(),
+            polls.Values.ToList(),
             chosenOptions,
             null);
 
+        foreach (var message in messages.OfType<TMessage>())
+            if (message.Media is TMessageMediaPoll { Results: TPollResults results }) results.HasUnreadVotes = true;
+
+        var (userIds, channelIds) = messageAppService.GetExtraPeerIds(unreadMessages);
+        foreach (var poll in polls.Values)
+        {
+            userIds.UnionWith(poll.Answers.Where(a => a.AddedByPeerId.HasValue).Select(a => a.AddedByPeerId!.Value));
+            userIds.UnionWith((poll.AnswerVoters ?? []).SelectMany(v => v.RecentVoterIds ?? []));
+        }
+        var users = await userConverter.GetUserListAsync(input, [.. userIds], false, false);
+        var memberships = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, [.. channelIds]));
+        var chats = await chatConverter.GetChannelListAsync(input, [.. channelIds], memberships);
         return new TMessages
         {
             Messages = new TVector<IMessage>(messages),
-            Chats = new TVector<IChat>(),
-            Users = new TVector<IUser>(),
+            Chats = [.. chats],
+            Users = [.. users],
             Topics = new TVector<IForumTopic>()
         };
     }

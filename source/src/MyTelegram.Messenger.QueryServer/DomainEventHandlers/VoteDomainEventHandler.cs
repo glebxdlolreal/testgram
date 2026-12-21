@@ -1,6 +1,7 @@
 using MyTelegram.Domain.Aggregates.Updates;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Notifications;
 
 namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
@@ -13,7 +14,8 @@ public class VoteDomainEventHandler(
     ISendVoteConverterService sendVoteConverterService,
     IPtsHelper ptsHelper,
     IBotQtsCounter? botQtsCounter = null,
-    IUserConverterService? userConverterService = null
+    IUserConverterService? userConverterService = null,
+    IReactionsNotifySettingsStore? voteSettings = null
     )
     :
         DomainEventHandlerBase(objectMessageSender, commandBus, idGenerator, ackCacheService),
@@ -33,33 +35,43 @@ public class VoteDomainEventHandler(
         var chosenOptions = domainEvent.AggregateEvent.ChosenOptions.ToList();
 
         // Locating the message lets the update carry peer/msg_id instead of poll_id alone.
+        var creatorUserId = pollReadModel.CreatorUserId ?? 0;
+        var voterUserId = domainEvent.AggregateEvent.RequestInfo.UserId;
+        var owner = toPeer.PeerType == PeerType.Channel ? toPeer.PeerId : voterUserId;
         var msgId = await queryProcessor.ProcessAsync(
-            new GetMessageIdByPollIdQuery(toPeer.PeerId, pollReadModel.PollId), cancellationToken);
+            new GetMessageIdByPollIdQuery(owner, pollReadModel.PollId), cancellationToken);
+        var creatorMsgId = toPeer.PeerType == PeerType.User && creatorUserId != 0 && owner != creatorUserId
+            ? await queryProcessor.ProcessAsync(new GetMessageIdByPollIdQuery(creatorUserId, pollReadModel.PollId), cancellationToken)
+            : msgId;
+        var topic = toPeer.PeerType == PeerType.Channel && msgId.HasValue
+            ? (await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(owner, msgId.Value), cancellationToken))?.TopMsgId
+            : null;
 
         var recentVoterPeerIds = await GetRecentVoterPeerIdsAsync(pollReadModel, cancellationToken);
 
-        var voterUserId = domainEvent.AggregateEvent.RequestInfo.UserId;
         var excludeAuthKeyId = domainEvent.AggregateEvent.RequestInfo.PermAuthKeyId;
 
         var selfUpdates = sendVoteConverterService.ToSelfUpdates(pollReadModel,
             chosenOptions,
             voterUserId,
-            toPeer,
+            toPeer.PeerType == PeerType.User && voterUserId != creatorUserId && creatorUserId > 0
+                ? new Peer(PeerType.User, creatorUserId) : toPeer,
             msgId,
             recentVoterPeerIds);
+        SetContext(selfUpdates, topic, false);
         await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, selfUpdates);
 
         await PushMessageToPeerAsync(new Peer(PeerType.User, voterUserId),
             selfUpdates,
             excludeAuthKeyId);
 
-        var creatorUserId = pollReadModel.CreatorUserId ?? 0;
-        var sendCreatorResultsSeparately = pollReadModel.HideResultsUntilClose &&
+        var sendCreatorResultsSeparately = (pollReadModel.HideResultsUntilClose || pollReadModel.PublicVoters) &&
                                            creatorUserId != 0 &&
                                            creatorUserId != voterUserId;
 
-        var updatesForMember = sendVoteConverterService.ToUpdates(pollReadModel, [], toPeer, msgId,
+        var updatesForMember = sendVoteConverterService.ToUpdates(pollReadModel, [], toPeer, creatorMsgId,
             recentVoterPeerIds);
+        SetContext(updatesForMember, topic, false);
 
         if (toPeer.PeerType == PeerType.User)
         {
@@ -77,7 +89,15 @@ public class VoteDomainEventHandler(
                     continue;
                 }
 
-                await PushMessageToPeerAsync(new Peer(PeerType.User, userId), updatesForMember);
+                var recipientUpdates = updatesForMember;
+                if (userId != creatorUserId && creatorUserId > 0)
+                {
+                    var localId = await queryProcessor.ProcessAsync(
+                        new GetMessageIdByPollIdQuery(userId, pollReadModel.PollId), cancellationToken);
+                    recipientUpdates = sendVoteConverterService.ToUpdates(pollReadModel, [],
+                        new Peer(PeerType.User, creatorUserId), localId, recentVoterPeerIds);
+                }
+                await PushMessageToPeerAsync(new Peer(PeerType.User, userId), recipientUpdates);
             }
         }
         else
@@ -96,14 +116,24 @@ public class VoteDomainEventHandler(
 
         if (sendCreatorResultsSeparately)
         {
-            var updatesForCreator = sendVoteConverterService.ToUpdates(pollReadModel, [], toPeer, msgId,
+            var updatesForCreator = sendVoteConverterService.ToUpdates(pollReadModel, [], toPeer, creatorMsgId,
                 recentVoterPeerIds, selfUserId: creatorUserId);
+            SetContext(updatesForCreator, topic, pollReadModel.PublicVoters && chosenOptions.Count > 0);
             await PushMessageToPeerAsync(new Peer(PeerType.User, creatorUserId), updatesForCreator);
         }
 
-        await SendPollVoteUpdateAsync(pollReadModel, domainEvent.AggregateEvent, cancellationToken);
+        await BumpUnreadPollVotesAsync(pollReadModel, domainEvent.AggregateEvent, toPeer, creatorMsgId, topic);
+        await SendPollVoteUpdateAsync(pollReadModel, domainEvent.AggregateEvent, creatorMsgId, topic, cancellationToken);
+    }
 
-        await BumpUnreadPollVotesAsync(pollReadModel, domainEvent.AggregateEvent, toPeer, msgId);
+    private static void SetContext(IUpdates updates, int? topic, bool unread)
+    {
+        if (updates is not TUpdates batch) return;
+        foreach (var update in batch.Updates.OfType<TUpdateMessagePoll>())
+        {
+            update.TopMsgId = topic;
+            if (update.Results is TPollResults results) results.HasUnreadVotes = unread;
+        }
     }
 
     /// <summary>
@@ -114,7 +144,7 @@ public class VoteDomainEventHandler(
         IPollReadModel pollReadModel,
         VoteSagaCompletedSagaEvent aggregateEvent,
         Peer toPeer,
-        int? msgId)
+        int? msgId, int? topic)
     {
         if (!pollReadModel.PublicVoters || pollReadModel.CreatorUserId == null || msgId == null)
         {
@@ -130,7 +160,7 @@ public class VoteDomainEventHandler(
 
         await commandBus.PublishAsync(new CreatePollVoteCommand(
             DialogId.Create(pollReadModel.CreatorUserId.Value, toPeer),
-            msgId.Value));
+            msgId.Value, topic));
     }
 
     /// <summary>
@@ -140,6 +170,8 @@ public class VoteDomainEventHandler(
     private async Task SendPollVoteUpdateAsync(
         IPollReadModel pollReadModel,
         VoteSagaCompletedSagaEvent aggregateEvent,
+        int? creatorMsgId,
+        int? topic,
         CancellationToken cancellationToken)
     {
         if (!pollReadModel.PublicVoters || pollReadModel.CreatorUserId == null)
@@ -218,11 +250,37 @@ public class VoteDomainEventHandler(
             qts,
             globalSeqNo), cancellationToken);
 
+        // Poll preferences affect device notifications, never delivery of the durable qts update.
+        PushData? notification = null;
+        if (voteSettings != null && creatorMsgId.HasValue)
+        {
+            var settings = await voteSettings.GetAsync(creatorUserId, cancellationToken);
+            var actor = aggregateEvent.VoterPeerId;
+            if (settings.PollVotesNotifyFrom == "All" ||
+                settings.PollVotesNotifyFrom == "Contacts" &&
+                (await queryProcessor.ProcessAsync(new GetContactUserIdListByTargetUserIdListQuery(
+                    creatorUserId, [actor]), cancellationToken)).Contains(actor))
+            {
+                var peer = aggregateEvent.ToPeer;
+                // No poll-vote localization key exists in the supported push vocabulary.
+                var custom = new PushNotificationCustomData
+                {
+                    MsgId = creatorMsgId, TopMsgId = topic,
+                    ChannelId = peer.PeerType == PeerType.Channel ? peer.PeerId : null,
+                    ChatId = peer.PeerType == PeerType.Chat ? peer.PeerId : null,
+                    FromId = peer.PeerType == PeerType.User ? peer.PeerId : null,
+                    Silent = settings.SoundType == "None"
+                };
+                notification = new PushData(PushNotificationTypes.LockedMessage, [], creatorUserId,
+                    custom, settings.SoundType == "None" ? null : "default");
+            }
+        }
         await objectMessageSender.PushMessageToPeerAsync(
             new Peer(PeerType.User, creatorUserId),
             voteUpdates,
             qts: qts,
-            globalSeqNo: globalSeqNo);
+            globalSeqNo: globalSeqNo,
+            pushData: notification);
     }
 
     private async Task<IReadOnlyCollection<long>?> GetRecentVoterPeerIdsAsync(

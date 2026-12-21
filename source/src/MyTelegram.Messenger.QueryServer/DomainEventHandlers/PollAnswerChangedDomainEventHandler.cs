@@ -22,39 +22,49 @@ public class PollAnswerChangedDomainEventHandler(
     public Task HandleAsync(IDomainEvent<PollAggregate, PollId, PollAnswerAddedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        return PushPollUpdatesAsync(domainEvent.AggregateEvent.PollId, domainEvent.AggregateEvent.ToPeer,
+        return PushPollUpdatesAsync(domainEvent.AggregateEvent.RequestInfo, domainEvent.AggregateEvent.PollId, domainEvent.AggregateEvent.ToPeer,
             cancellationToken);
     }
 
     public Task HandleAsync(IDomainEvent<PollAggregate, PollId, PollAnswerRemovedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        return PushPollUpdatesAsync(domainEvent.AggregateEvent.PollId, domainEvent.AggregateEvent.ToPeer,
+        return PushPollUpdatesAsync(domainEvent.AggregateEvent.RequestInfo, domainEvent.AggregateEvent.PollId, domainEvent.AggregateEvent.ToPeer,
             cancellationToken);
     }
 
-    private async Task PushPollUpdatesAsync(long pollId, Peer toPeer, CancellationToken cancellationToken)
+    private async Task PushPollUpdatesAsync(RequestInfo request, long pollId, Peer toPeer, CancellationToken cancellationToken)
     {
         var pollReadModel = await queryProcessor.ProcessAsync(new GetPollQuery(pollId), cancellationToken);
         if (pollReadModel == null)
         {
+            var error = RpcErrors.RpcErrors400.MessageIdInvalid;
+            await SendRpcMessageToClientAsync(request, new TRpcError { ErrorCode = error.ErrorCode, ErrorMessage = error.Message });
             return;
         }
 
-        var msgId = await queryProcessor.ProcessAsync(
-            new GetMessageIdByPollIdQuery(toPeer.PeerId, pollId), cancellationToken);
-
-        var updates = pollConverterService.ToPollUpdates(pollReadModel, [], peer: toPeer, msgId: msgId,
-            includePoll: true);
-
-        await PushMessageToPeerAsync(toPeer, updates);
-
-        // In a 1:1 chat toPeer is the recipient; also notify the poll creator so both participants update.
-        if (toPeer.PeerType == PeerType.User &&
-            pollReadModel.CreatorUserId is > 0 &&
-            pollReadModel.CreatorUserId.Value != toPeer.PeerId)
+        var creator = pollReadModel.CreatorUserId ?? 0;
+        var isPrivate = toPeer.PeerType == PeerType.User && creator > 0;
+        async Task<IUpdates> ForUser(long userId)
         {
-            await PushMessageToPeerAsync(new Peer(PeerType.User, pollReadModel.CreatorUserId.Value), updates);
+            var owner = toPeer.PeerType == PeerType.Channel ? toPeer.PeerId : userId;
+            var peer = isPrivate && userId == toPeer.PeerId ? new Peer(PeerType.User, creator) : toPeer;
+            var msgId = await queryProcessor.ProcessAsync(new GetMessageIdByPollIdQuery(owner, pollId), cancellationToken);
+            return pollConverterService.ToPollUpdates(pollReadModel, [], peer: peer, msgId: msgId,
+                selfUserId: userId, includePoll: true);
         }
+
+        var response = await ForUser(request.UserId);
+        await SendRpcMessageToClientAsync(request, response);
+        if (isPrivate)
+        {
+            await PushMessageToPeerAsync(new Peer(PeerType.User, request.UserId), response, request.PermAuthKeyId);
+            var other = request.UserId == creator ? toPeer.PeerId : creator;
+            if (other != request.UserId)
+                await PushMessageToPeerAsync(new Peer(PeerType.User, other), await ForUser(other));
+            return;
+        }
+        // Never broadcast the author's personalized results to channel members.
+        await PushMessageToPeerAsync(toPeer, await ForUser(0), excludeAuthKeyId: request.PermAuthKeyId);
     }
 }

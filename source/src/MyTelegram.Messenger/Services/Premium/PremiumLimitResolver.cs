@@ -148,6 +148,12 @@ public sealed class PremiumLimitGuard(IPremiumLimitResolver premiumLimitResolver
             case TInputMediaUploadedPhoto photo:
                 yield return photo.File;
                 break;
+            case TInputMediaPoll poll:
+                foreach (var part in poll.Poll.Answers.OfType<TInputPollAnswer>().Select(a => a.Media)
+                             .Append(poll.AttachedMedia).Append(poll.SolutionMedia))
+                    if (part is TInputMediaUploadedDocument or TInputMediaUploadedPhoto)
+                        foreach (var file in UploadedFiles(part)) yield return file;
+                break;
             case TInputMediaPaidMedia paidMedia when paidMedia.ExtendedMedia != null:
                 foreach (var file in paidMedia.ExtendedMedia.SelectMany(UploadedFiles))
                 {

@@ -5,6 +5,7 @@ public record PollAnswerVoter(bool Correct,
     int Voters)
 {
     public int Voters { get; private set; } = Voters;
+    public long[]? RecentVoterIds { get; init; }
 
     public void IncrementVoters()
     {

@@ -6,4 +6,4 @@ namespace MyTelegram;
 /// together with the poll leave them null.
 /// </summary>
 public record PollAnswer(string Text,
-    string Option, byte[]? Entities, long? AddedByPeerId = null, int? Date = null);
+    string Option, byte[]? Entities, long? AddedByPeerId = null, int? Date = null, byte[]? Media = null);

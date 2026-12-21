@@ -12,6 +12,8 @@ public interface IPollReadModel : IReadModel
     IReadOnlyCollection<PollAnswer> Answers { get; }
     IReadOnlyCollection<string>? CorrectAnswers { get; }
     string? Solution { get; }
+    byte[]? AttachedMedia { get; }
+    byte[]? SolutionMedia { get; }
     byte[]? SolutionEntities { get; }
     IList<IMessageEntity>? SolutionEntities2 { get; }
     bool Closed { get; }

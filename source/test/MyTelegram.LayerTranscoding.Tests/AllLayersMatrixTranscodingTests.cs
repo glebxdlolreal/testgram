@@ -9,6 +9,107 @@ public sealed class AllLayersMatrixTranscodingTests
     private static readonly SemanticRuleEngine Rules = new();
     private static readonly LayerTranscoder Transcoder = new(Registry, Id32, Rules);
 
+    [Theory]
+    [InlineData(223)]
+    [InlineData(224)]
+    [InlineData(225)]
+    [InlineData(237)]
+    public void Layer224_PollPushKeepsOnlySupportedFields(int layer)
+    {
+        var push = new TUpdates
+        {
+            Users = [], Chats = [],
+            Updates = [new TUpdateMessagePoll
+            {
+                PollId = 77, MsgId = 12, TopMsgId = 3, Peer = new TPeerChannel { ChannelId = 41 },
+                Results = new TPollResults { HasUnreadVotes = true },
+                Poll = new TPoll
+                {
+                    Id = 77, Hash = 101, OpenAnswers = true,
+                    Question = new TTextWithEntities { Text = "Which?", Entities = [] },
+                    Answers = [new TPollAnswer
+                    {
+                        Text = new TTextWithEntities { Text = "First", Entities = [] },
+                        Option = "0", Date = 1800000000, AddedBy = new TPeerUser { UserId = 42 },
+                        Media = new TMessageMediaPhoto
+                        {
+                            Photo = new TPhotoEmpty { Id = 81 }, LivePhoto = true,
+                            Video = new TDocumentEmpty { Id = 82 }
+                        }
+                    }]
+                }
+            }]
+        };
+        var reader = new TlBinaryReader(Transcoder.TranscodePushToClient(push.ToBytes(), layer));
+        var batch = reader.ReadBoxedObject(Registry.GetSchema(layer)).ShouldBeOfType<TlObject>();
+        reader.Remaining.ShouldBe(0);
+        var update = batch.Fields["updates"].ShouldBeOfType<TlVector>().Items.Single().ShouldBeOfType<TlObject>();
+        var poll = update.Fields["poll"].ShouldBeOfType<TlObject>();
+        var answer = poll.Fields["answers"].ShouldBeOfType<TlVector>().Items.Single().ShouldBeOfType<TlObject>();
+        answer.Fields.ContainsKey("media").ShouldBe(layer >= 224);
+        if (layer < 224) return;
+        update.Fields["top_msg_id"].ShouldBeOfType<TlInt>().Value.ShouldBe(3);
+        poll.Fields["hash"].ShouldBeOfType<TlLong>().Value.ShouldBe(101);
+        answer.Fields["media"].ShouldBeOfType<TlObject>().Fields["video"].ShouldBeOfType<TlObject>()
+            .Fields["id"].ShouldBeOfType<TlLong>().Value.ShouldBe(82);
+    }
+
+    [Fact]
+    public void Layer224_ReleaseConstructorsAndRequestsReachCanonicalSchema()
+    {
+        uint[] constructors =
+        [
+            0x7d8375da, 0xe3af4434, 0xe216eb63, 0xfc89f7f3, 0x06cbe645, 0x31774388, 0xd64c522b,
+            0x4b7d786a, 0xb8425be9, 0x3645230a, 0xba7bb15e, 0x883a4108, 0x773f4e66, 0x3cd623ec,
+            0x7699f014, 0x1b97dd66, 0xfcdad815, 0x16a4b93c, 0x3bd4b7c2, 0x71e4ea58, 0x402b4495,
+            0x199fed96, 0xfa2bc90a, 0x9da1cd6c, 0x399674dc, 0x3e81e078, 0x4880ed9a, 0x3c60b621,
+            0xf13bbcd7, 0x16605e3e, 0x71777116, 0xc6c1e5a7, 0x0652c1c5, 0x90d7adfa
+        ];
+        uint[] methods =
+        [
+            0xeda3e33b, 0xa5eec345, 0x6c5cf2a7, 0x8f9e6898, 0x2c63a72b, 0x7a5fa236, 0xabbbd346,
+            0xfd426afe, 0x4067c5e6, 0xddbcd819, 0x87f2219b, 0xe5b17f2b, 0xbd0d99eb, 0x19bc4b6d,
+            0xac8505a5, 0x43286cf2, 0x1720b4d8, 0x31a2a35e, 0xbf25b7f3
+        ];
+        var schema = Registry.GetSchema(224);
+        foreach (var id in constructors)
+        {
+            schema.ById[id].IsFunction.ShouldBeFalse();
+            Registry.CanonicalServerSchema.TypesByName.ShouldContainKey(schema.ById[id].Name);
+        }
+        foreach (var id in methods)
+        {
+            var method = schema.ById[id];
+            var fields = new Dictionary<string, TlValue>
+            {
+                ["peer"] = BuildPeer(schema, 2000042),
+                ["change_tone"] = new TlString("formal"),
+                ["poll_hash"] = new TlLong(123456789),
+                ["webapp_req_id"] = new TlString("button-224")
+            };
+            if (method.Name == "messages.addPollAnswer")
+            {
+                var media = BuildSampleRequest(schema, schema.TypesByName["inputMediaPhoto"], new()
+                {
+                    ["id"] = BuildSampleRequest(schema, schema.TypesByName["inputPhoto"], new() { ["id"] = new TlLong(73) })
+                });
+                fields["answer"] = BuildSampleRequest(schema, schema.TypesByName["inputPollAnswer"], new() { ["media"] = media });
+            }
+            var request = Serialize(BuildSampleRequest(schema, method, fields));
+            var result = Transcoder.TranscodeRequestToCanonical(request, 224);
+            result.Success.ShouldBeTrue(method.Name);
+            var reader = new TlBinaryReader(result.CanonicalBytes!);
+            var canonical = reader.ReadBoxedObject(Registry.CanonicalServerSchema).ShouldBeOfType<TlObject>();
+            reader.Remaining.ShouldBe(0);
+            canonical.Definition.Name.ShouldBe(method.Name);
+            if (method.Name == "messages.composeMessageWithAI")
+                canonical.Fields["tone"].ShouldBeOfType<TlObject>().Fields["tone"].ShouldBeOfType<TlString>().Value.ShouldBe("formal");
+            if (method.Name == "messages.addPollAnswer")
+                canonical.Fields["answer"].ShouldBeOfType<TlObject>().Fields["media"].ShouldBeOfType<TlObject>()
+                    .Fields["id"].ShouldBeOfType<TlObject>().Fields["id"].ShouldBeOfType<TlLong>().Value.ShouldBe(73);
+        }
+    }
+
     [Fact]
     public void All189Layers_InboundInvokeWithLayer_InitConnection_HelpGetConfig_RoundTrips()
     {

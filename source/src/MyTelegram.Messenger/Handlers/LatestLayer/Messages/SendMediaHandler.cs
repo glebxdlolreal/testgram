@@ -128,7 +128,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
+internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IAccessHashHelper2 hashes, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Official poll text fallbacks when AppConfig is unavailable.</summary>
     private const int PollQuestionMaxLength = 255;
@@ -254,7 +254,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             }
             pollId = randomHelper.NextInt64();
             inputMediaPoll.Poll.Id = pollId.Value;
-            pendingPoll = PreparePoll(input.UserId, toPeer, inputMediaPoll);
+            pendingPoll = await PreparePollAsync(input, toPeer, inputMediaPoll);
         }
 
         if (obj.Media is TInputMediaTodo inputMediaTodo)
@@ -311,6 +311,8 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         else
         {
             media = prevalidatedStoryMedia ?? await mediaHelper.SaveMediaAsync(obj.Media, input.UserId);
+            if (media is TMessageMediaPoll sentPoll && pendingPoll != null)
+                sentPoll.AttachedMedia = pendingPoll.AttachedMedia.ToTObject<IMessageMedia>();
 
             // An animation is converted to MPEG4 here if it is not one already, and the result is
             // added to the sender's saved GIFs — "Uploading a GIF will automatically add it to the
@@ -510,7 +512,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         MessageLengthHelper.ValidateCaption(caption, sender?.Premium ?? false, appConfigHelper);
     }
 
-    private CreatePollCommand PreparePoll(long creatorUserId, Peer toPeer, TInputMediaPoll inputMediaPoll)
+    private async Task<CreatePollCommand> PreparePollAsync(IRequestInput input, Peer toPeer, TInputMediaPoll inputMediaPoll)
     {
         var poll = inputMediaPoll.Poll;
         var questionMax = appConfigHelper?.GetInt32Value("poll_question_length_max", PollQuestionMaxLength) ?? PollQuestionMaxLength;
@@ -576,8 +578,26 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             }
         }
 
+        if (!poll.Quiz && inputMediaPoll.SolutionMedia != null)
+            RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
+
+        var answers = new List<PollAnswer>();
+        var outputAnswers = new TVector<IPollAnswer>();
+        foreach (var answer in poll.Answers)
+        {
+            var attachment = await PollMediaResolver.ResolveAsync(input, (answer as TInputPollAnswer)?.Media, mediaHelper, hashes);
+            var option = answers.Count.ToString();
+            answers.Add(new PollAnswer(answer.Text.Text, option, answer.Text.Entities.ToBytes(), Media: attachment.ToBytes()));
+            outputAnswers.Add(new TPollAnswer { Text = answer.Text, Option = option, Media = attachment });
+        }
+        // Store only server-issued options and resolved media, never client input file handles.
+        poll.Answers = outputAnswers;
+        var attached = await PollMediaResolver.ResolveAsync(input, inputMediaPoll.AttachedMedia, mediaHelper, hashes);
+        var solution = await PollMediaResolver.ResolveAsync(input, inputMediaPoll.SolutionMedia, mediaHelper, hashes);
         var tPoll = poll as TPoll;
-        return new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, inputMediaPoll.Poll.PublicVoters, poll.Question.Text, poll.Answers.Select((p, index) => new PollAnswer(p.Text.Text, index.ToString(), p.Text.Entities.ToBytes())).ToList(), inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(), inputMediaPoll.Solution, solutionEntities, questionEntities, creatorUserId,
+        return new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, poll.PublicVoters,
+            poll.Question.Text, answers, inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(),
+            inputMediaPoll.Solution, solutionEntities, questionEntities, input.UserId,
             poll.ClosePeriod,
             closeDate,
             tPoll?.OpenAnswers ?? false,
@@ -585,6 +605,6 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             tPoll?.ShuffleAnswers ?? false,
             tPoll?.HideResultsUntilClose ?? false,
             answersMax,
-            closePeriodMax);
+            closePeriodMax, attached.ToBytes(), solution.ToBytes());
     }
 }

@@ -539,6 +539,22 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
 
         userFull.BotInfo = botInfo;
 
+        var state = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state")
+            .Find(Builders<BsonDocument>.Filter.Eq("BotUserId", botUserId))
+            .Project(Builders<BsonDocument>.Projection.Include("ManagerBotId").Include("OwnerId"))
+            .FirstOrDefaultAsync();
+        if (state != null)
+        {
+            var manager = state.GetValue("ManagerBotId", BsonNull.Value);
+            if (manager.IsNumeric && manager.ToInt64() > 0 &&
+                (input.UserId == state.GetValue("OwnerId", 0L).ToInt64() ||
+                 input.UserId == manager.ToInt64() || input.UserId == botUserId) &&
+                userFull is MyTelegram.Schema.TUserFull managed)
+                managed.BotManagerId = manager.ToInt64();
+            return;
+        }
+
+        // Legacy bots predate BotFather state.
         var botUserDoc = await mongoDatabase.GetCollection<BsonDocument>("eventflow-userreadmodel")
             .Find(Builders<BsonDocument>.Filter.Eq("UserId", botUserId))
             .Project(Builders<BsonDocument>.Projection.Include("BotManagerId"))
@@ -549,7 +565,10 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
             (managerVal.IsInt64 || managerVal.IsInt32))
         {
             var managerId = managerVal.ToInt64();
-            if (managerId > 0 && userFull is MyTelegram.Schema.TUserFull tUserFull)
+            if (managerId > 0 && (input.UserId == managerId || input.UserId == botUserId ||
+                await mongoDatabase.GetCollection<BsonDocument>("bot-owners")
+                    .Find(new BsonDocument { { "BotId", botUserId }, { "OwnerId", input.UserId } }).AnyAsync()) &&
+                userFull is MyTelegram.Schema.TUserFull tUserFull)
             {
                 tUserFull.BotManagerId = managerId;
             }

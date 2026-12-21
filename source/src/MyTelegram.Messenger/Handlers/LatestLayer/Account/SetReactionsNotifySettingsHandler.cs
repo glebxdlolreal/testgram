@@ -25,6 +25,9 @@ internal sealed class SetReactionsNotifySettingsHandler(
             return null!;
         }
 
+        // Older clients cannot express this preference, not even to disable it.
+        if (input.Layer is > 0 and < 224)
+            settings.PollVotesNotifyFrom = (await reactionsNotifySettingsStore.GetAsync(input.UserId)).ToTl().PollVotesNotifyFrom;
         var saved = await reactionsNotifySettingsStore.SaveAsync(input.UserId, settings);
         var result = saved.ToTl();
 

@@ -966,7 +966,8 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
             Moq.Mock.Of<IPremiumLimitGuard>(),
             Moq.Mock.Of<IPremiumBotService>(),
             Moq.Mock.Of<IBotBroadcastLimiter>(),
-            Moq.Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>());
+            Moq.Mock.Of<MyTelegram.Messenger.Services.PaidMedia.IPaidMediaService>(),
+            Moq.Mock.Of<IAccessHashHelper2>());
 
         var ex = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(
             CreateRequestInput(UserA),

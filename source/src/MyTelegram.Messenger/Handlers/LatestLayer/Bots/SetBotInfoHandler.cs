@@ -19,6 +19,8 @@ internal sealed class SetBotInfoHandler(
     IQueryProcessor queryProcessor,
     IBotOwnershipChecker botOwnershipChecker,
     IUserAppService userAppService,
+    IBotUpdatesSender updatesSender,
+    IAccessHashHelper2 hashes,
     IEventBus eventBus) : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestSetBotInfo, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestSetBotInfo obj)
@@ -29,6 +31,7 @@ internal sealed class SetBotInfoHandler(
         {
             if (obj.Bot is TInputUser inputUser)
             {
+                await hashes.CheckAccessHashAsync(input, inputUser);
                 targetBotId = inputUser.UserId;
                 var targetBot = await queryProcessor.ProcessAsync(new GetUserByIdQuery(targetBotId));
                 if (targetBot == null || !targetBot.Bot)
@@ -83,6 +86,19 @@ internal sealed class SetBotInfoHandler(
             await ApplyToProfileAsync(targetBotId, obj.Name, obj.About);
         }
 
+        if (obj.Name != null || obj.About != null || obj.Description != null)
+        {
+            var state = await mongoDatabase.GetCollection<BsonDocument>("botfather-bot-state")
+                .Find(new BsonDocument("BotUserId", targetBotId))
+                .Project(Builders<BsonDocument>.Projection.Include("OwnerId").Include("ManagerBotId"))
+                .FirstOrDefaultAsync();
+            if (state != null && state.TryGetValue("ManagerBotId", out var manager) && manager.IsNumeric &&
+                manager.ToInt64() > 0 && state.TryGetValue("OwnerId", out var owner) && owner.IsNumeric)
+                await updatesSender.PushUpdateToBotAsync(manager.ToInt64(), qts => new TUpdateManagedBot
+                {
+                    UserId = owner.ToInt64(), BotId = targetBotId, Qts = qts
+                });
+        }
         return new TBoolTrue();
     }
 

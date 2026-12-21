@@ -37,6 +37,7 @@ public interface IDialogReadModel : IReadModel
     int UnreadMentionsCount { get; }
     int UnreadReactionsCount { get; }
     int UnreadPollVotesCount { get; }
+    List<UnreadPoll>? UnreadPolls { get; }
     int? FolderId { get; }
     bool ViewForumAsMessages { get; }
     bool UnreadMark => false;

@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Domain.Aggregates.Dialog;
 using MyTelegram.Domain.Aggregates.Updates;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Discussion;
@@ -807,6 +808,8 @@ public sealed class ForumTopicService(
             : [];
 
         // Compute per-topic unread counters.
+        var pollDialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, peer).Value));
+        var unreadPollsByTopic = pollDialog?.UnreadPolls?.ToLookup(p => p.TopMsgId);
         var topics = new TVector<IForumTopic>();
         var userIds = new HashSet<long>();
         var channelIds = new HashSet<long> { channelId };
@@ -825,7 +828,9 @@ public sealed class ForumTopicService(
             var readOutboxMaxId = readState?.ReadOutboxMaxId ?? 0;
             var unreadCount = await threadReadStateService.GetUnreadCountAsync(channelId, topicId, readInboxMaxId, input.UserId);
             var unreadReactionsCount = await CountUnreadReactionsInTopicAsync(input.UserId, peer, topicId);
-            var unreadPollVotesCount = await CountUnreadPollVotesInTopicAsync(input.UserId, peer, topicId);
+            var unreadPollVotesCount = unreadPollsByTopic != null
+                ? unreadPollsByTopic[topicId].Count()
+                : await CountUnreadPollVotesInTopicAsync(input.UserId, peer, topicId);
 
             mentionCounts.TryGetValue(topicId, out var unreadMentionsCount);
             topicDrafts.TryGetValue(topicId, out var draft);
@@ -968,7 +973,8 @@ public sealed class ForumTopicService(
     {
         var readState = await queryProcessor.ProcessAsync(
             new GetUserConfigByKeyQuery(userId, PollVoteReadState.GetKey(peer, topicId)));
-        var readDate = PollVoteReadState.ParseReadDate(readState?.Value);
+        var global = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(userId, PollVoteReadState.GetKey(peer)));
+        var readDate = Math.Max(PollVoteReadState.ParseReadDate(readState?.Value), PollVoteReadState.ParseReadDate(global?.Value));
 
         var pollMessages = await queryProcessor.ProcessAsync(
             new GetPollMessagesQuery(

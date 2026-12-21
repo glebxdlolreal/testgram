@@ -419,6 +419,29 @@ public class MediaHelper(
         };
     }
 
+    private async Task<IMessageMedia> CreateLivePhotoAsync(IInputMedia still, IInputDocument? clip, long userId)
+    {
+        if (clip is not TInputDocument { Id: > 0, AccessHash: not 0 } video)
+        {
+            RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
+            return null!;
+        }
+
+        var stored = await mongoDatabase.GetCollection<DocumentReadModel>("eventflow-documentreadmodel")
+            .Find(d => d.DocumentId == video.Id && d.AccessHash == video.AccessHash).FirstOrDefaultAsync();
+        if (stored == null) RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
+        var document = objectMapper.Map<IDocumentReadModel, TDocument>(stored!);
+        if (document.Attributes?.OfType<TDocumentAttributeVideo>().Any(a => !a.RoundMessage) != true)
+            RpcErrors.RpcErrors400.VideoFileInvalid.ThrowRpcError();
+
+        // The external file server only needs the still image. Keep the validated clip on our side.
+        var result = await CreateMediaOnFileServerAsync(still, userId) as TMessageMediaPhoto;
+        if (result?.Photo is not TPhoto) RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
+        result!.Video = document;
+        result.LivePhoto = true;
+        return result;
+    }
+
     private async Task<IMessageMedia> CreateMediaOnFileServerAsync(IInputMedia media, long userId)
     {
         try
@@ -725,6 +748,16 @@ public class MediaHelper(
                     TtlSeconds = upload.TtlSeconds,
                     VideoTimestamp = upload.VideoTimestamp
                 };
+            case TInputMediaPhoto photo when photo.LivePhoto || photo.Video != null:
+                return await CreateLivePhotoAsync(new TInputMediaPhoto
+                {
+                    Id = photo.Id, Spoiler = photo.Spoiler, TtlSeconds = photo.TtlSeconds
+                }, photo.Video, selfUserId);
+            case TInputMediaUploadedPhoto photo when photo.LivePhoto || photo.Video != null:
+                return await CreateLivePhotoAsync(new TInputMediaUploadedPhoto
+                {
+                    File = photo.File, Stickers = photo.Stickers, Spoiler = photo.Spoiler, TtlSeconds = photo.TtlSeconds
+                }, photo.Video, selfUserId);
             case TInputMediaDocument:
             case TInputMediaDocumentExternal:
             case TInputMediaPhoto:

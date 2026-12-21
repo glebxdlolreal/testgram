@@ -68,8 +68,9 @@ internal sealed class ReportReadMetricsHandler(
                 entry.MsgId <= 0 ||
                 entry.TimeInViewMs < 0 ||
                 entry.ActiveTimeInViewMs < 0 ||
+                entry.ActiveTimeInViewMs > entry.TimeInViewMs ||
                 entry.HeightToViewportRatioPermille < 0 ||
-                entry.SeenRangeRatioPermille < 0)
+                entry.SeenRangeRatioPermille is < 0 or > 1000)
             {
                 RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
                 return null!;
@@ -91,7 +92,14 @@ internal sealed class ReportReadMetricsHandler(
             });
         }
 
-        await mongoDatabase.GetCollection<BsonDocument>(CollectionName).InsertManyAsync(documents);
+        var collection = mongoDatabase.GetCollection<BsonDocument>(CollectionName);
+        if (input.ReqMsgId == 0)
+            await collection.InsertManyAsync(documents);
+        else
+            await collection.BulkWriteAsync(documents.Select((doc, index) =>
+                new ReplaceOneModel<BsonDocument>(
+                    new BsonDocument("_id", $"{input.UserId}:{input.SessionId}:{input.ReqMsgId}:{index}"), doc)
+                { IsUpsert = true }));
 
         return new TBoolTrue();
     }

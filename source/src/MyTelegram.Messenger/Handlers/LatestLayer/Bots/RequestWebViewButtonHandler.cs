@@ -17,6 +17,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 /// </remarks>
 internal sealed class RequestWebViewButtonHandler(
     IQueryProcessor queryProcessor,
+    IAccessHashHelper2 hashes,
     IBotRequestedButtonStore requestedButtonStore)
     : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestRequestWebViewButton, MyTelegram.Schema.Bots.IRequestedButton>
 {
@@ -37,6 +38,7 @@ internal sealed class RequestWebViewButtonHandler(
             return null!;
         }
 
+        await hashes.CheckAccessHashAsync(input, inputUser);
         var targetUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
         if (targetUser == null || targetUser.IsDeleted == true || targetUser.Bot)
         {
@@ -92,8 +94,8 @@ internal sealed class RequestWebViewButtonHandler(
 
         // Per corefork api/bots/buttons#requesting-a-managed-bot, do not allow
         // name_requested / username_requested / photo_requested on requestPeerTypeCreateBot.
-        if (normalized.PeerType is TRequestPeerTypeCreateBot &&
-            (normalized.NameRequested || normalized.UsernameRequested || normalized.PhotoRequested))
+        if (normalized.PeerType is TRequestPeerTypeCreateBot create &&
+            (!create.BotManaged || normalized.NameRequested || normalized.UsernameRequested || normalized.PhotoRequested))
         {
             RpcErrors.RpcErrors400.ButtonInvalid.ThrowRpcError();
         }

@@ -289,18 +289,10 @@ public static partial class StoryHelper
             return null;
         }
 
-        return new TDocument
-        {
-            Id = doc.MusicDocumentId.Value,
-            AccessHash = doc.MusicAccessHash ?? 0,
-            FileReference = fileReferenceHelper.Create(AccessHashType.Document, doc.MusicDocumentId.Value),
-            Date = (int)doc.Date,
-            MimeType = "audio/mpeg",
-            Size = 0,
-            DcId = doc.MediaDcId > 0 ? doc.MediaDcId : 2,
-            Attributes = new TVector<IDocumentAttribute>(),
-            Thumbs = new TVector<IPhotoSize>()
-        };
+        if (doc.MusicDocument.ToTObject<IDocument>() is not TDocument music || music.Id != doc.MusicDocumentId)
+            return null;
+        music.FileReference = fileReferenceHelper.Create(AccessHashType.Document, music.Id);
+        return music;
     }
 
     /// <summary>Builds the photo for a photo story or an album cover.</summary>

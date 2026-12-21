@@ -134,21 +134,24 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
     /// Bumps <c>unread_poll_votes_count</c> after someone votes on a poll the dialog owner
     /// created. Only fired for non-anonymous polls.
     /// </summary>
-    public void CreatePollVote(int messageId)
+    public void CreatePollVote(int messageId, int? topMsgId = null)
     {
+        if (IsNew || _state.UnreadPolls.Any(p => p.MessageId == messageId)) return;
         var unreadPollVotesCount = _state.UnreadPollVotesCount + 1;
         var ownerUserId = _state.OwnerId;
-        Emit(new PollVoteCreatedEvent(ownerUserId, _state.ToPeer, messageId, unreadPollVotesCount));
+        Emit(new PollVoteCreatedEvent(ownerUserId, _state.ToPeer, messageId, unreadPollVotesCount, topMsgId));
     }
 
     /// <summary>
     /// Clears <c>unread_poll_votes_count</c> when the owner reads the votes.
     /// </summary>
-    public void ReadPollVotes()
+    public void ReadPollVotes(int? topMsgId = null)
     {
-        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        if (IsNew) return;
         var ownerUserId = _state.OwnerId;
-        Emit(new PollVotesReadEvent(ownerUserId, _state.ToPeer));
+        var remaining = topMsgId == null ? 0 : Math.Max(0, _state.UnreadPollVotesCount -
+            _state.UnreadPolls.Count(p => p.TopMsgId == topMsgId));
+        Emit(new PollVotesReadEvent(ownerUserId, _state.ToPeer, topMsgId, remaining));
     }
 
     public void MarkDialogAsUnread(bool unread)
@@ -538,7 +541,8 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
             _state.MentionReadOperation,
             [.. _state.UnreadReactionMessageIds],
             _state.ViewForumAsMessages,
-            _state.TtlPeriod
+            _state.TtlPeriod,
+            [.. _state.UnreadPolls]
         ));
 
     }

@@ -36,8 +36,19 @@ public static class InputMediaFileReferenceChecker
 
                 break;
 
-            case TInputMediaPhoto { Id: TInputPhoto photo }:
+            case TInputMediaPhoto { Id: TInputPhoto photo } existing:
                 fileReferenceHelper.Check(photo.FileReference.Span, AccessHashType.Photo, photo.Id, index);
+                if (existing.Video is TInputDocument video)
+                    fileReferenceHelper.Check(video.FileReference.Span, AccessHashType.Document, video.Id, index);
+                break;
+            case TInputMediaUploadedPhoto { Video: TInputDocument clip }:
+                fileReferenceHelper.Check(clip.FileReference.Span, AccessHashType.Document, clip.Id, index);
+                break;
+            case TInputMediaPoll poll:
+                foreach (var part in poll.Poll.Answers.OfType<TInputPollAnswer>().Select(a => a.Media)
+                             .Append(poll.AttachedMedia).Append(poll.SolutionMedia))
+                    if (part is TInputMediaDocument or TInputMediaPhoto or TInputMediaUploadedPhoto)
+                        Check(fileReferenceHelper, part, index);
                 break;
 
             // "The same FILE_REFERENCE_%d_INVALID error may also be emitted by messages.sendMedia [...]

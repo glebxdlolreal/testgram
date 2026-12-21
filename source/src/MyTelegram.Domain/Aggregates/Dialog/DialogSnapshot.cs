@@ -24,7 +24,8 @@ public class DialogSnapshot(
     string? mentionReadOperation = null,
     List<int>? unreadReactionMessageIds = null,
     bool viewForumAsMessages = false,
-    int? ttlPeriod = null
+    int? ttlPeriod = null,
+    List<UnreadPoll>? unreadPolls = null
     )
     : ISnapshot
 {
@@ -51,6 +52,7 @@ public class DialogSnapshot(
     /// </summary>
     public int UnreadReactionsCount { get; } = unreadReactionsCount;
     public int UnreadPollVotesCount { get; } = unreadPollVotesCount;
+    public List<UnreadPoll>? UnreadPolls { get; } = unreadPolls;
 
     /// <summary>
     /// The messages behind <see cref="UnreadReactionsCount"/>. Null in snapshots written before it was

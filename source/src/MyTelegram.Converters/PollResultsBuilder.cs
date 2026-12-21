@@ -53,7 +53,9 @@ public static class PollResultsBuilder
                 if (!hideResults)
                 {
                     voter.Voters = p.Voters;
-                    voter.RecentVoters = new TVector<IPeer>();
+                    voter.RecentVoters = pollReadModel.PublicVoters && p.RecentVoterIds != null
+                        ? new TVector<IPeer>(p.RecentVoterIds.Select(id => new TPeerUser { UserId = id }))
+                        : [];
                 }
                 else
                 {
@@ -98,6 +100,7 @@ public static class PollResultsBuilder
 
         // Recent voters are only meaningful for non-anonymous polls: exposing them for an
         // anonymous poll would deanonymize the voters.
+        pollResults.RecentVoters = null;
         if (pollReadModel.PublicVoters && !hideResults && recentVoterPeerIds is { Count: > 0 })
         {
             pollResults.RecentVoters = new TVector<IPeer>(
@@ -106,11 +109,13 @@ public static class PollResultsBuilder
                     .Select(IPeer (p) => new TPeerUser { UserId = p }));
         }
 
+        pollResults.SolutionMedia = revealQuizAnswers
+            ? pollReadModel.SolutionMedia.ToTObject<IMessageMedia>()
+            : null;
         if (!revealQuizAnswers || string.IsNullOrEmpty(pollReadModel.Solution))
         {
             pollResults.Solution = null;
             pollResults.SolutionEntities = null;
-            pollResults.SolutionMedia = null;
         }
         else
         {

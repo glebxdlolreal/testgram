@@ -23,11 +23,13 @@ internal sealed class SendVoteHandler(
     ICommandBus commandBus,
     IQueryProcessor queryProcessor,
     IPeerHelper peerHelper,
+    IAccessHashHelper2 hashes,
     IMessageAppService messageAppService,
     IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendVote, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendVote obj)
     {
+        await hashes.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         if (peer.PeerType == PeerType.Channel)
         {

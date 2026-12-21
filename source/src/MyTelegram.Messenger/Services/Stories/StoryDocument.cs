@@ -82,6 +82,7 @@ public class StoryDocument
 
     public long? MusicDocumentId { get; set; }
     public long? MusicAccessHash { get; set; }
+    public byte[]? MusicDocument { get; set; }
 
     public List<StoryPrivacyRule> PrivacyRules { get; set; } = [];
     public List<StoryMediaArea> MediaAreas { get; set; } = [];

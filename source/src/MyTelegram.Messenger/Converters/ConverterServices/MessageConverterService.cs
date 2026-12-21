@@ -1,6 +1,7 @@
 ﻿using System.Buffers.Binary;
 using System.Text;
 using MongoDB.Bson;
+using MyTelegram.Domain.Aggregates.Dialog;
 using MyTelegram.Messenger.Services.Stickers;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
@@ -33,12 +34,15 @@ public class MessageConverterService(
         IMessageMedia? media = null;
         if (pollReadModel != null)
         {
+            var results = pollLayeredService.GetConverter(Layers.LayerLatest)
+                .ToPollResults(pollReadModel, chosenOptions, selfUserId: selfUserId);
+            if (pollReadModel.PublicVoters && pollReadModel.CreatorUserId == selfUserId && results is TPollResults personal)
+                personal.HasUnreadVotes = LoadUnreadPolls(selfUserId, [readModel]).Contains((readModel.ToPeerId, readModel.MessageId));
             media = new TMessageMediaPoll
             {
-                Poll = pollLayeredService.GetConverter(Layers.LayerLatest).ToPoll(pollReadModel),
-                Results = pollLayeredService
-                    .GetConverter(Layers.LayerLatest)
-                    .ToPollResults(pollReadModel, chosenOptions),
+                AttachedMedia = pollReadModel.AttachedMedia.ToTObject<IMessageMedia>(),
+                Poll = pollLayeredService.GetConverter(Layers.LayerLatest).ToPoll(pollReadModel, selfUserId),
+                Results = results,
             };
         }
 
@@ -274,6 +278,16 @@ public class MessageConverterService(
         }
     }
 
+    private HashSet<(long Peer, int Message)> LoadUnreadPolls(long userId, IEnumerable<IMessageReadModel> messages)
+    {
+        var dialogs = messages.Select(m => DialogId.Create(userId, m.ToPeerType, m.ToPeerId).Value).Distinct().ToList();
+        if (dialogs.Count == 0) return [];
+        var rows = mongoDatabase.GetCollection<DialogReadModel>("eventflow-dialogreadmodel")
+            .Find(Builders<DialogReadModel>.Filter.In(d => d.Id, dialogs))
+            .Project(d => new { d.ToPeerId, d.UnreadPolls }).ToList();
+        return rows.SelectMany(d => (d.UnreadPolls ?? []).Select(p => (d.ToPeerId, p.MessageId))).ToHashSet();
+    }
+
     public List<IMessage> ToMessageList(
         long selfUserId,
         IReadOnlyCollection<IMessageReadModel> messageReadModels,
@@ -284,6 +298,8 @@ public class MessageConverterService(
     {
         var messages = new List<IMessage>();
         var pollReadModelsDict = pollReadModels?.ToDictionary(p => p.PollId) ?? [];
+        var unreadPolls = LoadUnreadPolls(selfUserId, messageReadModels.Where(m => m.PollId.HasValue &&
+            pollReadModelsDict.TryGetValue(m.PollId.Value, out var p) && p.PublicVoters && p.CreatorUserId == selfUserId));
         var pollAnswerVoterReadModelsDict =
             pollAnswerVoterReadModels
                 ?.GroupBy(p => p.PollId)
@@ -310,10 +326,14 @@ public class MessageConverterService(
 
                 if (poll != null)
                 {
+                    var results = pollConverter.ToPollResults(poll, chosenOptions, selfUserId: selfUserId);
+                    if (results is TPollResults personal)
+                        personal.HasUnreadVotes = unreadPolls.Contains((readModel.ToPeerId, readModel.MessageId));
                     media = new TMessageMediaPoll
                     {
-                        Poll = pollConverter.ToPoll(poll),
-                        Results = pollConverter.ToPollResults(poll, chosenOptions),
+                        AttachedMedia = poll.AttachedMedia.ToTObject<IMessageMedia>(),
+                        Poll = pollConverter.ToPoll(poll, selfUserId),
+                        Results = results,
                     };
                 }
             }

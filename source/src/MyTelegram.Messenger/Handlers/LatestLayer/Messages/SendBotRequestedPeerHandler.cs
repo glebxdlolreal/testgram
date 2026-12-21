@@ -43,7 +43,7 @@ internal sealed class SendBotRequestedPeerHandler(
 
         var hasWebappReqId = !string.IsNullOrWhiteSpace(obj.WebappReqId);
         var hasMsgId = obj.MsgId is > 0;
-        if (!hasWebappReqId && !hasMsgId)
+        if (hasWebappReqId == hasMsgId)
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -182,7 +182,7 @@ internal sealed class SendBotRequestedPeerHandler(
 
         switch (peerType)
         {
-            case TRequestPeerTypeCreateBot:
+            case TRequestPeerTypeCreateBot create:
             {
                 if (chosen.Count != 1 || chosen[0].PeerType != PeerType.User)
                 {
@@ -202,7 +202,7 @@ internal sealed class SendBotRequestedPeerHandler(
                 var storedManager = botState != null && botState.TryGetValue("ManagerBotId", out var mid) && !mid.IsBsonNull
                     ? mid.ToInt64()
                     : 0;
-                if (ownerId != userId || (storedManager != 0 && storedManager != managerBotId))
+                if (!create.BotManaged || ownerId != userId || storedManager != managerBotId)
                 {
                     RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
                 }
