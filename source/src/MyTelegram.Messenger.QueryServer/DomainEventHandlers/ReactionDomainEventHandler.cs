@@ -143,7 +143,8 @@ public class ReactionDomainEventHandler(
             Seq = 0
         };
 
-        await SendRpcMessageToClientAsync(e.RequestInfo, updates, ownerPeer.PeerId, pts, ownerPeer.PeerType);
+        if (!e.Bulk)
+            await SendRpcMessageToClientAsync(e.RequestInfo, updates, ownerPeer.PeerId, pts, ownerPeer.PeerType);
 
         if (reactionsAsTags)
         {
@@ -234,7 +235,7 @@ public class ReactionDomainEventHandler(
                 Seq = 0
             };
             await PushUpdatesToPeerAsync(toPeer, channelUpdates,
-                excludeAuthKeyId: e.RequestInfo.PermAuthKeyId,
+                excludeAuthKeyId: e.Bulk ? 0 : e.RequestInfo.PermAuthKeyId,
                 pts: pts);
         }
     }
@@ -259,7 +260,7 @@ public class ReactionDomainEventHandler(
         var authorUserId = messageItem.SenderUserId;
 
         // Reacting to your own message, or to a message with no human author, raises no badge.
-        if (authorUserId == 0 || authorUserId == e.RequestInfo.UserId)
+        if (authorUserId == 0 || (e.ModeratedPeer == null && authorUserId == e.RequestInfo.UserId))
         {
             return;
         }
@@ -283,7 +284,8 @@ public class ReactionDomainEventHandler(
             // ignores repeats and removals of messages it is not counting.
             if (e.Reactions.Any(r => r.UserId != authorUserId))
             {
-                await commandBus.PublishAsync(new CreateUnreadReactionCommand(dialogId, messageItem.MessageId));
+                if (e.ModeratedPeer == null)
+                    await commandBus.PublishAsync(new CreateUnreadReactionCommand(dialogId, messageItem.MessageId));
             }
             else
             {
@@ -340,8 +342,10 @@ public class ReactionDomainEventHandler(
         }
 
         // Paid reactions are excluded: they may be anonymous and are not part of the public list.
-        var before = e.OldReactions.Where(r => r.UserId == e.RequestInfo.UserId && !r.IsPaid).ToList();
-        var after = e.Reactions.Where(r => r.UserId == e.RequestInfo.UserId && !r.IsPaid).ToList();
+        bool Affected(Reaction r) => !r.IsPaid && (e.ModeratedPeer != null
+            ? r.GetVisiblePeer() == e.ModeratedPeer : r.UserId == e.RequestInfo.UserId);
+        var before = e.OldReactions.Where(Affected).ToList();
+        var after = e.Reactions.Where(Affected).ToList();
         // Switching identity removes the previous peer's reactions and adds the new peer's.
         foreach (var actor in before.Concat(after).Select(r => r.GetVisiblePeer()).Distinct())
         {

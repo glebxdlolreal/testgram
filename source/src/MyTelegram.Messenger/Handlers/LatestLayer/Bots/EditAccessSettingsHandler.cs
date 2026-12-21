@@ -1,17 +1,17 @@
 
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Schema.Bots;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <see href="https://core.telegram.org/method/bots.editAccessSettings"/>
 /// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class EditAccessSettingsHandler : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestEditAccessSettings, IBool>, IObjectHandler
+internal sealed class EditAccessSettingsHandler(ManagedBotAccess access) : RpcResultObjectHandler<RequestEditAccessSettings, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestEditAccessSettings obj)
+    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestEditAccessSettings obj)
     {
-        throw new NotImplementedException();
+        await access.EditAsync(input, obj);
+        return new TBoolTrue();
     }
 }
-

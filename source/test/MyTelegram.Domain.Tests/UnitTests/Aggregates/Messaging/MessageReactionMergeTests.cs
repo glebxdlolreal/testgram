@@ -21,6 +21,26 @@ public class MessageReactionMergeTests : TestsFor<MessageAggregate>
     }
 
     [Fact]
+    public void Layer225_moderation_removes_visible_sender_only_and_preserves_stars()
+    {
+        Sut.CreateOutboxMessage(A<RequestInfo>(), A<MessageItem>());
+        var target = new Peer(PeerType.Channel, 800000000001);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [], new Reaction(UserA, null, null, IsPaid: true), 12);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserA, [
+            new Reaction(UserA, "a", null) { SendAsChannelId = target.PeerId },
+            new Reaction(UserA, null, 123) { SendAsChannelId = target.PeerId }]);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserB, [new Reaction(UserB, "a", null)]);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserB, [], moderatedPeer: new Peer(PeerType.User, UserA));
+        LastReactions().Count.ShouldBe(4);
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserB, [], moderatedPeer: target, bulk: true);
+        LastReactions().Single(r => r.IsPaid).Count.ShouldBe(12);
+        LastReactions().Single(r => !r.IsPaid).UserId.ShouldBe(UserB);
+        var count = Sut.UncommittedEvents.Count();
+        Sut.UpdateMessageReactions(A<RequestInfo>(), UserB, [], moderatedPeer: target, bulk: true);
+        Sut.UncommittedEvents.Count().ShouldBe(count);
+    }
+
+    [Fact]
     public void Reaction_by_one_user_does_not_clobber_another_users_reaction()
     {
         Sut.CreateOutboxMessage(A<RequestInfo>(), A<MessageItem>());

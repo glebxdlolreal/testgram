@@ -9,6 +9,16 @@ namespace MyTelegram.Messenger.Helpers;
 /// </summary>
 public static class BannedRightsHelper
 {
+    internal static async Task CheckReactionsAsync(IQueryProcessor queries, IChannelReadModel channel,
+        long userId, int now)
+    {
+        if (channel.CreatorId == userId || channel.AdminList?.Any(a => a.UserId == userId) == true) return;
+        var member = await queries.ProcessAsync(new GetChannelMemberByUserIdQuery(channel.ChannelId, userId));
+        if (GetEffectiveBannedRights(member, now)?.SendReactions == true ||
+            channel.DefaultBannedRights is { SendReactions: true } defaults && !defaults.IsExpired(now))
+            RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+    }
+
     /// <summary>
     /// The banned rights currently in force for the member, or <c>null</c> when the member was never
     /// restricted or the restriction has already lapsed.

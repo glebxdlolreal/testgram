@@ -59,7 +59,8 @@ public class PollClosedDomainEventHandler(
                 await PushMessageToPeerAsync(new Peer(PeerType.User, userId), userUpdates);
             }
         }
-        else if (pollReadModel.HideResultsUntilClose && creatorUserId != 0)
+        else if (creatorUserId != 0 && (pollReadModel.HideResultsUntilClose ||
+                 MyTelegram.Converters.PollResultsBuilder.CanViewStats(pollReadModel, creatorUserId)))
         {
             await PushMessageToPeerAsync(toPeer, updates, excludeUserIds: [creatorUserId]);
             var updatesForCreator = pollConverterService.ToPollUpdates(pollReadModel, [], peer: toPeer, msgId: msgId,

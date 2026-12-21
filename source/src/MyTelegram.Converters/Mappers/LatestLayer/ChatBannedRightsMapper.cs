@@ -39,6 +39,7 @@ internal sealed class ChatBannedRightsMapper
         destination.SendDocs = source.SendDocs;
         destination.SendPlain = source.SendPlain;
         destination.EditRank = source.EditRank;
+        destination.SendReactions = source.SendReactions;
         destination.UntilDate = source.UntilDate;
 
         return destination;

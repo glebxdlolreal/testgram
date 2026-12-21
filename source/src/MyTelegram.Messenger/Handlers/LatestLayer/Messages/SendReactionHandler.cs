@@ -1,6 +1,7 @@
 using EventFlow.Exceptions;
 using MyTelegram.Domain.Aggregates.UserConfig;
 using MyTelegram.Messenger.Extensions;
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Impl;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -57,6 +58,8 @@ internal sealed class SendReactionHandler(
             {
                 return null!;
             }
+            if (obj.Reaction is { Count: > 0 })
+                await BannedRightsHelper.CheckReactionsAsync(queryProcessor, membershipChannel!, input.UserId, CurrentDate);
         }
 
         var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.MsgId)) as MessageReadModel;

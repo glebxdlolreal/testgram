@@ -147,7 +147,9 @@ public class PollAggregateTests : TestsFor<PollAggregate>
             openAnswers: true,
             revotingDisabled: true,
             shuffleAnswers: true,
-            hideResultsUntilClose: true);
+            hideResultsUntilClose: true,
+            subscribersOnly: true,
+            countriesIso2: ["DE", "FR"]);
 
         var @event = Sut.UncommittedEvents.Single().AggregateEvent.ShouldBeOfType<PollCreatedEvent>();
         @event.ClosePeriod.ShouldBe(30);
@@ -156,6 +158,8 @@ public class PollAggregateTests : TestsFor<PollAggregate>
         @event.RevotingDisabled.ShouldBeTrue();
         @event.ShuffleAnswers.ShouldBeTrue();
         @event.HideResultsUntilClose.ShouldBeTrue();
+        @event.SubscribersOnly.ShouldBeTrue();
+        @event.CountriesIso2.ShouldBe(["DE", "FR"]);
     }
 
     [Fact]
@@ -357,6 +361,8 @@ public class PollAggregateTests : TestsFor<PollAggregate>
             false,
             false,
             null,
+            null,
+            false,
             null));
     }
 

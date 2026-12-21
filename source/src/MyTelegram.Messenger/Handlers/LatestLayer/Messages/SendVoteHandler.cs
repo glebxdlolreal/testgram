@@ -1,4 +1,6 @@
 using MyTelegram.Domain.Aggregates.Poll;
+using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.ActionBar;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -65,10 +67,37 @@ internal sealed class SendVoteHandler(
             RpcErrors.RpcErrors400.MessagePollClosed.ThrowRpcError();
         }
 
-        var voterPeerId = (await messageAppService.GetDefaultSendAsAsync(input.UserId, peer))?.PeerId ?? input.UserId;
+        if (obj.Options.Count > 0)
+        {
+            if (pollReadModel.CountriesIso2 is { Length: > 0 } codes)
+            {
+                var user = await queryProcessor.ProcessAsync(new GetUserByIdQuery(input.UserId));
+                var country = PhoneCountryResolver.ResolveIso2(user?.PhoneNumber);
+                if (country is null or "FT" || !codes.Contains(country))
+                    RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+            }
+            if (pollReadModel.SubscribersOnly)
+            {
+                // A forwarded copy has its own date and destination, neither determines eligibility.
+                var origin = pollReadModel.ToPeerId;
+                var originalId = await queryProcessor.ProcessAsync(new GetMessageIdByPollIdQuery(origin, pollReadModel.PollId));
+                var original = originalId.HasValue
+                    ? await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(origin, originalId.Value)) : null;
+                var member = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(origin, input.UserId));
+                if (original == null || original.PollId != pollReadModel.PollId ||
+                    !EligibleSubscriber(member, original.Date, CurrentDate))
+                    RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
+            }
+        }
+        var voterPeerId = (await messageAppService.GetDefaultSendAsAsync(input.UserId, peer, rejectInvalid: true))?.PeerId ?? input.UserId;
 
         var command = new VoteCommand(PollId.With(pollReadModel.Id), input.ToRequestInfo(), voterPeerId, obj.Options.Select(p => p).ToList());
         await commandBus.PublishAsync(command, default);
         return null!;
     }
+
+    internal static bool EligibleSubscriber(IChannelMemberReadModel? member, int posted, int now) =>
+        member is { Left: false, Kicked: false, Date: > 0 } && (long)posted - member.Date >= 86400 &&
+        !BannedRightsHelper.IsCurrentlyKicked(member, now) &&
+        (member.SubscriptionUntilDate is null or 0 || member.SubscriptionUntilDate > now);
 }

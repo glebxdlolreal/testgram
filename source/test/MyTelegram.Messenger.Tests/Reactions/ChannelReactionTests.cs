@@ -39,7 +39,7 @@ public class ChannelReactionTests
     {
         var input = Mock.Of<IRequestInput>(x => x.UserId == viewer && x.Layer == 237);
         var reaction = new Reaction(Owner, "❤", null, 123, true) { SendAsChannelId = Channel };
-        var changed = new MessageReactionsUpdatedEvent(null!, null!, [reaction], []);
+        var changed = new MessageReactionsUpdatedEvent(null!, null!, [reaction], [], null, false);
         var evt = Mock.Of<IDomainEvent<MessageAggregate, MessageId, MessageReactionsUpdatedEvent>>(
             e => e.AggregateEvent == changed);
         var message = new MessageReadModel();

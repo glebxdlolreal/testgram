@@ -1,17 +1,14 @@
 
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Schema.Bots;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <see href="https://core.telegram.org/method/bots.getAccessSettings"/>
 /// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetAccessSettingsHandler : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestGetAccessSettings, MyTelegram.Schema.Bots.IAccessSettings>, IObjectHandler
+internal sealed class GetAccessSettingsHandler(ManagedBotAccess access) : RpcResultObjectHandler<RequestGetAccessSettings, IAccessSettings>
 {
-    protected override Task<MyTelegram.Schema.Bots.IAccessSettings> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestGetAccessSettings obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IAccessSettings> HandleCoreAsync(IRequestInput input, RequestGetAccessSettings obj)
+        => access.GetAsync(input, obj.Bot);
 }
-

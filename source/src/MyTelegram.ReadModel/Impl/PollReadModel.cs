@@ -32,6 +32,9 @@ public class PollReadModel : IPollReadModel,
     public bool RevotingDisabled { get; private set; }
     public bool ShuffleAnswers { get; private set; }
     public bool HideResultsUntilClose { get; private set; }
+    public bool SubscribersOnly { get; private set; }
+    public string[]? CountriesIso2 { get; private set; }
+    public IReadOnlyList<PollVotePoint>? VoteTimeline { get; private set; }
     public virtual long? Version { get; set; }
 
     public long? CreatorUserId { get; private set; }
@@ -60,6 +63,9 @@ public class PollReadModel : IPollReadModel,
         RevotingDisabled = domainEvent.AggregateEvent.RevotingDisabled;
         ShuffleAnswers = domainEvent.AggregateEvent.ShuffleAnswers;
         HideResultsUntilClose = domainEvent.AggregateEvent.HideResultsUntilClose;
+        SubscribersOnly = domainEvent.AggregateEvent.SubscribersOnly;
+        CountriesIso2 = domainEvent.AggregateEvent.CountriesIso2;
+        VoteTimeline = [new PollVotePoint(domainEvent.Timestamp.ToUnixTimeMilliseconds(), 0)];
 
         return Task.CompletedTask;
     }
@@ -100,7 +106,24 @@ public class PollReadModel : IPollReadModel,
             }
         }
 
+        VoteTimeline = RecordTotal(VoteTimeline, domainEvent.Timestamp.ToUnixTimeMilliseconds(), TotalVoters);
         return Task.CompletedTask;
+    }
+
+    // Keep a bounded sample of actual totals, not the identities of voters. Older projections
+    // start at their first observed vote; event replay also restores the original baseline.
+    public static IReadOnlyList<PollVotePoint> RecordTotal(IReadOnlyList<PollVotePoint>? history, long time, int total)
+    {
+        if (history is not { Count: > 0 }) return [new(time, total)];
+        if (history[^1].Voters == total) return history;
+        var points = history.Count >= 512
+            ? history.Where((_, i) => i % 2 == 0 || i == history.Count - 1).ToList()
+            : history.ToList();
+        if (time <= points[^1].UnixMilliseconds)
+            points[^1] = new(points[^1].UnixMilliseconds, total);
+        else
+            points.Add(new(time, total));
+        return points;
     }
 
     public Task ApplyAsync(IReadModelContext context,

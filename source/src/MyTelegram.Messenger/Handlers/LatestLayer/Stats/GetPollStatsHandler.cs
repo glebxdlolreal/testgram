@@ -1,25 +1,31 @@
 
+using MyTelegram.Converters;
+using MyTelegram.Messenger.Services.Ai;
+using MyTelegram.Messenger.Services.Stats;
 using MyTelegram.Schema.Stats;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Stats;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <see href="https://core.telegram.org/method/stats.getPollStats"/>
 /// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetPollStatsHandler : RpcResultObjectHandler<MyTelegram.Schema.Stats.RequestGetPollStats, MyTelegram.Schema.Stats.IPollStats>, IObjectHandler
+internal sealed class GetPollStatsHandler(IAiMessageAccess access, IQueryProcessor queries, IGraphBuilder graphs)
+    : RpcResultObjectHandler<RequestGetPollStats, IPollStats>
 {
-    protected override Task<MyTelegram.Schema.Stats.IPollStats> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Stats.RequestGetPollStats obj)
+    protected override async Task<IPollStats> HandleCoreAsync(IRequestInput input, RequestGetPollStats obj)
     {
-        return Task.FromResult<IPollStats>(new TPollStats
+        var (_, messages) = await access.ReadAsync(input, obj.Peer, [obj.MsgId]);
+        var id = messages.Single().PollId;
+        var poll = id.HasValue ? await queries.ProcessAsync(new GetPollQuery(id.Value)) : null;
+        if (poll == null || !PollResultsBuilder.CanViewStats(poll, input.UserId))
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+
+        var points = poll!.VoteTimeline!;
+        var spec = new GraphSpec(GraphKind.Line, points.Select(p => p.UnixMilliseconds).ToArray(),
+            [new GraphSeries("y0", "Votes", "primary", points.Select(p => (long)p.Voters).ToArray())]);
+        return new TPollStats
         {
-            VotesGraph = new TStatsGraphError
-            {
-                Error = "Not implemented"
-            }
-        });
+            VotesGraph = await graphs.BuildInlineAsync(spec, obj.Dark, $"poll:{id}", CurrentDate)
+        };
     }
 }
-

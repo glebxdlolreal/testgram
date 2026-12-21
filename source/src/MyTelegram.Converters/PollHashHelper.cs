@@ -21,6 +21,9 @@ public static class PollHashHelper
         sb.Append(pollReadModel.TotalVoters);
         sb.Append('|');
         sb.Append(pollReadModel.Closed ? '1' : '0');
+        if (pollReadModel.SubscribersOnly) sb.Append("|subscribers");
+        if (pollReadModel.CountriesIso2 is { Length: > 0 } codes) sb.Append('|').AppendJoin(',', codes);
+        if (pollReadModel.VoteTimeline is { Count: >= 2 }) sb.Append("|stats");
 
         // Answers are ordered by option id so the hash doesn't depend on storage order.
         if (pollReadModel.AnswerVoters != null)

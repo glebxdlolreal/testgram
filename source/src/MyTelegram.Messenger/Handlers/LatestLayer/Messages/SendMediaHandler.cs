@@ -128,7 +128,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IAccessHashHelper2 hashes, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
+internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppService messageAppService, IPeerHelper peerHelper, IRandomHelper randomHelper, ICommandBus commandBus, IPrivacyAppService privacyAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IIdGenerator idGenerator, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, IBotFatherBotService botFatherBotService, IMessageEntityService messageEntityService, MyTelegram.Messenger.Services.Gifs.ISentGifProcessor sentGifProcessor, MyTelegram.Messenger.Services.Stickers.ISentStickerProcessor sentStickerProcessor, MyTelegram.Messenger.Services.Stickers.IAttachedStickerRecorder attachedStickerRecorder, IFileReferenceHelper fileReferenceHelper, IPremiumLimitGuard premiumLimitGuard, IPremiumBotService premiumBotService, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPaidMediaService paidMediaService, IAccessHashHelper2 hashes, IPaidMessagesPolicyService? paidMessagesPolicyService = null, IBlockCacheAppService? blockCacheAppService = null, MyTelegram.Messenger.Services.Bots.IBotRequestedContactStore? botRequestedContactStore = null, IAppConfigHelper? appConfigHelper = null,
+    ICountryHelper? countries = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendMedia, MyTelegram.Schema.IUpdates>
 {
     /// <summary>Official poll text fallbacks when AppConfig is unavailable.</summary>
     private const int PollQuestionMaxLength = 255;
@@ -515,6 +516,18 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
     private async Task<CreatePollCommand> PreparePollAsync(IRequestInput input, Peer toPeer, TInputMediaPoll inputMediaPoll)
     {
         var poll = inputMediaPoll.Poll;
+        var tPoll = poll as TPoll;
+        if (tPoll?.SubscribersOnly == true && toPeer.PeerType != PeerType.Channel)
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        if (tPoll?.CountriesIso2 is { } codes)
+        {
+            var limit = appConfigHelper?.GetInt32Value("poll_countries_max", 12) ?? 12;
+            if (codes.Count > limit) GiveawayExtraRpcErrors.CountriesTooMuch.ThrowRpcError();
+            var valid = countries?.GetAllCountryList().Select(c => c.Iso2).ToHashSet(StringComparer.Ordinal);
+            if (codes.Count == 0 || codes.Distinct().Count() != codes.Count ||
+                codes.Any(code => code is not { Length: 2 } || code == "FT" || valid?.Contains(code) != true))
+                GiveawayExtraRpcErrors.CountryInvalid.ThrowRpcError();
+        }
         var questionMax = appConfigHelper?.GetInt32Value("poll_question_length_max", PollQuestionMaxLength) ?? PollQuestionMaxLength;
         var answerMax = appConfigHelper?.GetInt32Value("poll_answer_length_max", PollAnswerMaxLength) ?? PollAnswerMaxLength;
         var solutionMax = appConfigHelper?.GetInt32Value("poll_solution_length_max", PollSolutionMaxLength) ?? PollSolutionMaxLength;
@@ -594,7 +607,6 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
         poll.Answers = outputAnswers;
         var attached = await PollMediaResolver.ResolveAsync(input, inputMediaPoll.AttachedMedia, mediaHelper, hashes);
         var solution = await PollMediaResolver.ResolveAsync(input, inputMediaPoll.SolutionMedia, mediaHelper, hashes);
-        var tPoll = poll as TPoll;
         return new CreatePollCommand(PollId.Create(poll.Id), toPeer, poll.Id, poll.MultipleChoice, poll.Quiz, poll.PublicVoters,
             poll.Question.Text, answers, inputMediaPoll.CorrectAnswers?.Select(p => p.ToString()).ToList(),
             inputMediaPoll.Solution, solutionEntities, questionEntities, input.UserId,
@@ -605,6 +617,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             tPoll?.ShuffleAnswers ?? false,
             tPoll?.HideResultsUntilClose ?? false,
             answersMax,
-            closePeriodMax, attached.ToBytes(), solution.ToBytes());
+            closePeriodMax, attached.ToBytes(), solution.ToBytes(),
+            tPoll?.SubscribersOnly ?? false, tPoll?.CountriesIso2?.ToArray());
     }
 }

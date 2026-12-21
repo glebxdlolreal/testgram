@@ -2,16 +2,14 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <see href="https://core.telegram.org/method/messages.deleteParticipantReactions"/>
 /// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class DeleteParticipantReactionsHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestDeleteParticipantReactions, IBool>, IObjectHandler
+internal sealed class DeleteParticipantReactionsHandler(ReactionModerationService moderation)
+    : RpcResultObjectHandler<RequestDeleteParticipantReactions, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestDeleteParticipantReactions obj)
+    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestDeleteParticipantReactions obj)
     {
-        return Task.FromResult<IBool>(new TBoolTrue());
+        await moderation.RemoveAsync(input, obj.Peer, obj.Participant, null);
+        return new TBoolTrue();
     }
 }
-

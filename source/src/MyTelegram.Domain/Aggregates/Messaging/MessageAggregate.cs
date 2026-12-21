@@ -60,12 +60,18 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
 
     [DoNotInheritRequestCommand]
     public void UpdateMessageReactions(RequestInfo requestInfo, long senderUserId, List<Reaction> senderReactions,
-        Reaction? paid = null, int? settledCount = null)
+        Reaction? paid = null, int? settledCount = null, Peer? moderatedPeer = null, bool bulk = false)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         var oldReactions = Reaction.CompactPaid(_state.RecentReactions);
         List<Reaction> reactions;
-        if (paid == null)
+        if (moderatedPeer != null)
+        {
+            // Moderate the public identity, never the private owner of a send-as or a settled payment.
+            reactions = oldReactions.Where(r => r.IsPaid || r.GetVisiblePeer() != moderatedPeer).ToList();
+            if (bulk && reactions.Count == oldReactions.Count) return;
+        }
+        else if (paid == null)
         {
             reactions = oldReactions.Where(r => r.UserId != senderUserId || r.IsPaid).ToList();
             reactions.AddRange(senderReactions.Where(r => !r.IsPaid));
@@ -85,7 +91,7 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
             }
         }
 
-        Emit(new MessageReactionsUpdatedEvent(requestInfo, _state.MessageItem, reactions, oldReactions));
+        Emit(new MessageReactionsUpdatedEvent(requestInfo, _state.MessageItem, reactions, oldReactions, moderatedPeer, bulk));
     }
 
     /// <summary>

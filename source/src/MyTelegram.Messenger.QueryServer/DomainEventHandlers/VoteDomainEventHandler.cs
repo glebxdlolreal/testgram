@@ -65,7 +65,8 @@ public class VoteDomainEventHandler(
             selfUpdates,
             excludeAuthKeyId);
 
-        var sendCreatorResultsSeparately = (pollReadModel.HideResultsUntilClose || pollReadModel.PublicVoters) &&
+        var sendCreatorResultsSeparately = (pollReadModel.HideResultsUntilClose || pollReadModel.PublicVoters ||
+                                            MyTelegram.Converters.PollResultsBuilder.CanViewStats(pollReadModel, creatorUserId)) &&
                                            creatorUserId != 0 &&
                                            creatorUserId != voterUserId;
 

@@ -56,6 +56,7 @@ internal sealed class SendPaidReactionHandler(
         if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channelReadModel!))
             return null!;
 
+        await BannedRightsHelper.CheckReactionsAsync(queryProcessor, channelReadModel!, input.UserId, CurrentDate);
         if (!channelReadModel!.PaidReactionsEnabled)
             RpcErrors.RpcErrors400.ReactionsCountInvalid.ThrowRpcError();
 

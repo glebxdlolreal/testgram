@@ -50,6 +50,8 @@ internal sealed class PollMapper
         destination.RevotingDisabled = source.RevotingDisabled;
         destination.ShuffleAnswers = source.ShuffleAnswers;
         destination.HideResultsUntilClose = source.HideResultsUntilClose;
+        destination.SubscribersOnly = source.SubscribersOnly;
+        destination.CountriesIso2 = source.CountriesIso2 is { Length: > 0 } codes ? [.. codes] : null;
         destination.Hash = PollHashHelper.ComputeHash(source);
 
         return destination;

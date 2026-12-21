@@ -124,6 +124,7 @@ public class ChatBannedRights
     ///     Forbids the user from changing their own admin rank (title).
     /// </summary>
     public bool EditRank { get; set; }
+    public bool SendReactions { get; set; }
 
     //public BitArray Flags { get; init; } = new(32);
     public bool ViewMessages { get; set; }
@@ -186,6 +187,7 @@ public class ChatBannedRights
             flags[26],
             untilDate
         );
+        rights.SendReactions = flags[27];
         return rights;
     }
 
@@ -242,6 +244,7 @@ public class ChatBannedRights
         if (SendPlain) flag[25] = true;
 
         if (EditRank) flag[26] = true;
+        if (SendReactions) flag[27] = true;
 
         return flag;
     }

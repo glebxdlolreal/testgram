@@ -8,6 +8,10 @@ namespace MyTelegram.Converters;
 /// </summary>
 public static class PollResultsBuilder
 {
+    public static bool CanViewStats(IPollReadModel poll, long userId) =>
+        userId > 0 && poll.CreatorUserId == userId && poll.VoteTimeline is { Count: >= 2 } points &&
+        points.Any(point => point.Voters > 0);
+
     /// <summary>
     /// Fills in the per-answer tallies, chosen flags and recent voters.
     /// </summary>
@@ -28,6 +32,7 @@ public static class PollResultsBuilder
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var closed = pollReadModel.Closed || (pollReadModel.CloseDate > 0 && pollReadModel.CloseDate <= now);
         var isCreator = selfUserId != 0 && pollReadModel.CreatorUserId == selfUserId;
+        pollResults.CanViewStats = CanViewStats(pollReadModel, selfUserId);
         var voted = chosenOptions.Count > 0;
 
         // hide_results_until_close keeps the tallies secret while voting is open. The

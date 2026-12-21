@@ -257,6 +257,9 @@ public class PollResultsBuilderTests
 
     private sealed class FakePollReadModel : IPollReadModel
     {
+        public bool SubscribersOnly => false;
+        public string[]? CountriesIso2 => null;
+        public IReadOnlyList<PollVotePoint>? VoteTimeline => null;
         public string Id { get; init; } = "poll-1001";
         public long ToPeerId { get; init; }
         public long PollId { get; init; }

@@ -28,4 +28,9 @@ public interface IPollReadModel : IReadModel
     bool RevotingDisabled { get; }
     bool ShuffleAnswers { get; }
     bool HideResultsUntilClose { get; }
+    bool SubscribersOnly { get; }
+    string[]? CountriesIso2 { get; }
+    IReadOnlyList<PollVotePoint>? VoteTimeline { get; }
 }
+
+public sealed record PollVotePoint(long UnixMilliseconds, int Voters);

@@ -93,6 +93,7 @@ public static class Extension
             SendDocs = source.SendDocs,
             SendPlain = source.SendPlain,
             EditRank = source.EditRank,
+            SendReactions = source.SendReactions,
             UntilDate = source.UntilDate
         };
     }
