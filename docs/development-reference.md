@@ -322,6 +322,15 @@ Inline rich previews resolve attachments with the bot's access hashes. Selection
 the querying user and checks `rich_message_posting` again via `StoreAsync` before dispatching the
 resolved body. The optional rich payload follows the inline ID in `SendWebViewMessageCommandEvent`.
 
+### Layer 228 compatibility
+
+Layer 228 clients are decoded by the schema-driven gateway and dispatched to the canonical Layer
+237 handlers. Keep the final Layer 228 schema pinned by `Layer228Tests`: its chat-join webview result
+contains `bot_id`, `query_id`, and `users`; `messages.searchGlobal` carries an optional community;
+and `channels.getAdminedPublicChannels` carries `for_community_peer`. The preview-only
+`ephemeral_receiver_bot_id` field is absent from the final schema, and `ephemeral.editMessage` first
+appears in Layer 229. Do not edit generated schema files to add another Layer 228 copy.
+
 ## MongoDB
 
 | Collection | Purpose | Key fields |
