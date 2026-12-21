@@ -388,6 +388,44 @@ public class BoostServiceAndHandlersTests
     }
 
     [RequiresMongoDbFact]
+    public async Task GetBoostsStatus_guest_requires_a_live_public_discussion_link()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var group = MockChannel(ChannelIdVal, broadcast: false, username: null);
+        var source = MockChannel(ChannelIdVal2);
+        Mock.Get(group).SetupGet(x => x.LinkedChatId).Returns(ChannelIdVal2);
+        Mock.Get(source).SetupGet(x => x.LinkedChatId).Returns(ChannelIdVal);
+        var channels = new Mock<IChannelAppService>();
+        channels.Setup(x => x.GetAsync((long?)ChannelIdVal)).ReturnsAsync(group);
+        channels.Setup(x => x.GetAsync((long?)ChannelIdVal2)).ReturnsAsync(source);
+        var queries = new Mock<IQueryProcessor>();
+        var handler = new GetBoostsStatusHandler(mongo.Database, new PeerHelper(),
+            Mock.Of<IAccessHashHelper2>(), channels.Object,
+            new BoostLevelCalculator(mongo.Database, new AppConfigHelper()), queries.Object);
+        var request = new RequestGetBoostsStatus { Peer = new TInputPeerChannel { ChannelId = ChannelIdVal } };
+
+        var status = Unwrap<TBoostsStatus>(await handler.HandleAsync(RequestInput(UserB), request));
+        status.GiftBoosts.ShouldBeNull();
+        status.PremiumAudience.ShouldBeNull();
+
+        async Task ExpectPrivate()
+        {
+            var error = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(RequestInput(UserB), request));
+            error.RpcError.Message.ShouldBe("CHANNEL_PRIVATE");
+        }
+
+        Mock.Get(source).SetupGet(x => x.LinkedChatId).Returns((long?)null);
+        await ExpectPrivate();
+        Mock.Get(source).SetupGet(x => x.LinkedChatId).Returns(ChannelIdVal);
+        Mock.Get(source).SetupGet(x => x.UserName).Returns((string?)null);
+        await ExpectPrivate();
+        Mock.Get(source).SetupGet(x => x.UserName).Returns("publicchannel");
+        queries.Setup(x => x.ProcessAsync(new GetChannelMemberByUserIdQuery(ChannelIdVal, UserB), default))
+            .ReturnsAsync(Mock.Of<IChannelMemberReadModel>(x => x.Kicked));
+        await ExpectPrivate();
+    }
+
+    [RequiresMongoDbFact]
     public async Task GetBoostsStatus_respects_admin_visibility_and_max_level_null_next_level()
     {
         using var mongo = EmbeddedMongoServer.Start();
@@ -446,7 +484,8 @@ public class BoostServiceAndHandlersTests
             new PeerHelper(),
             Mock.Of<IAccessHashHelper2>(),
             chApp.Object,
-            calc);
+            calc,
+            Mock.Of<IQueryProcessor>());
 
         // Non-admin viewer (UserB): admin-only fields MUST be null
         var nonAdminStatus = Unwrap<TBoostsStatus>(await handler.HandleAsync(RequestInput(UserB), new RequestGetBoostsStatus

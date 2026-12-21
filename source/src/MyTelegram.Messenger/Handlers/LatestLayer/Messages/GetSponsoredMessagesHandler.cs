@@ -1,6 +1,8 @@
 using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Documents;
 
+using MyTelegram.Messenger.Services.Channels;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
 /// Get a list of <a href="https://corefork.telegram.org/api/sponsored-messages">sponsored messages for a peer, see here »</a> for more info.
@@ -76,14 +78,8 @@ internal sealed class GetSponsoredMessagesHandler(
                 var isPrivate = string.IsNullOrEmpty(channel.UserName);
                 var member = await queryProcessor.ProcessAsync(
                     new GetChannelMemberByUserIdQuery(peer.PeerId, input.UserId));
-                if (isPrivate)
-                {
-                    if (member == null || member.Left || member.Kicked)
-                    {
-                        RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
-                    }
-                }
-                else if (member?.Kicked == true)
+                if (member?.Kicked == true ||
+                    (isPrivate && member is not { Left: false } && !await channelAppService.IsPublicDiscussionAsync(channel)))
                 {
                     RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
                 }

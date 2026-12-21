@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Boosts;
+using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Premium;
 
@@ -24,6 +25,7 @@ internal sealed class GetBoostsStatusHandler(
     IAccessHashHelper2 accessHashHelper2,
     IChannelAppService channelAppService,
     IBoostLevelCalculator boostLevelCalculator,
+    IQueryProcessor queryProcessor,
     IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : RpcResultObjectHandler<RequestGetBoostsStatus, IBoostsStatus>
 {
@@ -50,10 +52,14 @@ internal sealed class GetBoostsStatusHandler(
         }
 
         var activeUsername = channel.Usernames?.FirstOrDefault(u => u.Active)?.Username ?? channel.UserName;
-        var hasPublicUsername = !string.IsNullOrEmpty(activeUsername);
-        if (!hasPublicUsername && !await channelAppService.IsChannelMemberAsync(input.UserId, channelId))
+        if (string.IsNullOrEmpty(activeUsername))
         {
-            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+            var member = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
+            if (member?.Kicked == true ||
+                (member is not { Left: false } && !await channelAppService.IsPublicDiscussionAsync(channel)))
+            {
+                RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+            }
         }
 
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
