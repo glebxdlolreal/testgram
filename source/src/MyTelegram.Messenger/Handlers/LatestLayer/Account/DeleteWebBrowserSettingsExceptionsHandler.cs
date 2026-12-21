@@ -1,17 +1,10 @@
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class DeleteWebBrowserSettingsExceptionsHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestDeleteWebBrowserSettingsExceptions, MyTelegram.Schema.Account.IWebBrowserSettings>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/account.deleteWebBrowserSettingsExceptions</summary>
+internal sealed class DeleteWebBrowserSettingsExceptionsHandler(Services.WebBrowserSettingsService browser)
+    : RpcResultObjectHandler<RequestDeleteWebBrowserSettingsExceptions, IWebBrowserSettings>
 {
-    protected override Task<MyTelegram.Schema.Account.IWebBrowserSettings> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestDeleteWebBrowserSettingsExceptions obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override async Task<IWebBrowserSettings> HandleCoreAsync(IRequestInput input, RequestDeleteWebBrowserSettingsExceptions obj)
+        => (await browser.ChangeAsync(input, state => state.Clear())).Settings;
 }
-

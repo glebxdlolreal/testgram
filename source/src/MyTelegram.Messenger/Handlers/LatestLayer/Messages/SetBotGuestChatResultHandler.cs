@@ -13,7 +13,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class SetBotGuestChatResultHandler(GuestChatService guests, IInlineBotMessageStore store,
     IOptions<MyTelegramMessengerServerOptions> options, IEventBus events, IInlineResultMediaResolver resolver,
-    IMessageEntityService entities, IMediaHelper mediaHelper, IAppConfigHelper config)
+    IMessageEntityService entities, IMediaHelper mediaHelper, IAppConfigHelper config, Services.Ai.IRichMessageService richMessages)
     : RpcResultObjectHandler<RequestSetBotGuestChatResult, IInputBotInlineMessageID>
 {
     protected override async Task<IInputBotInlineMessageID> HandleCoreAsync(IRequestInput input, RequestSetBotGuestChatResult obj)
@@ -21,14 +21,11 @@ internal sealed class SetBotGuestChatResultHandler(GuestChatService guests, IInl
         if (!BotCommunication.IsBot(input.UserId)) new RpcError(400, "USER_BOT_REQUIRED").ThrowRpcError();
         var request = await guests.ConsumeAsync(input.UserId, obj.QueryId);
         var peer = new Peer(request.Type, request.Target);
-        var result = InlineResultConverter.ToBotInlineMessage(SendInlineBotResultHandler.GetSendMessage(obj.Result));
-        var media = await resolver.ResolveSendMediaAsync(input.UserId, obj.Result, input.Layer);
-        var text = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
-            ? string.Empty : InlineResultConverter.GetMessageText(result);
-        if (media == null && string.IsNullOrWhiteSpace(text)) RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
+        var (text, entitiesList, markup, media, rich) = await InlineResultConverter.ResolveSendAsync(
+            input, input.UserId, obj.Result, richMessages, resolver);
+        if (rich == null && media == null && string.IsNullOrWhiteSpace(text)) RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
         if (text.Length > config.GetInt32Value("message_length_max", 4096)) RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
-        var formatting = await entities.ProcessAsync(text, InlineResultConverter.GetMessageEntities(result), peer, MessageEntityProcessingOptions.ValidateOnly);
-        var markup = InlineResultConverter.GetReplyMarkup(result);
+        var formatting = await entities.ProcessAsync(text, entitiesList, peer, MessageEntityProcessingOptions.ValidateOnly);
         var owner = request.Type == PeerType.Channel ? request.Target : request.User;
         var identifier = await store.RegisterAsync(input.UserId, owner, request.Type, request.Target, -1, request.User,
             CurrentDate, options.Value.ThisDcId);
@@ -37,8 +34,7 @@ internal sealed class SetBotGuestChatResultHandler(GuestChatService guests, IInl
             media == null ? MessageType.Text : mediaHelper.GeMessageType(media),
             EntitiesBytes: formatting.Entities?.ToBytes(), MediaBytes: media?.ToBytes(), ReplyMarkupBytes: markup?.ToBytes(),
             InputReplyToBytes: new TInputReplyToMessage { ReplyToMsgId = request.MessageId }.ToBytes(),
-            ViaBotId: input.UserId, GuestInlineId: identifier.Id));
+            ViaBotId: input.UserId, GuestInlineId: identifier.Id, RichMessage: rich));
         return identifier;
     }
 }
-

@@ -23,6 +23,8 @@ internal sealed class UpdateConnectedBotHandler(
     IUserConverterService userConverterService,
     IBusinessConnectionStore connectionStore,
     IBusinessRecipientsReader recipientsReader,
+    IQueryProcessor queries,
+    IObjectMessageSender sender,
     IBusinessBotNotifier notifier)
     : RpcResultObjectHandler<RequestUpdateConnectedBot, IUpdates>
 {
@@ -75,8 +77,11 @@ internal sealed class UpdateConnectedBotHandler(
         var rights = obj.Rights != null
             ? BusinessBotRightsItem.From(obj.Rights)
             : sameBot ? existing!.Rights : BusinessBotRightsItem.None;
+        var device = sameBot ? null : await queries.ProcessAsync(new GetDeviceByAuthKeyIdQuery(input.PermAuthKeyId));
         var connection = new BusinessConnection(userId, botId, connectionStore.NewConnectionId(), recipientsItem,
-            exclude, rights, sameBot ? existing!.Date : CurrentDate);
+            exclude, rights, sameBot ? existing!.Date : CurrentDate,
+            sameBot ? existing!.Device : device?.DeviceModel ?? input.DeviceType.ToString(),
+            sameBot ? existing!.Location : input.ClientIp, sameBot && existing!.Confirmed);
 
         await connectionStore.SaveAsync(connection);
         if (existing != null && !sameBot)
@@ -86,11 +91,25 @@ internal sealed class UpdateConnectedBotHandler(
         }
 
         await notifier.NotifyConnectionAsync(connection, false);
+        if (!sameBot) await PushReviewAsync(input, connection);
 
         return await ResultAsync(input, botId);
     }
 
-    private async Task<IUpdates> ResultAsync(IRequestInput input, long botId)
+    private async Task PushReviewAsync(IRequestInput input, BusinessConnection connection)
+    {
+        var updates = await ResultAsync(input, connection.BotId);
+        updates.Updates.Add(new TUpdateNewBotConnection
+        {
+            BotId = connection.BotId, Confirmed = false,
+            Date = connection.Date,
+            Device = connection.Device ?? string.Empty,
+            Location = connection.Location ?? string.Empty
+        });
+        await sender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates, excludeAuthKeyId: input.PermAuthKeyId);
+    }
+
+    private async Task<TUpdates> ResultAsync(IRequestInput input, long botId)
     {
         var bot = await userConverterService.GetUserAsync(input, botId);
         return new TUpdates

@@ -17,6 +17,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✖] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class SavePreparedInlineMessageHandler(
+    Services.Ai.IRichMessageService richMessages,
+    IAccessHashHelper2 hashes,
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSavePreparedInlineMessage, MyTelegram.Schema.Messages.IBotPreparedInlineMessage>
 {
@@ -39,6 +41,7 @@ internal sealed class SavePreparedInlineMessageHandler(
             return null!;
         }
 
+        await hashes.CheckAccessHashAsync(input, inputUser);
         var targetUser = await queryProcessor.ProcessAsync(new GetUserByIdQuery(inputUser.UserId));
         if (targetUser == null || targetUser.IsDeleted == true)
         {
@@ -47,17 +50,19 @@ internal sealed class SavePreparedInlineMessageHandler(
 
         // inputBotInlineMessageGame is only valid inside inputBotInlineResultGame.
         if (obj.Result is not TInputBotInlineResultGame &&
-            GetSendMessage(obj.Result) is TInputBotInlineMessageGame)
+            obj.Result.SendMessage is TInputBotInlineMessageGame)
         {
             RpcErrors.RpcErrors400.SendMessageGameInvalid.ThrowRpcError();
         }
 
-        var resultId = GetResultId(obj.Result);
+        var resultId = obj.Result.Id;
         if (string.IsNullOrEmpty(resultId) || resultId.Length > 64)
         {
             RpcErrors.RpcErrors400.ResultIdInvalid.ThrowRpcError();
         }
 
+        var rich = obj.Result.SendMessage is TInputBotInlineMessageRichMessage message
+            ? await richMessages.ResolveAsync(input, message.RichMessage) : null;
         var id = Guid.NewGuid().ToString("N");
         var expireDate = DateTime.UtcNow.Add(Retention).ToTimestamp();
 
@@ -68,6 +73,7 @@ internal sealed class SavePreparedInlineMessageHandler(
             ["bot_id"] = input.UserId,
             ["user_id"] = inputUser.UserId,
             ["result"] = obj.Result.ToBytes(),
+            ["rich_message"] = rich?.ToBytes() ?? Array.Empty<byte>(),
             ["peer_types"] = obj.PeerTypes?.ToBytes() ?? Array.Empty<byte>(),
             ["created_at"] = DateTime.UtcNow.ToTimestamp(),
             ["expire_date"] = expireDate
@@ -77,30 +83,6 @@ internal sealed class SavePreparedInlineMessageHandler(
         {
             Id = id,
             ExpireDate = expireDate
-        };
-    }
-
-    private static string? GetResultId(IInputBotInlineResult result)
-    {
-        return result switch
-        {
-            TInputBotInlineResult r => r.Id,
-            TInputBotInlineResultPhoto r => r.Id,
-            TInputBotInlineResultDocument r => r.Id,
-            TInputBotInlineResultGame r => r.Id,
-            _ => null
-        };
-    }
-
-    private static IInputBotInlineMessage? GetSendMessage(IInputBotInlineResult result)
-    {
-        return result switch
-        {
-            TInputBotInlineResult r => r.SendMessage,
-            TInputBotInlineResultPhoto r => r.SendMessage,
-            TInputBotInlineResultDocument r => r.SendMessage,
-            TInputBotInlineResultGame r => r.SendMessage,
-            _ => null
         };
     }
 }

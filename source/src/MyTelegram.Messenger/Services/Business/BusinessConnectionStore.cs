@@ -53,7 +53,10 @@ public record BusinessConnection(
     BusinessRecipientsItem Recipients,
     List<long> ExcludeUserIds,
     BusinessBotRightsItem Rights,
-    int Date);
+    int Date,
+    string? Device = null,
+    string? Location = null,
+    bool Confirmed = true);
 
 public interface IBusinessConnectionStore
 {
@@ -63,6 +66,7 @@ public interface IBusinessConnectionStore
 
     /// <summary>Stores the account's connection, replacing any other bot it had.</summary>
     Task SaveAsync(BusinessConnection connection);
+    Task<bool> ConfirmAsync(long userId, long botId, string connectionId);
 
     Task DeleteAsync(long userId);
     Task<bool> IsPausedAsync(long userId, long peerId);
@@ -127,6 +131,9 @@ public sealed class BusinessConnectionStore(IMongoDatabase mongoDatabase, IQuery
             Builders<BsonDocument>.Update
                 .Set("ConnectionId", connection.ConnectionId)
                 .Set("Date", connection.Date)
+                .SetOnInsert("Device", connection.Device)
+                .SetOnInsert("Location", connection.Location)
+                .SetOnInsert("Confirmed", connection.Confirmed)
                 .Set("Recipients", new BsonDocument
                 {
                     ["ExistingChats"] = r.ExistingChats,
@@ -157,6 +164,15 @@ public sealed class BusinessConnectionStore(IMongoDatabase mongoDatabase, IQuery
                 .Set("UpdatedAt", now)
                 .SetOnInsert("CreatedAt", now),
             new UpdateOptions { IsUpsert = true });
+    }
+
+    public async Task<bool> ConfirmAsync(long userId, long botId, string connectionId)
+    {
+        var result = await Collection.UpdateOneAsync(new BsonDocument
+        {
+            ["UserId"] = userId, ["BotId"] = botId, ["ConnectionId"] = connectionId
+        }, Builders<BsonDocument>.Update.Set("Confirmed", true));
+        return result.MatchedCount == 1;
     }
 
     public Task DeleteAsync(long userId) =>
@@ -242,6 +258,9 @@ public sealed class BusinessConnectionStore(IMongoDatabase mongoDatabase, IQuery
                 B(rights, "EditProfilePhoto"), B(rights, "EditUsername"), B(rights, "ViewGifts"),
                 B(rights, "SellGifts"), B(rights, "ChangeGiftSettings"), B(rights, "TransferAndUpgradeGifts"),
                 B(rights, "TransferStars"), B(rights, "ManageStories")),
-            date);
+            date,
+            document.GetValue("Device", BsonNull.Value) is BsonString device ? device.Value : null,
+            document.GetValue("Location", BsonNull.Value) is BsonString location ? location.Value : null,
+            document.GetValue("Confirmed", true) != false);
     }
 }

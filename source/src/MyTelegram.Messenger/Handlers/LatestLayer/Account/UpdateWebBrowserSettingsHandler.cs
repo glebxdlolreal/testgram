@@ -1,23 +1,20 @@
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class UpdateWebBrowserSettingsHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestUpdateWebBrowserSettings, MyTelegram.Schema.Account.IWebBrowserSettings>
+/// <summary>See https://core.telegram.org/method/account.updateWebBrowserSettings</summary>
+internal sealed class UpdateWebBrowserSettingsHandler(Services.WebBrowserSettingsService browser)
+    : RpcResultObjectHandler<RequestUpdateWebBrowserSettings, IWebBrowserSettings>
 {
-    protected override async Task<MyTelegram.Schema.Account.IWebBrowserSettings> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestUpdateWebBrowserSettings obj)
+    protected override async Task<IWebBrowserSettings> HandleCoreAsync(IRequestInput input, RequestUpdateWebBrowserSettings obj)
     {
-        return new TWebBrowserSettings
+        return (await browser.ChangeAsync(input, state =>
         {
-            DisplayCloseButton = obj.DisplayCloseButton,
-            ExternalExceptions = [],
-            InappExceptions = [],
-            OpenExternalBrowser = obj.OpenExternalBrowser
-        };
+            state.External = obj.OpenExternalBrowser;
+            state.CloseButton = obj.DisplayCloseButton;
+            return [new TUpdateWebBrowserSettings
+            {
+                OpenExternalBrowser = state.External, DisplayCloseButton = state.CloseButton
+            }];
+        })).Settings;
     }
 }
-

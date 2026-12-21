@@ -6,6 +6,7 @@ namespace MyTelegram.Messenger.Services.Ai;
 internal interface IRichMessageService
 {
     Task<StoredRichMessage> StoreAsync(IRequestInput input, IInputRichMessage value);
+    Task<StoredRichMessage> StoreAsync(IRequestInput input, TRichMessage resolved);
     Task<TRichMessage> ResolveAsync(IRequestInput input, IInputRichMessage value);
 }
 
@@ -14,6 +15,19 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
     : IRichMessageService, ITransientDependency
 {
     public async Task<StoredRichMessage> StoreAsync(IRequestInput input, IInputRichMessage value)
+    {
+        await EnsurePostingAsync(input);
+        return Encode(input, await ResolveAsync(input, value));
+    }
+
+    // Inline previews were resolved with the bot's file access hashes, not the selecting user's.
+    public async Task<StoredRichMessage> StoreAsync(IRequestInput input, TRichMessage resolved)
+    {
+        await EnsurePostingAsync(input);
+        return Encode(input, resolved);
+    }
+
+    private async Task EnsurePostingAsync(IRequestInput input)
     {
         // Only publication requires this permission. Drafts, translation and AI use ResolveAsync directly.
         switch (config.GetStringValue("rich_message_posting", "disabled"))
@@ -29,8 +43,11 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
                 RpcErrors.RpcErrors403.ChatWriteForbidden.ThrowRpcError();
                 break;
         }
+    }
 
-        var bytes = (await ResolveAsync(input, value)).ToBytes()!;
+    private StoredRichMessage Encode(IRequestInput input, TRichMessage resolved)
+    {
+        var bytes = resolved.ToBytes()!;
         return encryption.IsEnabled
             ? new StoredRichMessage(encryption.Encrypt(input.UserId, Convert.ToBase64String(bytes)), input.UserId)
             : new StoredRichMessage(bytes);
@@ -82,7 +99,7 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
         var maxLength = config.GetInt32Value("rich_message_length_limit", 32768);
         var maxTableColumns = config.GetInt32Value("rich_message_max_table_cols", 20);
         var maxMedia = config.GetInt32Value("rich_message_max_media", 50);
-        foreach (var block in blocks) Inspect(block, 1);
+        InspectBlocks(blocks, 1);
         if (photoRefs.Count + docRefs.Count + emojiIds.Count > maxMedia) throw RichMarkup.Invalid();
 
         var storedDocs = await documents.GetAsync(docIds.Union(emojiIds).ToArray());
@@ -132,12 +149,37 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
             return RichMarkup.Parse(content, markdown, files);
         }
 
-        void Inspect(object node, int depth)
+        void InspectBlocks(TVector<IPageBlock> items, int depth)
+        {
+            for (var i = 0; i < items.Count; i++)
+            {
+                items[i] = ResolveBlock(items[i]);
+                Inspect(items[i], depth);
+            }
+        }
+
+        static IPageBlock ResolveBlock(IPageBlock block)
+        {
+            if (block is not TInputPageBlockMap map) return block;
+            if (map.Geo is not TInputGeoPoint point ||
+                !double.IsFinite(point.Lat) || !double.IsFinite(point.Long) ||
+                Math.Abs(point.Lat) > 90 || Math.Abs(point.Long) > 180 ||
+                map.W <= 0 || map.H <= 0 || map.Zoom < 0)
+                throw RichMarkup.Invalid();
+            return new TPageBlockMap
+            {
+                Geo = new TGeoPoint { Lat = point.Lat, Long = point.Long, AccuracyRadius = point.AccuracyRadius },
+                Zoom = map.Zoom, W = map.W, H = map.H, Caption = map.Caption
+            };
+        }
+
+        void Inspect(object node, int depth, bool link = true)
         {
             if (depth > maxDepth || count > maxBlocks || length > maxLength) throw RichMarkup.Invalid();
             if (node is IPageBlock && ++count > maxBlocks) throw RichMarkup.Invalid();
             switch (node)
             {
+                case TPageBlockCover cover: cover.Cover = ResolveBlock(cover.Cover); break;
                 case TPageTableRow row when row.Cells.Sum(cell => (long)Math.Max(1, cell.Colspan ?? 1)) > maxTableColumns:
                 case TPageBlockPhoto p when !photoIds.Contains(p.PhotoId):
                 case TPageBlockDocument d when !docIds.Contains(d.DocumentId):
@@ -152,6 +194,11 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
                 case TPageBlockEmbed or TPageBlockEmbedPost or TPageBlockChannel or TPageBlockRelatedArticles or TPageBlockUnsupported:
                     throw RichMarkup.Invalid();
             }
+            // Explicit links, entities and code are opaque even when nested in other formatting.
+            link = link && !value.Noautolink && node is not (TPageBlockPreformatted or TTextFixed
+                or TTextUrl or TTextPhone or TTextEmail or TTextDate or TTextMentionName or TTextMention
+                or TTextAutoUrl or TTextAutoEmail or TTextAutoPhone or TTextHashtag or TTextCashtag
+                or TTextBankCard or TTextBotCommand or TTextTonAddress);
             foreach (var property in node.GetType().GetProperties())
             {
                 switch (property.GetValue(node))
@@ -160,10 +207,25 @@ internal sealed class RichMessageService(IDocumentReader documents, IQueryProces
                         length += s.Length;
                         if (length > maxLength) throw RichMarkup.Invalid();
                         break;
-                    case IEnumerable list:
-                        foreach (var child in list.OfType<IObject>()) Inspect(child, depth + 1);
+                    case TVector<IPageBlock> children:
+                        InspectBlocks(children, depth + 1);
                         break;
-                    case IObject child: Inspect(child, depth + 1); break;
+                    case TVector<IRichText> texts:
+                        for (var i = 0; i < texts.Count; i++)
+                        {
+                            Inspect(texts[i], depth + 1, link);
+                            if (link && texts[i] is TTextPlain plain)
+                                texts[i] = RichMarkup.AutoLink(plain);
+                        }
+                        break;
+                    case TTextPlain plain when link && property.PropertyType == typeof(IRichText):
+                        Inspect(plain, depth + 1);
+                        property.SetValue(node, RichMarkup.AutoLink(plain));
+                        break;
+                    case IEnumerable list:
+                        foreach (var child in list.OfType<IObject>()) Inspect(child, depth + 1, link);
+                        break;
+                    case IObject child: Inspect(child, depth + 1, link); break;
                 }
             }
         }

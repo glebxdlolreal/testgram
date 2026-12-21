@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
 
@@ -33,6 +34,9 @@ internal sealed class SendInlineBotResultHandler(
     IBoostService boostService,
     IBlockCacheAppService blockCacheAppService,
     IEventBus eventBus,
+    IRichMessageService richMessages,
+    IAccessHashHelper2 hashes,
+    IFromMessagePeerResolver contexts,
     IInlineBotMessageStore? inlineBotMessageStore = null,
     IOptions<MyTelegramMessengerServerOptions>? serverOptions = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
@@ -51,7 +55,7 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         var stored = await mongoDatabase.GetCollection<BsonDocument>(ResultsCollection)
-            .Find(Builders<BsonDocument>.Filter.Eq("query_id", obj.QueryId))
+            .Find(new BsonDocument { ["query_id"] = obj.QueryId, ["user_id"] = input.UserId })
             .FirstOrDefaultAsync();
 
         if (stored == null)
@@ -63,12 +67,12 @@ internal sealed class SendInlineBotResultHandler(
         if (expiresAt > 0 && expiresAt < DateTime.UtcNow.ToTimestamp())
         {
             await mongoDatabase.GetCollection<BsonDocument>(ResultsCollection)
-                .DeleteOneAsync(Builders<BsonDocument>.Filter.Eq("query_id", obj.QueryId));
+                .DeleteOneAsync(new BsonDocument("_id", stored!["_id"]));
             RpcErrors.RpcErrors400.InlineResultExpired.ThrowRpcError();
         }
 
         var inputResults = ReadObject<TVector<IInputBotInlineResult>>(stored!, "input_results");
-        var selected = FindResult(inputResults, obj.Id);
+        var selected = inputResults?.FirstOrDefault(r => r.Id == obj.Id);
         if (selected == null)
         {
             RpcErrors.RpcErrors400.ResultIdInvalid.ThrowRpcError();
@@ -76,7 +80,7 @@ internal sealed class SendInlineBotResultHandler(
 
         var botId = GetInt64(stored!, "bot_id");
         await BotCommunication.CheckAccessAsync(mongoDatabase, botId, input.UserId);
-        var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        var peer = await AiMessageAccess.ResolvePeerAsync(input, obj.Peer, peerHelper, hashes, contexts);
         if (peer.PeerType == PeerType.User && peer.PeerId != input.UserId)
         {
             if (await blockCacheAppService.IsBlockedAsync(peer.PeerId, input.UserId))
@@ -97,15 +101,17 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         await CheckSendInlineRightAsync(input.UserId, peer);
-        var sendMessage = InlineResultConverter.ToBotInlineMessage(GetSendMessage(selected!));
-
-        // The media the result stands for (document, photo, Tenor GIF, geo, venue, or contact).
-        var media = await mediaResolver.ResolveSendMediaAsync(input.UserId, selected!, input.Layer);
-        var messageText = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
-            ? string.Empty
-            : InlineResultConverter.GetMessageText(sendMessage);
-        var entities = InlineResultConverter.GetMessageEntities(sendMessage);
-        var replyMarkup = InlineResultConverter.GetReplyMarkup(sendMessage);
+        TRichMessage? resolved = null;
+        if (selected!.SendMessage is TInputBotInlineMessageRichMessage)
+        {
+            var preview = ReadObject<TVector<IBotInlineResult>>(stored!, "results")?
+                .FirstOrDefault(r => r.Id == obj.Id)?.SendMessage;
+            if (preview is not TBotInlineMessageRichMessage { RichMessage: TRichMessage body })
+                throw RichMarkup.Invalid();
+            resolved = body;
+        }
+        var (messageText, entities, replyMarkup, media, richMessage) = await InlineResultConverter.ResolveSendAsync(
+            input, input.UserId, selected, richMessages, mediaResolver, resolved);
         var notify = botId > 0 && await InlineFeedback.ShouldNotifyAsync(mongoDatabase, botId);
         TInputBotInlineMessageID64? inlineMsgId = null;
         if (botId > 0 && replyMarkup is TReplyInlineMarkup && inlineBotMessageStore != null)
@@ -136,7 +142,7 @@ internal sealed class SendInlineBotResultHandler(
             Silent: obj.Silent,
             ScheduleDate: obj.ScheduleDate,
             ViaBotId: botId > 0 ? botId : null,
-            ReplyRequestInfo: input.ToRequestInfo(), BotInlineId: inlineMsgId?.Id));
+            ReplyRequestInfo: input.ToRequestInfo(), BotInlineId: inlineMsgId?.Id, RichMessage: richMessage));
 
         // A GIF the user picked from search is added to their saved GIFs, the same as sending one from
         // the panel. See https://corefork.telegram.org/api/gifs#saved-gifs
@@ -233,8 +239,8 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         var channelReadModel = await channelAppService.GetAsync(peer.PeerId);
-        if (channelReadModel == null ||
-            channelReadModel.CreatorId == userId ||
+        if (channelReadModel == null) RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        if (channelReadModel!.CreatorId == userId ||
             channelReadModel.AdminList.Any(p => p.UserId == userId))
         {
             return;
@@ -260,45 +266,6 @@ internal sealed class SendInlineBotResultHandler(
         {
             RpcErrors.RpcErrors403.ChatSendInlineForbidden.ThrowRpcError();
         }
-    }
-
-    private static IInputBotInlineResult? FindResult(TVector<IInputBotInlineResult>? results, string id)
-    {
-        if (results == null)
-        {
-            return null;
-        }
-
-        foreach (var result in results)
-        {
-            var resultId = result switch
-            {
-                TInputBotInlineResult r => r.Id,
-                TInputBotInlineResultPhoto r => r.Id,
-                TInputBotInlineResultDocument r => r.Id,
-                TInputBotInlineResultGame r => r.Id,
-                _ => null
-            };
-
-            if (resultId == id)
-            {
-                return result;
-            }
-        }
-
-        return null;
-    }
-
-    internal static IInputBotInlineMessage GetSendMessage(IInputBotInlineResult result)
-    {
-        return result switch
-        {
-            TInputBotInlineResult r => r.SendMessage,
-            TInputBotInlineResultPhoto r => r.SendMessage,
-            TInputBotInlineResultDocument r => r.SendMessage,
-            TInputBotInlineResultGame r => r.SendMessage,
-            _ => new TInputBotInlineMessageText { Message = string.Empty }
-        };
     }
 
     private static T? ReadObject<T>(BsonDocument doc, string name) where T : class, IObject

@@ -11,11 +11,13 @@ using MyTelegram.Domain.Shared;
 using MyTelegram.EventBus;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.Entities;
 using MyTelegram.Messenger.Services.Gifs;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -73,6 +75,15 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         Assert.Equal(guest, sent.GuestInlineId);
         Assert.Equal(result, sent.BotInlineId);
         Assert.Equal(request.ReplyRequestInfo!.RequestId, sent.ReplyRequestInfo!.RequestId);
+
+        writer.Clear();
+        var body = new StoredRichMessage([1, 2, 3], RegularUserId);
+        serializer.Serialize(writer, request with { RichMessage = body });
+        var rich = serializer.Deserialize(writer.WrittenMemory);
+        Assert.Equal(guest, rich.GuestInlineId);
+        Assert.Equal(result, rich.BotInlineId);
+        Assert.Equal(body.Data, rich.RichMessage!.Data);
+        Assert.Equal(body.EncryptionOwnerId, rich.RichMessage.EncryptionOwnerId);
     }
 
     [Fact]
@@ -334,6 +345,7 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         await db.GetCollection<BsonDocument>("inline_bot_results").InsertOneAsync(new BsonDocument
         {
             ["query_id"] = queryId,
+            ["user_id"] = RegularUserId,
             ["bot_id"] = BotUserId,
             ["query"] = "test query",
             ["expires_at"] = (int)DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds(),
@@ -372,6 +384,9 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
             Mock.Of<IBoostService>(),
             Mock.Of<IBlockCacheAppService>(),
             events.Object,
+            CreateRichService(),
+            Mock.Of<IAccessHashHelper2>(),
+            Mock.Of<IFromMessagePeerResolver>(),
             store,
             Microsoft.Extensions.Options.Options.Create(new MyTelegramMessengerServerOptions { ThisDcId = 2 }));
 
@@ -402,6 +417,42 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         stored.ToPeerType.ShouldBe(PeerType.User);
         stored.ToPeerId.ShouldBe(TargetUserId);
         stored.AccessHash.ShouldBe(msgId64.AccessHash);
+
+        var body = new TRichMessage
+        {
+            Blocks = [new TPageBlockHeading1 { Text = new TTextPlain { Text = "Heading" } }],
+            Photos = [], Documents = []
+        };
+        var richResult = new TInputBotInlineResult
+        {
+            Id = "rich", Type = "article",
+            SendMessage = new TInputBotInlineMessageRichMessage
+            {
+                RichMessage = new TInputRichMessageMarkdown { Markdown = "# Heading" },
+                ReplyMarkup = ((TInputBotInlineMessageText)inlineResults[0].SendMessage).ReplyMarkup
+            }
+        };
+        var preview = InlineResultConverter.ToBotInlineResult(richResult, richMessage: body)!;
+        preview.SendMessage.ShouldBeOfType<TBotInlineMessageRichMessage>();
+        await db.GetCollection<BsonDocument>("inline_bot_results").InsertOneAsync(new BsonDocument
+        {
+            ["query_id"] = queryId + 1, ["bot_id"] = BotUserId, ["user_id"] = RegularUserId,
+            ["input_results"] = new TVector<IInputBotInlineResult>(richResult).ToBytes(),
+            ["results"] = new TVector<IBotInlineResult>(preview).ToBytes()
+        });
+        published = null;
+        var selection = new RequestSendInlineBotResult
+        {
+            Peer = new TInputPeerUser { UserId = TargetUserId, AccessHash = 1 },
+            QueryId = queryId + 1, Id = "rich", RandomId = 999003
+        };
+        var wrongUser = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(CreateInput(TargetUserId), selection));
+        wrongUser.RpcError.Message.ShouldBe("INLINE_RESULT_EXPIRED");
+        published.ShouldBeNull();
+        await handler.HandleAsync(CreateInput(RegularUserId), selection);
+        published!.RichMessage!.Data.ShouldBe(body.ToBytes());
+        published.ReplyMarkupBytes.ShouldNotBeEmpty();
+        published.BotInlineId.ShouldNotBeNull();
 
         await states.UpdateOneAsync(new BsonDocument("BotUserId", BotUserId), Builders<BsonDocument>.Update.Set("InlineFeedback", 0));
         pushedUpdate = null;
@@ -549,6 +600,14 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         published.ShouldNotBeNull();
         published!.NewMessage.ShouldBe("Edited via legacy id");
 
+        published = null;
+        await handler.HandleAsync(CreateInput(BotUserId), new RequestEditInlineBotMessage
+        {
+            Id = inlineId, NoWebpage = true, Message = "",
+            RichMessage = new TInputRichMessageMarkdown { Markdown = "# Updated" }
+        });
+        published!.RichMessage!.Data.ShouldNotBeEmpty();
+
         // Invalid button data (> 64 bytes) -> BUTTON_DATA_INVALID
         (await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(CreateInput(BotUserId), new RequestEditInlineBotMessage
         {
@@ -686,9 +745,24 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
             commandBus.Object,
             Mock.Of<IDataEncryptionHelper>(),
             options.Object,
-            urlAuthService.Object);
+            urlAuthService.Object,
+            CreateRichService());
 
         return (handler, commandBus, queryProcessor);
+    }
+
+    private static RichMessageService CreateRichService()
+    {
+        var config = new Mock<IAppConfigHelper>();
+        config.Setup(c => c.GetAppConfig()).Returns(new TJsonObject
+        {
+            Value = [new TJsonObjectValue { Key = "rich_message_posting", Value = new TJsonString { Value = "enabled" } }]
+        });
+        var documents = new Mock<IDocumentReader>();
+        documents.Setup(d => d.GetAsync(It.IsAny<IReadOnlyCollection<long>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<long, IDocumentReadModel>());
+        return new RichMessageService(documents.Object, null!, null!, null!, config.Object, null!,
+            Mock.Of<IMessageEncryptionHelper>());
     }
 
     private static T Unwrap<T>(IObject response) where T : class =>

@@ -15,6 +15,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✖] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 internal sealed class SendWebViewResultMessageHandler(
+    Services.Ai.IRichMessageService richMessages,
     IMongoDatabase mongoDatabase,
     IQueryProcessor queryProcessor,
     IMediaHelper mediaHelper,
@@ -34,8 +35,7 @@ internal sealed class SendWebViewResultMessageHandler(
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }
 
-        var inputSendMessage = GetSendMessage(obj.Result);
-        if (obj.Result is not TInputBotInlineResultGame && inputSendMessage is TInputBotInlineMessageGame)
+        if (obj.Result is not TInputBotInlineResultGame && obj.Result.SendMessage is TInputBotInlineMessageGame)
         {
             RpcErrors.RpcErrors400.SendMessageGameInvalid.ThrowRpcError();
         }
@@ -71,13 +71,8 @@ internal sealed class SendWebViewResultMessageHandler(
             sendAs = new Peer((PeerType)GetInt64(session, "send_as_peer_type"), GetInt64(session, "send_as_peer_id"));
         }
 
-        var sendMessage = InlineResultConverter.ToBotInlineMessage(inputSendMessage);
-        var media = await mediaResolver.ResolveSendMediaAsync(userId, obj.Result, input.Layer);
-        var entities = InlineResultConverter.GetMessageEntities(sendMessage);
-        var replyMarkup = InlineResultConverter.GetReplyMarkup(sendMessage);
-        var messageText = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
-            ? string.Empty
-            : InlineResultConverter.GetMessageText(sendMessage);
+        var (messageText, entities, replyMarkup, media, rich) = await InlineResultConverter.ResolveSendAsync(
+            input, userId, obj.Result, richMessages, mediaResolver);
 
         // Route onto command-server so message ids do not collide with query-server and
         // updateWebViewResultSent is pushed right after the message is queued.
@@ -98,21 +93,9 @@ internal sealed class SendWebViewResultMessageHandler(
             SendAs: sendAs,
             ViaBotId: input.UserId,
             NotifyWebViewResultUserId: userId,
-            NotifyWebViewQueryId: queryId));
+            NotifyWebViewQueryId: queryId, RichMessage: rich));
 
         return new TWebViewMessageSent();
-    }
-
-    private static IInputBotInlineMessage GetSendMessage(IInputBotInlineResult result)
-    {
-        return result switch
-        {
-            TInputBotInlineResult r => r.SendMessage,
-            TInputBotInlineResultPhoto r => r.SendMessage,
-            TInputBotInlineResultDocument r => r.SendMessage,
-            TInputBotInlineResultGame r => r.SendMessage,
-            _ => new TInputBotInlineMessageText { Message = string.Empty }
-        };
     }
 
     private static int GetInt32(BsonDocument doc, string name) => (int)GetInt64(doc, name);

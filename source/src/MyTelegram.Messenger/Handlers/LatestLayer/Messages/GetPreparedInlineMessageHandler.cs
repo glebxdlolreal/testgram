@@ -78,7 +78,7 @@ internal sealed class GetPreparedInlineMessageHandler(
         var document = await mediaResolver.ResolveDocumentAsync(inputResult!);
         var photo = await mediaResolver.ResolvePhotoAsync(inputResult!, input.Layer);
         var result = InlineResultConverter.ToBotInlineResult(inputResult!, photo: photo, document: document,
-            urlSigner: webDocumentProxy);
+            urlSigner: webDocumentProxy, richMessage: ReadObject<TRichMessage>(doc!, "rich_message"));
         if (result == null)
         {
             RpcErrors.RpcErrors400.IdInvalid.ThrowRpcError();

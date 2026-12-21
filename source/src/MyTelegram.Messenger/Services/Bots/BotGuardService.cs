@@ -12,7 +12,8 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// <summary>Correlates a join with the designated administrator and, optionally, a private Mini App.</summary>
 internal sealed class BotGuardService(IMongoDatabase database, IConnectionMultiplexer redis, IQueryProcessor queries,
     IBotUpdatesSender updates, IUserConverterService users, IObjectMessageSender sender, ICommandBus commands,
-    IPremiumLimitGuard limits, IStarsSubscriptionService subscriptions, IChatInvitePeekService peeks) : ITransientDependency
+    IPremiumLimitGuard limits, IStarsSubscriptionService subscriptions, IChatInvitePeekService peeks,
+    IWebViewSessionStore webViews) : ITransientDependency
 {
     private const string Pending = "pending_guard_queries";
     private sealed record Challenge(long Bot, long User, long Channel, long? Invite, string Url);
@@ -46,7 +47,7 @@ internal sealed class BotGuardService(IMongoDatabase database, IConnectionMultip
     }
 
     // No guard, a disconnected guard or a timeout leaves the request with human administrators.
-    internal async Task<(bool Approved, Schema.Messages.TChatInviteJoinResultWebView? View)> AskAsync(IRequestInput input, IChannelReadModel group,
+    internal async Task<(bool Approved, Schema.Messages.IChatInviteJoinResult? View)> AskAsync(IRequestInput input, IChannelReadModel group,
         long? inviteId, Schema.IExportedChatInvite invite)
     {
         if (group.GuardBotId is not long bot || !await ActiveAsync(group, bot, input.UserId))
@@ -78,6 +79,22 @@ internal sealed class BotGuardService(IMongoDatabase database, IConnectionMultip
                 if (!await redis.GetDatabase().StringSetAsync(Key(query), JsonSerializer.Serialize(challenge),
                         TimeSpan.FromMinutes(10), keepTtl: false, when: When.NotExists))
                     RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
+                // The gateway normalizes invokeWithLayer to 237. Layer 227 clients have no
+                // requestChatJoinWebView RPC, so the first answer must include the signed launch URL.
+                var layer = input.Layer;
+                if (layer == Layers.LayerLatest && input.AuthKeyId != 0)
+                {
+                    var negotiated = await redis.GetDatabase().StringGetAsync($"gateway:layer:ak:{input.AuthKeyId:x}");
+                    if (negotiated.TryParse(out int actual)) layer = actual;
+                }
+                if (layer == 227)
+                {
+                    var launch = await OpenAsync(input, query);
+                    return (false, new Converters.Layer227.ChatInviteJoinResultWebView
+                    {
+                        BotId = bot, WebView = launch, Users = view.Users
+                    });
+                }
                 return (false, view);
             default: throw new RpcException(new RpcError(400, "INVITE_REQUEST_DECLINED"));
         }
@@ -94,11 +111,11 @@ internal sealed class BotGuardService(IMongoDatabase database, IConnectionMultip
         return (state, group!, raw);
     }
 
-    internal async Task<TWebViewResultUrl> OpenAsync(IRequestInput input, long query, IWebViewSessionStore sessions)
+    internal async Task<TWebViewResultUrl> OpenAsync(IRequestInput input, long query)
     {
         var (state, _, _) = await LoadAsync(query, input.UserId, false);
         var user = await queries.ProcessAsync(new GetUserByIdQuery(input.UserId));
-        var (token, sameOrigin) = await sessions.GetLaunchSettingsAsync(state.Bot);
+        var (token, sameOrigin) = await webViews.GetLaunchSettingsAsync(state.Bot);
         if (user == null || user.IsDeleted == true || token == null) RpcErrors.RpcErrors400.BotWebviewDisabled.ThrowRpcError();
         var data = WebAppInitDataBuilder.BuildInitData(user!, DateTime.UtcNow.ToTimestamp(), token, query,
             "supergroup", WebAppInitDataBuilder.ComputeChatInstance(state.Bot, state.Channel.ToChannelPeer(), token));

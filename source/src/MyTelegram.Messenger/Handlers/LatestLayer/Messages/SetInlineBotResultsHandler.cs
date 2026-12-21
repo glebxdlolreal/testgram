@@ -24,6 +24,7 @@ internal sealed class SetInlineBotResultsHandler(
     IQueryProcessor queryProcessor,
     MyTelegram.Messenger.Services.Gifs.IInlineResultMediaResolver mediaResolver,
     MyTelegram.Messenger.Services.WebFiles.IWebDocumentProxy webDocumentProxy,
+    Services.Ai.IRichMessageService richMessages,
     ILogger<SetInlineBotResultsHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetInlineBotResults, IBool>
 {
     private const string PendingCollection = "pending_inline_queries";
@@ -82,7 +83,7 @@ internal sealed class SetInlineBotResultsHandler(
             RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }
 
-        var converted = await ConvertResultsAsync(obj.Results, input.Layer);
+        var converted = await ConvertResultsAsync(obj.Results, input);
 
         await mongoDatabase.GetCollection<BsonDocument>(ResultsCollection).ReplaceOneAsync(
             Builders<BsonDocument>.Filter.Eq("_id", $"inline-results-{obj.QueryId}"),
@@ -123,16 +124,7 @@ internal sealed class SetInlineBotResultsHandler(
     {
         foreach (var result in results)
         {
-            var sendMessage = result switch
-            {
-                TInputBotInlineResult r => r.SendMessage,
-                TInputBotInlineResultPhoto r => r.SendMessage,
-                TInputBotInlineResultDocument r => r.SendMessage,
-                TInputBotInlineResultGame r => r.SendMessage,
-                _ => null
-            };
-
-            switch (sendMessage)
+            switch (result.SendMessage)
             {
                 case TInputBotInlineMessageText text:
                     MessageEntityValidator.Validate(text.Message, text.Entities);
@@ -152,35 +144,28 @@ internal sealed class SetInlineBotResultsHandler(
     /// <c>botInlineMediaResult</c> reaches the client with neither photo nor document — the flag is
     /// only set when the field is non-null — so a media result had nothing to render.</para>
     /// </summary>
-    private async Task<TVector<IBotInlineResult>> ConvertResultsAsync(TVector<IInputBotInlineResult> results, int layer)
+    private async Task<TVector<IBotInlineResult>> ConvertResultsAsync(TVector<IInputBotInlineResult> results, IRequestInput input)
     {
         var converted = new TVector<IBotInlineResult>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var result in results)
         {
+            var rich = result.SendMessage is TInputBotInlineMessageRichMessage message
+                ? await richMessages.ResolveAsync(input, message.RichMessage) : null;
             var document = await mediaResolver.ResolveDocumentAsync(result);
-            var photo = await mediaResolver.ResolvePhotoAsync(result, layer);
+            var photo = await mediaResolver.ResolvePhotoAsync(result, input.Layer);
             var botInlineResult = InlineResultConverter.ToBotInlineResult(result, photo: photo, document: document,
-                urlSigner: webDocumentProxy);
+                urlSigner: webDocumentProxy, richMessage: rich);
             if (botInlineResult == null)
             {
                 continue;
             }
 
-            var id = botInlineResult switch
-            {
-                TBotInlineResult r => r.Id,
-                TBotInlineMediaResult r => r.Id,
-                _ => null
-            };
+            if (string.IsNullOrEmpty(result.Id) || result.Id.Length > 64)
+                RpcErrors.RpcErrors400.ResultIdInvalid.ThrowRpcError();
 
-            if (id == null)
-            {
-                continue;
-            }
-
-            if (!seenIds.Add(id))
+            if (!seenIds.Add(result.Id))
             {
                 RpcErrors.RpcErrors400.ResultIdDuplicate.ThrowRpcError();
             }

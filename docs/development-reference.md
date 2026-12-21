@@ -1,6 +1,6 @@
 # Testgram Development Guide
 
-Self-hosted C# Telegram server (fork of MyTelegram). MTProto 2.0, API Layer 222.
+Self-hosted C# Telegram server (fork of MyTelegram). MTProto 2.0, API Layer 237.
 
 **Stack:** .NET 10, CQRS + Event Sourcing (EventFlow), MongoDB, RabbitMQ, Redis, MinIO, Coturn
 **Solution:** `source/MyTelegram.slnx` · **Tests:** `source/test/*`
@@ -309,6 +309,19 @@ NullReferenceException.
 
 ---
 
+### Layer 227 compatibility
+
+The gateway uses the [final Layer 227 schema](https://telegra.ph/Layer-227-06-12-2) and forwards
+requests in Layer 237. For guarded joins, 227 alone expects a nested `WebViewResult` in
+`messages.chatInviteJoinResultWebView#2f51c337`. It cannot call `messages.requestChatJoinWebView`
+with a query ID like 228+. `BotGuardService` reads the negotiated layer from the gateway's Redis
+layer cache and uses the same launch builder and applicant checks for both paths. The gateway
+recognizes the historical constructor and converts the nested users. See `Layer227Tests`.
+
+Inline rich previews resolve attachments with the bot's access hashes. Selection is restricted to
+the querying user and checks `rich_message_posting` again via `StoreAsync` before dispatching the
+resolved body. The optional rich payload follows the inline ID in `SendWebViewMessageCommandEvent`.
+
 ## MongoDB
 
 | Collection | Purpose | Key fields |
@@ -321,7 +334,8 @@ NullReferenceException.
 | `stories` | Stories | OwnerPeerId, StoryId, Date |
 | `businesschatlinks` | Business chat links | UserId, Slug (unique), Title, Message, Entities (TL vector bytes), Views, CreatedAt |
 | `eventflow-quickreplylistreadmodel` | Quick reply shortcuts, one row per user | OwnerUserId, Shortcuts [{ShortcutId, Name}] in user order |
-| `connected_business_bots` | The account's connected business bot (one per user) | UserId, BotId, ConnectionId (unique), Recipients{…, Users, ExcludeUsers}, Rights, Date |
+| `connected_business_bots` | The account's connected business bot (one per user) | UserId, BotId, ConnectionId (unique), Recipients{…, Users, ExcludeUsers}, Rights, Date, Device, Location, Confirmed |
+| `web_browser_settings` | Per-account browser settings; compare Revision on writes, hash the returned settings on reads | _id (user id), Revision, External, CloseButton, ExternalDomains, InAppDomains |
 | `paused_business_bot_chats` | Chats where the business bot is paused | UserId, PeerId, PausedAt |
 | `bot-qts-counters` | Shared qts sequence of bots | `_id` = bot user id, Value |
 | `business_auto_replies` | Greeting/away claims, one per chat and kind | `_id` = `{BusinessUserId}:{PeerUserId}:{greeting|away}`, LastSentDate, PeriodKey |

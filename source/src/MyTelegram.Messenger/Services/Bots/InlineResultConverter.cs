@@ -15,6 +15,26 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// </remarks>
 public static class InlineResultConverter
 {
+    internal static async Task<(string Text, TVector<IMessageEntity>? Entities, IReplyMarkup? Markup,
+        IMessageMedia? Media, StoredRichMessage? Rich)> ResolveSendAsync(IRequestInput input, long userId,
+        IInputBotInlineResult result, Ai.IRichMessageService richMessages, Gifs.IInlineResultMediaResolver resolver,
+        TRichMessage? preview = null)
+    {
+        if (result.SendMessage is TInputBotInlineMessageRichMessage rich)
+        {
+            var stored = preview == null
+                ? await richMessages.StoreAsync(input, rich.RichMessage)
+                : await richMessages.StoreAsync(input, preview);
+            return (string.Empty, null, rich.ReplyMarkup, null, stored);
+        }
+
+        var message = ToBotInlineMessage(result.SendMessage);
+        var media = await resolver.ResolveSendMediaAsync(userId, result, input.Layer);
+        var text = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
+            ? string.Empty : GetMessageText(message);
+        return (text, GetMessageEntities(message), GetReplyMarkup(message), media, null);
+    }
+
     /// <summary>
     /// Reshapes one bot-supplied result for delivery to the client.
     /// </summary>
@@ -29,7 +49,8 @@ public static class InlineResultConverter
         IInputBotInlineResult input,
         IPhoto? photo = null,
         IDocument? document = null,
-        WebFiles.IWebDocumentProxy? urlSigner = null)
+        WebFiles.IWebDocumentProxy? urlSigner = null,
+        TRichMessage? richMessage = null)
     {
         switch (input)
         {
@@ -43,7 +64,7 @@ public static class InlineResultConverter
                     Url = generic.Url,
                     Thumb = ToWebDocument(generic.Thumb, urlSigner),
                     Content = ToWebDocument(generic.Content, urlSigner),
-                    SendMessage = ToBotInlineMessage(generic.SendMessage)
+                    SendMessage = ToBotInlineMessage(generic.SendMessage, richMessage)
                 };
 
             case TInputBotInlineResultPhoto photoResult:
@@ -52,7 +73,7 @@ public static class InlineResultConverter
                     Id = photoResult.Id,
                     Type = photoResult.Type,
                     Photo = photo,
-                    SendMessage = ToBotInlineMessage(photoResult.SendMessage)
+                    SendMessage = ToBotInlineMessage(photoResult.SendMessage, richMessage)
                 };
 
             case TInputBotInlineResultDocument documentResult:
@@ -63,7 +84,7 @@ public static class InlineResultConverter
                     Title = documentResult.Title,
                     Description = documentResult.Description,
                     Document = document,
-                    SendMessage = ToBotInlineMessage(documentResult.SendMessage)
+                    SendMessage = ToBotInlineMessage(documentResult.SendMessage, richMessage)
                 };
 
             case TInputBotInlineResultGame gameResult:
@@ -72,7 +93,7 @@ public static class InlineResultConverter
                     Id = gameResult.Id,
                     Type = "game",
                     Title = gameResult.ShortName,
-                    SendMessage = ToBotInlineMessage(gameResult.SendMessage)
+                    SendMessage = ToBotInlineMessage(gameResult.SendMessage, richMessage)
                 };
 
             default:
@@ -83,10 +104,16 @@ public static class InlineResultConverter
     /// <summary>
     /// Reshapes the message a result will turn into once the user picks it.
     /// </summary>
-    public static IBotInlineMessage ToBotInlineMessage(IInputBotInlineMessage input)
+    public static IBotInlineMessage ToBotInlineMessage(IInputBotInlineMessage input, TRichMessage? richMessage = null)
     {
         switch (input)
         {
+            case TInputBotInlineMessageRichMessage rich:
+                return new TBotInlineMessageRichMessage
+                {
+                    RichMessage = richMessage ?? throw Ai.RichMarkup.Invalid(),
+                    ReplyMarkup = rich.ReplyMarkup
+                };
             case TInputBotInlineMessageText text:
                 return new TBotInlineMessageText
                 {
@@ -187,6 +214,7 @@ public static class InlineResultConverter
     {
         return message switch
         {
+            TBotInlineMessageRichMessage rich => rich.ReplyMarkup,
             TBotInlineMessageText text => text.ReplyMarkup,
             TBotInlineMessageMediaAuto auto => auto.ReplyMarkup,
             TBotInlineMessageMediaGeo geo => geo.ReplyMarkup,

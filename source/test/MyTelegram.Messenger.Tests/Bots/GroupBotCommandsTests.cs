@@ -188,7 +188,7 @@ public class GroupBotCommandsTests
     {
         using var mongo = EmbeddedMongoServer.Start();
         const long chat = 800000000101, user = 2100001, bot = 600000000101;
-        var input = Mock.Of<IRequestInput>(x => x.UserId == user);
+        var input = Mock.Of<IRequestInput>(x => x.UserId == user && x.Layer == 237 && x.AuthKeyId == 99);
         var group = new Mock<IChannelReadModel>();
         var rights = new ChatAdminRights { InviteUsers = true };
         group.SetupGet(x => x.AdminList).Returns([new ChatAdmin(1, false, bot, rights, "")]);
@@ -218,8 +218,9 @@ public class GroupBotCommandsTests
         redis.Setup(r => r.GetDatabase(It.IsAny<int>(), It.IsAny<object?>())).Returns(cache.Object);
         var sender = new RecordingObjectMessageSender();
         var updates = new Mock<IBotUpdatesSender>();
+        var sessions = new Mock<IWebViewSessionStore>();
         var guard = new BotGuardService(mongo.Database, redis.Object, queries.Object, updates.Object, users.Object,
-            sender, null!, null!, null!, null!);
+            sender, null!, null!, null!, null!, sessions.Object);
         var sentCount = 0;
         IJoinChatBotResult decision = new TJoinChatBotResultWebView { Url = "https://guard.example.org/" };
         updates.Setup(u => u.SendQueryAndWaitAsync(It.IsAny<string>(), It.IsAny<long>(), bot, It.IsAny<IUpdate>(), null, null))
@@ -240,12 +241,12 @@ public class GroupBotCommandsTests
                 var response = await pending.FindOneAndDeleteAsync(new BsonDocument("bot_id", bot));
                 return new BotQueryResult(response["success"].AsBoolean, null, response);
             });
-        var (_, view) = await guard.AskAsync(input, group.Object, null, new TChatInvitePublicJoinRequests());
+        var (_, current) = await guard.AskAsync(input, group.Object, null, new TChatInvitePublicJoinRequests());
+        var view = Assert.IsType<MyTelegram.Schema.Messages.TChatInviteJoinResultWebView>(current);
         Assert.Equal(bot, view!.BotId);
-        var sessions = new Mock<IWebViewSessionStore>();
         sessions.Setup(x => x.GetLaunchSettingsAsync(bot)).ReturnsAsync(("test-signing-key", true));
-        await Assert.ThrowsAsync<RpcException>(() => guard.OpenAsync(Mock.Of<IRequestInput>(x => x.UserId == user + 1), view.QueryId, sessions.Object));
-        var launch = await guard.OpenAsync(input, view.QueryId, sessions.Object);
+        await Assert.ThrowsAsync<RpcException>(() => guard.OpenAsync(Mock.Of<IRequestInput>(x => x.UserId == user + 1), view.QueryId));
+        var launch = await guard.OpenAsync(input, view.QueryId);
         Assert.StartsWith("https://guard.example.org/#tgWebAppData=", launch.Url);
         Assert.Equal(view.QueryId, launch.QueryId);
         rights.InviteUsers = false;
@@ -258,6 +259,14 @@ public class GroupBotCommandsTests
         var closed = Assert.IsType<TUpdateJoinChatWebViewDecision>(Assert.Single(Assert.IsType<TUpdates>(pushed.Data).Updates));
         Assert.IsType<TJoinChatBotResultDeclined>(closed.Result);
         Assert.Equal(view.QueryId, closed.QueryId);
+        values["gateway:layer:ak:63"] = 227;
+        var (_, oldView) = await guard.AskAsync(input, group.Object, null, new TChatInvitePublicJoinRequests());
+        var old = Assert.IsType<MyTelegram.Messenger.Converters.Layer227.ChatInviteJoinResultWebView>(oldView);
+        Assert.Equal(bot, old.BotId);
+        var embedded = Assert.IsType<TWebViewResultUrl>(old.WebView);
+        Assert.True(embedded.SameOrigin);
+        Assert.StartsWith("https://guard.example.org/#tgWebAppData=", embedded.Url);
+        Assert.Equal((await guard.OpenAsync(input, embedded.QueryId!.Value)).QueryId, embedded.QueryId);
         decision = new TJoinChatBotResultApproved();
         Assert.True((await guard.AskAsync(input, group.Object, null, new TChatInvitePublicJoinRequests())).Approved);
         decision = new TJoinChatBotResultQueued();
@@ -270,6 +279,6 @@ public class GroupBotCommandsTests
         var restricted = await guard.AskAsync(input, group.Object, null, new TChatInvitePublicJoinRequests());
         Assert.False(restricted.Approved);
         Assert.Null(restricted.View);
-        Assert.Equal(4, sentCount);
+        Assert.Equal(5, sentCount);
     }
 }

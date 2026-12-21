@@ -36,6 +36,7 @@ internal sealed class EditInlineBotMessageHandler(
     IDataEncryptionHelper dataEncryptionHelper,
     IOptionsMonitor<MyTelegramMessengerServerOptions> options,
     IUrlAuthService urlAuthService,
+    Services.Ai.IRichMessageService richMessages,
     IAppConfigHelper? appConfigHelper = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditInlineBotMessage, IBool>
 {
@@ -105,6 +106,7 @@ internal sealed class EditInlineBotMessageHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
+        var richMessage = obj.RichMessage == null ? null : await richMessages.StoreAsync(input, obj.RichMessage);
         var storedMedia = messageReadModel.Media2 ?? messageReadModel.Media.ToTObject<IMessageMedia>();
         IMessageMedia? media = null;
         if (obj.Media != null)
@@ -146,7 +148,8 @@ internal sealed class EditInlineBotMessageHandler(
         {
             MessageLengthHelper.ValidateCaption(obj.Message, isPremium: false, appConfigHelper);
         }
-        else if (string.IsNullOrEmpty(message) &&
+        else if (string.IsNullOrEmpty(message) && richMessage == null &&
+                 (messageTextEdited || messageReadModel.RichMessage == null) &&
                  (messageTextEdited || messageReadModel.EncryptedData is not { Length: > 0 }))
         {
             RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
@@ -160,7 +163,9 @@ internal sealed class EditInlineBotMessageHandler(
             ? messageAppService.GetHashtags(obj.Message)
             : messageReadModel.Hashtags;
 
-        if (IsMessageNotModified(messageReadModel, message, messageTextEdited, entities, media, normalizedReplyMarkup, obj.InvertMedia))
+        var effectiveRich = richMessage ?? (messageTextEdited ? null : messageReadModel.RichMessage);
+        if ((effectiveRich?.Data).AsSpan().SequenceEqual(messageReadModel.RichMessage?.Data) &&
+            IsMessageNotModified(messageReadModel, message, messageTextEdited, entities, media, normalizedReplyMarkup, obj.InvertMedia))
         {
             RpcErrors.RpcErrors400.MessageNotModified.ThrowRpcError();
         }
@@ -204,7 +209,8 @@ internal sealed class EditInlineBotMessageHandler(
             obj.InvertMedia,
             hashtags,
             encryptedData,
-            inboxMessageEncryptedData);
+            inboxMessageEncryptedData,
+            richMessage: richMessage);
 
         await commandBus.PublishAsync(command);
 

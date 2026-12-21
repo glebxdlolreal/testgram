@@ -30,6 +30,9 @@ internal sealed class GetConnectedBotsHandler(
             ConnectedBots = new TVector<IConnectedBot>(new TConnectedBot
             {
                 BotId = connection.BotId,
+                Device = connection.Device,
+                Date = connection.Date > 0 ? connection.Date : null,
+                Location = connection.Location,
                 Recipients = new TBusinessBotRecipients
                 {
                     ExistingChats = r.ExistingChats,

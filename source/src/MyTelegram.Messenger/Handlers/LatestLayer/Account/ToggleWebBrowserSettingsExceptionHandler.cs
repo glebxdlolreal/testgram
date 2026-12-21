@@ -1,23 +1,10 @@
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class ToggleWebBrowserSettingsExceptionHandler : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestToggleWebBrowserSettingsException, MyTelegram.Schema.IUpdates>
+/// <summary>See https://core.telegram.org/method/account.toggleWebBrowserSettingsException</summary>
+internal sealed class ToggleWebBrowserSettingsExceptionHandler(Services.WebBrowserSettingsService browser)
+    : RpcResultObjectHandler<RequestToggleWebBrowserSettingsException, IUpdates>
 {
-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Account.RequestToggleWebBrowserSettingsException obj)
-    {
-        return Task.FromResult<IUpdates>(new TUpdates
-        {
-            Chats = [],
-            Users = [],
-            Updates = [],
-            Date = CurrentDate
-        });
-    }
+    protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestToggleWebBrowserSettingsException obj)
+        => (await browser.ChangeAsync(input, state => [state.Toggle(obj)])).Updates;
 }
-
