@@ -9,7 +9,7 @@ internal sealed record CommunityLink(long PeerId, bool Bot, long Owner, bool Vis
     public Peer ToPeer() => new(Bot ? PeerType.User : PeerType.Channel, PeerId);
 }
 
-internal sealed record CommunityBan(long UserId, long AdminId, List<long> Channels);
+internal sealed record CommunityBan(long UserId, long AdminId, List<long> Channels, long Date = 0);
 
 [BsonIgnoreExtraElements]
 internal sealed class Community
@@ -96,6 +96,30 @@ internal sealed class CommunityStore(IMongoDatabase database) : ISingletonDepend
         var peers = ids.Distinct().ToArray();
         if (peers.Length == 0) return [];
         return await (await GetAsync()).Find(Builders<Community>.Filter.In("Links.PeerId", peers)).ToListAsync();
+    }
+
+    public async Task<List<(long Id, long Date)>> ActiveParticipantsAsync(Community row)
+    {
+        var channels = row.Links.Where(l => !l.Bot).Select(l => l.PeerId).ToList();
+        if (channels.Count == 0) return [];
+        var f = Builders<BsonDocument>.Filter;
+        var members = await database.GetCollection<BsonDocument>("eventflow-channelmemberreadmodel")
+            .Aggregate()
+            .Match(f.In("ChannelId", channels) & f.Ne("Left", true) & f.Ne("Kicked", true) &
+                   f.Nin("UserId", row.Bans.Select(b => b.UserId).Append(row.CreatorId)))
+            .Group<BsonDocument>(new BsonDocument { ["_id"] = "$UserId", ["Date"] = new BsonDocument("$min", "$Date") })
+            .Sort(Builders<BsonDocument>.Sort.Descending("Date").Ascending("_id")).ToListAsync();
+        return members.Select(m => (m["_id"].ToInt64(), m["Date"].ToInt64())).ToList();
+    }
+
+    public async Task<HashSet<long>> SearchUsersAsync(IEnumerable<long> ids, string query)
+    {
+        var f = Builders<BsonDocument>.Filter;
+        var term = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(query.TrimStart('@')), "i");
+        var matches = await database.GetCollection<BsonDocument>("eventflow-userreadmodel")
+            .Find(f.In("UserId", ids) & (f.Regex("FirstName", term) | f.Regex("LastName", term) | f.Regex("UserName", term)))
+            .Project(Builders<BsonDocument>.Projection.Include("UserId")).ToListAsync();
+        return matches.Select(m => m["UserId"].ToInt64()).ToHashSet();
     }
 
     public async Task CheckJoinAsync(long channelId, long userId)

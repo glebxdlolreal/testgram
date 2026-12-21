@@ -195,6 +195,8 @@ internal sealed class GetPeerDialogsHandler(
             }
         }
 
+        if (communities != null && input.Layer >= 228)
+            await communities.DecorateAsync(input, peerDialogs.Chats, peerDialogs.Users);
         peerDialogs.Chats.AddRange(communityChats);
         peerDialogs.Dialogs.AddRange(communityDialogs);
         peerDialogs.State = await BuildCurrentStateAsync(input);

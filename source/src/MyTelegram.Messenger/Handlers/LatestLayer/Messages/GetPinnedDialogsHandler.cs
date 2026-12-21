@@ -19,7 +19,8 @@ internal sealed class GetPinnedDialogsHandler(
     IDialogAppService dialogAppService,
     IPtsHelper ptsHelper,
     IArchiveFolderService archiveFolderService,
-    IDialogConverterService dialogConverterService)
+    IDialogConverterService dialogConverterService,
+    Services.Communities.CommunityService communities)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPinnedDialogs, MyTelegram.Schema.Messages.IPeerDialogs>
 {
     protected override async Task<IPeerDialogs> HandleCoreAsync(IRequestInput input, RequestGetPinnedDialogs obj)
@@ -51,6 +52,8 @@ internal sealed class GetPinnedDialogsHandler(
             }
         }
 
+        if (input.Layer >= 228)
+            await communities.DecorateAsync(input, peerDialogs.Chats, peerDialogs.Users);
         return peerDialogs;
     }
 }

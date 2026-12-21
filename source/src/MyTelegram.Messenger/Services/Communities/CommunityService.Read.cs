@@ -1,5 +1,3 @@
-using MongoDB.Driver;
-
 namespace MyTelegram.Messenger.Services.Communities;
 
 internal sealed partial class CommunityService
@@ -10,27 +8,31 @@ internal sealed partial class CommunityService
         return [.. await JoinedAsync(input.UserId, row.VisibleTo(input.UserId))];
     }
 
-    public async Task DecorateAsync(IRequestInput input, IEnumerable<IChat> chats, IEnumerable<IUser> users)
+    public async Task<List<Community>> DecorateAsync(IRequestInput input, IEnumerable<IChat> chats, IEnumerable<IUser> users)
     {
         var channels = chats.OfType<TChannel>().ToList();
         var bots = users.OfType<TUser>().Where(u => u.Bot).ToList();
         var rows = await store.LinkedAsync(channels.Select(c => c.Id).Concat(bots.Select(b => b.Id)));
-        var links = rows.Where(r => !r.IsBanned(input.UserId))
+        rows.RemoveAll(r => r.IsBanned(input.UserId));
+        var links = rows
             .SelectMany(r => r.VisibleTo(input.UserId).Select(l => (l.PeerId, r.CommunityId)))
             .ToDictionary(t => t.PeerId, t => t.CommunityId);
         foreach (var channel in channels)
             if (links.TryGetValue(channel.Id, out var id)) channel.LinkedCommunityId = id;
         foreach (var bot in bots)
             if (links.TryGetValue(bot.Id, out var id)) bot.LinkedCommunityId = id;
+        return rows;
     }
 
     public async Task AddDialogsAsync(IRequestInput input, TVector<IDialog> dialogs, TVector<IChat> chats, TVector<IUser> users)
     {
-        await DecorateAsync(input, chats, users);
-        var linked = chats.OfType<TChannel>().Where(c => c.LinkedCommunityId.HasValue)
-            .Select(c => c.LinkedCommunityId!.Value).Distinct().ToArray();
-        if (linked.Length == 0) return;
-        var rows = await (await store.GetAsync()).Find(r => linked.Contains(r.CommunityId)).ToListAsync();
+        // Use the same link snapshot for both sides of the response. Passing an array's
+        // Contains to Mongo LINQ on .NET 10 can bind to the unsupported span overload.
+        var rows = await DecorateAsync(input, chats, users);
+        var linked = chats.OfType<TChannel>().Select(c => c.LinkedCommunityId)
+            .Concat(users.OfType<TUser>().Select(u => u.LinkedCommunityId)).OfType<long>().ToHashSet();
+        rows.RemoveAll(r => !linked.Contains(r.CommunityId));
+        if (rows.Count == 0) return;
         foreach (var community in await ChatsAsync(input, rows))
         {
             if (community.Left) continue;
@@ -42,8 +44,8 @@ internal sealed partial class CommunityService
 
     public async Task<Schema.Messages.IChatFull?> FullAsync(IRequestInput input, IInputChannel target)
     {
-        if (target is not TInputChannel channel ||
-            !(await FindAsync(input, [channel])).TryGetValue(channel.ChannelId, out var row)) return null;
+        var row = await TryCommunityAsync(input, target);
+        if (row == null) return null;
         var admin = row.CreatorId == input.UserId;
         var links = row.VisibleTo(input.UserId).ToList();
         var joined = await JoinedAsync(input.UserId, row.Links);

@@ -102,13 +102,23 @@ internal sealed partial class CommunityService(CommunityStore store, IAccessHash
         return members.Where(m => !m.Kicked && !m.Left).Select(m => m.ChannelId).ToHashSet();
     }
 
-    private async Task<TUpdates> NotifyAsync(IRequestInput input, Community row)
+    private async Task<TUpdates> NotifyAsync(IRequestInput input, Community row, CommunityLink? createdLink = null)
     {
         var updates = new TUpdates
         {
             Date = Now, Seq = 0, Chats = [Chat(row, input, true)], Users = [],
             Updates = [new TUpdateChannel { ChannelId = row.CommunityId }]
         };
+        // A client that already has the founding chat needs its new link immediately,
+        // before the next getDialogs refresh. Keep just one updateChannel for TDLib.
+        if (createdLink != null)
+        {
+            var (chats, users) = await objects.ResolveAsync(input, [createdLink.ToPeer()]);
+            foreach (var c in chats.OfType<TChannel>()) c.LinkedCommunityId = row.CommunityId;
+            foreach (var b in users.OfType<TUser>()) b.LinkedCommunityId = row.CommunityId;
+            updates.Chats.AddRange(chats);
+            updates.Users.AddRange(users);
+        }
         await sender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), updates, input.PermAuthKeyId);
         return updates;
     }
@@ -125,7 +135,7 @@ internal sealed partial class CommunityService(CommunityStore store, IAccessHash
             Title = obj.Title, About = obj.About ?? "", Date = Now };
         Add(row, link);
         await store.SaveAsync(row, true);
-        return await NotifyAsync(input, row);
+        return await NotifyAsync(input, row, link);
     }
 
     public async Task<IChats> GetJoinedAsync(IRequestInput input)

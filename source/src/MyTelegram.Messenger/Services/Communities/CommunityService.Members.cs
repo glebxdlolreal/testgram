@@ -49,7 +49,7 @@ internal sealed partial class CommunityService
             row.Links.RemoveAll(l => owned.Contains((l.PeerId, user)));
             row.Requests.RemoveAll(l => l.Owner == user);
             var joined = await JoinedAsync(user, row.Links);
-            ban = new(user, input.UserId, [.. joined]);
+            ban = new(user, input.UserId, [.. joined], Now);
             row.Bans.Add(ban);
             // Persist the join restriction first. A retry can finish a partial fan-out.
             await store.SaveAsync(row);

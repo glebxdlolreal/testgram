@@ -24,10 +24,11 @@ internal sealed class GetParticipantHandler(
     IChatConverterService chatConverterService,
     IUserConverterService userConverterService,
     IPhotoAppService photoAppService,
-    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestGetParticipant, MyTelegram.Schema.Channels.IChannelParticipant>
+    IChannelInputResolver channelInputResolver, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestGetParticipant, MyTelegram.Schema.Channels.IChannelParticipant>
 {
     protected override async Task<MyTelegram.Schema.Channels.IChannelParticipant> HandleCoreAsync(IRequestInput input, RequestGetParticipant obj)
     {
+        if (await communities.ParticipantAsync(input, obj) is { } community) return community;
         var peer = peerHelper.GetPeer(obj.Participant, input.UserId);
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
         var channelReadModel = await channelAppService.GetAsync(channelId);

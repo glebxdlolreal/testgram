@@ -23,10 +23,11 @@ internal sealed class GetParticipantsHandler(
     IRpcErrorHelper rpcErrorHelper,
     IChannelAdminRightsChecker channelAdminRightsChecker,
     IChannelAppService channelAppService,
-    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestGetParticipants, IChannelParticipants>
+    IChannelInputResolver channelInputResolver, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestGetParticipants, IChannelParticipants>
 {
     protected override async Task<IChannelParticipants> HandleCoreAsync(IRequestInput input, RequestGetParticipants obj)
     {
+        if (await communities.ParticipantsAsync(input, obj) is { } community) return community;
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
         var channelReadModel = await channelAppService.GetAsync(channelId);
         channelReadModel.ThrowExceptionIfChannelDeleted();

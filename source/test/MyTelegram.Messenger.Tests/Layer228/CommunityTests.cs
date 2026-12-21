@@ -56,6 +56,65 @@ public class CommunityTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Dialog_refresh_and_member_lists_use_the_community_not_a_channel_with_the_same_id()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var store = new CommunityStore(mongo.Database);
+        var input = Mock.Of<IRequestInput>(i => i.UserId == 11);
+        var viewer = Mock.Of<IRequestInput>(i => i.UserId == 22);
+        var row = new Community
+        {
+            Id = 91, CommunityId = 91, CreatorId = 11, Date = 10, Collapsed = [11],
+            Links = [new(81, false, 11, true, 10), new(82, false, 11, false, 10)],
+            Bans = [new(33, 11, [81], 45)]
+        };
+        await store.SaveAsync(row, true);
+        static BsonDocument Member(long chat, int user, bool left = false) => new()
+        {
+            ["ChannelId"] = chat, ["UserId"] = user, ["Date"] = 21, ["Left"] = left, ["Kicked"] = false
+        };
+        await mongo.Database.GetCollection<BsonDocument>("eventflow-channelmemberreadmodel").InsertManyAsync(
+            [Member(81, 11), Member(81, 22), Member(82, 22), Member(81, 33), Member(82, 44, true), Member(83, 55)]);
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(q => q.ProcessAsync(It.IsAny<GetChannelMemberListByChannelIdListQuery>(), default))
+            .ReturnsAsync([Mock.Of<IChannelMemberReadModel>(m => m.ChannelId == 81)]);
+        var objects = new Mock<IChatlistPeerObjectsResolver>();
+        objects.Setup(o => o.ResolveAsync(It.IsAny<IRequestInput>(), It.IsAny<IReadOnlyCollection<Peer>>()))
+            .ReturnsAsync((new TVector<IChat>(), new TVector<IUser>()));
+        var service = new CommunityService(store, Mock.Of<IAccessHashHelper2>(), new PeerHelper(), null!, null!,
+            queries.Object, null!, objects.Object, null!, null!, null!);
+        TVector<IChat> chats = [new TChannel { Id = 81 }, new TChannel { Id = 82 }];
+        TVector<IDialog> dialogs = [new TDialog { Peer = new TPeerChannel { ChannelId = 81 } }];
+        await service.AddDialogsAsync(input, dialogs, chats, []);
+        Assert.Equal(91, Assert.IsType<TDialogCommunity>(dialogs[1]).CommunityId);
+        Assert.True(Assert.Single(chats.OfType<TCommunity>()).CollapsedInDialogs);
+        Assert.All(chats.OfType<TChannel>(), c => Assert.Equal(91, c.LinkedCommunityId));
+        chats = [new TChannel { Id = 81 }, new TChannel { Id = 82 }];
+        dialogs = [];
+        await service.AddDialogsAsync(viewer, dialogs, chats, []);
+        Assert.Empty(dialogs);
+        Assert.Null(Assert.IsType<TChannel>(chats[1]).LinkedCommunityId);
+        Assert.False(Assert.Single(chats.OfType<TCommunity>()).CollapsedInDialogs);
+
+        var target = new TInputChannel { ChannelId = 91 };
+        var self = await service.ParticipantAsync(input, new Schema.Channels.RequestGetParticipant
+            { Channel = target, Participant = new TInputPeerSelf() });
+        Assert.Equal(11, Assert.IsType<TChannelParticipantCreator>(self!.Participant).UserId);
+        var list = new Schema.Channels.RequestGetParticipants { Channel = target, Filter = new TChannelParticipantsRecent(), Limit = 1, Offset = 1 };
+        await Assert.ThrowsAsync<RpcException>(() => service.ParticipantsAsync(viewer, list));
+        var page = Assert.IsType<Schema.Channels.TChannelParticipants>(await service.ParticipantsAsync(input, list));
+        Assert.Equal(2, page.Count);
+        Assert.Equal(22, Assert.IsType<TChannelParticipant>(Assert.Single(page.Participants)).UserId);
+        list.Offset = 0;
+        list.Filter = new TChannelParticipantsKicked { Q = "" };
+        var banned = Assert.IsType<Schema.Channels.TChannelParticipants>(await service.ParticipantsAsync(input, list));
+        Assert.Equal(45, Assert.IsType<TChannelParticipantBanned>(Assert.Single(banned.Participants)).Date);
+        list.Filter = new TChannelParticipantsAdmins();
+        list.Hash = 11;
+        Assert.IsType<Schema.Channels.TChannelParticipantsNotModified>(await service.ParticipantsAsync(input, list));
+    }
+
+    [RequiresMongoDbFact]
     public async Task Requests_are_private_and_approval_visibility_membership_and_ban_are_enforced()
     {
         using var mongo = EmbeddedMongoServer.Start();
@@ -86,7 +145,7 @@ public class CommunityTests
             new BotOwnershipChecker(mongo.Database), queries.Object, ids.Object, objects.Object, new AppConfigHelper(),
             new RecordingObjectMessageSender(), null!);
         var created = Assert.IsType<TUpdates>(await service.CreateAsync(owner, new RequestCreate { Peer = first, Title = "Community" }));
-        var id = Assert.IsType<TCommunity>(Assert.Single(created.Chats)).Id;
+        var id = Assert.Single(created.Chats.OfType<TCommunity>()).Id;
         Assert.Equal(id, Assert.IsType<TUpdateChannel>(Assert.Single(created.Updates)).ChannelId);
         Assert.True(id > 1000000000000);
         var community = new TInputChannel { ChannelId = id };
