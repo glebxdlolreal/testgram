@@ -199,7 +199,7 @@ internal sealed class GetFullChannelHandler(
                 }
             }
 
-            await communities.DecorateAsync(input, chatFull.Chats, chatFull.Users);
+            await communities.DecorateFullChannelAsync(input, chatFull);
             return chatFull;
     }
 

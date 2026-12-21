@@ -33,7 +33,7 @@ internal sealed class Community
     }
 }
 
-internal sealed class CommunityStore(IMongoDatabase database) : ISingletonDependency
+internal sealed class CommunityStore(IMongoDatabase database) : ICommunityLinkResolver, ISingletonDependency
 {
     private readonly IMongoCollection<Community> rows = database.GetCollection<Community>("communities");
     private readonly SemaphoreSlim gate = new(1);
@@ -89,6 +89,37 @@ internal sealed class CommunityStore(IMongoDatabase database) : ISingletonDepend
         {
             RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
         }
+    }
+
+    public async Task<List<Community>> DecorateAsync(long userId, IEnumerable<IChat> chats, IEnumerable<IUser> users)
+    {
+        var channels = chats.OfType<TChannel>().ToList();
+        var bots = users.OfType<TUser>().Where(u => u.Bot).ToList();
+        var rows = await LinkedAsync(channels.Select(c => c.Id).Concat(bots.Select(b => b.Id)));
+        rows.RemoveAll(r => r.IsBanned(userId));
+        var links = rows
+            .SelectMany(r => r.VisibleTo(userId).Select(l => (l.PeerId, r.CommunityId)))
+            .ToDictionary(t => t.PeerId, t => t.CommunityId);
+        foreach (var channel in channels)
+            channel.LinkedCommunityId = links.TryGetValue(channel.Id, out var id) ? id : null;
+        foreach (var bot in bots)
+            bot.LinkedCommunityId = links.TryGetValue(bot.Id, out var id) ? id : null;
+        return rows;
+    }
+
+    public async Task ApplyAsync(long userId, IObject result)
+    {
+        // Dialogs and full profiles already use one snapshot for the peers and the
+        // community objects. Don't race that snapshot with a second read.
+        if (result is Schema.Messages.IDialogs or Schema.Messages.IPeerDialogs or Schema.Messages.IChatFull)
+            return;
+        if (result is not IAccessHashOwner owner) return;
+
+        // Generated peer traversal includes chats and users nested in messages,
+        // participant pages, search results, channel differences and updates.
+        var peers = owner.GetAccessHashes().Where(p => p is TChannel or TUser { Bot: true }).ToList();
+        if (peers.Count != 0)
+            await DecorateAsync(userId, peers.OfType<IChat>(), peers.OfType<IUser>());
     }
 
     public async Task<List<Community>> LinkedAsync(IEnumerable<long> ids)

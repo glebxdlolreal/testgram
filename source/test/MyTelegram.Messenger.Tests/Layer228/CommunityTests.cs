@@ -56,6 +56,58 @@ public class CommunityTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Android_profile_refresh_keeps_links_across_participants_and_history_and_clears_them_on_unlink()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var store = new CommunityStore(mongo.Database);
+        await store.SaveAsync(new Community
+        {
+            Id = 91, CommunityId = 91, CreatorId = 11, Date = 10,
+            Links = [new(81, false, 11, true, 10), new(82, false, 11, false, 10), new(83, true, 11, true, 10)],
+            Bans = [new(33, 11, [81], 45)]
+        }, true);
+        var owner = Mock.Of<IRequestInput>(i => i.UserId == 11 && i.Layer == 237);
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(q => q.ProcessAsync(It.IsAny<GetChannelMemberListByChannelIdListQuery>(), default))
+            .ReturnsAsync([Mock.Of<IChannelMemberReadModel>(m => m.ChannelId == 81)]);
+        var service = new CommunityService(store, Mock.Of<IAccessHashHelper2>(), new PeerHelper(), null!, null!,
+            queries.Object, null!, null!, null!, new RecordingObjectMessageSender(), null!);
+        var full = new Schema.Messages.TChatFull
+        {
+            FullChat = new TChannelFull { Id = 81 }, Chats = [new TChannel { Id = 81 }], Users = []
+        };
+        await service.DecorateFullChannelAsync(owner, full);
+        Assert.Equal(91, Assert.Single(full.Chats.OfType<TCommunity>()).Id);
+        Assert.Equal(91, Assert.Single(full.Chats.OfType<TChannel>()).LinkedCommunityId);
+
+        var roster = new Schema.Channels.TChannelParticipants
+        {
+            Participants = [], Chats = [new TChannel { Id = 81 }, new TChannel { Id = 82 }],
+            Users = [new TUser { Id = 83, Bot = true }]
+        };
+        await store.ApplyAsync(22, roster);
+        Assert.Equal(91, Assert.IsType<TChannel>(roster.Chats[0]).LinkedCommunityId);
+        Assert.Null(Assert.IsType<TChannel>(roster.Chats[1]).LinkedCommunityId);
+        Assert.Equal(91, Assert.IsType<TUser>(roster.Users[0]).LinkedCommunityId);
+        await store.ApplyAsync(33, roster);
+        Assert.Null(Assert.IsType<TChannel>(roster.Chats[0]).LinkedCommunityId);
+        Assert.Null(Assert.IsType<TUser>(roster.Users[0]).LinkedCommunityId);
+
+        var chat = new TChannel { Id = 81 };
+        var history = new Schema.Messages.TChannelMessages { Chats = [chat], Messages = [], Topics = [], Users = [] };
+        await store.ApplyAsync(11, history);
+        Assert.Equal(91, chat.LinkedCommunityId);
+        var unlink = new RequestTogglePeerLink
+        {
+            Community = new TInputChannel { ChannelId = 91 }, Peer = new TInputPeerChannel { ChannelId = 81 },
+            Visible = true, Deleted = true
+        };
+        await service.LinkAsync(owner, unlink);
+        await store.ApplyAsync(11, history);
+        Assert.Null(chat.LinkedCommunityId);
+    }
+
+    [RequiresMongoDbFact]
     public async Task Dialog_refresh_and_member_lists_use_the_community_not_a_channel_with_the_same_id()
     {
         using var mongo = EmbeddedMongoServer.Start();

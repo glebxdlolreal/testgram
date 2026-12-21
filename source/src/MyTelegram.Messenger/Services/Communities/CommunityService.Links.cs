@@ -7,7 +7,8 @@ internal sealed partial class CommunityService
 {
     public async Task<IBool> LinkAsync(IRequestInput input, RequestTogglePeerLink obj)
     {
-        if ((obj.Visible ? 1 : 0) + (obj.Hidden ? 1 : 0) + (obj.Deleted ? 1 : 0) != 1)
+        // Android sets visible = !hidden even on unlink. TDLib only sets deleted.
+        if (obj.Deleted ? obj.Hidden : obj.Visible == obj.Hidden)
             new RpcError(400, "FLAGS_INVALID").ThrowRpcError();
         var row = await LoadAsync(input, obj.Community);
         var peer = await ResolveAsync(input, obj.Peer);

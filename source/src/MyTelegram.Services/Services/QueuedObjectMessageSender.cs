@@ -5,7 +5,8 @@ namespace MyTelegram.Services.Services;
 public class QueuedObjectMessageSender(
     IMessageQueueProcessor<ISessionMessage> sessionMessageQueueProcessor,
     IAccessHashHelper2 accessHashHelper2,
-    IFileReferenceStamper fileReferenceStamper)
+    IFileReferenceStamper fileReferenceStamper,
+    ICommunityLinkResolver? communityLinks = null)
     : IObjectMessageSender, ITransientDependency
 {
     public Task PushSessionMessageToAuthKeyIdAsync<TData>(long authKeyId,
@@ -88,10 +89,10 @@ public class QueuedObjectMessageSender(
         return Task.CompletedTask;
     }
 
-    public Task SendMessageToPeerAsync<TData>(RequestInfo requestInfo,
+    public async Task SendMessageToPeerAsync<TData>(RequestInfo requestInfo,
         TData data) where TData : IObject
     {
-        UpdateAccessHashIfNeeded(requestInfo, data);
+        await PrepareRpcPeersAsync(requestInfo, data);
         fileReferenceStamper.Stamp(data);
 
         sessionMessageQueueProcessor.Enqueue(new DataResultResponseReceivedEvent(requestInfo.ConnectionId, requestInfo.PermAuthKeyId, requestInfo.AuthKeyId, requestInfo.SessionId, requestInfo.ReqMsgId, Array.Empty<byte>())
@@ -99,8 +100,16 @@ public class QueuedObjectMessageSender(
             DataObject = data
         },
             requestInfo.PermAuthKeyId);
+    }
 
-        return Task.CompletedTask;
+    private async Task PrepareRpcPeersAsync(RequestInfo request, IObject data)
+    {
+        // Full peer constructors replace the client's cached chat, even on an
+        // unrelated history or participant request. Never use one viewer's
+        // visibility on a channel-wide push.
+        if (communityLinks != null && request.Layer >= 228 && request.UserId != 0)
+            await communityLinks.ApplyAsync(request.UserId, data is TRpcResult rpc ? rpc.Result : data);
+        UpdateAccessHashIfNeeded(request, data);
     }
 
     public Task SendFileDataToPeerAsync<TData>(RequestInfo requestInfo,
@@ -115,13 +124,13 @@ public class QueuedObjectMessageSender(
         return Task.CompletedTask;
     }
 
-    public Task SendRpcMessageToClientAsync<TData>(RequestInfo requestInfo,
+    public async Task SendRpcMessageToClientAsync<TData>(RequestInfo requestInfo,
         TData data,
         int pts = 0) where TData : IObject
     {
-        UpdateAccessHashIfNeeded(requestInfo, data);
+        await PrepareRpcPeersAsync(requestInfo, data);
 
-        return SendRpcMessageToClientAsync(requestInfo.ConnectionId, requestInfo.AuthKeyId, requestInfo.SessionId, requestInfo.ReqMsgId, data, pts, requestInfo.PermAuthKeyId);
+        await SendRpcMessageToClientAsync(requestInfo.ConnectionId, requestInfo.AuthKeyId, requestInfo.SessionId, requestInfo.ReqMsgId, data, pts, requestInfo.PermAuthKeyId);
     }
 
     public Task SendRpcMessageToClientAsync<TData>(

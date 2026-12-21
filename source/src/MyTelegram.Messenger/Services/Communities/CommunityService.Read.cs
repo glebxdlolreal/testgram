@@ -8,20 +8,17 @@ internal sealed partial class CommunityService
         return [.. await JoinedAsync(input.UserId, row.VisibleTo(input.UserId))];
     }
 
-    public async Task<List<Community>> DecorateAsync(IRequestInput input, IEnumerable<IChat> chats, IEnumerable<IUser> users)
+    public Task<List<Community>> DecorateAsync(IRequestInput input, IEnumerable<IChat> chats, IEnumerable<IUser> users) =>
+        store.DecorateAsync(input.UserId, chats, users);
+
+    public async Task DecorateFullChannelAsync(IRequestInput input, Schema.Messages.IChatFull full)
     {
-        var channels = chats.OfType<TChannel>().ToList();
-        var bots = users.OfType<TUser>().Where(u => u.Bot).ToList();
-        var rows = await store.LinkedAsync(channels.Select(c => c.Id).Concat(bots.Select(b => b.Id)));
-        rows.RemoveAll(r => r.IsBanned(input.UserId));
-        var links = rows
-            .SelectMany(r => r.VisibleTo(input.UserId).Select(l => (l.PeerId, r.CommunityId)))
-            .ToDictionary(t => t.PeerId, t => t.CommunityId);
-        foreach (var channel in channels)
-            if (links.TryGetValue(channel.Id, out var id)) channel.LinkedCommunityId = id;
-        foreach (var bot in bots)
-            if (links.TryGetValue(bot.Id, out var id)) bot.LinkedCommunityId = id;
-        return rows;
+        if (input.Layer < 228) return;
+        var rows = await DecorateAsync(input, full.Chats, full.Users);
+        // Android needs the community object as well as its ID to render a cold profile.
+        var linked = full.Chats.OfType<TChannel>().Select(c => c.LinkedCommunityId).OfType<long>().ToHashSet();
+        rows.RemoveAll(row => !linked.Contains(row.CommunityId));
+        if (rows.Count != 0) full.Chats.AddRange(await ChatsAsync(input, rows));
     }
 
     public async Task AddDialogsAsync(IRequestInput input, TVector<IDialog> dialogs, TVector<IChat> chats, TVector<IUser> users)
