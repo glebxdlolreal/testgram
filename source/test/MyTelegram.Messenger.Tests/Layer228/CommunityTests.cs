@@ -2,6 +2,8 @@ using EventFlow.Queries;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
+using MyTelegram.Messenger.Services;
+using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Auth;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Communities;
@@ -71,7 +73,7 @@ public class CommunityTests
         queries.Setup(q => q.ProcessAsync(It.IsAny<GetChannelMemberListByChannelIdListQuery>(), default))
             .ReturnsAsync([Mock.Of<IChannelMemberReadModel>(m => m.ChannelId == 81)]);
         var service = new CommunityService(store, Mock.Of<IAccessHashHelper2>(), new PeerHelper(), null!, null!,
-            queries.Object, null!, null!, null!, new RecordingObjectMessageSender(), null!);
+            queries.Object, null!, null!, null!, new RecordingObjectMessageSender(), null!, Mock.Of<IMessageAppService>());
         var full = new Schema.Messages.TChatFull
         {
             FullChat = new TChannelFull { Id = 81 }, Chats = [new TChannel { Id = 81 }], Users = []
@@ -134,7 +136,7 @@ public class CommunityTests
         objects.Setup(o => o.ResolveAsync(It.IsAny<IRequestInput>(), It.IsAny<IReadOnlyCollection<Peer>>()))
             .ReturnsAsync((new TVector<IChat>(), new TVector<IUser>()));
         var service = new CommunityService(store, Mock.Of<IAccessHashHelper2>(), new PeerHelper(), null!, null!,
-            queries.Object, null!, objects.Object, null!, null!, null!);
+            queries.Object, null!, objects.Object, null!, null!, null!, Mock.Of<IMessageAppService>());
         TVector<IChat> chats = [new TChannel { Id = 81 }, new TChannel { Id = 82 }];
         TVector<IDialog> dialogs = [new TDialog { Peer = new TPeerChannel { ChannelId = 81 } }];
         await service.AddDialogsAsync(input, dialogs, chats, []);
@@ -193,9 +195,13 @@ public class CommunityTests
         var objects = new Mock<IChatlistPeerObjectsResolver>();
         objects.Setup(o => o.ResolveAsync(It.IsAny<IRequestInput>(), It.IsAny<IReadOnlyCollection<Peer>>()))
             .ReturnsAsync((new TVector<IChat>(), new TVector<IUser>()));
+        var announcements = new List<SendMessageInput>();
+        var messages = new Mock<IMessageAppService>();
+        messages.Setup(m => m.SendMessageAsync(It.IsAny<List<SendMessageInput>>()))
+            .Callback<List<SendMessageInput>>(announcements.AddRange).Returns(Task.CompletedTask);
         var service = new CommunityService(store, Mock.Of<IAccessHashHelper2>(), new PeerHelper(), null!,
             new BotOwnershipChecker(mongo.Database), queries.Object, ids.Object, objects.Object, new AppConfigHelper(),
-            new RecordingObjectMessageSender(), null!);
+            new RecordingObjectMessageSender(), null!, messages.Object);
         var created = Assert.IsType<TUpdates>(await service.CreateAsync(owner, new RequestCreate { Peer = first, Title = "Community" }));
         var id = Assert.Single(created.Chats.OfType<TCommunity>()).Id;
         Assert.Equal(id, Assert.IsType<TUpdateChannel>(Assert.Single(created.Updates)).ChannelId);
@@ -229,6 +235,16 @@ public class CommunityTests
         await store.CheckJoinAsync(first.ChannelId, 22);
         await Assert.ThrowsAsync<RpcException>(() => service.LinkAsync(other, link));
         await service.ApproveAsync(owner, community, null, true);
+        Assert.Equal(new[] { first.ChannelId, second.ChannelId, second.ChannelId },
+            announcements.Select(m => m.ToPeer.PeerId));
+        Assert.Equal(new long?[] { id, id, null },
+            announcements.Select(m => Assert.IsType<TMessageActionChangeCommunity>(m.MessageAction).CommunityId));
+        Assert.All(announcements, m =>
+        {
+            Assert.Equal(11, m.SenderUserId);
+            Assert.Equal(0, m.RequestInfo.ReqMsgId);
+            Assert.Equal(SendMessageType.MessageService, m.SendMessageType);
+        });
         Assert.Empty(Assert.IsType<TPeerLinkRequests>(await service.RequestsAsync(owner, page)).Requests);
     }
 }

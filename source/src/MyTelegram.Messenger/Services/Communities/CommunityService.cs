@@ -6,7 +6,8 @@ namespace MyTelegram.Messenger.Services.Communities;
 
 internal sealed partial class CommunityService(CommunityStore store, IAccessHashHelper2 hashes, IPeerHelper peers,
     IFromMessagePeerResolver contexts, IBotOwnershipChecker bots, IQueryProcessor queries, IIdGenerator ids,
-    IChatlistPeerObjectsResolver objects, IAppConfigHelper config, IObjectMessageSender sender, ICommandBus commands)
+    IChatlistPeerObjectsResolver objects, IAppConfigHelper config, IObjectMessageSender sender, ICommandBus commands,
+    IMessageAppService messages)
     : ITransientDependency
 {
     private static int Now => DateTime.UtcNow.ToTimestamp();
@@ -135,7 +136,19 @@ internal sealed partial class CommunityService(CommunityStore store, IAccessHash
             Title = obj.Title, About = obj.About ?? "", Date = Now };
         Add(row, link);
         await store.SaveAsync(row, true);
+        await AnnounceAsync(input, link, row.CommunityId);
         return await NotifyAsync(input, row, link);
+    }
+
+    private async Task AnnounceAsync(IRequestInput input, CommunityLink link, long? communityId)
+    {
+        // Each peer has its own message sequence and fan-out. The link RPC already
+        // returns its own answer; the service message must reach the caller too.
+        var request = input.ToRequestInfo() with { ReqMsgId = 0, RequestId = Guid.NewGuid(), IsSubRequest = true };
+        var message = new SendMessageInput(request, input.UserId, link.ToPeer(), string.Empty,
+            Random.Shared.NextInt64(), sendMessageType: SendMessageType.MessageService,
+            messageType: MessageType.Text, messageAction: new TMessageActionChangeCommunity { CommunityId = communityId });
+        await messages.SendMessageAsync([message]);
     }
 
     public async Task<IChats> GetJoinedAsync(IRequestInput input)

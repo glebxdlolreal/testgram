@@ -1,5 +1,6 @@
 ﻿using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Services.Communities;
 using MyTelegram.Messenger.Services.Interfaces;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -837,6 +838,26 @@ public partial class MessageDomainEventHandler(
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, linkedBroadcastChannel, linkedBroadcastPhoto);
         SetChannelInfo(RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates, forwardFromChannelReadModel, forwardFromChannelPhotoReadModel);
 
+        // The service update can arrive before getFullChannel or getDialogs.
+        // Include the actor and the community title for the first render.
+        var change = item.MessageAction as TMessageActionChangeCommunity;
+        var community = change?.CommunityId is long communityId
+            ? (await CommunityMessagePeers.LoadAsync(mongoDatabase, [communityId])).SingleOrDefault()
+            : null;
+        var actor = change != null && !item.Post && item.SendAs == null
+            ? await userConverterService.GetUserAsync(RequestInfo.Empty, item.SenderUserId, false, false)
+            : null;
+        void IncludeCommunityChange(IUpdates updates)
+        {
+            if (change == null || updates is not TUpdates result) return;
+            if (actor != null && result.Users.All(u => u.Id != actor.Id)) result.Users.Add(actor);
+            if (community != null && result.Chats.All(c => c.Id != community.Id)) result.Chats.Add(community);
+            foreach (var channel in result.Chats.OfType<TChannel>().Where(c => c.Id == item.ToPeer.PeerId))
+                channel.LinkedCommunityId = change.CommunityId;
+        }
+        IncludeCommunityChange(selfOtherDeviceUpdates);
+        IncludeCommunityChange(channelMemberUpdates);
+
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfUpdates);
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, aggregateEvent.RequestInfo, selfOtherDeviceUpdates);
         await EnrichGiveawayPeersAsync(aggregateEvent.MessageItems, RequestInfo.Empty with { UserId = -1 }, channelMemberUpdates);
@@ -1063,6 +1084,7 @@ public partial class MessageDomainEventHandler(
                 adminTUpdates.Users.Add(user);
             }
 
+            IncludeCommunityChange(adminUpdates);
             await PushUpdatesToPeerAsync(adminUserId.ToUserPeer(),
                 adminUpdates,
                 pushData: channelPush,

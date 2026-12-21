@@ -109,6 +109,7 @@ internal sealed class CommunityStore(IMongoDatabase database) : ICommunityLinkRe
 
     public async Task ApplyAsync(long userId, IObject result)
     {
+        await CommunityMessagePeers.AddAsync(database, result);
         // Dialogs and full profiles already use one snapshot for the peers and the
         // community objects. Don't race that snapshot with a second read.
         if (result is Schema.Messages.IDialogs or Schema.Messages.IPeerDialogs or Schema.Messages.IChatFull)

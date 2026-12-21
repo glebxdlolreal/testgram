@@ -46,6 +46,7 @@ internal sealed partial class CommunityService
         {
             if (obj.Unban) RpcErrors.RpcErrors400.ChatNotModified.ThrowRpcError();
             var owned = await OwnersAsync(row.Links);
+            var removed = row.Links.Where(l => owned.Contains((l.PeerId, user))).ToList();
             row.Links.RemoveAll(l => owned.Contains((l.PeerId, user)));
             row.Requests.RemoveAll(l => l.Owner == user);
             var joined = await JoinedAsync(user, row.Links);
@@ -53,6 +54,8 @@ internal sealed partial class CommunityService
             row.Bans.Add(ban);
             // Persist the join restriction first. A retry can finish a partial fan-out.
             await store.SaveAsync(row);
+            foreach (var link in removed)
+                await AnnounceAsync(input, link, null);
         }
         var members = await queries.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(user, ban.Channels));
         foreach (var m in members)

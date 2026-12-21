@@ -43,6 +43,11 @@ internal sealed partial class CommunityService
             Add(row, link);
         }
         await store.SaveAsync(row);
+        // Visibility edits and withdrawing a pending request are not link changes.
+        if (obj.Deleted && existing != null)
+            await AnnounceAsync(input, existing, null);
+        else if (!obj.Deleted && existing == null)
+            await AnnounceAsync(input, row.Links.Single(l => l.PeerId == peer.PeerId), row.CommunityId);
         await InvalidateAsync(row.CreatorId, row.CommunityId);
         return new TBoolTrue();
     }
@@ -95,6 +100,9 @@ internal sealed partial class CommunityService
         }
         row.Requests.RemoveAll(l => peer == null || l.PeerId == peer.PeerId);
         await store.SaveAsync(row);
+        if (!reject)
+            foreach (var link in selected)
+                await AnnounceAsync(input, link, row.CommunityId);
         await InvalidateAsync(row.CreatorId, row.CommunityId);
         return new TBoolTrue();
     }
