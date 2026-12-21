@@ -32,15 +32,10 @@ public sealed class StarGiftResaleService(IMongoDatabase mongoDatabase, IUserCon
             .Find(Builders<StarGiftDocument>.Filter.In(d => d.GiftId, ids)).SortBy(d => d.GiftId).ToListAsync();
         if (types.Count != ids.Length) RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
 
-        // Android's merged market sends only stars_only when the wallet is unavailable, even when both
-        // sources are configured as default. Keep local TON lots visible for browsing.
-        // When both flags are set they select the union of the two sources.
-        // The single-collection RPC has an explicit Stars filter, including on Layer 224.
-        var includeTonByDefault = merged && obj.StarsOnly && !obj.TonOnly && !forCraft &&
-            !appConfigHelper.GetBoolValue("wallet_available", false) &&
-            appConfigHelper.GetStringValue("stargifts_ton_resale", "") == "default";
+        // Both flags select the union; neither selects the legacy Stars + TON catalogue.
+        var starsOnly = obj.StarsOnly && !obj.TonOnly;
         var tonOnly = obj.TonOnly && !obj.StarsOnly;
-        var filter = Listings(ids, obj.StarsOnly && !obj.TonOnly && !includeTonByDefault, tonOnly);
+        var filter = Listings(ids, starsOnly, tonOnly);
         var query = obj.Query?.Trim();
         var candidates = await mongoDatabase.GetCollection<UniqueStarGiftDocument>("unique-star-gifts").Find(filter).ToListAsync();
         var includeAttributes = obj.AttributesHash.HasValue && string.IsNullOrEmpty(obj.Offset);

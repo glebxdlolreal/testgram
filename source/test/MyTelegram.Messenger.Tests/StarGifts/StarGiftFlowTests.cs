@@ -118,7 +118,7 @@ public class StarGiftFlowTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Walletless_market_shows_TON_lots_with_the_default_Stars_request()
+    public async Task Walletless_market_honors_currency_filters_in_both_search_modes()
     {
         using var mongo = EmbeddedMongoServer.Start();
         var db = mongo.Database;
@@ -127,25 +127,31 @@ public class StarGiftFlowTests
         ton.ResellTon = 1_000_000_000;
         ton.ResaleTonOnly = true;
         await Seed(db, ton, Gift(2));
-        var wallet = new TJsonBool { Value = false };
         var config = new Mock<IAppConfigHelper>();
         config.Setup(c => c.GetAppConfig()).Returns(new TJsonObject { Value = [
-            new TJsonObjectValue { Key = "wallet_available", Value = wallet },
+            new TJsonObjectValue { Key = "wallet_available", Value = new TJsonBool { Value = false } },
             new TJsonObjectValue { Key = "stargifts_ton_resale", Value = new TJsonString { Value = "default" } }
         ] });
         var service = new StarGiftResaleService(db, Users(), Mock.Of<IChatConverterService>(), config.Object);
-        var request = new RequestGetResaleStarGiftsMerged { GiftIds = [7], StarsOnly = true, Offset = "", Limit = 15 };
-        async Task<TResaleStarGifts> Search() => (TResaleStarGifts)await service.SearchAsync(input, request);
-        var page = await Search();
-        page.Count.ShouldBe(2);
-        page.Gifts.OfType<TStarGiftUnique>().Single(g => g.ResaleTonOnly).Num.ShouldBe(1);
-        var single = (TResaleStarGifts)await service.SearchAsync(input, request, merged: false);
-        single.Count.ShouldBe(1);
-        single.Gifts.OfType<TStarGiftUnique>().Single().Num.ShouldBe(2);
-        wallet.Value = true;
-        (await Search()).Count.ShouldBe(1);
-        request.TonOnly = true;
-        (await Search()).Count.ShouldBe(2);
+        foreach (var merged in new[] { false, true })
+        {
+            async Task Check(bool stars, bool ton, params int[] expected)
+            {
+                var request = new RequestGetResaleStarGiftsMerged
+                {
+                    GiftIds = [7], Query = merged ? "Bird" : null, StarsOnly = stars, TonOnly = ton,
+                    SortByNum = true, Offset = "", Limit = 15
+                };
+                var page = (TResaleStarGifts)await service.SearchAsync(input, request, merged: merged);
+                page.Count.ShouldBe(expected.Length);
+                page.Gifts.Cast<TStarGiftUnique>().Select(g => g.Num).ShouldBe(expected);
+            }
+
+            await Check(true, false, 2);
+            await Check(false, true, 1);
+            await Check(true, true, 1, 2);
+            await Check(false, false, 1, 2);
+        }
     }
 
     [RequiresMongoDbFact]
