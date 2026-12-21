@@ -50,10 +50,11 @@ internal sealed class GetFullChannelHandler(
     IInstalledStickerSetStore installedStickerSetStore,
     ISlowModeTracker slowModeTracker,
     IChannelInputResolver channelInputResolver,
-    GroupBotCommands groupBotCommands) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
+    GroupBotCommands groupBotCommands, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetFullChannel obj)
     {
+        if (await communities.FullAsync(input, obj.Channel) is { } community) return community;
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
         var channelReadModel = await channelAppService.GetAsync((long?)channelId);
         channelReadModel.ThrowExceptionIfChannelDeleted();
@@ -198,6 +199,7 @@ internal sealed class GetFullChannelHandler(
                 }
             }
 
+            await communities.DecorateAsync(input, chatFull.Chats, chatFull.Users);
             return chatFull;
     }
 

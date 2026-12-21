@@ -19,7 +19,7 @@ public class GetMessagesQueryHandler(
         Expression<Func<MessageReadModel, bool>> predicate;
         if (query.IsSearchGlobal)
         {
-            predicate = x => x.OwnerPeerId == query.OwnerPeerId;
+            predicate = x => !query.CommunityOnly && x.OwnerPeerId == query.OwnerPeerId;
             if (query.JoinedChannelIdList?.Count > 0)
             {
                 predicate = predicate.Or(p => query.JoinedChannelIdList.Contains(p.OwnerPeerId));
@@ -157,7 +157,7 @@ public class GetMessagesQueryHandler(
         Expression<Func<MessageTokenReadModel, bool>> predicate;
         if (query.IsSearchGlobal)
         {
-            predicate = x => x.OwnerPeerId == query.OwnerPeerId;
+            predicate = x => !query.CommunityOnly && x.OwnerPeerId == query.OwnerPeerId;
             if (query.JoinedChannelIdList?.Count > 0)
             {
                 predicate = predicate.Or(p => query.JoinedChannelIdList.Contains(p.OwnerPeerId));

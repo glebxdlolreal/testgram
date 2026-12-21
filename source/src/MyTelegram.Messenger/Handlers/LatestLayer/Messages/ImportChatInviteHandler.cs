@@ -28,7 +28,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAppService channelAppService, IQueryProcessor queryProcessor, IStarsSubscriptionService starsSubscriptionService, IChatInvitePeekService chatInvitePeekService, IChatInviteExportedConverterService chatInviteExportedConverterService, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard, BotGuardService guard) : RpcResultObjectHandler<RequestImportChatInvite, MyTelegram.Schema.Messages.IChatInviteJoinResult>
+internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAppService channelAppService, IQueryProcessor queryProcessor, IStarsSubscriptionService starsSubscriptionService, IChatInvitePeekService chatInvitePeekService, IChatInviteExportedConverterService chatInviteExportedConverterService, IMongoDatabase mongoDatabase, IPremiumLimitGuard premiumLimitGuard, BotGuardService guard, Services.Communities.CommunityStore? communities = null) : RpcResultObjectHandler<RequestImportChatInvite, MyTelegram.Schema.Messages.IChatInviteJoinResult>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatInviteJoinResult> HandleCoreAsync(IRequestInput input, RequestImportChatInvite obj)
     {
@@ -79,6 +79,7 @@ internal sealed class ImportChatInviteHandler(ICommandBus commandBus, IChannelAp
         }
 
         // A ban whose until_date has passed no longer blocks the invite link.
+        if (communities != null) await communities.CheckJoinAsync(chatInviteReadModel.PeerId, input.UserId);
         if (MyTelegram.Messenger.Helpers.BannedRightsHelper.IsCurrentlyKicked(channelMember, CurrentDate))
         {
             RpcErrors.RpcErrors400.InviteHashInvalid.ThrowRpcError();

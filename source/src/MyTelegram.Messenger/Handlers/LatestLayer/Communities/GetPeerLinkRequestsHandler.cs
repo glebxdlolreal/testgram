@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Communities;
+using Request = MyTelegram.Schema.Communities.RequestGetPeerLinkRequests;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetPeerLinkRequestsHandler : RpcResultObjectHandler<MyTelegram.Schema.Communities.RequestGetPeerLinkRequests, MyTelegram.Schema.Communities.IPeerLinkRequests>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/communities.getPeerLinkRequests</summary>
+internal sealed class GetPeerLinkRequestsHandler(CommunityService communities) : RpcResultObjectHandler<Request, Schema.Communities.IPeerLinkRequests>
 {
-    protected override Task<MyTelegram.Schema.Communities.IPeerLinkRequests> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Communities.RequestGetPeerLinkRequests obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Communities.IPeerLinkRequests> HandleCoreAsync(IRequestInput input, Request obj) =>
+        communities.RequestsAsync(input, obj);
 }
-

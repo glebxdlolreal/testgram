@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Communities;
+using Request = MyTelegram.Schema.Communities.RequestToggleCommunityCollapsedInDialogs;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class ToggleCommunityCollapsedInDialogsHandler : RpcResultObjectHandler<MyTelegram.Schema.Communities.RequestToggleCommunityCollapsedInDialogs, MyTelegram.Schema.IUpdates>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/communities.toggleCommunityCollapsedInDialogs</summary>
+internal sealed class ToggleCommunityCollapsedInDialogsHandler(CommunityService communities) : RpcResultObjectHandler<Request, IUpdates>
 {
-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Communities.RequestToggleCommunityCollapsedInDialogs obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IUpdates> HandleCoreAsync(IRequestInput input, Request obj) =>
+        communities.CollapseAsync(input, obj);
 }
-

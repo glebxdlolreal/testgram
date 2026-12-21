@@ -1,17 +1,15 @@
+using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class CancelWebTokenAuthorizationHandler : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestCancelWebTokenAuthorization, IBool>
+/// <summary>See https://core.telegram.org/method/auth.cancelWebTokenAuthorization</summary>
+internal sealed class CancelWebTokenAuthorizationHandler(IWebTokenAuthStore tokens)
+    : RpcResultObjectHandler<RequestCancelWebTokenAuthorization, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestCancelWebTokenAuthorization obj)
+    protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestCancelWebTokenAuthorization obj)
     {
-        throw new NotImplementedException();
+        if (!await tokens.CancelAsync(obj.WebAuthToken, input.UserId))
+            RpcErrors.RpcErrors400.AuthTokenInvalid.ThrowRpcError();
+        return new TBoolTrue();
     }
 }
-

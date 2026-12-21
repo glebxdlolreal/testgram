@@ -105,8 +105,8 @@ public class AppConfigHashTests
         ((TJsonNumber)map["rich_message_max_media"]).Value.ShouldBe(50);
         ((TJsonNumber)map["rich_message_max_table_cols"]).Value.ShouldBe(20);
         ((TJsonString)map["rich_message_posting"]).Value.ShouldBe("enabled");
-        ((TJsonNumber)map["community_peers_limit"]).Value.ShouldBe(0);
-        ((TJsonNumber)map["community_bot_peers_limit"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["community_peers_limit"]).Value.ShouldBe(100);
+        ((TJsonNumber)map["community_bot_peers_limit"]).Value.ShouldBe(100);
         ((TJsonNumber)map["ephemeral_welcome_messages_max"]).Value.ShouldBe(0);
 
         // Group calls & live streams

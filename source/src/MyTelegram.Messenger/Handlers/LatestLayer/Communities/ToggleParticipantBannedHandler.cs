@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Communities;
+using Request = MyTelegram.Schema.Communities.RequestToggleParticipantBanned;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class ToggleParticipantBannedHandler : RpcResultObjectHandler<MyTelegram.Schema.Communities.RequestToggleParticipantBanned, IBool>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/communities.toggleParticipantBanned</summary>
+internal sealed class ToggleParticipantBannedHandler(CommunityService communities) : RpcResultObjectHandler<Request, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Communities.RequestToggleParticipantBanned obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IBool> HandleCoreAsync(IRequestInput input, Request obj) =>
+        communities.BanAsync(input, obj);
 }
-

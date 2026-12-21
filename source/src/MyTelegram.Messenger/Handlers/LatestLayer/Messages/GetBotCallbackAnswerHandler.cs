@@ -106,7 +106,7 @@ internal sealed class GetBotCallbackAnswerHandler(
             ChatInstance = HashCode.Combine(peer.PeerId, input.UserId),
             Data = obj.Data
         };
-        return await SendCallbackAsync(input.UserId, peer, obj.MsgId, botId, queryId, update);
+        return await SendCallbackAsync(botUpdatesSender, logger, input.UserId, peer, obj.MsgId, botId, queryId, update);
     }
 
     /// <summary>
@@ -146,14 +146,16 @@ internal sealed class GetBotCallbackAnswerHandler(
             Data = obj.Data
         };
 
-        return await SendCallbackAsync(input.UserId, peer, obj.MsgId, botId, queryId, update);
+        return await SendCallbackAsync(botUpdatesSender, logger, input.UserId, peer, obj.MsgId, botId, queryId, update);
     }
 
-    private async Task<MyTelegram.Schema.Messages.IBotCallbackAnswer> SendCallbackAsync(
+    internal static async Task<MyTelegram.Schema.Messages.IBotCallbackAnswer> SendCallbackAsync(
+        IBotUpdatesSender botUpdatesSender, ILogger logger,
         long userId, Peer peer, int messageId, long botId, long queryId, IUpdate update)
     {
         var extraFields = new BsonDocument
         {
+            ["ephemeral"] = update is TUpdateEphemeralBotCallbackQuery,
             ["user_id"] = userId,
             ["peer_id"] = peer.PeerId,
             ["msg_id"] = messageId,

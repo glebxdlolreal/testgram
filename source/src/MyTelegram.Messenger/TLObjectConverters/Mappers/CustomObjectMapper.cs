@@ -144,6 +144,7 @@ public class CustomObjectMapper : ILayeredMapper,
             )
         {
             IsSearchGlobal = source.IsSearchGlobal,
+            CommunityOnly = source.CommunityOnly,
             JoinedChannelIdList = source.JoinedChannelList
         };
     }

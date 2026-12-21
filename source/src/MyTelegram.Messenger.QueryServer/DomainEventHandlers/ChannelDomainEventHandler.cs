@@ -386,15 +386,18 @@ public class ChannelDomainEventHandler(
         IDomainEvent<ChannelMemberAggregate, ChannelMemberId, ChannelMemberBannedRightsChangedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
-            domainEvent.AggregateEvent.ChannelId, false, false);
-        await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TUpdates
+        if (!domainEvent.AggregateEvent.RequestInfo.IsSubRequest)
         {
-            Chats = [channel],
-            Users = [],
-            Updates = [],
-            Date = DateTime.UtcNow.ToTimestamp()
-        });
+            var channel = await chatConverterService.GetChannelAsync(domainEvent.AggregateEvent.RequestInfo,
+                domainEvent.AggregateEvent.ChannelId, false, false);
+            await SendRpcMessageToClientAsync(domainEvent.AggregateEvent.RequestInfo, new TUpdates
+            {
+                Chats = [channel],
+                Users = [],
+                Updates = [],
+                Date = DateTime.UtcNow.ToTimestamp()
+            });
+        }
 
         var channelForMember = await chatConverterService.GetChannelAsync(RequestInfo.Empty with { UserId = domainEvent.AggregateEvent.MemberUserId },
             domainEvent.AggregateEvent.ChannelId,

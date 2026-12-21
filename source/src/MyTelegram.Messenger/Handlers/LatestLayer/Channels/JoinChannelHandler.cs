@@ -35,12 +35,13 @@ internal sealed class JoinChannelHandler(
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase,
     IPremiumLimitGuard premiumLimitGuard,
-    IChannelInputResolver channelInputResolver, BotGuardService guard)
+    IChannelInputResolver channelInputResolver, BotGuardService guard, Services.Communities.CommunityStore? communities = null)
     : RpcResultObjectHandler<RequestJoinChannel, MyTelegram.Schema.Messages.IChatInviteJoinResult>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatInviteJoinResult> HandleCoreAsync(IRequestInput input, RequestJoinChannel obj)
     {
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
+        if (communities != null) await communities.CheckJoinAsync(channelId, input.UserId);
         var channelReadModel = await channelAppService.GetAsync(channelId);
         channelReadModel.ThrowExceptionIfChannelDeleted();
 

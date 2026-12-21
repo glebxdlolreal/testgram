@@ -44,7 +44,7 @@ internal sealed class InviteToChannelHandler(
     IMongoDatabase mongoDatabase,
     IPremiumLimitGuard premiumLimitGuard,
     IBlockCacheAppService blockCacheAppService,
-    IChannelInputResolver channelInputResolver) : RpcResultObjectHandler<RequestInviteToChannel, IInvitedUsers>
+    IChannelInputResolver channelInputResolver, Services.Communities.CommunityStore? communities = null) : RpcResultObjectHandler<RequestInviteToChannel, IInvitedUsers>
 {
     protected override async Task<IInvitedUsers> HandleCoreAsync(IRequestInput input, RequestInviteToChannel obj)
     {
@@ -118,6 +118,11 @@ internal sealed class InviteToChannelHandler(
             // Users whose privacy settings forbid the invite are reported back as missingInvitee
             // rather than failing the request, so the remaining users still get added.
             var privacyRestrictedUserIdList = new List<long>();
+            if (communities != null)
+            {
+                var community = (await communities.LinkedAsync([channelId])).SingleOrDefault();
+                if (community != null) privacyRestrictedUserIdList.AddRange(userIds.Where(community.IsBanned));
+            }
             await privacyAppService.ApplyPrivacyListAsync(input.UserId, userIds, (_, restrictedUserId) => privacyRestrictedUserIdList.Add(restrictedUserId), new List<PrivacyType> { PrivacyType.ChatInvite });
             userIds.RemoveAll(privacyRestrictedUserIdList.Contains);
             if (blockedByTargets.Count > 0)

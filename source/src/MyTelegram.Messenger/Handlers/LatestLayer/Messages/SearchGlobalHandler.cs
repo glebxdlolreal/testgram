@@ -11,7 +11,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, ITokenizer tokenizer, IQueryProcessor queryProcessor, IGetHistoryConverterService getHistoryConverterService) : RpcResultObjectHandler<RequestSearchGlobal, IMessages>
+internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, ITokenizer tokenizer, IQueryProcessor queryProcessor, IGetHistoryConverterService getHistoryConverterService, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestSearchGlobal, IMessages>
 {
     private const int MinTextSearchLength = 2;
     private const int MaxSearchLimit = 100;
@@ -53,10 +53,13 @@ internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, 
             q = string.Empty;
         }
 
-        var allJoinedChannelIdList = await queryProcessor.ProcessAsync(new GetAllJoinedChannelIdListQuery(input.UserId));
+        var allJoinedChannelIdList = obj.Community == null
+            ? await queryProcessor.ProcessAsync(new GetAllJoinedChannelIdListQuery(input.UserId))
+            : await communities.SearchChannelsAsync(input, obj.Community);
         var tokens = search.Mode == MessageSearchMode.Text ? tokenizer.BuildSearchTokens(q) : null;
         var getMessageOutput = await messageAppService.SearchGlobalAsync(new SearchGlobalInput
         {
+            CommunityOnly = obj.Community != null,
             OwnerPeerId = userId,
             SelfUserId = userId,
             Limit = NormalizeLimit(obj.Limit),

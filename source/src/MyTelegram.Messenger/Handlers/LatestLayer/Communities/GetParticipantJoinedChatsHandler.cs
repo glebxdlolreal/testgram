@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Communities;
+using Request = MyTelegram.Schema.Communities.RequestGetParticipantJoinedChats;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetParticipantJoinedChatsHandler : RpcResultObjectHandler<MyTelegram.Schema.Communities.RequestGetParticipantJoinedChats, MyTelegram.Schema.Communities.IParticipantJoinedChats>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/communities.getParticipantJoinedChats</summary>
+internal sealed class GetParticipantJoinedChatsHandler(CommunityService communities) : RpcResultObjectHandler<Request, Schema.Communities.IParticipantJoinedChats>
 {
-    protected override Task<MyTelegram.Schema.Communities.IParticipantJoinedChats> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Communities.RequestGetParticipantJoinedChats obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Communities.IParticipantJoinedChats> HandleCoreAsync(IRequestInput input, Request obj) =>
+        communities.ParticipantChatsAsync(input, obj);
 }
-

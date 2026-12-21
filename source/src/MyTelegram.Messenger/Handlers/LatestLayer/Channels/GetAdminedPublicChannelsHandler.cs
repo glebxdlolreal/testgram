@@ -11,7 +11,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetAdminedPublicChannelsHandler(IQueryProcessor queryProcessor, IPhotoAppService photoAppService, IChatConverterService chatConverterService, IPremiumLimitGuard premiumLimitGuard) : RpcResultObjectHandler<RequestGetAdminedPublicChannels, IChats>
+internal sealed class GetAdminedPublicChannelsHandler(IQueryProcessor queryProcessor, IPhotoAppService photoAppService, IChatConverterService chatConverterService, IPremiumLimitGuard premiumLimitGuard, Services.Communities.CommunityStore communities) : RpcResultObjectHandler<RequestGetAdminedPublicChannels, IChats>
 {
     protected override async Task<IChats> HandleCoreAsync(IRequestInput input, RequestGetAdminedPublicChannels obj)
     {
@@ -23,7 +23,13 @@ internal sealed class GetAdminedPublicChannelsHandler(IQueryProcessor queryProce
         }
 
         var channelReadModels = await queryProcessor.ProcessAsync(
-            new GetAdminedPublicChannelsQuery(input.UserId, obj.ByLocation, obj.ForPersonal));
+            new GetAdminedPublicChannelsQuery(input.UserId, obj.ByLocation, obj.ForPersonal, obj.ForCommunityPeer));
+        if (obj.ForCommunityPeer)
+        {
+            var rows = await communities.LinkedAsync(channelReadModels.Select(c => c.ChannelId));
+            var linked = rows.SelectMany(r => r.Links).Select(l => l.PeerId).ToHashSet();
+            channelReadModels = channelReadModels.Where(c => !linked.Contains(c.ChannelId)).ToList();
+        }
         var photoReadModels = await photoAppService.GetPhotosAsync(channelReadModels);
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelReadModels.Select(p => p.ChannelId).ToList()));
         var channels = chatConverterService.ToChannelList(input, channelReadModels, photoReadModels, channelMemberReadModels);

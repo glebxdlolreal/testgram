@@ -28,7 +28,7 @@ internal sealed class GetDialogsHandler(
     IPeerHelper peerHelper,
     IArchiveFolderService archiveFolderService,
     IDialogConverterService dialogConverterService,
-    ITakeoutSessionResolver? takeoutSessionResolver = null)
+    ITakeoutSessionResolver? takeoutSessionResolver = null, Services.Communities.CommunityService? communities = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetDialogs, MyTelegram.Schema.Messages.IDialogs>
 {
     private const int MaxDialogsLimit = 100;
@@ -87,6 +87,12 @@ internal sealed class GetDialogsHandler(
                         break;
                 }
             }
+        }
+
+        if (communities != null && input.Layer >= 228 && takeout == null)
+        {
+            if (dialogs is TDialogs all) await communities.AddDialogsAsync(input, all.Dialogs, all.Chats, all.Users);
+            if (dialogs is TDialogsSlice page) await communities.AddDialogsAsync(input, page.Dialogs, page.Chats, page.Users);
         }
 
         return dialogs;

@@ -19,17 +19,21 @@ internal sealed class GetChannelsHandler(
     IChannelAppService channelAppService,
     IQueryProcessor queryProcessor,
     IAccessHashHelper2 accessHashHelper,
-    IFromMessagePeerResolver fromMessagePeerResolver)
+    IFromMessagePeerResolver fromMessagePeerResolver, Services.Communities.CommunityService? communities = null)
     : RpcResultObjectHandler<RequestGetChannels, IChats>
 {
     protected override async Task<IChats> HandleCoreAsync(IRequestInput input, RequestGetChannels obj)
     {
         var channelIds = new List<long>();
+        var rows = communities == null ? new Dictionary<long, Services.Communities.Community>() :
+            await communities.FindAsync(input, obj.Id.OfType<TInputChannel>().ToList());
 
         foreach (var inputChannel in obj.Id)
         {
             switch (inputChannel)
             {
+                case TInputChannel c when rows.ContainsKey(c.ChannelId):
+                    break;
                 case TInputChannel tInputChannel:
                     await accessHashHelper.CheckAccessHashAsync(input, tInputChannel.ChannelId,
                         tInputChannel.AccessHash, AccessHashType.Channel);
@@ -53,10 +57,13 @@ internal sealed class GetChannelsHandler(
         }
 
         channelIds = channelIds.Distinct().ToList();
-        if (channelIds.Count == 0)
+        if (channelIds.Count == 0 && rows.Count == 0)
         {
             RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
         }
+
+        if (channelIds.Count == 0)
+            return new TChats { Chats = [.. await communities!.ChatsAsync(input, rows.Values)] };
 
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
         var channels = await chatConverterService.GetChannelListAsync(input, channelIds, channelMemberReadModels);
@@ -79,6 +86,12 @@ internal sealed class GetChannelsHandler(
                     channels.Add(chatConverterService.ToChannel(input, deletedChannel, null, null, null));
                 }
             }
+        }
+
+        if (communities != null)
+        {
+            await communities.DecorateAsync(input, channels, []);
+            foreach (var chat in await communities.ChatsAsync(input, rows.Values)) channels.Add(chat);
         }
 
         return new TChats

@@ -3,6 +3,7 @@
 public class SearchGlobalInput : GetPagedListInput
 {
     public int? FolderId { get; set; }
+    public bool CommunityOnly { get; init; }
     public bool IsSearchGlobal => true;
     public MessageType MessageType { get; set; }
     public long OwnerPeerId { get; set; }

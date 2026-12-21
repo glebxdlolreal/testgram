@@ -83,6 +83,19 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
             }
         }
 
+        // The bundled 228 snapshot predates the last three additions to the published layer.
+        // Correct only this layer; in particular, 229 has a different ephemeral.editMessage.
+        string[] release228 =
+        [
+            "T|updateEphemeralBotCallbackQuery#9b380762 query_id:long user_id:long peer:Peer msg_id:int data:bytes message:EphemeralMessage = Update;",
+            "F|ephemeral.editMessage#13f250ee flags:# peer:InputPeer receiver_id:InputUser id:int message:flags.0?string media:flags.3?InputMedia entities:flags.1?Vector<MessageEntity> reply_markup:flags.2?ReplyMarkup = Updates;",
+            "F|auth.cancelWebTokenAuthorization#490dada1 web_auth_token:string = Bool;",
+        ];
+        var first = _allDefs.Length;
+        _allDefs = [.. _allDefs, .. release228.Select(TlSchemaParser.ParseTaggedLine)];
+        map[228] = [.. map[228].Where(i => _allDefs[i].ConstructorId != 0x5b1ccb28),
+            .. Enumerable.Range(first, release228.Length)];
+
         _layerDefIndices = map.ToFrozenDictionary();
         _sortedLayers = map.Keys.OrderBy(k => k).ToArray();
         _canonicalExtras = bundle.CanonicalExtras ?? [];

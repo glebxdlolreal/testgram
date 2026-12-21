@@ -310,6 +310,7 @@ public record GetMessagesQuery(
 )
     : IQuery<IReadOnlyCollection<IMessageReadModel>>
 {
+    public bool CommunityOnly { get; init; }
     public bool IsSearchGlobal { get; set; }
     public OffsetInfo? Offset { get; set; } = Offset;
     public int OffsetRate { get; set; } = OffsetRate;
@@ -607,7 +608,7 @@ public record GetChatInviteImporterListForApprovalQuery(long PeerId, long Invite
 
 public record GetAdminedPublicChannelIdsQuery(long UserId) : IQuery<IReadOnlyCollection<long>>;
 
-public record GetAdminedPublicChannelsQuery(long UserId, bool ByLocation = false, bool ForPersonal = false) : IQuery<IReadOnlyCollection<IChannelReadModel>>;
+public record GetAdminedPublicChannelsQuery(long UserId, bool ByLocation = false, bool ForPersonal = false, bool ForCommunityPeer = false) : IQuery<IReadOnlyCollection<IChannelReadModel>>;
 
 public record GetFirstInboxMessageIdByMessageIdListQuery(long UserId, long ChannelId, List<int> MessageIds) : IQuery<int?>;
 

@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Bots;
+using Request = MyTelegram.Schema.Ephemeral.RequestDeleteMessage;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class DeleteMessageHandler : RpcResultObjectHandler<MyTelegram.Schema.Ephemeral.RequestDeleteMessage, IBool>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/ephemeral.deleteMessage</summary>
+internal sealed class DeleteMessageHandler(EphemeralService service) : RpcResultObjectHandler<Request, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Ephemeral.RequestDeleteMessage obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IBool> HandleCoreAsync(IRequestInput input, Request obj) =>
+        service.DeleteAsync(input, obj);
 }
-

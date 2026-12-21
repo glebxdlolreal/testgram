@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Ai;
 using MyTelegram.Messenger.Services.Payments;
 using MyTelegram.Messenger.Services.Premium;
 using BotsApi = MyTelegram.Schema.Bots;
-using Communities = MyTelegram.Schema.Communities;
+using CommunitiesApi = MyTelegram.Schema.Communities;
 using Ephemeral = MyTelegram.Schema.Ephemeral;
 using Feed = MyTelegram.Schema.Feed;
 using PaymentsApi = MyTelegram.Schema.Payments;
@@ -37,17 +37,18 @@ public sealed partial class RpcFeaturePolicy(IAppConfigHelper config, IUserAppSe
 
         switch (request)
         {
-            case Communities.RequestCreate:
-                RequireCapacity("community_peers_limit");
+            case CommunitiesApi.RequestCreate create:
+                CheckLink(create.Peer);
                 break;
-            case Communities.RequestTogglePeerLink { Deleted: false } link:
+            case CommunitiesApi.RequestTogglePeerLink { Deleted: false } link:
                 CheckLink(link.Peer);
                 break;
-            case Communities.RequestTogglePeerLinkRequestApproval { Reject: false } approval:
+            case CommunitiesApi.RequestTogglePeerLinkRequestApproval { Reject: false } approval:
                 CheckLink(approval.Peer);
                 break;
-            case Communities.RequestToggleAllPeerLinkRequestApproval { Reject: false }:
-                RequireCapacity("community_peers_limit");
+            case CommunitiesApi.RequestToggleAllPeerLinkRequestApproval { Reject: false }:
+                if (config.GetInt32Value("community_bot_peers_limit", 0) <= 0)
+                    RequireCapacity("community_peers_limit");
                 break;
             case RequestInviteUsersToBot:
                 Require("bot_invites_enabled");

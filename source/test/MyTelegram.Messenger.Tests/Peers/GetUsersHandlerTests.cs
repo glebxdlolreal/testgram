@@ -155,7 +155,8 @@ public class GetUsersHandlerTests
                 userConverterService.Object,
                 accessHashHelper.Object,
                 (fromMessageResolver ?? new Mock<IFromMessagePeerResolver>(MockBehavior.Loose)).Object,
-                new Mock<MyTelegram.Messenger.Services.AntiSpam.IAntiSpamActorService>().Object
+                new Mock<MyTelegram.Messenger.Services.AntiSpam.IAntiSpamActorService>().Object,
+                null
             ],
             culture: null)!;
     }

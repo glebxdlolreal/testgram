@@ -23,7 +23,7 @@ internal sealed class GetUsersHandler(
     IUserConverterService userConverterService,
     IAccessHashHelper2 accessHashHelper,
     IFromMessagePeerResolver fromMessagePeerResolver,
-    MyTelegram.Messenger.Services.AntiSpam.IAntiSpamActorService antiSpamActorService)
+    MyTelegram.Messenger.Services.AntiSpam.IAntiSpamActorService antiSpamActorService, Services.Communities.CommunityService? communities = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Users.RequestGetUsers, TVector<MyTelegram.Schema.IUser>>
 {
     /// <summary>
@@ -97,6 +97,9 @@ internal sealed class GetUsersHandler(
         }
 
         var users = (await userConverterService.GetUserListAsync(input, userIds.Distinct().ToList(), false, false)).ToDictionary(k => k.Id);
+
+        if (communities != null && input.Layer >= 228)
+            await communities.DecorateAsync(input, [], users.Values);
 
         for (var i = 0; i < result.Count; i++)
         {

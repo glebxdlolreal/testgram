@@ -29,12 +29,28 @@ internal sealed class GetPeerDialogsHandler(
     IChatConverterService chatConverterService,
     ILayeredService<IPeerNotifySettingsConverter>? peerNotifySettingsLayeredService = null,
     ISecretChatMessageStore? secretChatMessageStore = null,
-    IBotQtsCounter? botQtsCounter = null) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
+    IBotQtsCounter? botQtsCounter = null, Services.Communities.CommunityService? communities = null) : RpcResultObjectHandler<RequestGetPeerDialogs, IPeerDialogs>
 {
     protected override async Task<IPeerDialogs> HandleCoreAsync(IRequestInput input, RequestGetPeerDialogs obj)
     {
         var userId = input.UserId;
         var peerList = new List<Peer>();
+        var requested = obj.Peers.OfType<TInputDialogPeerCommunity>().Select(p => p.Community).ToList();
+        var communityChats = new List<TCommunity>();
+        if (requested.Count != 0)
+        {
+            if (communities == null || requested.Any(c => c is not TInputChannel))
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            var channels = requested.OfType<TInputChannel>().ToList();
+            var rows = await communities!.FindAsync(input, channels);
+            if (channels.Any(c => !rows.ContainsKey(c.ChannelId))) RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            communityChats = await communities.ChatsAsync(input, rows.Values);
+            communityChats.RemoveAll(c => c.Left);
+        }
+        var communityDialogs = communityChats.Select(c => new TDialogCommunity
+        {
+            CommunityId = c.Id, NotifySettings = new TPeerNotifySettings()
+        });
         foreach (var inputDialogPeer in obj.Peers)
         {
             switch (inputDialogPeer)
@@ -84,13 +100,13 @@ internal sealed class GetPeerDialogsHandler(
             ? peerList
             : peerList.Where(p => p.PeerType != PeerType.Channel || !deletedChannelIds.Contains(p.PeerId)).ToList();
 
-        if (activePeerList.Count == 0 && deletedChannelChats.Count > 0)
+        if (activePeerList.Count == 0 && (deletedChannelChats.Count > 0 || requested.Count > 0))
         {
             return new TPeerDialogs
             {
-                Dialogs = new TVector<IDialog>(),
+                Dialogs = [.. communityDialogs],
                 Messages = new TVector<IMessage>(),
-                Chats = [.. deletedChannelChats],
+                Chats = [.. deletedChannelChats, .. communityChats],
                 Users = new TVector<IUser>(),
                 State = await BuildCurrentStateAsync(input)
             };
@@ -179,6 +195,8 @@ internal sealed class GetPeerDialogsHandler(
             }
         }
 
+        peerDialogs.Chats.AddRange(communityChats);
+        peerDialogs.Dialogs.AddRange(communityDialogs);
         peerDialogs.State = await BuildCurrentStateAsync(input);
         return peerDialogs;
     }

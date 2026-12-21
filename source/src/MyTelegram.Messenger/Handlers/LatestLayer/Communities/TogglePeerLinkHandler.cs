@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Communities;
+using Request = MyTelegram.Schema.Communities.RequestTogglePeerLink;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class TogglePeerLinkHandler : RpcResultObjectHandler<MyTelegram.Schema.Communities.RequestTogglePeerLink, IBool>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/communities.togglePeerLink</summary>
+internal sealed class TogglePeerLinkHandler(CommunityService communities) : RpcResultObjectHandler<Request, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Communities.RequestTogglePeerLink obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IBool> HandleCoreAsync(IRequestInput input, Request obj) =>
+        communities.LinkAsync(input, obj);
 }
-

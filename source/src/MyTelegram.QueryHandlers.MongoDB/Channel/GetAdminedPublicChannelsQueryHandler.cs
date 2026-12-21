@@ -9,7 +9,8 @@ public class GetAdminedPublicChannelsQueryHandler(IQueryOnlyReadModelStore<Chann
             p => p.CreatorId == query.UserId && !p.IsDeleted,
             cancellationToken: cancellationToken);
 
-        IEnumerable<ChannelReadModel> filtered = owned.Where(HasActivePublicUsername);
+        IEnumerable<ChannelReadModel> filtered = query.ForCommunityPeer
+            ? owned.Where(c => !c.IsMonoforum) : owned.Where(HasActivePublicUsername);
         if (query.ForPersonal)
         {
             // Per TDLib ChatManager::is_suitable_created_public_channel(ForPersonalDialog):

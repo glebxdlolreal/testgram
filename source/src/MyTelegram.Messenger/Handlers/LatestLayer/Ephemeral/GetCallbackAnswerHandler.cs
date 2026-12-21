@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Bots;
+using Request = MyTelegram.Schema.Ephemeral.RequestGetCallbackAnswer;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetCallbackAnswerHandler : RpcResultObjectHandler<MyTelegram.Schema.Ephemeral.RequestGetCallbackAnswer, MyTelegram.Schema.Messages.IBotCallbackAnswer>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/ephemeral.getCallbackAnswer</summary>
+internal sealed class GetCallbackAnswerHandler(EphemeralService service) : RpcResultObjectHandler<Request, Schema.Messages.IBotCallbackAnswer>
 {
-    protected override Task<MyTelegram.Schema.Messages.IBotCallbackAnswer> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Ephemeral.RequestGetCallbackAnswer obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Messages.IBotCallbackAnswer> HandleCoreAsync(IRequestInput input, Request obj) =>
+        service.CallbackAsync(input, obj);
 }
-

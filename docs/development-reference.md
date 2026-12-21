@@ -328,8 +328,21 @@ Layer 228 clients are decoded by the schema-driven gateway and dispatched to the
 237 handlers. Keep the final Layer 228 schema pinned by `Layer228Tests`: its chat-join webview result
 contains `bot_id`, `query_id`, and `users`; `messages.searchGlobal` carries an optional community;
 and `channels.getAdminedPublicChannels` carries `for_community_peer`. The preview-only
-`ephemeral_receiver_bot_id` field is absent from the final schema, and `ephemeral.editMessage` first
-appears in Layer 229. Do not edit generated schema files to add another Layer 228 copy.
+`ephemeral_receiver_bot_id` field is absent from the final schema, and the [release schema](https://schema.jppgr.am/api/layer?layer=228&format=json)
+includes `ephemeral.editMessage#13f250ee`, `updateEphemeralBotCallbackQuery#9b380762` and
+`auth.cancelWebTokenAuthorization#490dada1`. The gateway applies these corrections only to 228.
+
+Community membership derives from active channel memberships. The creator manages links and bans;
+linked chat owners submit requests. The `communities` collection stores versioned links, requests,
+bans and per-user collapsed state. Its unique partial index on `Links.PeerId` also covers bots.
+Older records are upgraded on first use. New community IDs are outside TDLib's regular channel range;
+`updateChannel` must carry that community ID. The two AppConfig limits are independent.
+
+Ephemeral messages use `ephemeral:message:{chat}:{id}` in Redis for 15 minutes, with the configured
+message encryption when enabled. Compare-and-set edits retain the original TTL. Delivery, editing and
+deletion only push to the two parties. No group history entry is created. Callback answers use
+`pending_callback_queries`; submitted complaints go to `message_reports` with `ephemeral` and
+`author_id`.
 
 ## MongoDB
 

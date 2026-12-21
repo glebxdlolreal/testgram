@@ -32,7 +32,7 @@ internal sealed class HideAllChatJoinRequestsHandler(
     IChatInviteExportedConverterService chatInviteExportedConverterService,
     MongoDB.Driver.IMongoDatabase mongoDatabase,
     IPremiumLimitGuard premiumLimitGuard,
-    IAccessHashHelper2? accessHashHelper2 = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestHideAllChatJoinRequests, MyTelegram.Schema.IUpdates>
+    IAccessHashHelper2? accessHashHelper2 = null, Services.Communities.CommunityStore? communities = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestHideAllChatJoinRequests, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestHideAllChatJoinRequests obj)
     {
@@ -104,6 +104,7 @@ internal sealed class HideAllChatJoinRequestsHandler(
         var pageSize = 1000;
         var hasMoreData = true;
         var processedUserIds = new HashSet<long>();
+        var community = approved && communities != null ? (await communities.LinkedAsync([channelId])).SingleOrDefault() : null;
 
         // Requests approved in bulk usually share a handful of links at most, so the admin log
         // entries below reuse the invite objects instead of re-reading one per requester.
@@ -114,7 +115,7 @@ internal sealed class HideAllChatJoinRequestsHandler(
             var hasNewItem = false;
             foreach (var joinChannelRequestReadModel in chatInviteImporters)
             {
-                if (joinChannelRequestReadModel.IsJoinRequestProcessed ||
+                if (joinChannelRequestReadModel.IsJoinRequestProcessed || community?.IsBanned(joinChannelRequestReadModel.UserId) == true ||
                     !processedUserIds.Add(joinChannelRequestReadModel.UserId))
                 {
                     continue;

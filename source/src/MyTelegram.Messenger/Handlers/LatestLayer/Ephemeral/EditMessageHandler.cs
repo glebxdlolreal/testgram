@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Bots;
+using Request = MyTelegram.Schema.Ephemeral.RequestEditMessage;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class EditMessageHandler : RpcResultObjectHandler<MyTelegram.Schema.Ephemeral.RequestEditMessage, MyTelegram.Schema.IUpdates>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/ephemeral.editMessage</summary>
+internal sealed class EditMessageHandler(EphemeralService service) : RpcResultObjectHandler<Request, IUpdates>
 {
-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Ephemeral.RequestEditMessage obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IUpdates> HandleCoreAsync(IRequestInput input, Request obj) =>
+        service.EditAsync(input, obj);
 }
-

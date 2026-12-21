@@ -92,13 +92,20 @@ internal sealed class ReportHandler(
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
+        return await ReportAsync(mongoDatabase, input, peer, validMessages.Select(m => m.MessageId).Distinct().ToList(),
+            obj.Option, obj.Message);
+    }
+
+    internal static async Task<IReportResult> ReportAsync(IMongoDatabase database, IRequestInput input, Peer peer,
+        List<int> reportedIds, ReadOnlyMemory<byte> option, string comment, long? ephemeralAuthor = null)
+    {
         // Step 1: initial empty option -> top-level categories.
-        if (obj.Option.Length == 0)
+        if (option.Length == 0)
         {
             return BuildChooseOption("Report", ReportMenu.TopLevel);
         }
 
-        var optionKey = Encoding.UTF8.GetString(obj.Option.Span);
+        var optionKey = Encoding.UTF8.GetString(option.Span);
 
         // Step 4: final submission after comment step.
         if (optionKey.StartsWith(SubmitPrefix, StringComparison.Ordinal))
@@ -110,24 +117,28 @@ internal sealed class ReportHandler(
                 RpcErrors.RpcErrors400.OptionInvalid.ThrowRpcError();
             }
 
-            if (leaf!.Value.CommentRequired && string.IsNullOrWhiteSpace(obj.Message))
+            if (leaf!.Value.CommentRequired && string.IsNullOrWhiteSpace(comment))
             {
                 new RpcError(400, "MESSAGE_REQUIRED").ThrowRpcError();
             }
 
-            var reportedIds = validMessages.Select(m => m.MessageId).Distinct().ToList();
-            await mongoDatabase.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(new BsonDocument
+            var report = new BsonDocument
             {
                 ["reporter_user_id"] = input.UserId,
                 ["peer_type"] = (int)peer.PeerType,
                 ["peer_id"] = peer.PeerId,
                 ["message_ids"] = new BsonArray(reportedIds),
                 ["reason"] = reasonKey,
-                ["message"] = obj.Message ?? string.Empty,
-                ["date"] = CurrentDate,
+                ["message"] = comment ?? string.Empty,
+                ["date"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 ["created_at"] = DateTime.UtcNow
-            });
-
+            };
+            if (ephemeralAuthor.HasValue)
+            {
+                report["ephemeral"] = true;
+                report["author_id"] = ephemeralAuthor.Value;
+            }
+            await database.GetCollection<BsonDocument>(CollectionName).InsertOneAsync(report);
             return new TReportResultReported();
         }
 

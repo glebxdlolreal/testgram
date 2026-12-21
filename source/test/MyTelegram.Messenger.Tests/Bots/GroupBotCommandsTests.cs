@@ -119,6 +119,9 @@ public class GroupBotCommandsTests
                 values[key] = value;
                 return true;
             });
+        long sequence = 0;
+        cache.Setup(d => d.StringIncrementAsync(It.IsAny<RedisKey>(), It.IsAny<long>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(() => ++sequence);
         cache.Setup(d => d.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync((RedisKey key, CommandFlags _) => values.GetValueOrDefault(key));
         var redis = new Mock<IConnectionMultiplexer>();
@@ -126,9 +129,12 @@ public class GroupBotCommandsTests
         var sender = new RecordingObjectMessageSender();
         var entities = new Mock<IMessageEntityService>();
         entities.Setup(x => x.ProcessAsync(It.IsAny<string>(), null, It.IsAny<Peer>(), null)).ReturnsAsync(MessageEntityProcessingResult.Empty);
-        var handler = new SendCommand(queries.Object, new PeerHelper(), Mock.Of<IAccessHashHelper2>(), null!,
-            new GroupBotCommands(queries.Object, null!, mongo.Database), entities.Object, redis.Object, sender,
-            Mock.Of<IBlockCacheAppService>(), Mock.Of<IAppConfigHelper>(), null!);
+        var service = new EphemeralService(queries.Object, new PeerHelper(), Mock.Of<IAccessHashHelper2>(), null!,
+            new GroupBotCommands(queries.Object, null!, mongo.Database), entities.Object,
+            new EphemeralStore(redis.Object, Mock.Of<MyTelegram.Domain.Shared.IMessageEncryptionHelper>()), sender,
+            Mock.Of<IBlockCacheAppService>(), Mock.Of<IAppConfigHelper>(), null!, mongo.Database, null!, null!,
+            null!, null!, null!);
+        var handler = new SendCommand(service);
         var send = new Schema.Ephemeral.RequestSendMessage
         {
             Peer = new TInputPeerChannel { ChannelId = chat }, ReceiverId = new TInputUser { UserId = bot },
@@ -180,7 +186,74 @@ public class GroupBotCommandsTests
         var reply = Assert.IsType<TMessageReplyHeader>(response.ReplyTo);
         Assert.True(reply.ReplyToEphemeral);
         Assert.Equal(id, reply.ReplyToMsgId);
-        Assert.DoesNotContain(values.Values, v => v == send.Message || v == answer.Message);
+        Assert.DoesNotContain(values.Values, v => v.ToString().Contains(send.Message) || v.ToString().Contains(answer.Message));
+    }
+
+    [RedisFact]
+    public async Task Ephemeral_edits_callbacks_and_deletion_are_bound_to_the_original_pair()
+    {
+        using var redis = await ConnectionMultiplexer.ConnectAsync(Environment.GetEnvironmentVariable("TESTGRAM_TEST_REDIS")!);
+        using var mongo = EmbeddedMongoServer.Start();
+        var store = new EphemeralStore(redis, Mock.Of<MyTelegram.Domain.Shared.IMessageEncryptionHelper>());
+        const long bot = 600000000101, user = 2100001, chat = 800000000102;
+        var peer = new TInputPeerChannel { ChannelId = chat };
+        var receiver = new TInputUser { UserId = user };
+        var writer = Mock.Of<IRequestInput>(x => x.UserId == bot);
+        var reader = Mock.Of<IRequestInput>(x => x.UserId == user);
+        var stranger = Mock.Of<IRequestInput>(x => x.UserId == 123);
+        var queries = new Mock<IQueryProcessor>();
+        var group = new Mock<IChannelReadModel>();
+        group.SetupGet(x => x.AdminList).Returns([]);
+        queries.Setup(q => q.ProcessAsync(new GetChannelByIdQuery(chat), It.IsAny<CancellationToken>())).ReturnsAsync(group.Object);
+        queries.Setup(q => q.ProcessAsync(new GetUserByIdQuery(bot), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<IUserReadModel>(x => x.Bot));
+        queries.Setup(q => q.ProcessAsync(It.IsAny<GetChannelMemberByUserIdQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<IChannelMemberReadModel>());
+        var entities = new Mock<IMessageEntityService>();
+        entities.Setup(x => x.ProcessAsync(It.IsAny<string>(), null, It.IsAny<Peer>(), null)).ReturnsAsync(MessageEntityProcessingResult.Empty);
+        var sender = new RecordingObjectMessageSender();
+        var callbacks = new Mock<IBotUpdatesSender>();
+        callbacks.Setup(c => c.SendQueryAndWaitAsync("pending_callback_queries", It.IsAny<long>(), bot,
+            It.Is<TUpdateEphemeralBotCallbackQuery>(u => u.UserId == user && ((TEphemeralMessage)u.Message).Message == "edited"),
+            It.IsAny<BsonDocument>(), null)).ReturnsAsync(new BotQueryResult(true, null, new BsonDocument("message", "done")));
+        var service = new EphemeralService(queries.Object, new PeerHelper(), Mock.Of<IAccessHashHelper2>(), null!,
+            new GroupBotCommands(queries.Object, null!, mongo.Database), entities.Object, store, sender,
+            Mock.Of<IBlockCacheAppService>(), Mock.Of<IAppConfigHelper>(), null!, mongo.Database, null!, null!,
+            null!, callbacks.Object, null!);
+        var message = new TEphemeralMessage
+        {
+            PeerId = new TPeerChannel { ChannelId = chat }, FromId = new TPeerUser { UserId = bot },
+            ReceiverId = user, Message = "original", ReplyMarkup = new TReplyInlineMarkup
+            {
+                Rows = [new TKeyboardInlineButtonRow { Buttons = [new TKeyboardInlineButton
+                {
+                    Text = "OK", Type = new TInlineButtonTypeCallback { Data = new byte[] { 1 } }
+                }] }]
+            }
+        };
+        await store.CreateAsync(chat, bot, Random.Shared.NextInt64(), message);
+        var stale = await store.ReadAsync(new Peer(PeerType.Channel, chat), message.Id, bot, user);
+        var edit = new Schema.Ephemeral.RequestEditMessage { Peer = peer, ReceiverId = receiver, Id = message.Id, Message = "edited" };
+        await Assert.ThrowsAsync<RpcException>(() => service.EditAsync(stranger, edit));
+        await service.EditAsync(writer, edit);
+        Assert.InRange((await redis.GetDatabase().KeyTimeToLiveAsync(stale.Key))!.Value.TotalSeconds, 1, 900);
+        await Assert.ThrowsAsync<RpcException>(() => store.ChangeAsync(chat, stale, true));
+        var callback = new Schema.Ephemeral.RequestGetCallbackAnswer { Peer = peer, Id = message.Id, Data = new byte[] { 3 } };
+        await Assert.ThrowsAsync<RpcException>(() => service.CallbackAsync(reader, callback));
+        callback.Data = new byte[] { 1 };
+        await Assert.ThrowsAsync<RpcException>(() => service.CallbackAsync(stranger, callback));
+        Assert.Equal("done", Assert.IsType<Schema.Messages.TBotCallbackAnswer>(await service.CallbackAsync(reader, callback)).Message);
+        var report = new Schema.Ephemeral.RequestReportMessage { Peer = peer, Id = message.Id, Option = "submit:spam"u8.ToArray(), Message = "" };
+        await Assert.ThrowsAsync<RpcException>(() => service.ReportAsync(stranger, report));
+        Assert.IsType<TReportResultReported>(await service.ReportAsync(reader, report));
+        var saved = await mongo.Database.GetCollection<BsonDocument>("message_reports").Find(new BsonDocument("ephemeral", true)).SingleAsync();
+        Assert.Equal(bot, saved["author_id"].ToInt64());
+        var delete = new Schema.Ephemeral.RequestDeleteMessage { Peer = peer, ReceiverId = receiver, Id = message.Id };
+        await Assert.ThrowsAsync<RpcException>(() => service.DeleteAsync(reader, delete));
+        await service.DeleteAsync(writer, delete);
+        await Assert.ThrowsAsync<RpcException>(() => service.EditAsync(writer, edit));
+        Assert.Equal(4, sender.Pushed.Count);
+        Assert.All(sender.Pushed, update => Assert.Equal(PeerType.User, update.Peer.PeerType));
     }
 
     [RequiresMongoDbFact]
@@ -210,6 +283,9 @@ public class GroupBotCommandsTests
         cache.Setup(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(),
                 It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()))
             .Callback<RedisKey, RedisValue, TimeSpan?, bool, When, CommandFlags>((key, value, _, _, _, _) => values[key] = value).ReturnsAsync(true);
+        long sequence = 0;
+        cache.Setup(d => d.StringIncrementAsync(It.IsAny<RedisKey>(), It.IsAny<long>(), It.IsAny<CommandFlags>()))
+            .ReturnsAsync(() => ++sequence);
         cache.Setup(d => d.StringGetAsync(It.IsAny<RedisKey>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync((RedisKey key, CommandFlags _) => values.GetValueOrDefault(key));
         cache.Setup(d => d.LockReleaseAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<CommandFlags>()))

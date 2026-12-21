@@ -215,6 +215,9 @@ public class Property12_WebTokenImportAuthorizationTests
         public Task StoreAsync(string key, WebTokenAuthRecord record, TimeSpan ttl, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
+        public async Task<bool> CancelAsync(string key, long userId) =>
+            item?.UserId == userId && await ConsumeAsync(key) != null;
+
         public Task<WebTokenAuthRecord?> ConsumeAsync(string key, CancellationToken cancellationToken = default)
         {
             if (!_consumed && item != null && key == token)

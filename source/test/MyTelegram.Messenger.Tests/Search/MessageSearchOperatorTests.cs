@@ -62,19 +62,20 @@ public class MessageSearchOperatorTests
             Row(9, 3, "\"", 1, 9, 9).Add("MentionedUserIds", new BsonArray { 1L })
         ]);
 
-        async Task Check(string q, int[] expected, int total, int offset = 0, bool global = false)
+        async Task Check(string q, int[] expected, int total, int offset = 0, bool global = false, bool community = false)
         {
             var search = MessageSearch.Parse(q, !global);
             var window = new OffsetHelper().GetOffsetInfo(0, global ? 0 : offset, expected.Length, 0, 0, 0, 0);
             var query = new GetMessagesQuery(1, MessageType.Unknown, search.Text, [], 0, expected.Length,
                 window, global ? null : new Peer(PeerType.User, 2), 1, 0, JoinedChannelIdList: [7],
-                SearchMode: search.Mode) { IsSearchGlobal = global, OffsetRate = global ? offset : 0, OffsetRateId = offset };
+                SearchMode: search.Mode) { IsSearchGlobal = global, CommunityOnly = community, OffsetRate = global ? offset : 0, OffsetRateId = offset };
             (await pages.ExecuteQueryAsync(query, default)).Select(x => x.MessageId).ShouldBe(expected);
             (await counts.ExecuteQueryAsync(new GetMessagesCountQuery(query), default)).ShouldBe(total);
         }
 
         await Check(" @ ", [2], 1);
         await Check("@", [8, 2], 2, global: true);
+        await Check("@", [8], 1, global: true, community: true);
         await Check("#m", [5, 2], 2, global: true);
         await Check("#m", [2], 2, 5);
         await Check("QuOtE", [3], 1);

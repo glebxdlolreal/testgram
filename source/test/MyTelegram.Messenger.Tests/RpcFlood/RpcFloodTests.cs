@@ -77,12 +77,5 @@ public class RpcFloodTests
     private static RedisRpcFloodLimiter Create(IConnectionMultiplexer redis, RpcFloodOptions options) =>
         new(redis, Microsoft.Extensions.Options.Options.Create(options), NullLogger<RedisRpcFloodLimiter>.Instance);
 
-    private sealed class RedisFactAttribute : FactAttribute
-    {
-        public RedisFactAttribute()
-        {
-            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TESTGRAM_TEST_REDIS")))
-                Skip = "Set TESTGRAM_TEST_REDIS to an isolated Redis endpoint.";
-        }
-    }
+
 }

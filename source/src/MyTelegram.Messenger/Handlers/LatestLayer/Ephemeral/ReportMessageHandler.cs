@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Bots;
+using Request = MyTelegram.Schema.Ephemeral.RequestReportMessage;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class ReportMessageHandler : RpcResultObjectHandler<MyTelegram.Schema.Ephemeral.RequestReportMessage, MyTelegram.Schema.IReportResult>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/ephemeral.reportMessage</summary>
+internal sealed class ReportMessageHandler(EphemeralService service) : RpcResultObjectHandler<Request, IReportResult>
 {
-    protected override Task<MyTelegram.Schema.IReportResult> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Ephemeral.RequestReportMessage obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IReportResult> HandleCoreAsync(IRequestInput input, Request obj) =>
+        service.ReportAsync(input, obj);
 }
-
