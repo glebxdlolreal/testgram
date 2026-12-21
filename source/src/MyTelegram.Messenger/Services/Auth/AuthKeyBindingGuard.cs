@@ -8,6 +8,7 @@ namespace MyTelegram.Messenger.Services.Auth;
 public interface IAuthKeyBindingGuard
 {
     Task EnsureLoginKeyAsync(long key, CancellationToken ct = default);
+    Task EnsurePhoneLoginAsync(long permAuthKeyId, long targetUserId, CancellationToken cancellationToken = default);
     Task<bool> CanPersonalizeConfigAsync(long key, long user, CancellationToken ct = default);
     Task<bool> IsRevokedAsync(long key);
     Task BeginPasswordLoginAsync(long key, long user, CancellationToken ct = default);
@@ -189,8 +190,18 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database, ILogger<AuthKey
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
     }
 
-    public async Task EnsureCanBindAsync(long permAuthKeyId, long targetUserId,
-        CancellationToken cancellationToken = default)
+    // Logged-out Android retains the old key on 401. Request a fresh key only for
+    // a confirmed ownership conflict, never for missing or malformed evidence.
+    public Task EnsurePhoneLoginAsync(long permAuthKeyId, long targetUserId,
+        CancellationToken cancellationToken = default) =>
+        EnsureCanBindAsync(permAuthKeyId, targetUserId, RpcErrors.RpcErrors406.AuthKeyDuplicated, cancellationToken);
+
+    public Task EnsureCanBindAsync(long permAuthKeyId, long targetUserId,
+        CancellationToken cancellationToken = default) =>
+        EnsureCanBindAsync(permAuthKeyId, targetUserId, RpcErrors.RpcErrors401.AuthKeyUnregistered, cancellationToken);
+
+    private async Task EnsureCanBindAsync(long permAuthKeyId, long targetUserId,
+        RpcError ownerConflict, CancellationToken cancellationToken)
     {
         if (permAuthKeyId == 0 || targetUserId < 0)
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
@@ -233,11 +244,11 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database, ILogger<AuthKey
         if (owners.Count > 1)
         {
             await QuarantineAsync(permAuthKeyId, owners, cancellationToken);
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            ownerConflict.ThrowRpcError();
         }
 
         if (owners.Count != 0 && !owners.Contains(targetUserId))
-            RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
+            ownerConflict.ThrowRpcError();
     }
 
     public async Task ClaimVerifiedOwnershipAsync(long permAuthKeyId, long targetUserId,

@@ -10,6 +10,7 @@ using MyTelegram.ApiApps;
 using MyTelegram.Converters.Services.Interfaces;
 using MyTelegram.Converters.TLObjects.Interfaces;
 using MyTelegram.Core;
+using MyTelegram.Domain.Aggregates.AppCode;
 using MyTelegram.Domain.Aggregates.Device;
 using MyTelegram.EventBus;
 using MyTelegram.Messenger;
@@ -152,6 +153,55 @@ public class AuthAndAuthorizationHandlersTests
 
         ex.RpcError.ErrorCode.ShouldBe(400);
         ex.RpcError.Message.ShouldBe("PHONE_NUMBER_APP_SIGNUP_FORBIDDEN");
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Phone_login_requires_a_fresh_key_before_sending_a_code_for_another_account()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var guard = new AuthKeyBindingGuard(mongo.Database);
+        const long owner = 2010001, target = 2010002;
+        var input = CreateInput(owner);
+        var fresh = CreateInput() with { PermAuthKeyId = 201 };
+        var keys = mongo.Database.GetCollection<MongoDB.Bson.BsonDocument>("eventflow-authkeyreadmodel");
+        await keys.InsertManyAsync([
+            new() { ["AuthKeyId"] = input.PermAuthKeyId, ["UserId"] = owner, ["IsActive"] = true },
+            new() { ["AuthKeyId"] = fresh.PermAuthKeyId, ["UserId"] = 0L, ["IsActive"] = true }
+        ]);
+        await guard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, owner);
+
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(q => q.ProcessAsync(It.IsAny<GetUserByPhoneNumberQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Mock.Of<IUserReadModel>(u => u.UserId == target));
+        var commands = new Mock<ICommandBus>();
+        var generator = new Mock<IVerificationCodeGenerator>();
+        generator.Setup(g => g.Generate()).Returns("12345");
+        var handler = new MyTelegram.Messenger.Handlers.LatestLayer.Auth.SendCodeHandler(
+            commands.Object, Mock.Of<IPeerHelper>(),
+            Mock.Of<IOptionsMonitor<MyTelegramMessengerServerOptions>>(o => o.CurrentValue == new MyTelegramMessengerServerOptions()),
+            queries.Object, Mock.Of<ICacheManager<FutureAuthTokenCacheItem>>(), Mock.Of<IHashHelper>(),
+            Mock.Of<ICountryHelper>(), Mock.Of<ICacheHelper<long, long>>(), Mock.Of<IScheduleAppService>(),
+            Mock.Of<ILayeredService<IAuthorizationConverter>>(), Mock.Of<IUserConverterService>(),
+            generator.Object, Mock.Of<IEventBus>(), Mock.Of<IApiAppService>(), guard);
+        var request = new RequestSendCode
+        {
+            PhoneNumber = "+12025550111", ApiId = 4, ApiHash = "hash", Settings = new TCodeSettings()
+        };
+
+        var error = await Should.ThrowAsync<RpcException>(() => InvokeAsync(handler, input, request));
+        error.RpcError.ShouldBe(RpcErrors.RpcErrors406.AuthKeyDuplicated);
+        generator.Verify(g => g.Generate(), Times.Never);
+        commands.Verify(c => c.PublishAsync(It.IsAny<CreateAppCodeCommand>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        await guard.EnsureActiveAsync(input.PermAuthKeyId, owner);
+        await guard.EnsurePhoneLoginAsync(input.PermAuthKeyId, owner);
+        var bindingError = await Should.ThrowAsync<RpcException>(() =>
+            guard.ClaimVerifiedOwnershipAsync(input.PermAuthKeyId, target));
+        bindingError.RpcError.ShouldBe(RpcErrors.RpcErrors401.AuthKeyUnregistered);
+
+        await InvokeAsync(handler, fresh, request);
+        commands.Verify(c => c.PublishAsync(It.Is<CreateAppCodeCommand>(cmd => cmd.UserId == target),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

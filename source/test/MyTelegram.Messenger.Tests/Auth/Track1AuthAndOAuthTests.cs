@@ -321,7 +321,7 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             .ReturnsAsync((OAuthVerifiedIdentity?)null);
 
         var bindingGuard = new Mock<MyTelegram.Messenger.Services.Auth.IAuthKeyBindingGuard>();
-        bindingGuard.Setup(x => x.EnsureCanBindAsync(200L, 0L, It.IsAny<CancellationToken>()))
+        bindingGuard.Setup(x => x.EnsurePhoneLoginAsync(200L, 0L, It.IsAny<CancellationToken>()))
             .Callback(() => RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError());
         var handler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Auth.SignInHandler",
             commandBus.Object,

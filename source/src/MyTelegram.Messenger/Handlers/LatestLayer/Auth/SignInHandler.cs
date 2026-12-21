@@ -65,7 +65,7 @@ internal sealed class SignInHandler(
             userId = userReadModel.UserId;
         }
 
-        await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userId);
+        await authKeyBindingGuard.EnsurePhoneLoginAsync(input.PermAuthKeyId, userId);
 
         if (await authKeyBindingGuard.IsRevokedAsync(input.PermAuthKeyId))
         {

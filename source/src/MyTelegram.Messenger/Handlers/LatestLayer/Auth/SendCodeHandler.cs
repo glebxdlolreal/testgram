@@ -63,13 +63,15 @@ internal sealed class SendCodeHandler(
             requireSignUpPermission: userReadModel == null,
             checkPublishedFlood: true);
 
+        if (userReadModel != null &&
+            (peerHelper.IsBotUser(userReadModel.UserId) || userReadModel.UserId == MyTelegramConsts.NotificationServiceUserId))
+        {
+            RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
+        }
+
+        await authKeyBindingGuard.EnsurePhoneLoginAsync(input.PermAuthKeyId, userReadModel?.UserId ?? 0);
         if (userReadModel != null)
         {
-            if (peerHelper.IsBotUser(userReadModel.UserId) || userReadModel.UserId == MyTelegramConsts.NotificationServiceUserId)
-            {
-                RpcErrors.RpcErrors400.PhoneNumberInvalid.ThrowRpcError();
-            }
-
             (var sentCode, bool loginSuccess) = await SignInWithFutureAuthTokenAsync(input, obj, userReadModel);
             if (loginSuccess)
             {
@@ -215,7 +217,6 @@ internal sealed class SendCodeHandler(
             var matchedToken = cachedFutureTokens.FirstOrDefault(p => p.Value.UserId == userReadModel.UserId);
             if (!string.IsNullOrEmpty(matchedToken.Key))
             {
-                await authKeyBindingGuard.EnsureCanBindAsync(input.PermAuthKeyId, userReadModel.UserId);
                 await cacheManager.RemoveAsync(matchedToken.Key);
 
                 var hasPassword = userReadModel.HasPassword ||
