@@ -351,6 +351,8 @@ deletion only push to the two parties. No group history entry is created. Callba
 | `eventflow-stickersetreadmodel` | Sticker sets | StickerSetId, ShortName, Slug, DocumentIds |
 | `eventflow-documentreadmodel` | Files | DocumentId, AccessHash, FileReference |
 | `eventflow-channelreadmodel` | Channels | ChannelId, UserName, Title |
+| `promo_data_config` | Global `help.getPromoData` settings | `_id` = `global`, Enabled, ExpiresSeconds, ChannelId or ChannelUsername, Proxy, PsaType, PsaMessage, PendingSuggestions, CustomPendingSuggestion |
+| `promo_data_dismissals` / `dismissed_suggestions` | Per-user hidden PSA/MTProxy peer and suggestion IDs | UserId, PeerId, PsaType / Suggestion |
 | `eventflow-userreadmodel` | Users | UserId, Phone, UserName, Usernames |
 | `call_sessions` | Calls | CallId, AccessHash, Date (TTL 30 days) |
 | `stories` | Stories | OwnerPeerId, StoryId, Date |
@@ -406,6 +408,28 @@ deletion only push to the two parties. No group history entry is created. Callba
 | `factcheckers` | Independent fact-checkers allowed to edit/delete fact-checks | `_id` / UserId, Enabled, CanEditFactcheck, Country (2-letter ISO 3166-1 alpha-2) |
 | `message_factchecks` | Fact-checks attached to broadcast channel posts | `_id` = `{OwnerPeerId}:{MessageId}`, OwnerPeerId, MessageId, Country, Text, TextData (TL `TextWithEntities`), Hash (non-zero), EditorUserId, Date |
 | `eventflow-*` | Event sourcing | **do not modify directly** |
+
+`help.getPromoData` reads the global document in `promo_data_config` (`_id: "global"`):
+
+```javascript
+db.promo_data_config.updateOne({ _id: "global" }, { $set: {
+  Enabled: true, ChannelUsername: "official_news", ExpiresSeconds: 3600,
+  Proxy: false, PsaType: "announcement", PsaMessage: "Welcome!",
+  PendingSuggestions: ["SETUP_PASSWORD"],
+  CustomPendingSuggestion: {
+    Suggestion: "CUSTOM", Title: { Text: "Learn more" },
+    Description: { Text: "Open details" }, Url: "https://example.org/help"
+  }
+} }, { upsert: true })
+```
+
+`Enabled` controls the sponsored channel, not suggestions; use `ChannelId` or `ChannelUsername`.
+Set `Proxy: true` for an MTProxy sponsor (omits PSA text), or `PsaType` and `PsaMessage` for a PSA.
+`ExpiresSeconds` defaults to 3600 and has a minimum of 60. `PendingSuggestions` is a string array.
+Custom `Title` and `Description` may be strings or documents with `Text` and optional binary `EntitiesBytes` (serialized TL entities).
+The response fills `peer` and `chats` from the resolved channel; `users` is empty for a channel.
+Per-user `dismissed_suggestions` filters pending/custom suggestions; only inverted suggestions appear in the response's `dismissed_suggestions` field.
+`help.hidePromoData` writes per-user exclusions to `promo_data_dismissals`.
 
 ```bash
 docker compose -p mytelegram exec mongodb mongosh tg

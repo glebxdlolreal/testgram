@@ -306,12 +306,13 @@ public class Track3HelpUsersUpdatesTests
             ["UserName"] = "official_news"
         });
 
-        var promoOpts = MonitorOf(new HelpPromoOptions
+        await mongo.Database.GetCollection<BsonDocument>(PromoDataConfig.CollectionName).InsertOneAsync(new BsonDocument
         {
-            Enabled = true,
-            ChannelUsername = "official_news",
-            PsaType = "announcement",
-            PsaMessage = "Welcome!"
+            ["_id"] = "global",
+            ["Enabled"] = true,
+            ["ChannelUsername"] = "official_news",
+            ["PsaType"] = "announcement",
+            ["PsaMessage"] = "Welcome!"
         });
 
         var chatConverter = new Mock<IChatConverterService>();
@@ -321,10 +322,6 @@ public class Track3HelpUsersUpdatesTests
 
         var dismissed = new Mock<IDismissedSuggestionAppService>();
         dismissed.Setup(d => d.GetDismissedAsync(UserId)).ReturnsAsync(new HashSet<string>());
-        var appCfg = new Mock<IAppConfigHelper>();
-        appCfg.Setup(c => c.GetAppConfig()).Returns(new TJsonObject { Value = [] });
-        var lang = new Mock<IUserLanguageResolver>();
-        lang.Setup(l => l.GetLanguageAsync(UserId)).ReturnsAsync("en");
         var peerHelper = new Mock<IPeerHelper>();
         peerHelper.Setup(p => p.GetPeer(It.IsAny<IInputPeer>(), UserId)).Returns(new Peer(PeerType.Channel, ChannelId));
 
@@ -332,12 +329,9 @@ public class Track3HelpUsersUpdatesTests
             mongo.Database,
             chatConverter.Object,
             dismissed.Object,
-            appCfg.Object,
-            lang.Object,
             Mock.Of<IStarsSubscriptionSuggestionService>(),
-            Mock.Of<IUserAppService>(),
-            promoOpts);
-        var hideHandler = new HidePromoDataHandler(mongo.Database, peerHelper.Object, promoOpts);
+            Mock.Of<IUserAppService>());
+        var hideHandler = new HidePromoDataHandler(mongo.Database, peerHelper.Object);
 
         // Before dismissal -> returns promo channel
         var before = await InvokeAsync<RequestGetPromoData, TPromoData>(
@@ -355,6 +349,65 @@ public class Track3HelpUsersUpdatesTests
         // After dismissal -> TPromoDataEmpty (PSA hidden!)
         await InvokeAsync<RequestGetPromoData, TPromoDataEmpty>(
             getHandler, CreateInput(UserId), new RequestGetPromoData());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task GetPromoData_reads_live_config_custom_suggestion_and_proxy_from_mongo()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var configs = mongo.Database.GetCollection<BsonDocument>(PromoDataConfig.CollectionName);
+        await configs.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "global",
+            ["Enabled"] = true,
+            ["ChannelId"] = ChannelId,
+            ["PsaType"] = "announcement",
+            ["PsaMessage"] = "From Mongo",
+            ["ExpiresSeconds"] = 120,
+            ["PendingSuggestions"] = new BsonArray { "SETUP_PASSWORD", "VALIDATE_PHONE_NUMBER", "BIRTHDAY_CONTACTS_TODAY" },
+            ["CustomPendingSuggestion"] = new BsonDocument
+            {
+                ["Suggestion"] = "CUSTOM",
+                ["Title"] = new BsonDocument { ["Text"] = "Learn more" },
+                ["Description"] = new BsonDocument { ["Text"] = "Open details" },
+                ["Url"] = "https://example.org/help"
+            }
+        });
+        var chatConverter = new Mock<IChatConverterService>();
+        chatConverter.Setup(c => c.GetChannelAsync(
+                It.IsAny<IRequestWithAccessHashKeyId>(), ChannelId, false, false, It.IsAny<bool>()))
+            .ReturnsAsync(new TChannel { Id = ChannelId, Title = "Official News", Photo = new TChatPhotoEmpty() });
+        var dismissed = new Mock<IDismissedSuggestionAppService>();
+        dismissed.Setup(d => d.GetDismissedAsync(UserId))
+            .ReturnsAsync(new HashSet<string> { "VALIDATE_PHONE_NUMBER", "BIRTHDAY_CONTACTS_TODAY" });
+        var handler = new GetPromoDataHandler(mongo.Database, chatConverter.Object, dismissed.Object,
+            Mock.Of<IStarsSubscriptionSuggestionService>(), Mock.Of<IUserAppService>());
+
+        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var psa = await InvokeAsync<RequestGetPromoData, TPromoData>(handler, CreateInput(), new RequestGetPromoData());
+        psa.PsaMessage.ShouldBe("From Mongo");
+        psa.Proxy.ShouldBeFalse();
+        psa.PendingSuggestions.ToArray().ShouldBe(new[] { "SETUP_PASSWORD" });
+        psa.DismissedSuggestions.ShouldContain("BIRTHDAY_CONTACTS_TODAY");
+        psa.DismissedSuggestions.ShouldNotContain("VALIDATE_PHONE_NUMBER");
+        psa.CustomPendingSuggestion.ShouldBeOfType<TPendingSuggestion>().Title.Text.ShouldBe("Learn more");
+        psa.Expires.ShouldBeInRange((int)before + 119, (int)before + 122);
+
+        await configs.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", "global"),
+            Builders<BsonDocument>.Update.Set("Proxy", true).Set("PendingSuggestions", new BsonArray())
+                .Set("CustomPendingSuggestion", BsonNull.Value));
+        var proxy = await InvokeAsync<RequestGetPromoData, TPromoData>(handler, CreateInput(), new RequestGetPromoData());
+        proxy.Proxy.ShouldBeTrue();
+        proxy.PsaType.ShouldBeNull();
+        proxy.PsaMessage.ShouldBeNull();
+        proxy.Peer.ShouldBeOfType<TPeerChannel>().ChannelId.ShouldBe(ChannelId);
+
+        await configs.UpdateOneAsync(Builders<BsonDocument>.Filter.Eq("_id", "global"),
+            Builders<BsonDocument>.Update.Set("Enabled", false));
+        var suggestionsOnly = await InvokeAsync<RequestGetPromoData, TPromoData>(handler, CreateInput(), new RequestGetPromoData());
+        suggestionsOnly.Peer.ShouldBeNull();
+        suggestionsOnly.DismissedSuggestions.ShouldContain("BIRTHDAY_CONTACTS_TODAY");
+        suggestionsOnly.DismissedSuggestions.ShouldNotContain("VALIDATE_PHONE_NUMBER");
     }
 
     // --- 8. help.saveAppLog & help.setBotUpdatesStatus ---

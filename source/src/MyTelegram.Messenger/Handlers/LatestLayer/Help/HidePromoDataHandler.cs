@@ -1,6 +1,6 @@
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
-using MyTelegram.Messenger.Options;
+using MongoDB.Bson;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 
@@ -26,8 +26,7 @@ internal sealed class PromoDataDismissalDocument
 /// </remarks>
 internal sealed class HidePromoDataHandler(
     IMongoDatabase mongoDatabase,
-    IPeerHelper peerHelper,
-    IOptionsMonitor<HelpPromoOptions>? promoOptions = null)
+    IPeerHelper peerHelper)
     : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestHidePromoData, IBool>
 {
     public const string CollectionName = "promo_data_dismissals";
@@ -42,7 +41,10 @@ internal sealed class HidePromoDataHandler(
 
         var peerId = peer?.PeerId ?? 0L;
         var peerType = peer != null ? (int)peer.PeerType : 0;
-        var psaType = promoOptions?.CurrentValue.PsaType ?? string.Empty;
+        var config = await PromoDataConfig.LoadAsync(mongoDatabase);
+        var psaType = config?.GetValue("Proxy", false).ToBoolean() == true
+            ? string.Empty
+            : config?.GetValue("PsaType", "").AsString ?? string.Empty;
 
         var doc = new PromoDataDismissalDocument
         {

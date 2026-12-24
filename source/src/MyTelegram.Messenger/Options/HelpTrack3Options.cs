@@ -35,18 +35,3 @@ public sealed class HelpBrandingOptions
     public Dictionary<string, string>? InviteTextByLanguage { get; set; }
     public Dictionary<string, string>? SupportNameByLanguage { get; set; }
 }
-
-/// <summary>
-/// Standalone configuration for <c>help.getPromoData</c> and <c>help.hidePromoData</c>.
-/// Bound from section <c>App:Promo</c>.
-/// </summary>
-public sealed class HelpPromoOptions
-{
-    public const string SectionName = "App:Promo";
-
-    public bool Enabled { get; set; } = true;
-    public string? ChannelUsername { get; set; }
-    public string PsaType { get; set; } = "premium_last_day";
-    public string? PsaMessage { get; set; }
-    public int ExpiresSeconds { get; set; } = 3600;
-}
