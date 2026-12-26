@@ -19,7 +19,7 @@ internal sealed class CheckShortNameHandler(IStickerSetStore stickerSetStore)
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input,
         MyTelegram.Schema.Stickers.RequestCheckShortName obj)
     {
-        var shortName = obj.ShortName?.Trim() ?? string.Empty;
+        var shortName = obj.ShortName ?? string.Empty;
 
         if (!StickerShortNameHelper.IsValid(shortName))
         {
