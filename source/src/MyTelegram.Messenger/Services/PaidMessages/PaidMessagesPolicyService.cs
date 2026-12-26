@@ -27,7 +27,7 @@ public interface IPaidMessagesPolicyService
     /// <paramref name="recipientUserId"/>, debiting Stars, crediting the recipient, recording revenue,
     /// and returning the charged Stars (or <c>null</c> if free).
     /// </summary>
-    Task<long?> EnforceAndChargePrivateMessageAsync(long senderUserId, long recipientUserId, long? allowPaidStars);
+    Task<long?> EnforceAndChargePrivateMessageAsync(long senderUserId, long recipientUserId, long? allowPaidStars, int messageCount = 1);
 }
 
 public sealed class PaidMessagesPolicyService(
@@ -137,7 +137,8 @@ public sealed class PaidMessagesPolicyService(
     public async Task<long?> EnforceAndChargePrivateMessageAsync(
         long senderUserId,
         long recipientUserId,
-        long? allowPaidStars)
+        long? allowPaidStars,
+        int messageCount = 1)
     {
         var requiredStars = await GetRequiredStarsToSendAsync(senderUserId, recipientUserId) ?? 0;
         if (requiredStars <= 0)
@@ -146,25 +147,21 @@ public sealed class PaidMessagesPolicyService(
         }
 
         appConfigHelper?.EnsurePaidMessageAllowed(requiredStars);
-        if ((allowPaidStars ?? 0) < requiredStars)
-        {
-            RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
-        }
+        var totalStars = GetTotalPrice(requiredStars, messageCount, allowPaidStars);
 
         var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, senderUserId);
-        if (balance < requiredStars)
+        if (balance < totalStars)
         {
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
 
-        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, senderUserId, requiredStars);
-        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, recipientUserId, requiredStars);
+        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, senderUserId, totalStars);
+        await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, recipientUserId, totalStars);
 
-        var paidMsgCount = (int)Math.Max(1, requiredStars);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, senderUserId, -requiredStars,
-            peerUserId: recipientUserId, paidMessages: paidMsgCount);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, recipientUserId, requiredStars,
-            peerUserId: senderUserId, paidMessages: paidMsgCount);
+        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, senderUserId, -totalStars,
+            peerUserId: recipientUserId, paidMessages: messageCount);
+        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, recipientUserId, totalStars,
+            peerUserId: senderUserId, paidMessages: messageCount, transactionId: transactionId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, senderUserId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, recipientUserId);
 
@@ -173,7 +170,8 @@ public sealed class PaidMessagesPolicyService(
         {
             ["ReceiverUserId"] = recipientUserId,
             ["SenderUserId"] = senderUserId,
-            ["StarsAmount"] = requiredStars,
+            ["StarsAmount"] = totalStars,
+            ["MessageCount"] = messageCount,
             ["MessageId"] = 0,
             ["Date"] = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ["Refunded"] = false,
@@ -181,5 +179,15 @@ public sealed class PaidMessagesPolicyService(
         });
 
         return requiredStars;
+    }
+
+    internal static long GetTotalPrice(long price, int messageCount, long? allowPaidStars)
+    {
+        if (messageCount <= 0)
+            RpcErrors.RpcErrors400.MessageIdsEmpty.ThrowRpcError();
+        if (price > (allowPaidStars ?? 0) / messageCount)
+            RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)price);
+
+        return checked(price * messageCount);
     }
 }

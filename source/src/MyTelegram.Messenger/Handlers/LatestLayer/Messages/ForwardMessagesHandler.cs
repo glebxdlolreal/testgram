@@ -5,6 +5,7 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.PaidMedia;
+using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Messenger.Services.Scheduled;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.ReadModel.Interfaces;
@@ -78,7 +79,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
 public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null, IChannelAccessGuard? channelAccessGuard = null, IAppConfigHelper? appConfigHelper = null,
-    IForwardedReplyMarkupProvider? forwardedReplyMarkupProvider = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+    IForwardedReplyMarkupProvider? forwardedReplyMarkupProvider = null,
+    IPaidMessagesPolicyService? paidMessagesPolicyService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
     private const int MaxForwardCount = 100;
 
@@ -248,8 +250,8 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             var topic = await ForumTopicHelper.GetTopicAsync(mongoDatabase, toPeer.PeerId, topMsgId.Value);
             if (topic == null && topMsgId != ForumTopicHelper.GeneralTopicId)
                 RpcErrors.RpcErrors406.TopicDeleted.ThrowRpcError();
-            if (topic != null && ForumTopicHelper.GetBoolean(topic, "Closed", false))
-                RpcErrors.RpcErrors406.TopicClosed.ThrowRpcError();
+            if (topic != null)
+                ForumTopicHelper.CheckTopicForSend(targetChannelReadModel!, topic, input.UserId);
             if (topMsgId == ForumTopicHelper.GeneralTopicId)
                 topMsgId = null;
         }
@@ -266,14 +268,14 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             obj.QuickReplyShortcut != null,
             appConfigHelper);
 
-        Peer? earlyMonoforumSavedPeerId = null;
+        Peer? savedPeerId = null;
         if (isMonoforum)
         {
-            earlyMonoforumSavedPeerId = await ResolveMonoforumSavedPeerAsync(toPeer, obj.ReplyTo, input.UserId);
-            if (earlyMonoforumSavedPeerId != null)
+            savedPeerId = await ResolveMonoforumSavedPeerAsync(toPeer, obj.ReplyTo, input.UserId);
+            if (savedPeerId != null)
             {
                 await MonoforumAccessHelper.EnsureCanWriteTopicAsync(
-                    targetChannelReadModel!, earlyMonoforumSavedPeerId, input.UserId, channelAppService);
+                    targetChannelReadModel!, savedPeerId, input.UserId, channelAppService);
             }
         }
 
@@ -384,25 +386,14 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         long? paidMessageStars = null;
         if (toPeer.PeerType == PeerType.User && toPeer.PeerId != input.UserId)
         {
-            var targetGps = await queryProcessor.ProcessAsync(new GetGlobalPrivacySettingsQuery(toPeer.PeerId));
-            var requiredStars = targetGps?.NoncontactPeersPaidStars ?? 0;
-            if (requiredStars > 0)
-            {
-                appConfigHelper?.EnsurePaidMessageAllowed(requiredStars);
-                if ((obj.AllowPaidStars ?? 0) < requiredStars)
-                    RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
-                var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, input.UserId);
-                if (balance < requiredStars)
-                    RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
-                await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, requiredStars);
-                await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, toPeer.PeerId, requiredStars);
-                var paidMsgCount = (int)Math.Max(1, requiredStars);
-                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars, peerUserId: toPeer.PeerId, paidMessages: paidMsgCount);
-                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, toPeer.PeerId, requiredStars, peerUserId: input.UserId, paidMessages: paidMsgCount);
-                await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
-                await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, toPeer.PeerId);
-                paidMessageStars = requiredStars;
-            }
+            paidMessageStars = await paidMessagesPolicyService!.EnforceAndChargePrivateMessageAsync(
+                input.UserId, toPeer.PeerId, obj.AllowPaidStars, obj.Id.Count);
+        }
+        else if (toPeer.PeerType == PeerType.Channel)
+        {
+            (_, paidMessageStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
+                input, toPeer, savedPeerId, obj.AllowPaidStars, queryProcessor,
+                mongoDatabase, objectMessageSender, appConfigHelper, obj.Id.Count);
         }
 
         var fromNames = await BuildAnonymousFromNamesAsync(input.UserId, messagesToCheck);
@@ -428,20 +419,6 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             await RecordForwardUsageAsync(input, toPeer);
 
             return null!;
-        }
-
-        Peer? savedPeerId = earlyMonoforumSavedPeerId;
-        if (isMonoforum)
-        {
-            var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input,
-                toPeer,
-                savedPeerId,
-                obj.AllowPaidStars,
-                queryProcessor,
-                mongoDatabase,
-                objectMessageSender, appConfigHelper);
-            paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
         var inputs = new List<SendMessageInput>();

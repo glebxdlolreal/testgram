@@ -61,6 +61,15 @@ internal static class ForumTopicHelper
 
     public static long GetCreatorId(BsonDocument doc) => GetInt64(doc, "CreatorId", 0);
 
+    public static void CheckTopicForSend(IChannelReadModel channel, BsonDocument topic, long userId)
+    {
+        if (!GetBoolean(topic, "Closed", false) || channel.CreatorId == userId || GetCreatorId(topic) == userId)
+            return;
+
+        if (!channel.AdminList.Any(admin => admin.UserId == userId && admin.AdminRights.ManageTopics))
+            RpcErrors.RpcErrors406.TopicClosed.ThrowRpcError();
+    }
+
     public static TForumTopic ToForumTopic(
         BsonDocument doc,
         long channelId,
