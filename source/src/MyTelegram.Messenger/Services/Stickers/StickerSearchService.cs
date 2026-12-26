@@ -28,21 +28,31 @@ public class StickerSearchService(IMongoDatabase mongoDatabase, IFeaturedSticker
 
         await EnsureIndexesAsync();
 
-        var variants = emojis.SelectMany(emoji =>
+        var variants = new List<StringOrRegularExpression>();
+        foreach (var emoji in emojis)
         {
-            var plain = emoji.Replace("\uFE0F", string.Empty);
-            return new[] { emoji, plain, plain + "\uFE0F" };
-        }).Distinct(StringComparer.Ordinal).ToList();
+            var plain = StickerSetPackReader.EmojiKey(emoji);
+            if (plain.Contains('\u200D'))
+            {
+                var pattern = System.Text.RegularExpressions.Regex.Escape(plain).Replace("\u200D", "\uFE0F?\u200D");
+                variants.Add(new BsonRegularExpression($"^{pattern}\uFE0F?$"));
+                continue;
+            }
+
+            variants.Add(plain);
+            variants.Add(plain.EndsWith('\u20E3') ? plain.Insert(plain.Length - 1, "\uFE0F") : plain + "\uFE0F");
+        }
+
         var rows = await Sets
             .Find(Builders<BsonDocument>.Filter.And(
                 KindFilter(emojiSets),
-                Builders<BsonDocument>.Filter.In("Packs.Emoticon", variants)))
+                Builders<BsonDocument>.Filter.StringIn("Packs.Emoticon", variants)))
             .Sort(Builders<BsonDocument>.Sort.Ascending("StickerSetId"))
             .ToListAsync(cancellationToken);
 
         var matches = rows.SelectMany(row => StickerSetPackReader.ReadPacks(row))
-            .ToLookup(pack => pack.Emoticon.Replace("\uFE0F", string.Empty), StringComparer.Ordinal);
-        return emojis.SelectMany(emoji => matches[emoji.Replace("\uFE0F", string.Empty)])
+            .ToLookup(pack => StickerSetPackReader.EmojiKey(pack.Emoticon), StringComparer.Ordinal);
+        return emojis.SelectMany(emoji => matches[StickerSetPackReader.EmojiKey(emoji)])
             .SelectMany(pack => pack.Documents)
             .Distinct()
             .ToList();

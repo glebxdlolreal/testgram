@@ -151,7 +151,13 @@ public class StickerSetEditor(
 
         if (!string.IsNullOrEmpty(emoji))
         {
-            emojisByDocument[documentId] = StickerSetPackReader.SplitEmojis(emoji);
+            var tags = StickerSetPackReader.SplitEmojis(emoji);
+            if (tags.Count == 0)
+            {
+                RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
+            }
+
+            emojisByDocument[documentId] = tags;
         }
 
         if (keywords != null)
@@ -280,7 +286,8 @@ public class StickerSetEditor(
                 keywords.Remove(id);
             }
 
-            writes[id] = BuildAttributeUpdate(set, row!, tags.FirstOrDefault(), item.MaskCoords);
+            writes[id] = BuildAttributeUpdate(set, row!, tags.FirstOrDefault(), item.MaskCoords,
+                preserveOmitted: replaceId == id);
         }
 
         Rebuild(set, ids, emojis, keywords);

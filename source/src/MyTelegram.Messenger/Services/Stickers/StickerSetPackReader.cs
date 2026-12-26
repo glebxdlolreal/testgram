@@ -79,6 +79,8 @@ public static class StickerSetPackReader
         return keywords;
     }
 
+    internal static string EmojiKey(string emoji) => emoji.Replace("\uFE0F", string.Empty);
+
     internal static List<string> SplitEmojis(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -92,7 +94,8 @@ public static class StickerSetPackReader
         while (elements.MoveNext())
         {
             var emoji = elements.GetTextElement();
-            if (!string.IsNullOrWhiteSpace(emoji) && seen.Add(emoji.Replace("\uFE0F", string.Empty)))
+            var key = EmojiKey(emoji);
+            if (!string.IsNullOrWhiteSpace(key) && seen.Add(key))
             {
                 result.Add(emoji);
             }
@@ -141,7 +144,7 @@ public static class StickerSetPackReader
 
             foreach (var emoji in emojis)
             {
-                var key = emoji.Replace("\uFE0F", string.Empty);
+                var key = EmojiKey(emoji);
                 if (!packs.TryGetValue(key, out var pack))
                 {
                     pack = new TStickerPack { Emoticon = emoji, Documents = [] };
