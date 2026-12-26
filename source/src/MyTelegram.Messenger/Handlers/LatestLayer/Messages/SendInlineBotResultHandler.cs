@@ -112,6 +112,7 @@ internal sealed class SendInlineBotResultHandler(
         }
         var (messageText, entities, replyMarkup, media, richMessage) = await InlineResultConverter.ResolveSendAsync(
             input, input.UserId, selected, richMessages, mediaResolver, resolved);
+        await sentGifProcessor.PrepareAsync(input, media);
         var notify = botId > 0 && await InlineFeedback.ShouldNotifyAsync(mongoDatabase, botId);
         TInputBotInlineMessageID64? inlineMsgId = null;
         if (botId > 0 && replyMarkup is TReplyInlineMarkup && inlineBotMessageStore != null)
@@ -143,10 +144,6 @@ internal sealed class SendInlineBotResultHandler(
             ScheduleDate: obj.ScheduleDate,
             ViaBotId: botId > 0 ? botId : null,
             ReplyRequestInfo: input.ToRequestInfo(), BotInlineId: inlineMsgId?.Id, RichMessage: richMessage));
-
-        // A GIF the user picked from search is added to their saved GIFs, the same as sending one from
-        // the panel. See https://corefork.telegram.org/api/gifs#saved-gifs
-        await sentGifProcessor.ProcessAsync(input, media);
 
         if (notify)
         {
