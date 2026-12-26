@@ -8,6 +8,7 @@ using MyTelegram.Messenger.Services.Business;
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Entities;
 using MyTelegram.Messenger.Services.HistoryTTL;
+using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Messenger.Services.Scheduled;
 using MyTelegram.Messenger.Services.VideoProcessing;
 using MyTelegram.Messenger.Services.WebPages;
@@ -40,7 +41,8 @@ public class MessageAppService(
     IUserDefaultHistoryTtlStore? defaultHistoryTtlStore = null,
     IAppConfigHelper? appConfigHelper = null,
     MyTelegram.Messenger.Services.Bots.IBotForumMessageRouter? botForums = null,
-    BotCommunication? communication = null)
+    BotCommunication? communication = null,
+    InlineMessagePaymentService? inlinePayments = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
     /// <summary>
@@ -1349,7 +1351,9 @@ public class MessageAppService(
                       SavedMessagesHelper.IsSavedMessagesPeer(input.ToPeer, input.SenderUserId)
                         ? new Peer(PeerType.User, input.SenderUserId)
                         : null),
-            PaidMessageStars: input.PaidMessageStars,
+            PaidMessageStars: input.InlinePaidStarsLimit is long limit
+                ? await inlinePayments!.ChargeAsync(input, limit, effectiveSavedPeerId)
+                : input.PaidMessageStars,
             RichMessage: input.RichMessage,
             SuggestedPost: input.SuggestedPost,
             PaidSuggestedPostStars: post && input.PaidSuggestedPostStars,

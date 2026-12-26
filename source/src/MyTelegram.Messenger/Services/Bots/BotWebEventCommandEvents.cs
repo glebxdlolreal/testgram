@@ -36,7 +36,10 @@ public sealed record SendWebViewMessageCommandEvent(
     RequestInfo? ReplyRequestInfo = null,
     int? GuestInlineId = null,
     int? BotInlineId = null,
-    StoredRichMessage? RichMessage = null);
+    StoredRichMessage? RichMessage = null,
+    InlineSendOptions? InlineOptions = null);
+
+public sealed record InlineSendOptions(long AllowPaidStars, byte[]? QuickReplyShortcut, long? SavedUserId);
 
 /// <inheritdoc />
 public sealed class SendWebViewMessageCommandEventDataSerializer
@@ -50,6 +53,8 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
         var rmkBytes = data.ReplyMarkupBytes ?? [];
         var actBytes = data.MessageActionBytes ?? [];
         var repBytes = data.InputReplyToBytes ?? [];
+        var hasBody = data.RichMessage != null || data.InlineOptions != null;
+        var shortcut = data.InlineOptions?.QuickReplyShortcut ?? [];
         var replyConnBytes = data.ReplyRequestInfo != null
             ? Encoding.UTF8.GetBytes(data.ReplyRequestInfo.ConnectionId ?? string.Empty)
             : [];
@@ -71,8 +76,9 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             4 + actBytes.Length +
             4 + repBytes.Length +
             (data.GuestInlineId.HasValue ? 4 : 0) +
-            (data.BotInlineId.HasValue || data.RichMessage != null ? 4 : 0) +
-            (data.RichMessage is { } rich ? 8 + 4 + rich.Data.Length : 0) +
+            (data.BotInlineId.HasValue || hasBody ? 4 : 0) +
+            (hasBody ? 8 + 4 + (data.RichMessage?.Data.Length ?? 0) : 0) +
+            (data.InlineOptions != null ? 8 + 8 + 4 + shortcut.Length : 0) +
             (data.ReplyRequestInfo != null ? RequestInfoSerializerHelper.GetSize(replyConnBytes.Length) : 0);
 
         var span = writer.GetSpan(size);
@@ -122,16 +128,24 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
         }
 
         // Append after the legacy payload so older messages still decode without an inline id.
-        if (data.BotInlineId.HasValue || data.RichMessage != null)
+        if (data.BotInlineId.HasValue || hasBody)
         {
             BinaryPrimitives.WriteInt32LittleEndian(span[o..], data.BotInlineId ?? 0);
             o += 4;
         }
-        if (data.RichMessage is { } body)
+        if (hasBody)
         {
-            BinaryPrimitives.WriteInt64LittleEndian(span[o..], body.EncryptionOwnerId ?? 0);
+            BinaryPrimitives.WriteInt64LittleEndian(span[o..], data.RichMessage?.EncryptionOwnerId ?? 0);
             o += 8;
-            WriteBlob(span, ref o, body.Data);
+            WriteBlob(span, ref o, data.RichMessage?.Data ?? []);
+        }
+        if (data.InlineOptions is { } options)
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(span[o..], options.AllowPaidStars);
+            o += 8;
+            BinaryPrimitives.WriteInt64LittleEndian(span[o..], options.SavedUserId ?? 0);
+            o += 8;
+            WriteBlob(span, ref o, shortcut);
         }
         writer.Advance(o);
     }
@@ -187,7 +201,18 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
         {
             var owner = BinaryPrimitives.ReadInt64LittleEndian(span[o..]);
             o += 8;
-            rich = new StoredRichMessage(ReadBlob(span, ref o), owner == 0 ? null : owner);
+            var body = ReadBlob(span, ref o);
+            if (body.Length > 0) rich = new StoredRichMessage(body, owner == 0 ? null : owner);
+        }
+        InlineSendOptions? options = null;
+        if (o < span.Length)
+        {
+            var limit = BinaryPrimitives.ReadInt64LittleEndian(span[o..]);
+            o += 8;
+            var savedUserId = BinaryPrimitives.ReadInt64LittleEndian(span[o..]);
+            o += 8;
+            var shortcut = ReadBlob(span, ref o);
+            options = new InlineSendOptions(limit, shortcut.Length > 0 ? shortcut : null, savedUserId == 0 ? null : savedUserId);
         }
         return new SendWebViewMessageCommandEvent(
             senderUserId,
@@ -213,7 +238,8 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             ReplyRequestInfo: replyRequestInfo,
             GuestInlineId: guestId,
             BotInlineId: inlineId,
-            RichMessage: rich);
+            RichMessage: rich,
+            InlineOptions: options);
     }
 
     public object Deserialize(Type type, ReadOnlyMemory<byte> buffer) => Deserialize(buffer);
