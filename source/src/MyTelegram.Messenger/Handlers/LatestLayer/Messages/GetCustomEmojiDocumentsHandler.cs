@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Stickers;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
@@ -38,13 +39,13 @@ internal sealed class GetCustomEmojiDocumentsHandler(
         var docCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-documentreadmodel");
         var filter = Builders<BsonDocument>.Filter.In("DocumentId", uniqueIds.Select(x => (BsonValue)new BsonInt64(x)));
         var docs = await docCol.Find(filter).ToListAsync();
-        var docMap = docs.ToDictionary(d => GetInt64(d["DocumentId"]));
-        var collectibleModelDocumentIds = await GetCollectibleModelDocumentIdsAsync(uniqueIds);
+        var docMap = docs.ToDictionary(d => d.GetInt64("DocumentId"));
+        var attributes = await CustomEmojiAttributeHelper.ResolveAsync(mongoDatabase, docs);
         var result = new List<IDocument>(requestedIds.Count);
 
         foreach (var documentId in requestedIds)
         {
-            if (!docMap.TryGetValue(documentId, out var d))
+            if (!docMap.TryGetValue(documentId, out var d) || !attributes.TryGetValue(documentId, out var emoji))
             {
                 result.Add(new TDocumentEmpty { Id = documentId });
                 continue;
@@ -52,7 +53,7 @@ internal sealed class GetCustomEmojiDocumentsHandler(
 
             try
             {
-                result.Add(BuildDocument(input, d, collectibleModelDocumentIds.Contains(documentId)));
+                result.Add(BuildDocument(input, d, emoji));
             }
             catch (Exception)
             {
@@ -65,183 +66,32 @@ internal sealed class GetCustomEmojiDocumentsHandler(
         return new TVector<IDocument>(result);
     }
 
-    private async Task<HashSet<long>> GetCollectibleModelDocumentIdsAsync(ICollection<long> documentIds)
+    private IDocument BuildDocument(IRequestInput input, BsonDocument d, TDocumentAttributeCustomEmoji emoji)
     {
-        var modelAttributeFilter = new BsonDocument
-        {
-            ["Type"] = "model",
-            ["DocumentId"] = new BsonDocument("$in", new BsonArray(documentIds))
-        };
-        var giftFilter = new BsonDocument("Attributes",
-            new BsonDocument("$elemMatch", modelAttributeFilter));
-
-        var gifts = await mongoDatabase.GetCollection<BsonDocument>("unique-star-gifts")
-            .Find(giftFilter)
-            .Project(Builders<BsonDocument>.Projection.Include("Attributes"))
-            .ToListAsync();
-
-        return gifts
-            .SelectMany(GetModelDocumentIds)
-            .Where(documentIds.Contains)
-            .ToHashSet();
-    }
-
-    private static IEnumerable<long> GetModelDocumentIds(BsonDocument gift)
-    {
-        if (!gift.TryGetValue("Attributes", out var attributes) || !attributes.IsBsonArray)
-        {
-            yield break;
-        }
-
-        foreach (var value in attributes.AsBsonArray)
-        {
-            if (!value.IsBsonDocument)
-            {
-                continue;
-            }
-
-            var attribute = value.AsBsonDocument;
-            if (!attribute.TryGetValue("Type", out var type) ||
-                !type.IsString ||
-                type.AsString != "model" ||
-                !attribute.TryGetValue("DocumentId", out var documentId))
-            {
-                continue;
-            }
-
-            yield return GetInt64(documentId);
-        }
-    }
-
-    private IDocument BuildDocument(IRequestInput input, BsonDocument d, bool isCollectibleModelDocument)
-    {
-        var documentId = GetInt64(d["DocumentId"]);
-
-        var attributes = GetValidCustomEmojiAttributes(input, d, isCollectibleModelDocument);
-        var thumbs = ReadThumbs(d);
+        var documentId = d.GetInt64("DocumentId");
+        var dcId = d.GetInt32("DcId");
+        NormalizeCustomEmojiStickerSet(input, emoji);
+        var attributes = StickerAttributeSerializer.Read(d)
+            .Where(attribute => attribute is not TDocumentAttributeCustomEmoji and not TDocumentAttributeSticker)
+            .Prepend(emoji);
 
         return new TDocument
         {
             Id = documentId,
             AccessHash = accessHashHelper.GenerateAccessHash(input.UserId, input.AccessHashKeyId, documentId, AccessHashType.Document),
             FileReference = fileReferenceHelper.Create(AccessHashType.Document, documentId),
-            Date = d.Contains("Date") ? GetInt32(d["Date"]) : 0,
-            MimeType = d.Contains("MimeType") ? d["MimeType"].AsString : "application/octet-stream",
-            Size = d.Contains("Size") ? GetInt64(d["Size"]) : 0,
-            Thumbs = thumbs,
-            VideoThumbs = new TVector<IVideoSize>(),
+            Date = d.GetInt32("Date"),
+            MimeType = d.GetString("MimeType", "application/octet-stream"),
+            Size = d.GetInt64("Size"),
+            Thumbs = StickerSetPackReader.ReadThumbs(d),
+            VideoThumbs = StickerSetPackReader.ReadVideoThumbs(d),
             // A document served with dc_id=0 points the client at a non-existent
             // datacenter; its download request then gets stuck and the client spams
             // help.getConfig trying to discover DC0 (see MessagesController/tgnet
             // updateDcSettings). Fall back to the media DC like every other builder.
-            DcId = d.Contains("DcId") && GetInt32(d["DcId"]) > 0 ? GetInt32(d["DcId"]) : MyTelegramConsts.MediaDcId,
-            Attributes = attributes
+            DcId = dcId > 0 ? dcId : MyTelegramConsts.MediaDcId,
+            Attributes = new TVector<IDocumentAttribute>(attributes)
         };
-    }
-
-    private static TVector<IPhotoSize> ReadThumbs(BsonDocument document)
-    {
-        var result = new TVector<IPhotoSize>();
-        if (!document.TryGetValue("Thumbs", out var thumbsValue) || !thumbsValue.IsBsonArray)
-        {
-            return result;
-        }
-
-        foreach (var value in thumbsValue.AsBsonArray.Where(value => value.IsBsonDocument))
-        {
-            var thumb = value.AsBsonDocument;
-            var type = thumb.GetValue("_t", "").AsString;
-            var thumbType = thumb.GetValue("Type", "").AsString;
-
-            switch (type)
-            {
-                case nameof(TPhotoSize):
-                    result.Add(new TPhotoSize
-                    {
-                        Type = thumbType,
-                        W = GetInt32(thumb["W"]),
-                        H = GetInt32(thumb["H"]),
-                        Size = GetInt32(thumb["Size"]),
-                    });
-                    break;
-                case nameof(TPhotoCachedSize):
-                    result.Add(new TPhotoCachedSize
-                    {
-                        Type = thumbType,
-                        W = GetInt32(thumb["W"]),
-                        H = GetInt32(thumb["H"]),
-                        Bytes = GetBytes(thumb["Bytes"]),
-                    });
-                    break;
-                case nameof(TPhotoSizeProgressive):
-                    result.Add(new TPhotoSizeProgressive
-                    {
-                        Type = thumbType,
-                        W = GetInt32(thumb["W"]),
-                        H = GetInt32(thumb["H"]),
-                        Sizes = new TVector<int>(thumb["Sizes"].AsBsonArray.Select(GetInt32)),
-                    });
-                    break;
-                case nameof(TPhotoStrippedSize):
-                    result.Add(new TPhotoStrippedSize { Type = thumbType, Bytes = GetBytes(thumb["Bytes"]) });
-                    break;
-                case nameof(TPhotoPathSize):
-                    result.Add(new TPhotoPathSize { Type = thumbType, Bytes = GetBytes(thumb["Bytes"]) });
-                    break;
-                case nameof(TPhotoSizeEmpty):
-                    result.Add(new TPhotoSizeEmpty { Type = thumbType });
-                    break;
-            }
-        }
-
-        return result;
-    }
-
-    private static byte[] GetBytes(BsonValue value)
-    {
-        return value.BsonType switch
-        {
-            BsonType.Binary => value.AsBsonBinaryData.Bytes,
-            BsonType.Array => value.AsBsonArray.Select(item => (byte)GetInt32(item)).ToArray(),
-            _ => [],
-        };
-    }
-
-    private TVector<IDocumentAttribute> GetValidCustomEmojiAttributes(IRequestInput input, BsonDocument d, bool isCollectibleModelDocument)
-    {
-        if (CustomEmojiAttributeHelper.TryGetCustomEmojiAttribute(d, out var customEmojiAttribute))
-        {
-            NormalizeCustomEmojiStickerSet(input, customEmojiAttribute);
-            return GetSupportingAttributes(d, customEmojiAttribute);
-        }
-
-        if (CustomEmojiAttributeHelper.TryGetStickerAttributeAsCustomEmoji(d, out customEmojiAttribute))
-        {
-            NormalizeCustomEmojiStickerSet(input, customEmojiAttribute);
-            return GetSupportingAttributes(d, customEmojiAttribute);
-        }
-
-        // Unique gift models are valid collectible emoji-status documents even
-        // when their source document was uploaded before Attributes2 existed.
-        if (isCollectibleModelDocument)
-        {
-            return
-            [
-                new TDocumentAttributeCustomEmoji
-                {
-                    Alt = "🎁",
-                    Free = true,
-                    Stickerset = new TInputStickerSetEmpty()
-                }
-            ];
-        }
-
-        if (!d.Contains("Attributes2") || d["Attributes2"].IsBsonNull)
-        {
-            throw new InvalidDataException("Missing custom emoji attributes.");
-        }
-
-        throw new InvalidDataException("Document is not a custom emoji.");
     }
 
     private void NormalizeCustomEmojiStickerSet(IRequestInput input, TDocumentAttributeCustomEmoji attribute)
@@ -257,52 +107,5 @@ internal sealed class GetCustomEmojiDocumentsHandler(
         }
 
         attribute.Stickerset ??= new TInputStickerSetEmpty();
-    }
-
-    private static TVector<IDocumentAttribute> GetSupportingAttributes(
-        BsonDocument document,
-        TDocumentAttributeCustomEmoji customEmojiAttribute)
-    {
-        if (!document.TryGetValue("Attributes2", out var attributesValue) || !attributesValue.IsBsonArray)
-        {
-            return [customEmojiAttribute];
-        }
-
-        try
-        {
-            var attributes = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<TVector<IDocumentAttribute>>(
-                attributesValue.ToJson());
-            return new TVector<IDocumentAttribute>(
-                attributes.Where(attribute =>
-                    attribute is not TDocumentAttributeCustomEmoji &&
-                    attribute is not TDocumentAttributeSticker)
-                .Prepend(customEmojiAttribute));
-        }
-        catch
-        {
-            return [customEmojiAttribute];
-        }
-    }
-
-    private static long GetInt64(BsonValue v)
-    {
-        return v.BsonType switch
-        {
-            BsonType.Int64 => v.AsInt64,
-            BsonType.Int32 => v.AsInt32,
-            BsonType.Double => (long)v.AsDouble,
-            _ => 0
-        };
-    }
-
-    private static int GetInt32(BsonValue v)
-    {
-        return v.BsonType switch
-        {
-            BsonType.Int32 => v.AsInt32,
-            BsonType.Int64 => (int)v.AsInt64,
-            BsonType.Double => (int)v.AsDouble,
-            _ => 0
-        };
     }
 }
