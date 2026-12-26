@@ -154,16 +154,16 @@ internal sealed class SendInlineBotResultHandler(
             input.Layer,
             peer,
             messageText,
-            obj.RandomId != 0 ? obj.RandomId : Random.Shared.NextInt64(),
+            obj.RandomId,
             media == null ? SendMessageType.Text : SendMessageType.Media,
             media == null ? MessageType.Text : mediaHelper.GeMessageType(media),
             EntitiesBytes: entities?.ToBytes(),
             MediaBytes: media?.ToBytes(),
             ReplyMarkupBytes: replyMarkup?.ToBytes(),
             InputReplyToBytes: obj.ReplyTo?.ToBytes(),
-            ClearDraft: obj.ClearDraft,
+            ClearDraft: shortcut == null && obj.ClearDraft,
             Silent: obj.Silent,
-            ScheduleDate: obj.ScheduleDate,
+            ScheduleDate: shortcut == null ? obj.ScheduleDate : null,
             SendAs: sendAs,
             ViaBotId: botId > 0 && !hideVia ? botId : null,
             InlineOptions: new InlineSendOptions(obj.AllowPaidStars ?? 0, shortcut?.ToBytes(), savedPeer?.PeerId),
@@ -187,7 +187,7 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         // Ranking counts every selection, independently of the bot's feedback sample.
-        if (botId > 0)
+        if (shortcut == null && botId > 0)
             await topPeerUsageRecorder.RecordAsync(input.UserId, TopPeerCategory.BotsInline, PeerType.User, botId);
 
         // The RPC result (TUpdates with TUpdateMessageID + TUpdateNewMessage) is replied by

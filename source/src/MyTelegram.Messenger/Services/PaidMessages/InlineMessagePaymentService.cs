@@ -15,13 +15,13 @@ public sealed class InlineMessagePaymentService(
 {
     public async Task<long?> ChargeAsync(SendMessageInput input, long limit, Peer? savedPeer)
     {
-        if (input.InputQuickReplyShortcut != null || input.ToPeer.PeerType is not (PeerType.User or PeerType.Channel))
-            return null;
-
         var key = $"sendmsg:{input.SenderUserId}:{input.RandomId}";
         var cache = redis.GetDatabase();
         if (!await cache.StringSetAsync(key, 1, TimeSpan.FromMinutes(15), When.NotExists))
             RpcErrors.RpcErrors500.RandomIdDuplicate.ThrowRpcError();
+
+        if (input.InputQuickReplyShortcut != null || input.ToPeer.PeerType is not (PeerType.User or PeerType.Channel))
+            return null;
 
         try
         {
