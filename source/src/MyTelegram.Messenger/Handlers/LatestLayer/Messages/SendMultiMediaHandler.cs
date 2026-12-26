@@ -57,6 +57,15 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
     //_requestCacheAppService = requestCacheAppService;
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestSendMultiMedia obj)
     {
+        if (obj.MultiMedia.Count == 0)
+            RpcErrors.RpcErrors400.MediaEmpty.ThrowRpcError();
+        if (obj.MultiMedia.Count > 10)
+            RpcErrors.RpcErrors400.MultiMediaTooLong.ThrowRpcError();
+        if (obj.MultiMedia.Any(item => item.RandomId == 0))
+            RpcErrors.RpcErrors400.RandomIdEmpty.ThrowRpcError();
+        if (obj.MultiMedia.Select(item => item.RandomId).Distinct().Count() != obj.MultiMedia.Count)
+            RpcErrors.RpcErrors500.RandomIdDuplicate.ThrowRpcError();
+
         // The index in FILE_REFERENCE_%d_EXPIRED is the position in this vector, which is how the client
         // knows which album entry to repair. See https://corefork.telegram.org/api/file-references
         for (var i = 0; i < obj.MultiMedia.Count; i++)
@@ -141,7 +150,7 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         if (toPeerForPaid.PeerType == PeerType.User && paidMessagesPolicyService != null)
         {
             paidMessageStars = await paidMessagesPolicyService.EnforceAndChargePrivateMessageAsync(
-                input.UserId, toPeerForPaid.PeerId, obj.AllowPaidStars);
+                input.UserId, toPeerForPaid.PeerId, obj.AllowPaidStars, obj.MultiMedia.Count);
         }
         var groupId = randomHelper.NextInt64();
         var groupItemCount = obj.MultiMedia.Count;
@@ -186,7 +195,7 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         if (toPeerForPaid.PeerType == PeerType.Channel)
         {
             var (_, chargedStars) = await MonoforumCompatibilityHelper.TryChargeMonoforumMessageAsync(
-                input, toPeerForPaid, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender, appConfigHelper);
+                input, toPeerForPaid, savedPeerId, obj.AllowPaidStars, queryProcessor, mongoDatabase, objectMessageSender, appConfigHelper, groupItemCount);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 

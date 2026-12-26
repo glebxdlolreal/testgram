@@ -21,9 +21,10 @@ internal static class MonoforumCompatibilityHelper
         IQueryProcessor queryProcessor,
         IMongoDatabase mongoDatabase,
         IObjectMessageSender? objectMessageSender = null,
-        IAppConfigHelper? appConfigHelper = null) =>
+        IAppConfigHelper? appConfigHelper = null,
+        int messageCount = 1) =>
         TryChargeMonoforumMessageAsync(input.UserId, toPeer, savedPeerId, allowPaidStars, queryProcessor,
-            mongoDatabase, objectMessageSender, appConfigHelper);
+            mongoDatabase, objectMessageSender, appConfigHelper, messageCount);
 
     public static async Task<(IChannelReadModel? Channel, long? PaidMessageStars)> TryChargeMonoforumMessageAsync(
         long userId,
@@ -33,7 +34,8 @@ internal static class MonoforumCompatibilityHelper
         IQueryProcessor queryProcessor,
         IMongoDatabase mongoDatabase,
         IObjectMessageSender? objectMessageSender = null,
-        IAppConfigHelper? appConfigHelper = null)
+        IAppConfigHelper? appConfigHelper = null,
+        int messageCount = 1)
     {
         if (toPeer.PeerType != PeerType.Channel)
             return (null, null);
@@ -72,13 +74,13 @@ internal static class MonoforumCompatibilityHelper
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
             await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, userId, groupRequiredStars);
-            await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -groupRequiredStars,
+            var groupTransactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -groupRequiredStars,
                 peerChannelId: toPeer.PeerId, title: "Paid message",
-                paidMessages: (int)Math.Max(1, groupRequiredStars));
+                paidMessages: messageCount);
             await ChannelRevenueHelper.CreditAsync(mongoDatabase, toPeer.PeerId,
                 ChannelRevenueHelper.StarsCurrency, groupRequiredStars,
-                sourceUserId: userId,
-                title: "Paid message revenue");
+                sourceUserId: userId, transactionId: groupTransactionId,
+                title: "Paid message revenue", paidMessages: messageCount);
 
             if (objectMessageSender != null)
             {
@@ -131,14 +133,14 @@ internal static class MonoforumCompatibilityHelper
         // of the monoforum), not to the creator's personal wallet.
         var revenueChannelId = channel.LinkedMonoforumId ?? toPeer.PeerId;
         await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, userId, requiredStars);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -requiredStars,
+        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -requiredStars,
             peerChannelId: revenueChannelId,
             title: "Paid message",
-            paidMessages: (int)Math.Max(1, requiredStars));
+            paidMessages: messageCount);
         await ChannelRevenueHelper.CreditAsync(mongoDatabase, revenueChannelId,
             ChannelRevenueHelper.StarsCurrency, requiredStars,
-            sourceUserId: userId,
-            title: "Paid message revenue");
+            sourceUserId: userId, transactionId: transactionId,
+            title: "Paid message revenue", paidMessages: messageCount);
 
         var revenueCol = mongoDatabase.GetCollection<BsonDocument>("paid_messages_revenue");
         await revenueCol.InsertOneAsync(new BsonDocument

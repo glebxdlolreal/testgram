@@ -27,7 +27,7 @@ public interface IPaidMessagesPolicyService
     /// <paramref name="recipientUserId"/>, debiting Stars, crediting the recipient, recording revenue,
     /// and returning the charged Stars (or <c>null</c> if free).
     /// </summary>
-    Task<long?> EnforceAndChargePrivateMessageAsync(long senderUserId, long recipientUserId, long? allowPaidStars);
+    Task<long?> EnforceAndChargePrivateMessageAsync(long senderUserId, long recipientUserId, long? allowPaidStars, int messageCount = 1);
 }
 
 public sealed class PaidMessagesPolicyService(
@@ -137,7 +137,8 @@ public sealed class PaidMessagesPolicyService(
     public async Task<long?> EnforceAndChargePrivateMessageAsync(
         long senderUserId,
         long recipientUserId,
-        long? allowPaidStars)
+        long? allowPaidStars,
+        int messageCount = 1)
     {
         var requiredStars = await GetRequiredStarsToSendAsync(senderUserId, recipientUserId) ?? 0;
         if (requiredStars <= 0)
@@ -160,11 +161,10 @@ public sealed class PaidMessagesPolicyService(
         await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, senderUserId, requiredStars);
         await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, recipientUserId, requiredStars);
 
-        var paidMsgCount = (int)Math.Max(1, requiredStars);
-        await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, senderUserId, -requiredStars,
-            peerUserId: recipientUserId, paidMessages: paidMsgCount);
+        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, senderUserId, -requiredStars,
+            peerUserId: recipientUserId, paidMessages: messageCount);
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, recipientUserId, requiredStars,
-            peerUserId: senderUserId, paidMessages: paidMsgCount);
+            peerUserId: senderUserId, paidMessages: messageCount, transactionId: transactionId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, senderUserId);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, recipientUserId);
 
