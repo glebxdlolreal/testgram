@@ -152,7 +152,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
             aggregateEvent.RequestInfo,
             ownerUserId,
             item.ToPeer,
-            [new DraftTopic(item.TopMsgId, item.SavedPeerId)]);
+            [DraftTopic.ForMessage(item)]);
         Publish(command);
     }
 

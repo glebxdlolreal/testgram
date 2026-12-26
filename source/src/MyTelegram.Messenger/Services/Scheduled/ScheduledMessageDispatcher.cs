@@ -22,14 +22,23 @@ public class ScheduledMessageDispatcher(
         RequestInfo? requestInfo = null)
     {
         var updates = new TVector<IUpdate>();
-        if (documents.Count == 0)
+        try
         {
-            return BuildUpdates(updates);
+            await FlushGroupsAsync(documents, requestInfo, updates);
+        }
+        catch when (requestInfo != null && updates.Count > 0)
+        {
+            await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, requestInfo.UserId),
+                BuildUpdates(updates), onlySendToThisAuthKeyId: requestInfo.PermAuthKeyId);
+            throw;
         }
 
-        var sentMessageIds = new Dictionary<string, int>();
-        var droppedBlockedIds = new HashSet<string>(StringComparer.Ordinal);
+        return BuildUpdates(updates);
+    }
 
+    private async Task FlushGroupsAsync(IReadOnlyList<ScheduledMessageDocument> documents,
+        RequestInfo? requestInfo, TVector<IUpdate> updates)
+    {
         // An album has to stay one send call, so the grouped messages keep their grouped_id semantics.
         foreach (var group in documents.GroupBy(p => new { p.SenderUserId, p.PeerId, p.PeerType, p.Item.GroupId }))
         {
@@ -56,17 +65,14 @@ public class ScheduledMessageDispatcher(
 
                     // Background timer flush: drop without delivering past the blocklist so the
                     // scheduled entry does not retry forever.
-                    foreach (var doc in groupDocuments)
-                    {
-                        droppedBlockedIds.Add(doc.Id);
-                    }
-
+                    await CompleteGroupAsync(groupDocuments, null, requestInfo, updates);
                     continue;
                 }
             }
 
             var groupRequestInfo = BuildRequestInfo(groupDocuments[0], requestInfo);
             var inputs = new List<SendMessageInput>();
+            var sentMessageIds = new List<int>(groupDocuments.Count);
 
             foreach (var document in groupDocuments)
             {
@@ -74,7 +80,7 @@ public class ScheduledMessageDispatcher(
                 // message that is actually sent needs a fresh one so it lands at the end of the history.
                 var messageId = document.PreallocatedMessageId
                                 ?? await idGenerator.NextIdAsync(IdType.MessageId, document.OwnerPeerId);
-                sentMessageIds[document.Id] = messageId;
+                sentMessageIds.Add(messageId);
                 inputs.Add(store.BuildSendInput(document, groupRequestInfo, messageId, groupDocuments.Count));
             }
 
@@ -83,58 +89,46 @@ public class ScheduledMessageDispatcher(
             // Start the stars_suggested_post_age_min escrow clock now that the scheduled paid
             // suggested post has actually been published on the broadcast channel.
             var publishedNow = DateTime.UtcNow.ToTimestamp();
-            foreach (var document in groupDocuments)
+            for (var i = 0; i < groupDocuments.Count; i++)
             {
+                var document = groupDocuments[i];
                 if (document.Item.PaidSuggestedPostStars || document.Item.PaidSuggestedPostTon)
-                {
-                    await MarkSuggestedPostPublishedAsync(document, sentMessageIds[document.Id], publishedNow);
-                }
+                    await MarkSuggestedPostPublishedAsync(document, sentMessageIds[i], publishedNow);
             }
-        }
 
-        foreach (var peerGroup in documents.GroupBy(p => new { p.SenderUserId, p.PeerId, p.PeerType }))
+            await CompleteGroupAsync(groupDocuments, sentMessageIds, requestInfo, updates);
+        }
+    }
+
+    private async Task CompleteGroupAsync(List<ScheduledMessageDocument> documents, List<int>? sentMessageIds,
+        RequestInfo? requestInfo, TVector<IUpdate> updates)
+    {
+        var first = documents[0];
+        var peer = first.Item.ToPeer;
+        var deleteUpdates = store.BuildDeleteScheduledUpdates(peer,
+            documents.Select(p => p.ScheduledMessageId).ToList(), sentMessageIds);
+
+        await store.DeleteAsync(documents);
+        foreach (var update in deleteUpdates.Updates)
+            updates.Add(update);
+
+        var audience = await store.GetQueueAudienceAsync(peer, first.SenderUserId);
+        foreach (var userId in audience)
         {
-            var peerDocuments = peerGroup.ToList();
-            var peer = peerDocuments[0].Item.ToPeer;
-
-            var sentIdsForPeer = peerDocuments
-                .Where(p => sentMessageIds.ContainsKey(p.Id))
-                .Select(p => sentMessageIds[p.Id])
-                .ToList();
-            var deleteUpdates = store.BuildDeleteScheduledUpdates(peer,
-                peerDocuments.Select(p => p.ScheduledMessageId).ToList(),
-                sentIdsForPeer.Count > 0 ? sentIdsForPeer : null);
-
-            foreach (var update in deleteUpdates.Updates)
-            {
-                updates.Add(update);
-            }
-
-            await store.DeleteAsync(peerDocuments.Select(p => p.Id));
-
-            // The queue may be shared (broadcast channel), so every admin that can see it is told the
-            // post left the queue; the session that asked for the flush gets it as the rpc result.
-            var audience = await store.GetQueueAudienceAsync(peer, peerGroup.Key.SenderUserId);
-            foreach (var userId in audience)
-            {
-                await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), deleteUpdates,
-                    excludeAuthKeyId: userId == requestInfo?.UserId ? requestInfo.AuthKeyId : null);
-            }
-
-            var repeated = await RescheduleRepeatingAsync(peerDocuments.Where(p => !droppedBlockedIds.Contains(p.Id)).ToList());
-            if (repeated.Count > 0)
-            {
-                var newScheduledUpdates = store.BuildNewScheduledUpdates(repeated, peerGroup.Key.SenderUserId,
-                    peerDocuments[0].Layer);
-                foreach (var userId in audience)
-                {
-                    await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId),
-                        newScheduledUpdates);
-                }
-            }
+            await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), deleteUpdates,
+                excludeAuthKeyId: userId == requestInfo?.UserId ? requestInfo.PermAuthKeyId : null);
         }
 
-        return BuildUpdates(updates);
+        if (sentMessageIds == null)
+            return;
+
+        var repeated = await RescheduleRepeatingAsync(documents);
+        if (repeated.Count > 0)
+        {
+            var newScheduledUpdates = store.BuildNewScheduledUpdates(repeated, first.SenderUserId, first.Layer);
+            foreach (var userId in audience)
+                await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), newScheduledUpdates);
+        }
     }
 
     /// <summary>
@@ -202,7 +196,7 @@ public class ScheduledMessageDispatcher(
         // send pipeline must not answer it a second time.
         if (requestInfo != null)
         {
-            return requestInfo with { ReqMsgId = 0 };
+            return requestInfo with { ReqMsgId = 0, RequestId = Guid.NewGuid() };
         }
 
         return new RequestInfo(

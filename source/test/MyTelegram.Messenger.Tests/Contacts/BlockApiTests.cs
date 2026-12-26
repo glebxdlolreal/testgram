@@ -626,7 +626,7 @@ public class BlockApiTests
         // Background timer flush drops the scheduled message without sending it to UserA.
         await dispatcher.FlushAsync([doc], requestInfo: null);
         msgApp.Verify(m => m.SendMessageAsync(It.IsAny<List<SendMessageInput>>()), Times.Never);
-        store.Verify(s => s.DeleteAsync(It.Is<IEnumerable<string>>(ids => ids.SequenceEqual(new[] { "sched-1" }))), Times.Once);
+        store.Verify(s => s.DeleteAsync(It.Is<IReadOnlyList<ScheduledMessageDocument>>(docs => docs.Count == 1 && docs[0].Id == "sched-1")), Times.Once);
     }
 
     // ─────────────────────────── Test Helpers ───────────────────────────

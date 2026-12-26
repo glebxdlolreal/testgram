@@ -1100,6 +1100,9 @@ public class PaidMediaTests
         scheduledStore.Setup(s => s.CheckQueueAccessAsync(It.IsAny<Peer>(), CreatorId)).ReturnsAsync(true);
         scheduledStore.Setup(s => s.GetQueueAsync(It.IsAny<Peer>(), CreatorId, true, It.Is<IReadOnlyList<int>?>(ids => ids != null && ids.Contains(812))))
             .ReturnsAsync([scheduledDoc]);
+        scheduledStore.Setup(s => s.ClaimForUpdateAsync(It.Is<IReadOnlyList<ScheduledMessageDocument>>(
+                docs => docs.Count == 1 && docs[0].Id == scheduledDoc.Id)))
+            .ReturnsAsync(new ScheduledMessageClaim([scheduledDoc], () => Task.CompletedTask));
         scheduledStore.Setup(s => s.BuildNewScheduledUpdates(It.IsAny<IReadOnlyList<ScheduledMessageDocument>>(), CreatorId, It.IsAny<int>()))
             .Returns(new TUpdates { Updates = [], Users = [], Chats = [], Date = 1 });
         scheduledStore.Setup(s => s.GetQueueAudienceAsync(It.IsAny<Peer>(), CreatorId))

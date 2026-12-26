@@ -20,7 +20,6 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
     private readonly IForwardedReplyMarkupProvider _forwardedReplyMarkupProvider;
     private readonly IForwardedGameScoreCopier _forwardedGameScoreCopier;
     private readonly ForwardMessageState _state = new();
-    private readonly Dictionary<long, long> _sourceToNewGroupId = new();
 
     public ForwardMessageSaga(ForwardMessageSagaId id, IEventStore eventStore, IIdGenerator idGenerator, IMessageEncryptionHelper encryptionHelper,
         IForwardedReplyMarkupProvider forwardedReplyMarkupProvider,
@@ -91,7 +90,12 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             e.NoForwards,
             sourceToNewMessageId,
             e.WithMyScore,
-            e.VideoTimestamp
+            e.VideoTimestamp,
+            e.Silent,
+            e.TopMsgId,
+            e.Effect,
+            e.PaidMessageStars,
+            e.GroupIds
         ));
         ForwardMessage(e);
     }
@@ -195,7 +199,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
         }
 
         // Skip forwarding if message, media and encrypted data are all empty
-        if (string.IsNullOrEmpty(message) && (dropCaption || item.EncryptedData == null) && item.Media == null)
+        if (string.IsNullOrEmpty(message) && (dropCaption || item.EncryptedData == null) && item.Media == null && item.RichMessage == null)
         {
             return outMessageId;
         }
@@ -208,24 +212,19 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
 
         // Preserve intra-batch reply links (e.g., forwarding messages A and B where B replies to A).
         IInputReplyTo? mappedReplyTo = null;
-        if (item.InputReplyTo is TInputReplyToMessage origReply &&
+        if (item.InputReplyTo is TInputReplyToMessage { ReplyToPeerId: null } origReply &&
             _state.SourceToNewMessageId.TryGetValue(origReply.ReplyToMsgId, out var newReplyToMsgId))
         {
-            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = newReplyToMsgId };
+            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = newReplyToMsgId, TopMsgId = _state.TopMsgId };
         }
-
-        // Preserve album grouping with a fresh GroupId per original album in this batch.
-        long? mappedGroupId = null;
-        if (item.GroupId is > 0)
+        else if (_state.TopMsgId is int topicId)
         {
-            if (!_sourceToNewGroupId.TryGetValue(item.GroupId.Value, out var newGroupId))
-            {
-                newGroupId = Random.Shared.NextInt64(1, long.MaxValue);
-                _sourceToNewGroupId[item.GroupId.Value] = newGroupId;
-            }
-
-            mappedGroupId = newGroupId;
+            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = topicId };
         }
+
+        long? mappedGroupId = _state.ForwardFromLinkedChannel ? item.GroupId : null;
+        if (item.GroupId is long groupId && _state.GroupIds.TryGetValue(groupId, out var mapped))
+            mappedGroupId = mapped;
 
         var sendMessageType = item.Media != null
             ? SendMessageType.Media
@@ -265,9 +264,14 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             SendAs: sendAs,
             TtlPeriod: _state.TtlPeriod,
             Pinned: _state.ForwardFromLinkedChannel,
-            Silent: aggregateEvent.OriginalMessageItem.Silent,
+            Silent: _state.ForwardFromLinkedChannel ? item.Silent : _state.Silent,
+            TopMsgId: _state.TopMsgId,
+            ForumTopic: _state.TopMsgId.HasValue,
+            Effect: _state.Effect,
+            PaidMessageStars: _state.PaidMessageStars,
+            RichMessage: dropCaption ? null : item.RichMessage,
             SavedPeerId: savedPeerId,
-            PostAuthor: aggregateEvent.OriginalMessageItem.PostAuthor,
+            PostAuthor: _state.ForwardFromLinkedChannel ? item.PostAuthor : null,
             InvertMedia: invertMedia,
             EncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) ? _encryptionHelper.Encrypt(ownerPeerId, message) : null,
             InboxMessageEncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) && _state.ToPeer.PeerType == PeerType.User

@@ -777,6 +777,7 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
         msgInPeerB.SetupGet(x => x.ToPeerId).Returns(UserB);
         msgInPeerB.SetupGet(x => x.SenderPeerId).Returns(UserB);
         msgInPeerB.SetupGet(x => x.SendMessageType).Returns(SendMessageType.Text);
+        msgInPeerB.SetupGet(x => x.Message).Returns("hello");
         msgInPeerB.SetupGet(x => x.NoForwards).Returns(false);
 
         var msgInPeerC = new Mock<IMessageReadModel>();
@@ -787,6 +788,7 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
         msgInPeerC.SetupGet(x => x.ToPeerId).Returns(UserC);
         msgInPeerC.SetupGet(x => x.SenderPeerId).Returns(UserC);
         msgInPeerC.SetupGet(x => x.SendMessageType).Returns(SendMessageType.Text);
+        msgInPeerC.SetupGet(x => x.Message).Returns("world");
         msgInPeerC.SetupGet(x => x.NoForwards).Returns(false);
 
         var queryProcessor = new Mock<IQueryProcessor>();
@@ -872,6 +874,7 @@ public class ContentProtectionChallengerTests : MyTelegramTestBase
         selfMsg.SetupGet(x => x.ToPeerId).Returns(UserA);
         selfMsg.SetupGet(x => x.SenderPeerId).Returns(UserA);
         selfMsg.SetupGet(x => x.SendMessageType).Returns(SendMessageType.Text);
+        selfMsg.SetupGet(x => x.Message).Returns("saved");
         selfMsg.SetupGet(x => x.NoForwards).Returns(false);
 
         queryProcessor

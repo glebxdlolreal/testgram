@@ -5,4 +5,5 @@ public interface IForwardedReplyMarkupProvider
 {
     /// <summary>The reply markup of the forwarded copy of <paramref name="original"/>, or <c>null</c> for none.</summary>
     Task<IReplyMarkup?> GetForwardedReplyMarkupAsync(MessageItem original);
+    Task<IReplyMarkup?> GetForwardedReplyMarkupAsync(long senderUserId, IMessageMedia? media, IReplyMarkup? replyMarkup);
 }

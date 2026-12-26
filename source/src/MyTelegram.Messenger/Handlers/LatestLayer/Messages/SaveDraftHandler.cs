@@ -39,6 +39,7 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
         // A dice has no local form to save: converting it here would roll a value that is then stored
         // in the draft and sent later as a stale outcome. TDLib's can_be_local_message_content is false.
         DiceMediaGuard.ThrowIfDice(obj.Media);
+        var media = obj.Media is TInputMediaEmpty ? null : obj.Media;
 
         var (replyToMsgId, hasReplyTarget, topMsgId, savedPeerId) = ParseReplyTo(obj.ReplyTo, input.UserId);
 
@@ -47,7 +48,7 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
         // (DraftMessageManager.cpp), Android builds a draftMessageEmpty and sends the same request
         // (MediaDataController.saveDraft). Storing it as a draft instead leaves the other devices
         // holding an empty draftMessage where they expect draftMessageEmpty.
-        if (string.IsNullOrEmpty(obj.Message) && obj.Media == null && !hasReplyTarget && obj.SuggestedPost == null && obj.RichMessage == null)
+        if (string.IsNullOrEmpty(obj.Message) && media == null && !hasReplyTarget && obj.SuggestedPost == null && obj.RichMessage == null)
         {
             await commandBus.PublishAsync(new ClearDraftsCommand(dialogId, input.ToRequestInfo(), input.UserId, peer,
                 [new DraftTopic(topMsgId, savedPeerId)]));
@@ -80,11 +81,11 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
         // The media is echoed back to the clients as the InputMedia they sent (draftMessage.media is an
         // InputMedia), so there is nothing to save: registering it on the file server, as this used to
         // do, uploaded and resolved media on every keystroke for a value nothing ever read.
-        var draft = new Draft(obj.NoWebpage, obj.InvertMedia, replyToMsgId, obj.Message, CurrentDate,
+        var draft = new Draft(obj.NoWebpage, obj.InvertMedia, replyToMsgId, obj.Message ?? string.Empty, CurrentDate,
             entities2: entityResult.Entities,
             topMsgId: topMsgId,
             effect: effect,
-            media2: obj.Media,
+            media2: media,
             replyTo: obj.ReplyTo,
             suggestedPost: sanitizedSuggestedPost,
             savedPeerId: savedPeerId,
@@ -113,7 +114,11 @@ internal sealed class SaveDraftHandler(ICommandBus commandBus, IPeerHelper peerH
         switch (replyTo)
         {
             case TInputReplyToMessage inputReplyToMessage:
-                var replyToMsgId = inputReplyToMessage.ReplyToMsgId > 0
+                var topicOnly = inputReplyToMessage.TopMsgId == inputReplyToMessage.ReplyToMsgId &&
+                    inputReplyToMessage.ReplyToPeerId == null && inputReplyToMessage.QuoteText == null &&
+                    inputReplyToMessage.QuoteRich == null && inputReplyToMessage.TodoItemId == null &&
+                    inputReplyToMessage.PollOption == null;
+                var replyToMsgId = !topicOnly && inputReplyToMessage.ReplyToMsgId > 0
                     ? inputReplyToMessage.ReplyToMsgId
                     : (int?)null;
 

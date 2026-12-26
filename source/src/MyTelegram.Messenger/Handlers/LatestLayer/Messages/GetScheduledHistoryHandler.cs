@@ -31,6 +31,7 @@ internal sealed class GetScheduledHistoryHandler(
         var sharedQueue = await scheduledMessageStore.CheckQueueAccessAsync(peer, input.UserId);
         var documents = await scheduledMessageStore.GetQueueAsync(peer, input.UserId, sharedQueue);
 
+        documents.Reverse();
         return await responseBuilder.ToMessagesAsync(input, peer, documents, obj.Hash);
     }
 }

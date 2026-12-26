@@ -44,7 +44,7 @@ internal sealed class SendScheduledMessagesHandler(
 
         var sharedQueue = await scheduledMessageStore.CheckQueueAccessAsync(peer, input.UserId);
         var documents = await scheduledMessageStore.GetQueueAsync(peer, input.UserId, sharedQueue, obj.Id.ToList());
-        if (documents.Count == 0)
+        if (documents.Count == 0 || documents.Count != obj.Id.Distinct().Count())
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -57,6 +57,7 @@ internal sealed class SendScheduledMessagesHandler(
 
         // The messages themselves are delivered by the send pipeline (updateNewMessage with the
         // from_scheduled flag); this answer only reports that the queue was flushed.
-        return await scheduledMessageDispatcher.FlushAsync(documents, input.ToRequestInfo());
+        await using var claim = await scheduledMessageStore.ClaimForUpdateAsync(documents);
+        return await scheduledMessageDispatcher.FlushAsync(claim.Documents, input.ToRequestInfo());
     }
 }
