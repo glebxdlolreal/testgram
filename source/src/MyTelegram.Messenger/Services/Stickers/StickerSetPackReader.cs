@@ -1,3 +1,4 @@
+using System.Globalization;
 using MongoDB.Bson;
 
 namespace MyTelegram.Messenger.Services.Stickers;
@@ -76,6 +77,85 @@ public static class StickerSetPackReader
         }
 
         return keywords;
+    }
+
+    internal static List<string> SplitEmojis(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return [];
+        }
+
+        var elements = StringInfo.GetTextElementEnumerator(value);
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        while (elements.MoveNext())
+        {
+            var emoji = elements.GetTextElement();
+            if (!string.IsNullOrWhiteSpace(emoji) && seen.Add(emoji.Replace("\uFE0F", string.Empty)))
+            {
+                result.Add(emoji);
+            }
+        }
+
+        return result;
+    }
+
+    internal static Dictionary<long, List<string>> ReadEmojisByDocument(BsonDocument set)
+    {
+        var result = new Dictionary<long, List<string>>();
+        foreach (var pack in ReadPacks(set))
+        {
+            var emojis = SplitEmojis(pack.Emoticon);
+            foreach (var id in pack.Documents)
+            {
+                if (!result.TryGetValue(id, out var current))
+                {
+                    current = [];
+                    result.Add(id, current);
+                }
+
+                foreach (var emoji in emojis)
+                {
+                    if (!current.Contains(emoji))
+                    {
+                        current.Add(emoji);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    internal static List<IStickerPack> GroupByEmoji(IEnumerable<long> documentIds,
+        Dictionary<long, List<string>> emojisByDocument)
+    {
+        var packs = new Dictionary<string, IStickerPack>(StringComparer.Ordinal);
+        foreach (var id in documentIds)
+        {
+            if (!emojisByDocument.TryGetValue(id, out var emojis))
+            {
+                continue;
+            }
+
+            foreach (var emoji in emojis)
+            {
+                var key = emoji.Replace("\uFE0F", string.Empty);
+                if (!packs.TryGetValue(key, out var pack))
+                {
+                    pack = new TStickerPack { Emoticon = emoji, Documents = [] };
+                    packs.Add(key, pack);
+                }
+
+                if (pack.Documents.Count == 0 || pack.Documents[^1] != id)
+                {
+                    pack.Documents.Add(id);
+                }
+            }
+        }
+
+        return [..packs.Values];
     }
 
     /// <summary>

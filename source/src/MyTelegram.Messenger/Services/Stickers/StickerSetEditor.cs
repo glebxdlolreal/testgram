@@ -58,19 +58,9 @@ public class StickerSetEditor(
             ["Version"] = 0L
         };
 
-        foreach (var sticker in stickers)
-        {
-            await ApplyAsync(setDocument, sticker, null, cancellationToken);
-        }
+        await ApplyAsync(setDocument, stickers, null, cancellationToken);
 
-        if (setDocument.GetInt64List("DocumentIds").Count == 0)
-        {
-            // Every sticker was rejected, so there is nothing to create. Silently inserting an empty set
-            // used to leave the client with a pack it could never fill.
-            RpcErrors.RpcErrors400.StickersEmpty.ThrowRpcError();
-        }
-
-        if (thumbDocumentId is > 0)
+        if (thumbDocumentId is not null and not 0)
         {
             setDocument["ThumbDocumentId"] = thumbDocumentId.Value;
         }
@@ -92,11 +82,7 @@ public class StickerSetEditor(
             RpcErrors.RpcErrors400.StickerpackStickersTooMuch.ThrowRpcError();
         }
 
-        if (!await ApplyAsync(stickerSetDocument, sticker, null, cancellationToken))
-        {
-            RpcErrors.RpcErrors400.StickerFileInvalid.ThrowRpcError();
-        }
-
+        await ApplyAsync(stickerSetDocument, [sticker], null, cancellationToken);
         await SaveAsync(stickerSetDocument, cancellationToken);
     }
 
@@ -109,12 +95,17 @@ public class StickerSetEditor(
             RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
         }
 
-        var emojiByDocument = ReadEmojiByDocument(stickerSetDocument);
+        var emojisByDocument = StickerSetPackReader.ReadEmojisByDocument(stickerSetDocument);
         var keywordsByDocument = ReadKeywordsByDocument(stickerSetDocument);
-        emojiByDocument.Remove(documentId);
+        if (stickerSetDocument.GetBool("Emojis") && stickerSetDocument.GetInt64("ThumbDocumentId") == documentId)
+        {
+            stickerSetDocument.Remove("ThumbDocumentId");
+        }
+
+        emojisByDocument.Remove(documentId);
         keywordsByDocument.Remove(documentId);
 
-        Rebuild(stickerSetDocument, documentIds, emojiByDocument, keywordsByDocument);
+        Rebuild(stickerSetDocument, documentIds, emojisByDocument, keywordsByDocument);
         await SaveAsync(stickerSetDocument, cancellationToken);
     }
 
@@ -129,7 +120,7 @@ public class StickerSetEditor(
 
         documentIds.Insert(Math.Clamp(position, 0, documentIds.Count), documentId);
 
-        Rebuild(stickerSetDocument, documentIds, ReadEmojiByDocument(stickerSetDocument),
+        Rebuild(stickerSetDocument, documentIds, StickerSetPackReader.ReadEmojisByDocument(stickerSetDocument),
             ReadKeywordsByDocument(stickerSetDocument));
         await SaveAsync(stickerSetDocument, cancellationToken);
     }
@@ -137,41 +128,7 @@ public class StickerSetEditor(
     public async Task ReplaceAsync(BsonDocument stickerSetDocument, long oldDocumentId,
         TInputStickerSetItem newSticker, CancellationToken cancellationToken = default)
     {
-        var documentIds = stickerSetDocument.GetInt64List("DocumentIds");
-        var index = documentIds.IndexOf(oldDocumentId);
-        if (index < 0)
-        {
-            RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
-        }
-
-        // The replacement inherits the position of the sticker it replaces, and its emoji and keywords when
-        // the request does not carry new ones — that is what "replace" means to a client, which keeps the
-        // grid layout it was showing.
-        var emojiByDocument = ReadEmojiByDocument(stickerSetDocument);
-        var keywordsByDocument = ReadKeywordsByDocument(stickerSetDocument);
-
-        var inherited = new TInputStickerSetItem
-        {
-            Document = newSticker.Document,
-            Emoji = string.IsNullOrEmpty(newSticker.Emoji)
-                ? emojiByDocument.GetValueOrDefault(oldDocumentId, string.Empty)
-                : newSticker.Emoji,
-            MaskCoords = newSticker.MaskCoords,
-            Keywords = string.IsNullOrEmpty(newSticker.Keywords)
-                ? string.Join(',', keywordsByDocument.GetValueOrDefault(oldDocumentId, []))
-                : newSticker.Keywords
-        };
-
-        documentIds.RemoveAt(index);
-        emojiByDocument.Remove(oldDocumentId);
-        keywordsByDocument.Remove(oldDocumentId);
-        Rebuild(stickerSetDocument, documentIds, emojiByDocument, keywordsByDocument);
-
-        if (!await ApplyAsync(stickerSetDocument, inherited, index, cancellationToken))
-        {
-            RpcErrors.RpcErrors400.StickerFileInvalid.ThrowRpcError();
-        }
-
+        await ApplyAsync(stickerSetDocument, [newSticker], oldDocumentId, cancellationToken);
         await SaveAsync(stickerSetDocument, cancellationToken);
     }
 
@@ -184,12 +141,17 @@ public class StickerSetEditor(
             RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
         }
 
-        var emojiByDocument = ReadEmojiByDocument(stickerSetDocument);
+        var emojisByDocument = StickerSetPackReader.ReadEmojisByDocument(stickerSetDocument);
         var keywordsByDocument = ReadKeywordsByDocument(stickerSetDocument);
+
+        if (stickerSetDocument.GetBool("Masks") ? !string.IsNullOrEmpty(keywords) : maskCoords != null)
+        {
+            RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
+        }
 
         if (!string.IsNullOrEmpty(emoji))
         {
-            emojiByDocument[documentId] = emoji;
+            emojisByDocument[documentId] = StickerSetPackReader.SplitEmojis(emoji);
         }
 
         if (keywords != null)
@@ -205,12 +167,23 @@ public class StickerSetEditor(
             }
         }
 
-        Rebuild(stickerSetDocument, documentIds, emojiByDocument, keywordsByDocument);
+        Rebuild(stickerSetDocument, documentIds, emojisByDocument, keywordsByDocument);
 
         // The emoji and the mask coordinates live on the document too, because that is where every reader
         // outside a stickerset response takes them from.
-        await WriteDocumentAttributeAsync(stickerSetDocument, documentId,
-            emojiByDocument.GetValueOrDefault(documentId, string.Empty), maskCoords, cancellationToken);
+        if (!string.IsNullOrEmpty(emoji) || maskCoords != null)
+        {
+            var alt = string.IsNullOrEmpty(emoji) ? null : emojisByDocument[documentId].FirstOrDefault();
+            var row = await Documents.Find(Builders<BsonDocument>.Filter.Eq("DocumentId", documentId))
+                .FirstOrDefaultAsync(cancellationToken);
+            if (row == null)
+            {
+                RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
+            }
+
+            var update = BuildAttributeUpdate(stickerSetDocument, row!, alt, maskCoords, preserveOmitted: true);
+            await Documents.UpdateOneAsync(update.Filter, update.Update, cancellationToken: cancellationToken);
+        }
 
         await SaveAsync(stickerSetDocument, cancellationToken);
     }
@@ -218,7 +191,7 @@ public class StickerSetEditor(
     public async Task SetThumbAsync(BsonDocument stickerSetDocument, long? thumbDocumentId,
         CancellationToken cancellationToken = default)
     {
-        if (thumbDocumentId is > 0)
+        if (thumbDocumentId is not null and not 0)
         {
             stickerSetDocument["ThumbDocumentId"] = thumbDocumentId.Value;
         }
@@ -230,48 +203,88 @@ public class StickerSetEditor(
         await SaveAsync(stickerSetDocument, cancellationToken);
     }
 
-    /// <summary>
-    /// Validates the sticker, records its emoji and keywords, and writes its classification onto the
-    /// document row. <paramref name="index"/> inserts at a position instead of appending.
-    /// Returns false when the document is not usable as a sticker.
-    /// </summary>
-    private async Task<bool> ApplyAsync(BsonDocument stickerSetDocument, TInputStickerSetItem sticker,
-        int? index, CancellationToken cancellationToken)
+    private async Task ApplyAsync(BsonDocument set, IReadOnlyList<TInputStickerSetItem> stickers,
+        long? replaceId, CancellationToken cancellationToken)
     {
-        if (sticker.Document is not TInputDocument inputDocument)
+        var ids = set.GetInt64List("DocumentIds");
+        var emojis = StickerSetPackReader.ReadEmojisByDocument(set);
+        var keywords = ReadKeywordsByDocument(set);
+        var masks = set.GetBool("Masks");
+        var inputs = stickers.Select(item => (Item: item, Id: (item.Document as TInputDocument)?.Id ?? 0)).ToList();
+        if (inputs.Any(p => p.Id == 0 || (masks ? !string.IsNullOrEmpty(p.Item.Keywords) : p.Item.MaskCoords != null)))
         {
-            return false;
+            RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
         }
 
-        if (!await documentValidator.IsStickerAsync(inputDocument.Id, true, cancellationToken))
+        var rows = await Documents.Find(Builders<BsonDocument>.Filter.In("DocumentId", inputs.Select(p => p.Id)))
+            .ToListAsync(cancellationToken);
+        var byId = rows.ToDictionary(row => row.GetInt64("DocumentId"));
+        var writes = new Dictionary<long, WriteModel<BsonDocument>>();
+
+        foreach (var (item, id) in inputs)
         {
-            return false;
+            if (!byId.TryGetValue(id, out var row) || !documentValidator.IsSticker(row, true))
+            {
+                var error = replaceId.HasValue
+                    ? RpcErrors.RpcErrors400.StickerInvalid
+                    : RpcErrors.RpcErrors400.StickerFileInvalid;
+                error.ThrowRpcError();
+            }
+
+            var tags = StickerSetPackReader.SplitEmojis(item.Emoji);
+            var words = ParseKeywords(item.Keywords);
+            if (replaceId is long oldId)
+            {
+                var position = ids.IndexOf(oldId);
+                if (position < 0 || (oldId != id && ids.Contains(id)))
+                {
+                    RpcErrors.RpcErrors400.StickerInvalid.ThrowRpcError();
+                }
+
+                ids[position] = id;
+                if (tags.Count == 0)
+                {
+                    tags = emojis.GetValueOrDefault(oldId, []);
+                }
+
+                if (item.Keywords == null)
+                {
+                    words = keywords.GetValueOrDefault(oldId, []);
+                }
+
+                emojis.Remove(oldId);
+                keywords.Remove(oldId);
+                if (set.GetBool("Emojis") && set.GetInt64("ThumbDocumentId") == oldId)
+                {
+                    set["ThumbDocumentId"] = id;
+                }
+            }
+            else
+            {
+                ids.Remove(id);
+                ids.Add(id);
+            }
+
+            if (tags.Count == 0 && !masks)
+            {
+                RpcErrors.RpcErrors400.StickerEmojiInvalid.ThrowRpcError();
+            }
+
+            emojis[id] = tags;
+            if (words.Count != 0)
+            {
+                keywords[id] = words;
+            }
+            else if (item.Keywords != null)
+            {
+                keywords.Remove(id);
+            }
+
+            writes[id] = BuildAttributeUpdate(set, row!, tags.FirstOrDefault(), item.MaskCoords);
         }
 
-        var documentIds = stickerSetDocument.GetInt64List("DocumentIds");
-        var emojiByDocument = ReadEmojiByDocument(stickerSetDocument);
-        var keywordsByDocument = ReadKeywordsByDocument(stickerSetDocument);
-
-        // Adding a sticker already in the set moves it, rather than listing it twice: a duplicate id breaks
-        // the pack grouping and every client's own index of the set.
-        documentIds.Remove(inputDocument.Id);
-        documentIds.Insert(index.HasValue ? Math.Clamp(index.Value, 0, documentIds.Count) : documentIds.Count,
-            inputDocument.Id);
-
-        emojiByDocument[inputDocument.Id] = sticker.Emoji ?? string.Empty;
-
-        var parsedKeywords = ParseKeywords(sticker.Keywords);
-        if (parsedKeywords.Count > 0)
-        {
-            keywordsByDocument[inputDocument.Id] = parsedKeywords;
-        }
-
-        Rebuild(stickerSetDocument, documentIds, emojiByDocument, keywordsByDocument);
-
-        await WriteDocumentAttributeAsync(stickerSetDocument, inputDocument.Id, sticker.Emoji ?? string.Empty,
-            sticker.MaskCoords, cancellationToken);
-
-        return true;
+        Rebuild(set, ids, emojis, keywords);
+        await Documents.BulkWriteAsync(writes.Values, cancellationToken: cancellationToken);
     }
 
     /// <summary>
@@ -282,32 +295,12 @@ public class StickerSetEditor(
     /// same emoji appears repeatedly and only one of the stickers is ever found by it.</para>
     /// </summary>
     private static void Rebuild(BsonDocument stickerSetDocument, List<long> documentIds,
-        Dictionary<long, string> emojiByDocument, Dictionary<long, List<string>> keywordsByDocument)
+        Dictionary<long, List<string>> emojisByDocument, Dictionary<long, List<string>> keywordsByDocument)
     {
         stickerSetDocument["DocumentIds"] = new BsonArray(documentIds);
         stickerSetDocument["Count"] = documentIds.Count;
 
-        var packs = new List<(string Emoticon, List<long> Documents)>();
-        var packByEmoticon = new Dictionary<string, List<long>>(StringComparer.Ordinal);
-
-        foreach (var documentId in documentIds)
-        {
-            var emoticon = emojiByDocument.GetValueOrDefault(documentId, string.Empty);
-            if (emoticon.Length == 0)
-            {
-                continue;
-            }
-
-            if (!packByEmoticon.TryGetValue(emoticon, out var bucket))
-            {
-                bucket = [];
-                packByEmoticon[emoticon] = bucket;
-                packs.Add((emoticon, bucket));
-            }
-
-            bucket.Add(documentId);
-        }
-
+        var packs = StickerSetPackReader.GroupByEmoji(documentIds, emojisByDocument);
         stickerSetDocument["Packs"] = new BsonArray(packs.Select(p => new BsonDocument
         {
             ["Emoticon"] = p.Emoticon,
@@ -321,11 +314,6 @@ public class StickerSetEditor(
                 ["DocumentId"] = p,
                 ["Keyword"] = new BsonArray(keywordsByDocument[p])
             }));
-    }
-
-    private static Dictionary<long, string> ReadEmojiByDocument(BsonDocument stickerSetDocument)
-    {
-        return StickerSetPackReader.BuildAltByDocumentId(stickerSetDocument);
     }
 
     private static Dictionary<long, List<string>> ReadKeywordsByDocument(BsonDocument stickerSetDocument)
@@ -367,22 +355,12 @@ public class StickerSetEditor(
             .ToList();
     }
 
-    /// <summary>
-    /// Writes the sticker classification onto the document row: which set it belongs to, its emoji, and —
-    /// for a mask — where on a face it sits. Everything else the document carries (image size, video
-    /// duration) survives untouched.
-    /// </summary>
-    private async Task WriteDocumentAttributeAsync(BsonDocument stickerSetDocument, long documentId,
-        string alt, IMaskCoords? maskCoords, CancellationToken cancellationToken)
+    private static UpdateOneModel<BsonDocument> BuildAttributeUpdate(BsonDocument stickerSetDocument,
+        BsonDocument row, string? alt, IMaskCoords? maskCoords, bool preserveOmitted = false)
     {
-        var row = await Documents
-            .Find(Builders<BsonDocument>.Filter.Eq("DocumentId", documentId))
-            .FirstOrDefaultAsync(cancellationToken);
-
-        if (row == null)
-        {
-            return;
-        }
+        var existing = preserveOmitted ? StickerAttributeSerializer.Read(row) : [];
+        var previousSticker = existing.OfType<TDocumentAttributeSticker>().FirstOrDefault();
+        var previousEmoji = existing.OfType<TDocumentAttributeCustomEmoji>().FirstOrDefault();
 
         var setId = stickerSetDocument.GetInt64("StickerSetId");
         var stickerset = new TInputStickerSetID
@@ -395,26 +373,23 @@ public class StickerSetEditor(
         IDocumentAttribute primary = isEmojiSet
             ? new TDocumentAttributeCustomEmoji
             {
-                Alt = alt,
+                Alt = alt ?? previousEmoji?.Alt ?? string.Empty,
                 Stickerset = stickerset,
-                Free = true,
+                Free = previousEmoji?.Free ?? true,
                 TextColor = stickerSetDocument.GetBool("TextColor")
             }
             : new TDocumentAttributeSticker
             {
-                Alt = alt,
+                Alt = alt ?? previousSticker?.Alt ?? string.Empty,
                 Stickerset = stickerset,
                 Mask = stickerSetDocument.GetBool("Masks"),
-                // Only meaningful for masks, and only when the client sent them; a mask with no coordinates
-                // is placed on the forehead by default.
-                MaskCoords = maskCoords
+                MaskCoords = maskCoords ?? previousSticker?.MaskCoords
             };
 
-        await Documents.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.Eq("DocumentId", documentId),
+        return new UpdateOneModel<BsonDocument>(
+            Builders<BsonDocument>.Filter.Eq("DocumentId", row.GetInt64("DocumentId")),
             Builders<BsonDocument>.Update.Set("Attributes2",
-                StickerAttributeSerializer.WithPrimaryAttribute(row, primary)),
-            cancellationToken: cancellationToken);
+                StickerAttributeSerializer.WithPrimaryAttribute(row, primary)));
     }
 
     private Task SaveAsync(BsonDocument stickerSetDocument, CancellationToken cancellationToken)
