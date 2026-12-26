@@ -12,6 +12,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 internal sealed class ToggleStickerSetsHandler(
     IStickerSetStore stickerSetStore,
     IInstalledStickerSetStore installedStickerSetStore,
+    IStickerLimitResolver limitResolver,
     IStickerUpdateNotifier updateNotifier)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestToggleStickerSets, IBool>
 {
@@ -62,7 +63,9 @@ internal sealed class ToggleStickerSetsHandler(
 
             if (changed)
             {
-                await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.AuthKeyId);
+                var overflow = unarchive && (await installedStickerSetStore.ArchiveOverflowAsync(
+                    input.UserId, type, limitResolver.GetInstalledLimit())).Count > 0;
+                await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, overflow ? null : input.PermAuthKeyId);
             }
         }
 

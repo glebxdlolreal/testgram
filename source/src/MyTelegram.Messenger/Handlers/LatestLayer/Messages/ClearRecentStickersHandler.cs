@@ -19,7 +19,7 @@ internal sealed class ClearRecentStickersHandler(
     {
         if (await listStore.ClearAsync(StickerDocumentListKind.Recent, input.UserId, obj.Attached))
         {
-            await updateNotifier.NotifyRecentAsync(input.UserId, input.AuthKeyId);
+            await updateNotifier.NotifyRecentAsync(input.UserId, input.PermAuthKeyId);
         }
 
         return new TBoolTrue();

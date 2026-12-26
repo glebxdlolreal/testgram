@@ -1,5 +1,4 @@
 using MongoDB.Bson;
-using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Services.Stickers;
@@ -63,11 +62,12 @@ public class StickerSetMapper(
         var installed = await GetInstalledAsync(input.UserId, stickerSetDocument.GetInt64("StickerSetId"),
             cancellationToken);
 
+        var (packs, keywords) = BuildIndexes(stickerSetDocument, documents, diceEmoticon);
         return new Schema.Messages.TStickerSet
         {
             Set = BuildHeader(input, stickerSetDocument, installed),
-            Packs = new TVector<IStickerPack>(StickerSetPackReader.ReadPacks(stickerSetDocument, diceEmoticon)),
-            Keywords = new TVector<IStickerKeyword>(StickerSetPackReader.ReadKeywords(stickerSetDocument)),
+            Packs = packs,
+            Keywords = keywords,
             Documents = new TVector<IDocument>(documents)
         };
     }
@@ -94,29 +94,27 @@ public class StickerSetMapper(
         var setIds = stickerSetDocuments.Select(p => p.GetInt64("StickerSetId")).ToList();
         var overlay = await installedStickerSetStore.GetOverlayAsync(input.UserId, setIds, cancellationToken);
 
-        // One query for every document of every set: a cover is one document per set, but the full form
-        // needs all of them, and either way N+1 is what made the trending page slow.
-        var wantedIds = stickerSetDocuments
-            .SelectMany(p => full ? p.GetInt64List("DocumentIds") : Cover(p))
-            .Distinct()
-            .ToList();
-        var documentRows = await LoadDocumentRowsAsync(wantedIds, cancellationToken);
+        var groups = stickerSetDocuments.Select(set => set.GetInt64List("DocumentIds")).ToList();
+        var documentRows = full
+            ? await LoadDocumentRowsAsync(groups.SelectMany(ids => ids).ToList(), cancellationToken)
+            : await LoadPreviewRowsAsync(groups, 1, cancellationToken);
 
         var result = new List<IStickerSetCovered>(stickerSetDocuments.Count);
-        foreach (var setDocument in stickerSetDocuments)
+        foreach (var (setDocument, ids) in stickerSetDocuments.Zip(groups))
         {
             var setId = setDocument.GetInt64("StickerSetId");
             var header = BuildHeader(input, setDocument, overlay.GetValueOrDefault(setId));
-            var documentIds = full ? setDocument.GetInt64List("DocumentIds") : Cover(setDocument);
+            var documentIds = full ? ids : ids.Where(documentRows.ContainsKey).Take(1).ToList();
             var documents = BuildDocuments(input, setDocument, documentIds, documentRows, null);
 
             if (full)
             {
+                var (packs, keywords) = BuildIndexes(setDocument, documents);
                 result.Add(new TStickerSetFullCovered
                 {
                     Set = header,
-                    Packs = new TVector<IStickerPack>(StickerSetPackReader.ReadPacks(setDocument)),
-                    Keywords = new TVector<IStickerKeyword>(StickerSetPackReader.ReadKeywords(setDocument)),
+                    Packs = packs,
+                    Keywords = keywords,
                     Documents = new TVector<IDocument>(documents)
                 });
 
@@ -135,12 +133,40 @@ public class StickerSetMapper(
         return result;
     }
 
-    /// <summary>The first document of a set, which is the preview clients draw on the trending page.</summary>
-    private static List<long> Cover(BsonDocument stickerSetDocument)
+    private static (TVector<IStickerPack>, TVector<IStickerKeyword>) BuildIndexes(BsonDocument set,
+        IReadOnlyList<IDocument> documents, string? diceEmoticon = null)
     {
-        var documentIds = stickerSetDocument.GetInt64List("DocumentIds");
+        var ids = documents.Select(document => document.Id).ToHashSet();
+        var packs = StickerSetPackReader.ReadPacks(set, diceEmoticon);
+        foreach (var pack in packs)
+        {
+            if (pack.Documents.Any(id => !ids.Contains(id)))
+            {
+                pack.Documents = new TVector<long>(pack.Documents.Where(ids.Contains));
+            }
+        }
 
-        return documentIds.Count == 0 ? [] : [documentIds[0]];
+        var keywords = StickerSetPackReader.ReadKeywords(set);
+        return (new TVector<IStickerPack>(packs.Where(pack => pack.Documents.Count > 0)),
+            new TVector<IStickerKeyword>(keywords.Where(keyword => ids.Contains(keyword.DocumentId))));
+    }
+
+    private async Task<Dictionary<long, BsonDocument>> LoadPreviewRowsAsync(IReadOnlyList<List<long>> groups,
+        int limit, CancellationToken cancellationToken)
+    {
+        var firstIds = groups.SelectMany(ids => ids.Take(limit)).Distinct().ToList();
+        var rows = await LoadDocumentRowsAsync(firstIds, cancellationToken);
+        if (rows.Count < firstIds.Count)
+        {
+            var fallbackIds = groups.Where(ids => ids.Take(limit).Any(id => !rows.ContainsKey(id)))
+                .SelectMany(ids => ids.Skip(limit)).Where(id => !rows.ContainsKey(id)).Distinct().ToList();
+            foreach (var (id, row) in await LoadDocumentRowsAsync(fallbackIds, cancellationToken))
+            {
+                rows[id] = row;
+            }
+        }
+
+        return rows;
     }
 
     public async Task<List<IDocument>> BuildDocumentsAsync(IRequestInput input, IReadOnlyList<long> documentIds,
@@ -158,64 +184,64 @@ public class StickerSetMapper(
         {
             if (rows.TryGetValue(documentId, out var row))
             {
-                // No set document to normalise against: a document reached through a flat list keeps the
-                // attributes it was stored with, which already name its stickerset.
-                result.Add(BuildDocument(input, row, null, null, false, false));
+                var document = BuildDocument(input, row, null, null, false, false);
+                if (GetStickerReference(document).Set is { Id: not 0 } set)
+                {
+                    set.AccessHash = accessHashHelper.GenerateAccessHash(input.UserId, input.AccessHashKeyId,
+                        set.Id, AccessHashType.StickerSet);
+                }
+
+                result.Add(document);
             }
         }
 
         return result;
     }
 
-    public async Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<long> documentIds,
+    public async Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<IDocument> documents,
         CancellationToken cancellationToken = default)
     {
-        if (documentIds.Count == 0)
-        {
-            return [];
-        }
-
-        var rows = await LoadDocumentRowsAsync(documentIds, cancellationToken);
-        var byEmoticon = new Dictionary<string, List<long>>(StringComparer.Ordinal);
-
-        foreach (var documentId in documentIds)
-        {
-            if (!rows.TryGetValue(documentId, out var row))
-            {
-                continue;
-            }
-
-            var alt = ReadStoredAlt(row);
-            if (string.IsNullOrEmpty(alt))
-            {
-                continue;
-            }
-
-            if (!byEmoticon.TryGetValue(alt, out var bucket))
-            {
-                bucket = [];
-                byEmoticon[alt] = bucket;
-            }
-
-            bucket.Add(documentId);
-        }
-
-        return byEmoticon
-            .Select(p => (IStickerPack)new TStickerPack { Emoticon = p.Key, Documents = new TVector<long>(p.Value) })
+        var references = documents.OfType<TDocument>().DistinctBy(p => p.Id)
+            .Select(document => (document.Id, Reference: GetStickerReference(document)))
             .ToList();
+        var ids = references.Select(p => p.Reference.Set?.Id ?? 0).Where(id => id != 0).Distinct().ToList();
+        var sets = await stickerSetStore.FindManyAsync(ids, cancellationToken);
+        var indexes = sets.ToDictionary(p => p.Key, p => StickerSetPackReader.ReadEmojisByDocument(p.Value));
+        var emojis = new Dictionary<long, List<string>>();
+        foreach (var (id, reference) in references)
+        {
+            emojis[id] = reference.Set != null && indexes.TryGetValue(reference.Set.Id, out var index) &&
+                         index.TryGetValue(id, out var list)
+                ? list
+                : StickerSetPackReader.SplitEmojis(reference.Alt);
+        }
+
+        return StickerSetPackReader.GroupByEmoji(references.Select(p => p.Id), emojis);
+    }
+
+    private static (TInputStickerSetID? Set, string? Alt) GetStickerReference(TDocument document)
+    {
+        foreach (var attribute in document.Attributes)
+        {
+            switch (attribute)
+            {
+                case TDocumentAttributeSticker sticker:
+                    return (sticker.Stickerset as TInputStickerSetID, sticker.Alt);
+                case TDocumentAttributeCustomEmoji emoji:
+                    return (emoji.Stickerset as TInputStickerSetID, emoji.Alt);
+            }
+        }
+
+        return default;
     }
 
     public async Task<List<IDocument>> BuildPreviewDocumentsAsync(BsonDocument stickerSetDocument, int maxCount = 4,
         CancellationToken cancellationToken = default)
     {
         var limit = Math.Clamp(maxCount, 1, 10);
-        var documentIds = stickerSetDocument.GetInt64List("DocumentIds").Take(limit).ToList();
-        if (documentIds.Count == 0)
-        {
-            return [];
-        }
-
-        var rows = await LoadDocumentRowsAsync(documentIds, cancellationToken);
+        var ids = stickerSetDocument.GetInt64List("DocumentIds");
+        var rows = await LoadPreviewRowsAsync([ids], limit, cancellationToken);
+        var documentIds = ids.Where(rows.ContainsKey).Take(limit).ToList();
         var isEmojiSet = stickerSetDocument.GetBool("Emojis");
         var textColor = stickerSetDocument.GetBool("TextColor");
         var isMaskSet = stickerSetDocument.GetBool("Masks");
@@ -227,11 +253,7 @@ public class StickerSetMapper(
         var result = new List<IDocument>(documentIds.Count);
         foreach (var documentId in documentIds)
         {
-            if (!rows.TryGetValue(documentId, out var row))
-            {
-                continue;
-            }
-
+            var row = rows[documentId];
             result.Add(new TDocument
             {
                 Id = documentId,
@@ -323,7 +345,7 @@ public class StickerSetMapper(
         return result;
     }
 
-    private IDocument BuildDocument(IRequestInput input, BsonDocument row, TInputStickerSetID? stickerset,
+    private TDocument BuildDocument(IRequestInput input, BsonDocument row, TInputStickerSetID? stickerset,
         string? altFromPack, bool isEmojiSet, bool textColor, bool isMaskSet = false)
     {
         var documentId = row.GetInt64("DocumentId");
@@ -360,7 +382,7 @@ public class StickerSetMapper(
     private static TVector<IDocumentAttribute> BuildAttributes(BsonDocument row, TInputStickerSetID? stickerset,
         string? altFromPack, bool isEmojiSet, bool textColor, bool isMaskSet)
     {
-        var stored = ReadStoredAttributes(row);
+        var stored = StickerAttributeSerializer.Read(row);
 
         if (stickerset == null)
         {
@@ -428,41 +450,5 @@ public class StickerSetMapper(
     private static string PreferStoredAlt(string? storedAlt, string? altFromPack)
     {
         return string.IsNullOrEmpty(storedAlt) ? altFromPack ?? string.Empty : storedAlt;
-    }
-
-    private static List<IDocumentAttribute> ReadStoredAttributes(BsonDocument row)
-    {
-        if (!row.TryGetValue("Attributes2", out var value) || value.IsBsonNull)
-        {
-            return [];
-        }
-
-        try
-        {
-            return [..BsonSerializer.Deserialize<TVector<IDocumentAttribute>>(value.ToJson())];
-        }
-        catch
-        {
-            // A row written by an older shape of the serializer. Falling back to the set-derived
-            // attributes is better than failing the whole request over one document.
-            return [];
-        }
-    }
-
-    /// <summary>The emoji a document carries, for grouping flat lists into packs.</summary>
-    private static string? ReadStoredAlt(BsonDocument row)
-    {
-        foreach (var attribute in ReadStoredAttributes(row))
-        {
-            switch (attribute)
-            {
-                case TDocumentAttributeCustomEmoji customEmoji:
-                    return customEmoji.Alt;
-                case TDocumentAttributeSticker sticker:
-                    return sticker.Alt;
-            }
-        }
-
-        return null;
     }
 }

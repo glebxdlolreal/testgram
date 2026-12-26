@@ -21,6 +21,8 @@ public interface IStickerDocumentValidator
     Task<bool> IsStickerAsync(long documentId, bool allowCustomEmoji = false,
         CancellationToken cancellationToken = default);
 
+    bool IsSticker(BsonDocument row, bool allowCustomEmoji);
+
     /// <summary>
     /// Whether the mime type is one a client can render as a sticker:
     /// <c>image/webp</c> (static), <c>application/x-tgsticker</c> (Lottie) or <c>video/webm</c> (VP9).
@@ -48,31 +50,15 @@ public class StickerDocumentValidator(IMongoDatabase mongoDatabase)
             .Find(Builders<BsonDocument>.Filter.Eq("DocumentId", documentId))
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (row == null)
-        {
-            return false;
-        }
+        return row != null && IsSticker(row, allowCustomEmoji);
+    }
 
-        // The attribute is the authority — a sticker is defined by carrying documentAttributeSticker, and
-        // the mime check only guards against a row whose attributes were written optimistically.
-        var attributes = row.TryGetValue("Attributes2", out var value) && !value.IsBsonNull
-            ? value.ToJson()
-            : string.Empty;
-
-        var isSticker = attributes.Contains(nameof(TDocumentAttributeSticker), StringComparison.Ordinal);
-        var isCustomEmoji = attributes.Contains(nameof(TDocumentAttributeCustomEmoji), StringComparison.Ordinal);
-
-        if (!isSticker && !isCustomEmoji)
-        {
-            return false;
-        }
-
-        if (isCustomEmoji && !isSticker && !allowCustomEmoji)
-        {
-            return false;
-        }
-
-        return IsStickerMimeType(row.GetString("MimeType"));
+    public bool IsSticker(BsonDocument row, bool allowCustomEmoji)
+    {
+        return IsStickerMimeType(row.GetString("MimeType")) &&
+               StickerAttributeSerializer.Read(row).Any(attribute =>
+                   attribute is TDocumentAttributeSticker ||
+                   allowCustomEmoji && attribute is TDocumentAttributeCustomEmoji);
     }
 
     public bool IsStickerMimeType(string? mimeType)

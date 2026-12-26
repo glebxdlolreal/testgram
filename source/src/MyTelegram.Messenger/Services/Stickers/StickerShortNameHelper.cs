@@ -27,7 +27,8 @@ public static class StickerShortNameHelper
             return false;
         }
 
-        return shortName.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+        return !shortName.Contains("__", StringComparison.Ordinal) &&
+               shortName.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
     }
 
     /// <summary>
@@ -37,15 +38,13 @@ public static class StickerShortNameHelper
     /// </summary>
     public static string FromTitle(string? title)
     {
-        var candidate = new string((title ?? string.Empty)
+        var filtered = new string((title ?? string.Empty)
             .Replace(' ', '_')
+            .SkipWhile(c => !char.IsAsciiLetter(c))
             .Where(c => char.IsAsciiLetterOrDigit(c) || c == '_')
-            .ToArray())
-            .Trim('_')
+            .ToArray());
+        var candidate = string.Join('_', filtered.Split('_', StringSplitOptions.RemoveEmptyEntries))
             .ToLowerInvariant();
-
-        // A leading digit is invalid, and trimming cannot fix that.
-        candidate = candidate.TrimStart("0123456789".ToCharArray());
 
         if (candidate.Length > MaxLength - 4)
         {

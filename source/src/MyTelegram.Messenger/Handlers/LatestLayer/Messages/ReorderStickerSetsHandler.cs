@@ -30,10 +30,12 @@ internal sealed class ReorderStickerSetsHandler(
                 ? StickerSetType.Mask
                 : StickerSetType.Regular;
 
-        List<long> order = [..obj.Order];
+        var order = obj.Order.Distinct().ToList();
 
         await installedStickerSetStore.ReorderAsync(input.UserId, type, order);
-        await updateNotifier.NotifyOrderAsync(input.UserId, type, order, input.AuthKeyId);
+        var installed = await installedStickerSetStore.GetAsync(input.UserId, type, false);
+        await updateNotifier.NotifyOrderAsync(input.UserId, type, installed.ConvertAll(p => p.StickerSetId),
+            input.PermAuthKeyId);
 
         return new TBoolTrue();
     }

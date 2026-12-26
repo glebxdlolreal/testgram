@@ -31,7 +31,7 @@ internal sealed class ReadFeaturedStickersHandler(
 
                 if (await featuredStickerSetStore.MarkReadAsync(input.UserId, type, ids))
                 {
-                    await updateNotifier.NotifyReadFeaturedAsync(input.UserId, type, input.AuthKeyId);
+                    await updateNotifier.NotifyReadFeaturedAsync(input.UserId, type, input.PermAuthKeyId);
                 }
             }
 
@@ -47,7 +47,7 @@ internal sealed class ReadFeaturedStickersHandler(
         {
             if (await featuredStickerSetStore.MarkReadAsync(input.UserId, group.Key, group.ToList()))
             {
-                await updateNotifier.NotifyReadFeaturedAsync(input.UserId, group.Key, input.AuthKeyId);
+                await updateNotifier.NotifyReadFeaturedAsync(input.UserId, group.Key, input.PermAuthKeyId);
             }
         }
 
