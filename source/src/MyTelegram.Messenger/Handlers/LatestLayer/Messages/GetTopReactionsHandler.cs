@@ -1,4 +1,4 @@
-using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Impl;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -12,7 +12,7 @@ internal sealed class GetTopReactionsHandler(IReactionListAppService reactionLis
     {
         var limit = obj.Limit > 0 ? obj.Limit : 100;
         var reactions = await reactionListAppService.GetActiveEmojiReactionsAsync(limit);
-        var hash = TelegramHashHelper.GetVectorHash(reactions.Select(r => r.GetReactionId()));
+        var hash = SavedReactionTagAppService.ComputeDefaultTagReactionsHashStatic(reactions);
 
         if (obj.Hash != 0 && obj.Hash == hash)
         {
