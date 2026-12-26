@@ -20,24 +20,30 @@ public class StickerSearchService(IMongoDatabase mongoDatabase, IFeaturedSticker
     public async Task<List<long>> FindByEmoticonAsync(string emoticon, bool emojiSets,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(emoticon))
+        var emojis = StickerSetPackReader.SplitEmojis(emoticon);
+        if (emojis.Count == 0)
         {
             return [];
         }
 
         await EnsureIndexesAsync();
 
+        var variants = emojis.SelectMany(emoji =>
+        {
+            var plain = emoji.Replace("\uFE0F", string.Empty);
+            return new[] { emoji, plain, plain + "\uFE0F" };
+        }).Distinct(StringComparer.Ordinal).ToList();
         var rows = await Sets
             .Find(Builders<BsonDocument>.Filter.And(
                 KindFilter(emojiSets),
-                Builders<BsonDocument>.Filter.Eq("Packs.Emoticon", emoticon)))
+                Builders<BsonDocument>.Filter.In("Packs.Emoticon", variants)))
+            .Sort(Builders<BsonDocument>.Sort.Ascending("StickerSetId"))
             .ToListAsync(cancellationToken);
 
-        // A set matches when any of its packs does, so the exact pack still has to be picked out of it.
-        return rows
-            .SelectMany(p => StickerSetPackReader.ReadPacks(p)
-                .Where(pack => string.Equals(pack.Emoticon, emoticon, StringComparison.Ordinal))
-                .SelectMany(pack => pack.Documents))
+        var matches = rows.SelectMany(row => StickerSetPackReader.ReadPacks(row))
+            .ToLookup(pack => pack.Emoticon.Replace("\uFE0F", string.Empty), StringComparer.Ordinal);
+        return emojis.SelectMany(emoji => matches[emoji.Replace("\uFE0F", string.Empty)])
+            .SelectMany(pack => pack.Documents)
             .Distinct()
             .ToList();
     }
@@ -110,27 +116,19 @@ public class StickerSearchService(IMongoDatabase mongoDatabase, IFeaturedSticker
         var pattern = new BsonRegularExpression(
             System.Text.RegularExpressions.Regex.Escape(query.Trim()), "i");
 
-        var rows = await Sets
-            .Find(Builders<BsonDocument>.Filter.And(
-                KindFilter(type == StickerSetType.CustomEmoji),
-                Builders<BsonDocument>.Filter.Or(
-                    Builders<BsonDocument>.Filter.Regex("Title", pattern),
-                    Builders<BsonDocument>.Filter.Regex("ShortName", pattern),
-                    Builders<BsonDocument>.Filter.Regex("Slug", pattern))))
-            .Limit(limit > 0 ? limit : 20)
-            .ToListAsync(cancellationToken);
-
-        if (!excludeFeatured || rows.Count == 0)
+        var filters = Builders<BsonDocument>.Filter;
+        var filter = KindFilter(type == StickerSetType.CustomEmoji) &
+                     (filters.Regex("Title", pattern) | filters.Regex("ShortName", pattern) |
+                      filters.Regex("Slug", pattern));
+        if (excludeFeatured)
         {
-            return rows;
+            var featured = await featuredStickerSetStore.GetFeaturedAsync(type, cancellationToken: cancellationToken);
+            filter &= filters.Nin("StickerSetId", featured.Select(p => p.GetInt64("StickerSetId")));
         }
 
-        // exclude_featured means "do not repeat what the trending page already shows"; the catalogue has no
-        // Featured flag of its own, so the trending list is the authority.
-        var featured = await featuredStickerSetStore.GetFeaturedAsync(type, cancellationToken: cancellationToken);
-        var featuredIds = featured.Select(p => p.GetInt64("StickerSetId")).ToHashSet();
-
-        return rows.Where(p => !featuredIds.Contains(p.GetInt64("StickerSetId"))).ToList();
+        return await Sets.Find(filter)
+            .Limit(limit > 0 ? limit : 20)
+            .ToListAsync(cancellationToken);
     }
 
     /// <summary>
