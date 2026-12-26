@@ -23,7 +23,8 @@ internal sealed class GetAllDraftsHandler(
         var draftReadModels = await queryProcessor.ProcessAsync(new GetAllDraftQuery(input.UserId));
         var peers = draftReadModels
             .Where(p => p.Peer != null)
-            .Select(p => p.Peer)
+            .SelectMany(p => new[] { p.Peer, p.Draft?.SavedPeerId })
+            .OfType<Peer>()
             .ToList();
 
         // PeerType.Self is the Saved Messages chat: still a user, and its own draft.
