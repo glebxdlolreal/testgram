@@ -226,7 +226,8 @@ public sealed class BatchPtsSagaTests
         var request = MakeReq(1001);
         var item = new MessageItemToBeDeleted(1002, 77, PeerType.User, 1001);
         await saga.HandleAsync(WrapEvent<TempAggregate, TempId, DeleteHistoryStartedEvent>(
-            new DeleteHistoryStartedEvent(request, [item], true, true, false, 0, true, false, false, 0), TempId.New),
+            new DeleteHistoryStartedEvent(request, [item], true, true, false, 0, true, false, false, 0,
+                removeEmptyDialog: true), TempId.New),
             Mock.Of<ISagaContext>(), CancellationToken.None);
         await saga.HandleAsync(WrapEvent<MessageAggregate, MessageId, MessageDeleted4Event>(
             new MessageDeleted4Event(request, new Peer(PeerType.User, 1001), 1002, 77, false, 1001, 12),
