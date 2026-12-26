@@ -62,7 +62,7 @@ internal sealed class ToggleStickerSetsHandler(
 
             if (changed)
             {
-                await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.AuthKeyId);
+                await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.PermAuthKeyId);
             }
         }
 

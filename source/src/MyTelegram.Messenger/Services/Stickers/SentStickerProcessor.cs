@@ -69,7 +69,7 @@ public class SentStickerProcessor(
             }
 
             await updateNotifier.NotifyMoveToTopAsync(input.UserId,
-                stickerSetStore.GetStickerSetType(setDocument), setId, input.AuthKeyId);
+                stickerSetStore.GetStickerSetType(setDocument), setId, input.PermAuthKeyId);
         }
         catch (Exception exception)
         {

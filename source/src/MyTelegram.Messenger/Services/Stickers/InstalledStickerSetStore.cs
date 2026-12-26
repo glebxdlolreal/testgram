@@ -31,15 +31,25 @@ public class InstalledStickerSetStore(IMongoDatabase mongoDatabase)
         await EnsureIndexesAsync();
 
         var filter = ListFilter(userId, type, archived);
-        if (offsetId > 0)
+        var filters = Builders<InstalledStickerSetDocument>.Filter;
+        if (offsetId != 0)
         {
-            filter = Builders<InstalledStickerSetDocument>.Filter.And(filter,
-                Builders<InstalledStickerSetDocument>.Filter.Lt(p => p.StickerSetId, offsetId));
+            var cursor = await Collection
+                .Find(filter & filters.Eq(p => p.Id, InstalledStickerSetDocument.MakeId(userId, offsetId)))
+                .FirstOrDefaultAsync(cancellationToken);
+            if (cursor == null)
+            {
+                return [];
+            }
+
+            filter &= filters.Lt(p => p.Order, cursor.Order) |
+                      (filters.Eq(p => p.Order, cursor.Order) & filters.Lt(p => p.StickerSetId, offsetId));
         }
 
         var query = Collection
             .Find(filter)
-            .Sort(Builders<InstalledStickerSetDocument>.Sort.Descending(p => p.Order));
+            .Sort(Builders<InstalledStickerSetDocument>.Sort.Descending(p => p.Order)
+                .Descending(p => p.StickerSetId));
 
         if (limit > 0)
         {
@@ -173,7 +183,7 @@ public class InstalledStickerSetStore(IMongoDatabase mongoDatabase)
                 Builders<InstalledStickerSetDocument>.Filter.And(
                     Builders<InstalledStickerSetDocument>.Filter.Eq(p => p.Id,
                         InstalledStickerSetDocument.MakeId(userId, orderedStickerSetIds[i])),
-                    Builders<InstalledStickerSetDocument>.Filter.Eq(p => p.StickerSetType, type)),
+                    ListFilter(userId, type, false)),
                 Builders<InstalledStickerSetDocument>.Update.Set(p => p.Order, baseOrder - i)));
         }
 

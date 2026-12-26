@@ -32,7 +32,7 @@ internal sealed class FaveStickerHandler(
         {
             if (await listStore.RemoveAsync(StickerDocumentListKind.Faved, input.UserId, inputDocument.Id, false))
             {
-                await updateNotifier.NotifyFavedAsync(input.UserId, input.AuthKeyId);
+                await updateNotifier.NotifyFavedAsync(input.UserId, input.PermAuthKeyId);
             }
 
             return new TBoolTrue();
@@ -48,7 +48,7 @@ internal sealed class FaveStickerHandler(
         await listStore.AddAsync(StickerDocumentListKind.Faved, input.UserId, inputDocument.Id, false,
             await limitResolver.GetFavedLimitAsync(input.UserId));
 
-        await updateNotifier.NotifyFavedAsync(input.UserId, input.AuthKeyId);
+        await updateNotifier.NotifyFavedAsync(input.UserId, input.PermAuthKeyId);
 
         return new TBoolTrue();
     }
