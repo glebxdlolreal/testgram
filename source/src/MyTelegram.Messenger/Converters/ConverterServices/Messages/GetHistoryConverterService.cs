@@ -54,7 +54,7 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
 
         var isSlice = output.TotalCount.HasValue
             ? output.TotalCount.Value > messages.Count
-            : output.Limit > 0 && messages.Count == output.Limit;
+            : output.IsSearchGlobal ? output.HasMoreData : output.Limit > 0 && messages.Count == output.Limit;
         if (isSlice)
         {
             int? nextRate = null;

@@ -32,6 +32,7 @@ public class GetMessagesQueryHandler(
 
         var offsetRate = query.OffsetRate;
         var offsetRateId = query.OffsetRateId;
+        var offsetOwner = query.OffsetOwnerPeerId;
 
         return predicate
             // Quick reply messages are stored with their owner but belong to no chat.
@@ -50,7 +51,8 @@ public class GetMessagesQueryHandler(
             .WhereIf(query.Offset == null && query.MaxId > 0, p => p.MessageId < query.MaxId)
             .WhereIf(query.RangeMinId > 0, p => p.MessageId >= query.RangeMinId)
             .WhereIf(query.RangeMaxId > 0 && query.RangeMaxId < int.MaxValue, p => p.MessageId <= query.RangeMaxId)
-            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || (p.Date == offsetRate && p.MessageId < offsetRateId))
+            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || p.Date == offsetRate &&
+                (p.MessageId < offsetRateId || p.MessageId == offsetRateId && offsetOwner != 0 && p.OwnerPeerId < offsetOwner))
             .WhereIf(query.MessageType == MessageType.Pinned, p => p.Pinned)
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
@@ -107,7 +109,6 @@ public class GetMessagesQueryHandler(
 
         if (query.IsSearchGlobal)
         {
-            // Message ids of different peers are unrelated, so searchGlobal pages by (offset_rate, offset_id) instead of offset_id/add_offset.
             if (query.Offset != null)
             {
                 predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
@@ -116,7 +117,8 @@ public class GetMessagesQueryHandler(
             return await store.FindAsync(predicate,
                 0,
                 query.Offset?.Limit ?? query.Limit,
-                sort: new SortOptions<MessageReadModel>(p => p.Date).ThenBy(p => p.MessageId, SortType.Descending),
+                sort: new SortOptions<MessageReadModel>(p => p.Date, SortType.Descending)
+                    .ThenBy(p => p.MessageId, SortType.Descending).ThenBy(p => p.OwnerPeerId, SortType.Descending),
                 cancellationToken: cancellationToken);
         }
 
@@ -170,6 +172,7 @@ public class GetMessagesQueryHandler(
 
         var offsetRate = query.OffsetRate;
         var offsetRateId = query.OffsetRateId;
+        var offsetOwner = query.OffsetOwnerPeerId;
 
         return predicate
             .WhereIf(query.Tokens?.Count > 0, p => query.Tokens!.Any(x => p.Tokens.Contains(x)))
@@ -184,7 +187,8 @@ public class GetMessagesQueryHandler(
             .WhereIf(query.Offset == null && query.MaxId > 0, p => p.MessageId < query.MaxId)
             .WhereIf(query.RangeMinId > 0, p => p.MessageId >= query.RangeMinId)
             .WhereIf(query.RangeMaxId > 0 && query.RangeMaxId < int.MaxValue, p => p.MessageId <= query.RangeMaxId)
-            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || (p.Date == offsetRate && p.MessageId < offsetRateId))
+            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || p.Date == offsetRate &&
+                (p.MessageId < offsetRateId || p.MessageId == offsetRateId && offsetOwner != 0 && p.OwnerPeerId < offsetOwner))
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
             .WhereIf(query.Peer != null && query.Peer.PeerType != PeerType.Empty,
@@ -206,9 +210,38 @@ public class GetMessagesQueryHandler(
     private async Task<IReadOnlyCollection<IMessageReadModel>> SearchByKeywordAsync(GetMessagesQuery query, CancellationToken cancellationToken)
     {
         var predicate = BuildTokenBasePredicate(query);
+        if (query.IsSearchGlobal)
+        {
+            if (query.Offset != null)
+            {
+                predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
+            }
+
+            var limit = query.Offset?.Limit ?? query.Limit;
+            var sort = new SortOptions<MessageTokenReadModel>(p => p.Date, SortType.Descending)
+                .ThenBy(p => p.MessageId, SortType.Descending).ThenBy(p => p.OwnerPeerId, SortType.Descending);
+            var page = new List<IMessageReadModel>();
+            var skip = 0;
+            while (page.Count < limit)
+            {
+                var batch = await messageTokenStore.FindAsync(predicate,
+                    p => new TempMessageToken(p.OwnerPeerId, p.MessageId), skip, limit, sort, cancellationToken);
+                if (batch.Count == 0) break;
+
+                var rows = await LoadTokenMessagesAsync(query, batch, cancellationToken);
+                page.AddRange(rows.Where(row => !row.IsQuickReplyMessage)
+                    .OrderByDescending(row => row.Date).ThenByDescending(row => row.MessageId)
+                    .ThenByDescending(row => row.OwnerPeerId).Take(limit - page.Count));
+                if (batch.Count < limit) break;
+                skip += batch.Count;
+            }
+
+            return page;
+        }
+
         List<TempMessageToken> tokens;
 
-        if (query.Offset != null && !query.IsSearchGlobal)
+        if (query.Offset != null)
         {
             tokens = await OffsetPagination.FindAsync<MessageTokenReadModel, TempMessageToken>(query.Offset,
                 predicate,
@@ -228,9 +261,7 @@ public class GetMessagesQueryHandler(
                 predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
             }
 
-            var sortOptions = query.IsSearchGlobal
-                ? new SortOptions<MessageTokenReadModel>(p => p.Date).ThenBy(p => p.MessageId, SortType.Descending)
-                : new SortOptions<MessageTokenReadModel>(p => p.MessageId);
+            var sortOptions = new SortOptions<MessageTokenReadModel>(p => p.MessageId);
             var result = await messageTokenStore.FindAsync(predicate,
                 p => new TempMessageToken(p.OwnerPeerId, p.MessageId),
                 0,
@@ -240,6 +271,13 @@ public class GetMessagesQueryHandler(
             tokens = result.ToList();
         }
 
+        var matches = await LoadTokenMessagesAsync(query, tokens, cancellationToken);
+        return matches.OrderByDescending(p => p.MessageId).ToList();
+    }
+
+    private async Task<IEnumerable<MessageReadModel>> LoadTokenMessagesAsync(GetMessagesQuery query,
+        IReadOnlyCollection<TempMessageToken> tokens, CancellationToken cancellationToken)
+    {
         if (tokens.Count == 0)
         {
             return [];
@@ -258,9 +296,7 @@ public class GetMessagesQueryHandler(
             filtered = filtered.Where(p => p.HasUrl || p.MessageType == MessageType.Url);
         }
 
-        return query.IsSearchGlobal
-            ? filtered.OrderByDescending(p => p.Date).ThenByDescending(p => p.MessageId).ToList()
-            : filtered.OrderByDescending(p => p.MessageId).ToList();
+        return filtered;
     }
 
     private static IEnumerable<MessageReadModel> FilterBySenderChannelIfNeeded(

@@ -6,7 +6,7 @@ public class GetMessagesCountQueryHandler(IQueryOnlyReadModelStore<MessageReadMo
 {
     public async Task<int> ExecuteQueryAsync(GetMessagesCountQuery query, CancellationToken cancellationToken)
     {
-        var messagesQuery = query.Query;
+        var messagesQuery = query.Query with { OffsetRate = 0 };
         var predicate = GetMessagesQueryHandler.BuildBasePredicate(messagesQuery);
         if (messagesQuery.Offset != null)
         {

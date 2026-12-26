@@ -25,6 +25,7 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
 
         var offsetRate = query.OffsetRate;
         var offsetRateId = query.OffsetRateId;
+        var offsetOwner = query.OffsetOwnerPeerId;
 
         return predicate
             .WhereIf(true, p => !p.IsQuickReplyMessage)
@@ -43,7 +44,8 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
             .WhereIf(query.Offset == null && query.MaxId > 0, p => p.MessageId < query.MaxId)
             .WhereIf(query.RangeMinId > 0, p => p.MessageId >= query.RangeMinId)
             .WhereIf(query.RangeMaxId > 0 && query.RangeMaxId < int.MaxValue, p => p.MessageId <= query.RangeMaxId)
-            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || (p.Date == offsetRate && p.MessageId < offsetRateId))
+            .WhereIf(offsetRate > 0, p => p.Date < offsetRate || p.Date == offsetRate &&
+                (p.MessageId < offsetRateId || p.MessageId == offsetRateId && offsetOwner != 0 && p.OwnerPeerId < offsetOwner))
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
             .WhereIf(query.Pts > 0, p => p.Pts > query.Pts)
@@ -73,7 +75,6 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
 
         if (query.IsSearchGlobal)
         {
-            // Message ids of different peers are unrelated, so searchGlobal pages by (offset_rate, offset_id) instead of offset_id/add_offset.
             if (query.Offset != null)
             {
                 predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
@@ -82,7 +83,8 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
             return await store.FindAsync(predicate,
                 0,
                 query.Offset?.Limit ?? query.Limit,
-                sort: new SortOptions<MessageReadModel>(p => p.Date).ThenBy(p => p.MessageId, SortType.Descending),
+                sort: new SortOptions<MessageReadModel>(p => p.Date, SortType.Descending)
+                    .ThenBy(p => p.MessageId, SortType.Descending).ThenBy(p => p.OwnerPeerId, SortType.Descending),
                 cancellationToken: cancellationToken);
         }
 

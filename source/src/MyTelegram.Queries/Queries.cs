@@ -290,7 +290,6 @@ public record GetMessagesQuery(
     int MaxDate = 0,
     int MinId = 0,
     int MaxId = 0,
-    // messages.searchGlobal pages by (date, message id) instead of message id alone.
     int OffsetRate = 0,
     // Restricts the page to live locations. MessageType.Geo also covers static locations and venues,
     // so messages.getRecentLocations would otherwise have its window filled by those.
@@ -315,6 +314,7 @@ public record GetMessagesQuery(
     public OffsetInfo? Offset { get; set; } = Offset;
     public int OffsetRate { get; set; } = OffsetRate;
     public int OffsetRateId { get; set; }
+    public long OffsetOwnerPeerId { get; init; }
 }
 
 /// <summary>

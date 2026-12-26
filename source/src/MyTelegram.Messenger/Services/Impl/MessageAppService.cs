@@ -271,7 +271,8 @@ public class MessageAppService(
     public async Task<GetMessageOutput> SearchAsync(SearchInput input)
     {
         var output = await GetMessagesCoreAsync(input);
-        output = ApplyPostQuerySearchFilters(output, input.RoundVideoOnly, input.RoundVoiceOnly, input.PhoneCallMissedOnly);
+        output.MessageList = ApplyPostQuerySearchFilters(output.MessageList, input.RoundVideoOnly,
+            input.RoundVoiceOnly, input.PhoneCallMissedOnly);
         if (input.MyMentionsOnly)
         {
             output = await FilterMyMentionsAsync(output, input.SelfUserId);
@@ -316,43 +317,95 @@ public class MessageAppService(
 
     public async Task<GetMessageOutput> SearchGlobalAsync(SearchGlobalInput input)
     {
-        var output = await GetMessagesCoreAsync(input);
-        output = ApplyPostQuerySearchFilters(output, input.RoundVideoOnly, input.RoundVoiceOnly, input.PhoneCallMissedOnly);
-        return input.MyMentionsOnly ? await FilterMyMentionsAsync(output, input.SelfUserId) : output;
+        var offsetOwner = input.OffsetPeer switch
+        {
+            { PeerType: PeerType.Channel } channel => channel.PeerId,
+            { PeerType: PeerType.User or PeerType.Chat or PeerType.Self } => input.SelfUserId,
+            _ => 0
+        };
+        var query = objectMapper.Map<SearchGlobalInput, GetMessagesQuery>(input) with
+        {
+            Offset = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate),
+            OffsetRateId = input.OffsetId > 0 ? input.OffsetId : int.MaxValue,
+            OffsetOwnerPeerId = input.OffsetId > 0 ? offsetOwner : 0
+        };
+        if (input.OffsetRate == 0 && input.OffsetId > 0 && offsetOwner != 0 &&
+            (offsetOwner == input.SelfUserId || input.JoinedChannelList.Contains(offsetOwner)))
+        {
+            var anchor = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(offsetOwner, input.OffsetId));
+            if (anchor?.ToPeerId == input.OffsetPeer!.PeerId)
+            {
+                query.OffsetRate = anchor.Date;
+            }
+        }
+
+        if (!input.RoundVideoOnly && !input.RoundVoiceOnly && !input.PhoneCallMissedOnly && !input.MyMentionsOnly &&
+            !(input.Tokens?.Count > 0 && (input.UrlOnly || input.MessageActionType.HasValue)))
+        {
+            return await GetMessagesInternalAsync(query);
+        }
+
+        var self = input.MyMentionsOnly ? await userAppService.GetAsync(input.SelfUserId) : null;
+        var names = self?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
+        var matches = new List<IMessageReadModel>(input.Limit + 1);
+        var page = query with { Offset = offsetHelper.GetOffsetInfo(0, 0, 100, 0, 0, input.MinDate, input.MaxDate) };
+        while (matches.Count <= input.Limit)
+        {
+            var candidates = await queryProcessor.ProcessAsync(page);
+            var filtered = ApplyPostQuerySearchFilters(candidates, input.RoundVideoOnly, input.RoundVoiceOnly,
+                input.PhoneCallMissedOnly);
+            matches.AddRange(filtered.Where(row => !input.MyMentionsOnly ||
+                MentionsUser(row, input.SelfUserId, self?.UserName, names)).Take(input.Limit + 1 - matches.Count));
+            if (candidates.Count < page.Offset!.Limit) break;
+
+            var last = candidates.Last();
+            page = page with { OffsetRate = last.Date, OffsetRateId = last.MessageId, OffsetOwnerPeerId = last.OwnerPeerId };
+        }
+
+        var more = matches.Count > input.Limit;
+        if (more) matches.RemoveAt(input.Limit);
+        var output = await BuildMessageOutputInternalAsync(input.SelfUserId, matches, input.Limit, true, 0,
+            query.Offset, hasMoreData: more);
+        if (!more && query.OffsetRate == 0)
+        {
+            output.TotalCount = matches.Count;
+        }
+
+        return output;
     }
 
-    private static GetMessageOutput ApplyPostQuerySearchFilters(
-        GetMessageOutput output,
+    private static IReadOnlyCollection<IMessageReadModel> ApplyPostQuerySearchFilters(
+        IReadOnlyCollection<IMessageReadModel> messages,
         bool roundVideoOnly,
         bool roundVoiceOnly,
         bool phoneCallMissedOnly)
     {
-        if (output.MessageList.Count == 0)
+        if (messages.Count == 0)
         {
-            return output;
+            return messages;
         }
 
         if (roundVideoOnly)
         {
-            output.MessageList = output.MessageList
+            messages = messages
                 .Where(MessageFilterHelper.IsRoundVideoMessage)
                 .ToList();
         }
         else if (roundVoiceOnly)
         {
-            output.MessageList = output.MessageList
+            messages = messages
                 .Where(m => m.MessageType == MessageType.Voice || MessageFilterHelper.IsRoundVideoMessage(m))
                 .ToList();
         }
 
         if (phoneCallMissedOnly)
         {
-            output.MessageList = output.MessageList
+            messages = messages
                 .Where(MessageFilterHelper.IsMissedPhoneCallMessage)
                 .ToList();
         }
 
-        return output;
+        return messages;
     }
 
     /// <summary>
@@ -1561,20 +1614,7 @@ public class MessageAppService(
         where TRequest : GetPagedListInput
     {
         var query = objectMapper.Map<TRequest, GetMessagesQuery>(input);
-        if (input is SearchGlobalInput searchGlobalInput)
-        {
-            // Message ids of different peers are unrelated, so searchGlobal pages by (offset_rate, offset_id).
-            query.Offset = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate);
-            if (searchGlobalInput.OffsetRate > 0)
-            {
-                query.OffsetRate = searchGlobalInput.OffsetRate;
-                query.OffsetRateId = input.OffsetId > 0 ? input.OffsetId : int.MaxValue;
-            }
-        }
-        else
-        {
-            query.Offset = offsetHelper.GetOffsetInfo(input);
-        }
+        query.Offset = offsetHelper.GetOffsetInfo(input);
 
         return GetMessagesInternalAsync(query);
     }

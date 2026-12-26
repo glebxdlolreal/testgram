@@ -11,7 +11,13 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, ITokenizer tokenizer, IQueryProcessor queryProcessor, IGetHistoryConverterService getHistoryConverterService, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestSearchGlobal, IMessages>
+internal sealed class SearchGlobalHandler(
+    IMessageAppService messageAppService,
+    ITokenizer tokenizer,
+    IQueryProcessor queryProcessor,
+    IGetHistoryConverterService getHistoryConverterService,
+    Services.Communities.CommunityService communities,
+    IPeerHelper peerHelper) : RpcResultObjectHandler<RequestSearchGlobal, IMessages>
 {
     private const int MinTextSearchLength = 2;
     private const int MaxSearchLimit = 100;
@@ -67,6 +73,8 @@ internal sealed class SearchGlobalHandler(IMessageAppService messageAppService, 
             Q = q,
             FolderId = obj.FolderId,
             OffsetId = obj.OffsetId,
+            OffsetPeer = peerHelper.GetPeer(obj.OffsetPeer, userId),
+            MessageType = MessageFilterHelper.IsPinnedFilter(obj.Filter) ? MessageType.Pinned : MessageType.Unknown,
             JoinedChannelList = allJoinedChannelIdList.ToList(),
             BroadcastsOnly = obj.BroadcastsOnly,
             GroupsOnly = obj.GroupsOnly,
