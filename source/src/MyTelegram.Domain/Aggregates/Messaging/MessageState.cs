@@ -54,7 +54,7 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
     public bool Pinned { get; private set; }
     public bool PmOneSide { get; private set; }
     public int Pts { get; private set; }
-    public ConcurrentDictionary<long, ReactionCount> ReactionCounts { get; private set; } = new();
+    public ConcurrentDictionary<string, ReactionCount> ReactionCounts { get; private set; } = new();
     public List<Reaction> RecentReactions { get; private set; } = new();
 
     public int SenderMessageId { get; private set; }
@@ -296,7 +296,7 @@ public class MessageState : AggregateState<MessageAggregate, MessageId, MessageS
         ReactionCounts.Clear();
         foreach (var r in aggregateEvent.Reactions)
         {
-            var id = r.GetReactionId();
+            var id = r.GetReactionKey();
             if (ReactionCounts.TryGetValue(id, out var existing))
                 existing.Count += r.Count;
             else

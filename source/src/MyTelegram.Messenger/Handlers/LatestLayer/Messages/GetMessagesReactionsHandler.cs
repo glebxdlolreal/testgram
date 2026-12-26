@@ -37,31 +37,35 @@ internal sealed class GetMessagesReactionsHandler(
             }
         }
 
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(input.UserId, ReactionReadState.GetKey(peer)));
-        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
         var updates = new List<IUpdate>();
         var peers = new HashSet<Peer>();
 
-        var ids = obj.Id.Distinct().Select(id => MessageId.Create(ownerPeerId, id).Value).ToList();
+        var messageIds = obj.Id.Distinct().ToList();
+        var ids = messageIds.Select(id => MessageId.Create(ownerPeerId, id).Value).ToList();
         var messages = (await queryProcessor.ProcessAsync(new GetMessagesByIdListQuery(ids)))
             .ToDictionary(m => m.MessageId);
-        foreach (var msgId in obj.Id)
+        var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForMessages(input.UserId, messages.Values));
+        foreach (var msgId in messageIds)
         {
-            if (!messages.TryGetValue(msgId, out var msg)) continue;
+            if (!messages.TryGetValue(msgId, out var msg) ||
+                (peer.PeerType is PeerType.User or PeerType.Self && msg.ToPeerId != peer.PeerId))
+            {
+                continue;
+            }
 
             var recentReactions2 = msg.RecentReactions2 ?? [];
+            var readDate = dates.GetDate(msg);
 
             var nonPaidReactions = recentReactions2.Where(r => r.Reaction is not TReactionPaid).ToList();
             var chosenOrders = nonPaidReactions.Where(r => r.SenderUserId == input.UserId)
-                .Select((r, i) => (Id: r.Reaction.GetReactionId(), Order: i))
+                .Select((r, i) => (Id: r.Reaction.GetReactionKey(), Order: i))
                 .GroupBy(x => x.Id)
                 .ToDictionary(g => g.Key, g => g.First().Order);
             var reactionCounts = (msg.Reactions ?? []).Select(r => (IReactionCount)new TReactionCount
             {
                 Reaction = r.GetReaction(),
                 Count = r.Count,
-                ChosenOrder = chosenOrders.TryGetValue(r.GetReactionId(), out var order) ? order : null
+                ChosenOrder = chosenOrders.TryGetValue(r.GetReaction().GetReactionKey(), out var order) ? order : null
             }).ToList();
 
             // Paid reactions are surfaced through top_reactors only: listing them here would expose

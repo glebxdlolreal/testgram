@@ -950,9 +950,8 @@ public sealed class ForumTopicService(
 
     private async Task<int> CountUnreadReactionsInTopicAsync(long userId, Peer peer, int topicId)
     {
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(userId, ReactionReadState.GetKey(peer, topicId, null)));
-        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
+        var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(userId, peer, topicId));
+        var readDate = dates.GetDate(peer, topicId);
         var unread = await queryProcessor.ProcessAsync(
             new GetMessagesWithUnreadReactionsQuery(
                 peer.PeerId,

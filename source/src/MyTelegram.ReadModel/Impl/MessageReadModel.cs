@@ -649,10 +649,10 @@ public class MessageReadModel : IMessageReadModel,
     private void PopulateReactions(IEnumerable<Reaction> source)
     {
         var reactions = Reaction.CompactPaid(source);
-        var counts = new Dictionary<long, ReactionCount>();
+        var counts = new Dictionary<string, ReactionCount>();
         foreach (var r in reactions)
         {
-            var id = r.GetReactionId();
+            var id = r.GetReactionKey();
             if (counts.TryGetValue(id, out var existing))
                 existing.Count += r.Count;
             else

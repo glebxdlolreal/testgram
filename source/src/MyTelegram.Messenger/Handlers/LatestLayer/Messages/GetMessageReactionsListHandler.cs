@@ -11,7 +11,6 @@ internal sealed class GetMessageReactionsListHandler(
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
         var isChannel = peer.PeerType == PeerType.Channel;
-        var isBroadcast = false;
         var ownerPeerId = isChannel ? peer.PeerId : input.UserId;
         if (isChannel)
         {
@@ -21,7 +20,10 @@ internal sealed class GetMessageReactionsListHandler(
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
 
-            isBroadcast = membershipChannel!.Broadcast;
+            if (membershipChannel!.Broadcast)
+            {
+                RpcErrors.RpcErrors403.BroadcastForbidden.ThrowRpcError();
+            }
 
             // For non-broadcast channels this list names who reacted, which is member-only data.
             // GetPeer validates no access hash, so resolve membership explicitly.
@@ -33,36 +35,35 @@ internal sealed class GetMessageReactionsListHandler(
 
         var msg = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.Id)) as MessageReadModel;
 
-        var reactions = msg?.RecentReactions2 ?? [];
+        if (msg == null || (peer.PeerType is PeerType.User or PeerType.Self && msg.ToPeerId != peer.PeerId))
+        {
+            RpcErrors.RpcErrors400.MsgIdInvalid.ThrowRpcError();
+        }
+
+        var reactions = msg!.RecentReactions2 ?? [];
 
         // Paid reactions are exposed through top_reactors only: including them here would reveal a
         // sender who chose to donate anonymously.
         reactions = reactions.Where(r => r.Reaction is not TReactionPaid).ToList();
 
         if (obj.Reaction != null)
-            reactions = reactions.Where(r =>
-                obj.Reaction is TReactionEmoji emoji && r.Reaction is TReactionEmoji re && re.Emoticon == emoji.Emoticon ||
-                obj.Reaction is TReactionCustomEmoji custom && r.Reaction is TReactionCustomEmoji rc && rc.DocumentId == custom.DocumentId
-            ).ToList();
-
-        if (isBroadcast)
         {
-            return new TMessageReactionsList
-            {
-                Count = reactions.Count,
-                Reactions = [],
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-            };
+            var key = obj.Reaction.GetReactionKey();
+            reactions = reactions.Where(r => r.Reaction.GetReactionKey() == key).ToList();
         }
 
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(input.UserId, ReactionReadState.GetKey(peer)));
-        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
+        var readDate = 0;
+        if (msg.SenderUserId == input.UserId && reactions.Any(r => r.SenderUserId != input.UserId))
+        {
+            var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
+                input.UserId, peer, msg.TopMsgId, msg.SavedPeerId));
+            readDate = dates.GetDate(msg);
+        }
 
         // Pagination via offset (index-based)
         int.TryParse(obj.Offset, out var offset);
-        var limit = obj.Limit > 0 && obj.Limit <= 100 ? obj.Limit : 50;
+        offset = Math.Max(offset, 0);
+        var limit = obj.Limit > 0 ? Math.Min(obj.Limit, 100) : 50;
         var page = reactions.Skip(offset).Take(limit).ToList();
 
         var reactionsList = page.Select(r => (IMessagePeerReaction)new TMessagePeerReaction

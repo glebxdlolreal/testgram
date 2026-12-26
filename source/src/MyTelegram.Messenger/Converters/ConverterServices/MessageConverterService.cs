@@ -62,7 +62,8 @@ public class MessageConverterService(
         IReadOnlyDictionary<string, string>? fromRanks = null,
         IReadOnlyDictionary<string, MentionReadStateDocument>? mentionReadStates = null,
         IReadOnlyDictionary<string, PaidMediaDocument>? paidMediaDocs = null,
-        IReadOnlySet<long>? adminChannelIds = null
+        IReadOnlySet<long>? adminChannelIds = null,
+        ReactionReadDates? reactionReadDates = null
     )
     {
         factChecks ??= LoadFactChecks(selfUserId, [readModel]);
@@ -231,12 +232,12 @@ public class MessageConverterService(
                     {
                         var myReactionIds = readModel.RecentReactions2
                             .Where(r => r.SenderUserId == selfUserId && r.Reaction is not TReactionPaid)
-                            .Select((r, i) => (Id: r.Reaction.GetReactionId(), Order: i))
+                            .Select((r, i) => (Id: r.Reaction.GetReactionKey(), Order: i))
                             .GroupBy(x => x.Id)
                             .ToDictionary(g => g.Key, g => g.First().Order);
                         foreach (var rc in mr.Results.OfType<TReactionCount>())
                         {
-                            if (myReactionIds.TryGetValue(rc.Reaction.GetReactionId(), out var order))
+                            if (myReactionIds.TryGetValue(rc.Reaction.GetReactionKey(), out var order))
                                 rc.ChosenOrder = order;
                         }
                         // Mark my reactions in recent_reactions
@@ -244,8 +245,14 @@ public class MessageConverterService(
                         {
                             // The public peer may be a channel. Match the same non-paid rows as MessageMapper.
                             var visible = readModel.RecentReactions2.Where(r => r.Reaction is not TReactionPaid);
+                            reactionReadDates ??= LoadReactionReadDates(selfUserId, [readModel]);
+                            var readDate = reactionReadDates.GetDate(readModel);
                             foreach (var (rr, row) in mr.RecentReactions.OfType<TMessagePeerReaction>().Zip(visible))
+                            {
                                 rr.My = row.SenderUserId == selfUserId;
+                                rr.Unread = readModel.SenderUserId == selfUserId &&
+                                    ReactionReadState.IsUnread(row, selfUserId, readDate);
+                            }
                         }
 
                         // Mark my entry in the paid reaction leaderboard. Anonymous entries carry no
@@ -288,6 +295,25 @@ public class MessageConverterService(
         return rows.SelectMany(d => (d.UnreadPolls ?? []).Select(p => (d.ToPeerId, p.MessageId))).ToHashSet();
     }
 
+    private ReactionReadDates LoadReactionReadDates(long userId, IReadOnlyCollection<IMessageReadModel> messages)
+    {
+        if (userId <= 0)
+        {
+            return ReactionReadDates.Empty;
+        }
+
+        var query = GetReactionReadDatesQuery.ForMessages(userId, messages);
+        if (query.Keys.Count == 0)
+        {
+            return ReactionReadDates.Empty;
+        }
+
+        var rows = mongoDatabase.GetCollection<UserConfigReadModel>("eventflow-userconfigreadmodel")
+            .Find(row => row.UserId == userId && query.Keys.Contains(row.Key))
+            .Project(row => new { row.Key, row.Value }).ToList();
+        return new ReactionReadDates(rows.ToDictionary(row => row.Key, row => ReactionReadState.ParseReadDate(row.Value)));
+    }
+
     public List<IMessage> ToMessageList(
         long selfUserId,
         IReadOnlyCollection<IMessageReadModel> messageReadModels,
@@ -310,6 +336,7 @@ public class MessageConverterService(
         var threadReadMaxIds = LoadThreadReadMaxIds(selfUserId, messageReadModels);
         var fromRanks = LoadFromRanks(ToFromRankKeys(messageReadModels));
         var mentionReadStates = LoadMentionReadStates(selfUserId, messageReadModels);
+        var reactionReadDates = LoadReactionReadDates(selfUserId, messageReadModels);
         var paidMediaDocs = LoadPaidMediaBatch(messageReadModels);
         var adminChannelIds = LoadPaidMediaAdminChannels(selfUserId, paidMediaDocs.Values);
 
@@ -339,7 +366,7 @@ public class MessageConverterService(
             }
 
             messages.Add(ToMessage(selfUserId, readModel, media, null, factChecks, threadReadMaxIds,
-                fromRanks, mentionReadStates, paidMediaDocs, adminChannelIds));
+                fromRanks, mentionReadStates, paidMediaDocs, adminChannelIds, reactionReadDates));
         }
 
         GiftMessageCraftAvailability.ApplyAsync(mongoDatabase, messages).GetAwaiter().GetResult();

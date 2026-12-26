@@ -189,7 +189,7 @@ public class SavedReactionTagAppService(IMongoDatabase database) : ISavedReactio
     /// </summary>
     public static string RemoveEmojiSelectors(string emoticon)
     {
-        return string.IsNullOrEmpty(emoticon) ? string.Empty : emoticon.Replace("\uFE0F", string.Empty, StringComparison.Ordinal);
+        return ReactionKey.Normalize(emoticon);
     }
 
     /// <summary>
@@ -212,15 +212,7 @@ public class SavedReactionTagAppService(IMongoDatabase database) : ISavedReactio
         };
     }
 
-    public static string GetCanonicalKey(IReaction reaction)
-    {
-        return reaction switch
-        {
-            TReactionCustomEmoji custom => $"custom:{custom.DocumentId}",
-            TReactionEmoji emoji => $"emoji:{RemoveEmojiSelectors(emoji.Emoticon)}",
-            _ => "empty"
-        };
-    }
+    public static string GetCanonicalKey(IReaction reaction) => reaction.GetReactionKey();
 
     public static List<SavedReactionTagItem> SortTags(IEnumerable<SavedReactionTagItem> tags)
     {

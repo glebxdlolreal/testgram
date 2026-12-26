@@ -56,7 +56,12 @@ public class ChannelSnapshot(
     bool joinToSend = false,
     bool signatureProfilesEnabled = false,
     long? guardBotId = null,
-    bool applyToInvites = false
+    bool applyToInvites = false,
+    ReactionType reactionType = ReactionType.ReactionNone,
+    List<string>? availableReactions = null,
+    bool allowCustomReaction = false,
+    bool paidReactionsEnabled = false,
+    int? reactionsLimit = null
 )
     : ISnapshot
 {
@@ -134,4 +139,9 @@ public class ChannelSnapshot(
     public bool Gigagroup { get; } = gigagroup;
     public bool JoinToSend { get; } = joinToSend;
     public bool SignatureProfilesEnabled { get; } = signatureProfilesEnabled;
+    public ReactionType ReactionType { get; } = reactionType;
+    public List<string>? AvailableReactions { get; } = availableReactions;
+    public bool AllowCustomReaction { get; } = allowCustomReaction;
+    public bool PaidReactionsEnabled { get; } = paidReactionsEnabled;
+    public int? ReactionsLimit { get; } = reactionsLimit;
 }

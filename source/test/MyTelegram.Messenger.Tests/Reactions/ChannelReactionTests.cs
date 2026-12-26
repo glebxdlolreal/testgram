@@ -45,6 +45,8 @@ public class ChannelReactionTests
         var message = new MessageReadModel();
         await message.ApplyAsync(null!, evt, default);
         var queries = new Mock<IQueryProcessor>();
+        queries.Setup(q => q.ProcessAsync(It.Is<GetReactionReadDatesQuery>(query => query.UserId == viewer),
+            It.IsAny<CancellationToken>())).ReturnsAsync(ReactionReadDates.Empty);
         queries.Setup(q => q.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(Group, 1),
             It.IsAny<CancellationToken>())).ReturnsAsync(message);
         var channels = new Mock<IChannelAppService>();

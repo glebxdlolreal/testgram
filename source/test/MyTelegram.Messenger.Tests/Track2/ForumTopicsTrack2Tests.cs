@@ -139,6 +139,9 @@ public sealed class ForumTopicsTrack2Tests
         var qp = new Mock<IQueryProcessor>(MockBehavior.Loose);
         qp.Setup(x => x.ProcessAsync(It.IsAny<GetMessagesByOwnerAndMessageIdListQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([msgReadModel.Object]);
+        qp.Setup(x => x.ProcessAsync(It.Is<GetReactionReadDatesQuery>(query => query.UserId == UserId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ReactionReadDates.Empty);
         qp.Setup(x => x.ProcessAsync(It.IsAny<GetMessagesWithUnreadReactionsQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([msgReadModel.Object]);
         qp.Setup(x => x.ProcessAsync(It.IsAny<GetPollMessagesQuery>(), It.IsAny<CancellationToken>()))
