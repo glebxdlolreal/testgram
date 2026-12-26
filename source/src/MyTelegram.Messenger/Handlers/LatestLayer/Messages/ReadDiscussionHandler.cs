@@ -1,4 +1,4 @@
-using MongoDB.Bson;
+using MyTelegram.Messenger.Helpers;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Discussion;
 
@@ -19,39 +19,28 @@ internal sealed class ReadDiscussionHandler(
     IPeerHelper peerHelper,
     IQueryProcessor queryProcessor,
     IMongoDatabase mongoDatabase,
+    IChannelAppService channelAppService,
     IThreadReadStateService threadReadStateService,
     IObjectMessageSender objectMessageSender) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadDiscussion, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestReadDiscussion obj)
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
-        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(peer.PeerId, obj.MsgId).Value));
-
-        if (messageReadModel == null)
+        var generalTopic = false;
+        if (peer.PeerType == PeerType.Channel)
         {
-            // Check if this is a forum topic ID
-            if (peer.PeerType == PeerType.Channel)
-            {
-                var topicsCol = mongoDatabase.GetCollection<BsonDocument>("forum_topics");
-                var topicFilter = Builders<BsonDocument>.Filter.And(
-                    Builders<BsonDocument>.Filter.Eq("ChannelId", peer.PeerId),
-                    Builders<BsonDocument>.Filter.Eq("TopicId", obj.MsgId)
-                );
-                var topic = await topicsCol.Find(topicFilter).FirstOrDefaultAsync();
+            var channel = await channelAppService.GetAsync((long?)peer.PeerId);
+            if (channel == null) RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            if (await channelAppService.SendRpcErrorIfNoReadAccessAsync(input, channel!))
+                return null!;
 
-                // A forum topic is a thread as well, so it gets the same read pointer even when the
-                // message that opened it is already gone. See https://corefork.telegram.org/api/threads
-                if (topic != null)
-                {
-                    if (await threadReadStateService.SetInboxAsync(input.UserId, peer.PeerId, obj.MsgId, obj.ReadMaxId))
-                    {
-                        await PushReadInboxAsync(input, peer.PeerId, obj.MsgId, obj.ReadMaxId, null, null);
-                    }
+            generalTopic = channel!.Forum && obj.MsgId == ForumTopicHelper.GeneralTopicId;
+        }
 
-                    return new TBoolTrue();
-                }
-            }
-
+        var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByIdQuery(MessageId.Create(peer.PeerId, obj.MsgId).Value));
+        if (messageReadModel == null && !generalTopic &&
+            (peer.PeerType != PeerType.Channel || await ForumTopicHelper.GetTopicAsync(mongoDatabase, peer.PeerId, obj.MsgId) == null))
+        {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
 
@@ -69,12 +58,13 @@ internal sealed class ReadDiscussionHandler(
             obj.ReadMaxId,
             // Present when the thread is the comment section of a channel post, so that clients can
             // clear the unread comment badge shown on the post itself.
-            messageReadModel!.PostChannelId,
-            messageReadModel.PostMessageId);
+            messageReadModel?.PostChannelId,
+            messageReadModel?.PostMessageId);
 
         // Everyone whose comments were just read learns about it through
         // updateReadChannelDiscussionOutbox, which drives the read marks on their own messages.
-        var readAuthorUserIds = await threadReadStateService.MarkOutboxReadAsync(peer.PeerId, obj.MsgId, obj.ReadMaxId, input.UserId);
+        var readAuthorUserIds = await threadReadStateService.MarkOutboxReadAsync(peer.PeerId, obj.MsgId,
+            obj.ReadMaxId, input.UserId, generalTopic);
         foreach (var authorUserId in readAuthorUserIds)
         {
             var outboxUpdates = new TUpdates

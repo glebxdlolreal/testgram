@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Discussion;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -62,7 +63,9 @@ internal sealed class GetDiscussionMessageHandler(IPeerHelper peerHelper, IQuery
         var topMsgId = threadMessages[^1].MessageId;
         var readState = await threadReadStateService.GetAsync(input.UserId, threadChannelId, topMsgId);
         var readInboxMaxId = readState?.ReadInboxMaxId ?? 0;
-        var unreadCount = await threadReadStateService.GetUnreadCountAsync(threadChannelId, topMsgId, readInboxMaxId, input.UserId);
+        var generalTopic = channelReadModel.Forum && threadChannelId == peer.PeerId && topMsgId == ForumTopicHelper.GeneralTopicId;
+        var unreadCount = await threadReadStateService.GetUnreadCountAsync(threadChannelId, topMsgId, readInboxMaxId,
+            input.UserId, generalTopic);
 
         List<long> channelIds = [peer.PeerId, threadChannelId];
         var channelReadModels = await channelAppService.GetListAsync(channelIds);

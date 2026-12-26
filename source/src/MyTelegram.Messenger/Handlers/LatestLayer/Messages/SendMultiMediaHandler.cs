@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Services.Services;
 using MyTelegram.Messenger.Services.Premium;
 using StackExchange.Redis;
@@ -127,6 +128,7 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         }
 
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeerForPaid, obj.ReplyTo);
+        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo);
 
         var prevalidatedStoryMedia = new IMessageMedia?[obj.MultiMedia.Count];
         for (var i = 0; i < obj.MultiMedia.Count; i++)
@@ -146,18 +148,10 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         var groupId = randomHelper.NextInt64();
         var groupItemCount = obj.MultiMedia.Count;
         var requestInfo = input.ToRequestInfo();
-        int? replyToMsgId = null;
-        int? topMsgId = null;
         Peer? savedPeerId = null;
-        if (obj.ReplyTo is TInputReplyToMessage replyToMessage)
+        if (obj.ReplyTo is TInputReplyToMessage { MonoforumPeerId: not null } replyToMessage)
         {
-            replyToMsgId = replyToMessage.ReplyToMsgId;
-            topMsgId = replyToMessage.TopMsgId;
-            if (replyToMessage.MonoforumPeerId != null)
-            {
-                savedPeerId = peerHelper.GetPeer(replyToMessage.MonoforumPeerId, input.UserId);
-                topMsgId = null;
-            }
+            savedPeerId = peerHelper.GetPeer(replyToMessage.MonoforumPeerId, input.UserId);
         }
         else if (obj.ReplyTo is TInputReplyToMonoForum monoForumReply)
         {

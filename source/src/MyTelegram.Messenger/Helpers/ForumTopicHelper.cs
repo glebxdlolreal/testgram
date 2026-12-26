@@ -154,43 +154,47 @@ internal static class ForumTopicHelper
         return result;
     }
 
-    public static int? GetRequestedTopicId(IInputReplyTo? inputReplyTo)
+    public static FilterDefinition<BsonDocument> GeneralMessages()
     {
-        if (inputReplyTo is not TInputReplyToMessage replyToMessage)
-        {
-            return null;
-        }
-
-        if (replyToMessage.TopMsgId is > GeneralTopicId)
-        {
-            return replyToMessage.TopMsgId;
-        }
-
-        if (replyToMessage.ReplyToMsgId > GeneralTopicId)
-        {
-            return replyToMessage.ReplyToMsgId;
-        }
-
-        return null;
+        var filter = Builders<BsonDocument>.Filter;
+        return filter.Eq("TopMsgId", BsonNull.Value) | filter.Eq("TopMsgId", GeneralTopicId) |
+               (filter.Eq("ForumTopic", false) & filter.Gt("ReplyToMsgId", 0));
     }
 
-    public static async Task ValidateTopicForSendAsync(IMongoDatabase mongoDatabase, long channelId, int topicId)
+    public static async Task<int?> ResolveTopicForSendAsync(IMongoDatabase database, IQueryProcessor queries,
+        IChannelReadModel? channel, IInputReplyTo? inputReplyTo)
     {
-        if (topicId == GeneralTopicId)
+        if (inputReplyTo is not TInputReplyToMessage reply || reply.MonoforumPeerId != null)
+            return null;
+        if (channel is not { Forum: true, IsMonoforum: false })
+            return reply.TopMsgId;
+
+        var explicitTopic = reply.TopMsgId is > GeneralTopicId;
+        if (!explicitTopic && (reply.ReplyToPeerId != null || reply.ReplyToMsgId <= GeneralTopicId))
+            return reply.TopMsgId = null;
+
+        var topicId = explicitTopic ? reply.TopMsgId!.Value : reply.ReplyToMsgId;
+        var topic = await GetTopicAsync(database, channel.ChannelId, topicId);
+        if (topic == null && !explicitTopic)
         {
-            return;
+            var parent = await queries.ProcessAsync(
+                new GetMessageByIdQuery(MessageId.Create(channel.ChannelId, reply.ReplyToMsgId).Value));
+            if (parent != null)
+            {
+                if (!parent.ForumTopic || parent.TopMsgId is not > GeneralTopicId)
+                    return reply.TopMsgId = null;
+
+                topicId = parent.TopMsgId.Value;
+                topic = await GetTopicAsync(database, channel.ChannelId, topicId);
+            }
         }
 
-        var topic = await GetTopicAsync(mongoDatabase, channelId, topicId);
         if (topic == null)
-        {
             RpcErrors.RpcErrors406.TopicDeleted.ThrowRpcError();
-        }
-
         if (GetBoolean(topic!, "Closed", false))
-        {
             RpcErrors.RpcErrors406.TopicClosed.ThrowRpcError();
-        }
+
+        return reply.TopMsgId = topicId;
     }
 
     public static int GetInt32(BsonDocument doc, string name, int defaultValue)
