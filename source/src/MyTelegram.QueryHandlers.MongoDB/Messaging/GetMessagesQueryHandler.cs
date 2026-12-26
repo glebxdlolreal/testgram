@@ -33,6 +33,7 @@ public class GetMessagesQueryHandler(
         var offsetRate = query.OffsetRate;
         var offsetRateId = query.OffsetRateId;
         var offsetOwner = query.OffsetOwnerPeerId;
+        var savedMessages = SavedMessagesHelper.IsSavedMessagesPeer(query.Peer, query.SelfUserId);
 
         return predicate
             // Quick reply messages are stored with their owner but belong to no chat.
@@ -57,7 +58,9 @@ public class GetMessagesQueryHandler(
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
             .WhereIf(query.Pts > 0, p => p.Pts > query.Pts)
-            .WhereIf(query.Peer != null && query.Peer.PeerType != PeerType.Empty,
+            .WhereIf(savedMessages, p => p.ToPeerId == query.SelfUserId &&
+                (p.ToPeerType == PeerType.Self || p.ToPeerType == PeerType.User))
+            .WhereIf(!savedMessages && query.Peer != null && query.Peer.PeerType != PeerType.Empty,
                 p => p.ToPeerType == query.Peer!.PeerType && p.ToPeerId == query.Peer.PeerId)
             // A thread holds every message whose reply chain leads back to the root, not only the
             // direct replies to it: a reply to a comment carries the root in TopMsgId instead.
@@ -174,6 +177,7 @@ public class GetMessagesQueryHandler(
         var offsetRate = query.OffsetRate;
         var offsetRateId = query.OffsetRateId;
         var offsetOwner = query.OffsetOwnerPeerId;
+        var savedMessages = SavedMessagesHelper.IsSavedMessagesPeer(query.Peer, query.SelfUserId);
 
         return predicate
             .WhereIf(query.Tokens?.Count > 0, p => query.Tokens!.Any(x => p.Tokens.Contains(x)))
@@ -192,7 +196,9 @@ public class GetMessagesQueryHandler(
                 (p.MessageId < offsetRateId || p.MessageId == offsetRateId && offsetOwner != 0 && p.OwnerPeerId < offsetOwner))
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
-            .WhereIf(query.Peer != null && query.Peer.PeerType != PeerType.Empty,
+            .WhereIf(savedMessages, p => p.ToPeerId == query.SelfUserId &&
+                (p.ToPeerType == PeerType.Self || p.ToPeerType == PeerType.User))
+            .WhereIf(!savedMessages && query.Peer != null && query.Peer.PeerType != PeerType.Empty,
                 p => p.ToPeerType == query.Peer!.PeerType && p.ToPeerId == query.Peer.PeerId)
             .WhereIf(query.GeneralBotTopic, p => p.TopMsgId == null || p.TopMsgId == 1)
             .WhereIf(!query.GeneralBotTopic && query.ReplyToMsgId > 0, p => p.ReplyToMsgId == query.ReplyToMsgId || p.TopMsgId == query.ReplyToMsgId)

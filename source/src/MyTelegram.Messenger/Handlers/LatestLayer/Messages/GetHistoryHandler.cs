@@ -31,6 +31,11 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
         // A wrong hash is CHANNEL_INVALID for a channel and PEER_ID_INVALID for a user, as on Telegram.
         await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, userId);
+        if (peer.PeerType == PeerType.Empty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : userId;
         Peer? monoforumSavedPeerId = null;
         if (peer.PeerType == PeerType.Channel)

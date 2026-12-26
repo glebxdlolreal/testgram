@@ -26,6 +26,7 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
         var offsetRate = query.OffsetRate;
         var offsetRateId = query.OffsetRateId;
         var offsetOwner = query.OffsetOwnerPeerId;
+        var savedMessages = SavedMessagesHelper.IsSavedMessagesPeer(query.Peer, query.SelfUserId);
 
         return predicate
             .WhereIf(true, p => !p.IsQuickReplyMessage)
@@ -49,7 +50,9 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
             .WhereIf(query.MessageIdList?.Count > 0, p => query.MessageIdList!.Contains(p.MessageId))
             .WhereIf(query.ChannelHistoryMinId > 0, p => p.MessageId > query.ChannelHistoryMinId)
             .WhereIf(query.Pts > 0, p => p.Pts > query.Pts)
-            .WhereIf(query.Peer != null && query.Peer.PeerType != PeerType.Empty,
+            .WhereIf(savedMessages, p => p.ToPeerId == query.SelfUserId &&
+                (p.ToPeerType == PeerType.Self || p.ToPeerType == PeerType.User))
+            .WhereIf(!savedMessages && query.Peer != null && query.Peer.PeerType != PeerType.Empty,
                 p => p.ToPeerType == query.Peer!.PeerType && p.ToPeerId == query.Peer.PeerId)
             .WhereIf(query.GeneralBotTopic, p => p.TopMsgId == null || p.TopMsgId == 1)
             .WhereIf(!query.GeneralBotTopic && query.ReplyToMsgId > 0, p => p.ReplyToMsgId == query.ReplyToMsgId || p.TopMsgId == query.ReplyToMsgId)
