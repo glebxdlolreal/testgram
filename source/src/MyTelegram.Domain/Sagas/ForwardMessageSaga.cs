@@ -91,7 +91,11 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             e.NoForwards,
             sourceToNewMessageId,
             e.WithMyScore,
-            e.VideoTimestamp
+            e.VideoTimestamp,
+            e.Silent,
+            e.TopMsgId,
+            e.Effect,
+            e.PaidMessageStars
         ));
         ForwardMessage(e);
     }
@@ -195,7 +199,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
         }
 
         // Skip forwarding if message, media and encrypted data are all empty
-        if (string.IsNullOrEmpty(message) && (dropCaption || item.EncryptedData == null) && item.Media == null)
+        if (string.IsNullOrEmpty(message) && (dropCaption || item.EncryptedData == null) && item.Media == null && item.RichMessage == null)
         {
             return outMessageId;
         }
@@ -208,10 +212,14 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
 
         // Preserve intra-batch reply links (e.g., forwarding messages A and B where B replies to A).
         IInputReplyTo? mappedReplyTo = null;
-        if (item.InputReplyTo is TInputReplyToMessage origReply &&
+        if (item.InputReplyTo is TInputReplyToMessage { ReplyToPeerId: null } origReply &&
             _state.SourceToNewMessageId.TryGetValue(origReply.ReplyToMsgId, out var newReplyToMsgId))
         {
-            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = newReplyToMsgId };
+            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = newReplyToMsgId, TopMsgId = _state.TopMsgId };
+        }
+        else if (_state.TopMsgId is int topicId)
+        {
+            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = topicId };
         }
 
         // Preserve album grouping with a fresh GroupId per original album in this batch.
@@ -265,7 +273,12 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             SendAs: sendAs,
             TtlPeriod: _state.TtlPeriod,
             Pinned: _state.ForwardFromLinkedChannel,
-            Silent: aggregateEvent.OriginalMessageItem.Silent,
+            Silent: _state.ForwardFromLinkedChannel ? item.Silent : _state.Silent,
+            TopMsgId: _state.TopMsgId,
+            ForumTopic: _state.TopMsgId.HasValue,
+            Effect: _state.Effect,
+            PaidMessageStars: _state.PaidMessageStars,
+            RichMessage: dropCaption ? null : item.RichMessage,
             SavedPeerId: savedPeerId,
             PostAuthor: aggregateEvent.OriginalMessageItem.PostAuthor,
             InvertMedia: invertMedia,

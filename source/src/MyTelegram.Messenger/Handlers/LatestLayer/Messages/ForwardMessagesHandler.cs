@@ -5,6 +5,8 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.PaidMedia;
+using MyTelegram.Messenger.Services.Scheduled;
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
 using StackExchange.Redis;
@@ -101,9 +103,22 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             RpcErrors.RpcErrors400.RandomIdInvalid.ThrowRpcError();
         }
 
+        if (obj.Id.Distinct().Count() != obj.Id.Count)
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+
+        if (obj.ScheduleRepeatPeriod.HasValue)
+        {
+            if (!obj.ScheduleDate.HasValue)
+                RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
+            ScheduledMessageRules.ValidateRepeatPeriod(obj.ScheduleRepeatPeriod, obj.Id.Count);
+        }
+
         var fromPeer = peerHelper.GetPeer(obj.FromPeer, input.UserId);
         var toPeer = peerHelper.GetPeer(obj.ToPeer, input.UserId);
         var sendAs = peerHelper.GetPeer(obj.SendAs, input.UserId);
+        if (obj.QuickReplyShortcut != null &&
+            (toPeer.PeerType is not (PeerType.User or PeerType.Self) || toPeer.PeerId != input.UserId))
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
 
         if (fromPeer.PeerType == PeerType.Channel)
         {
@@ -139,12 +154,15 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         if (toPeer.PeerType == PeerType.Channel)
         {
             targetChannelReadModel = await channelAppService.GetAsync(toPeer.PeerId);
-            isMonoforum = targetChannelReadModel?.IsMonoforum == true;
+            if (targetChannelReadModel == null || targetChannelReadModel.IsDeleted)
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+
+            isMonoforum = targetChannelReadModel!.IsMonoforum;
 
             if (!isMonoforum)
             {
                 await messageAppService.CheckSendAsAsync(input.UserId, toPeer, sendAs);
-                post = targetChannelReadModel!.Broadcast;
+                post = targetChannelReadModel.Broadcast;
                 if (targetChannelReadModel.Broadcast || targetChannelReadModel.LinkedChatId != null && sendAs == null)
                 {
                     if (await messageAppService.CanSendAsPeerAsync(targetChannelReadModel.ChannelId, input.UserId))
@@ -217,6 +235,24 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
         }
 
+        if (obj.ReplyTo != null && (!isMonoforum || obj.ReplyTo is not TInputReplyToMonoForum || obj.TopMsgId.HasValue))
+            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
+
+        var topMsgId = obj.TopMsgId;
+        if (topMsgId.HasValue && toPeer.PeerType == PeerType.Channel)
+        {
+            if (isMonoforum || targetChannelReadModel?.Forum != true || topMsgId.Value <= 0)
+                RpcErrors.RpcErrors400.TopicIdInvalid.ThrowRpcError();
+
+            var topic = await ForumTopicHelper.GetTopicAsync(mongoDatabase, toPeer.PeerId, topMsgId.Value);
+            if (topic == null && topMsgId != ForumTopicHelper.GeneralTopicId)
+                RpcErrors.RpcErrors406.TopicDeleted.ThrowRpcError();
+            if (topic != null && ForumTopicHelper.GetBoolean(topic, "Closed", false))
+                RpcErrors.RpcErrors406.TopicClosed.ThrowRpcError();
+            if (topMsgId == ForumTopicHelper.GeneralTopicId)
+                topMsgId = null;
+        }
+
         var linkedBroadcastChannel = isMonoforum && obj.SuggestedPost != null
             ? await MonoforumAccessHelper.GetLinkedBroadcastChannelAsync(targetChannelReadModel!, channelAppService)
             : null;
@@ -265,7 +301,8 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             0
         ));
 
-        if (obj.Id.Count == 0 || messagesToCheck.Count == 0)
+        var messageMap = messagesToCheck.ToDictionary(m => m.MessageId);
+        if (obj.Id.Any(id => !messageMap.ContainsKey(id)))
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -302,6 +339,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
         }
 
+        var useSendPipeline = isMonoforum || obj.ScheduleDate.HasValue || obj.QuickReplyShortcut != null ||
+            (topMsgId.HasValue && toPeer.PeerType != PeerType.Channel);
+        if (useSendPipeline && messagesToCheck.Any(m => m.MessageType == MessageType.Poll || m.Media2 is TMessageMediaPoll))
+            RpcErrors.RpcErrors403.ChatSendPollForbidden.ThrowRpcError();
+
         await ThrowIfForwardingRestrictedAsync(input.UserId, fromPeer, messagesToCheck);
 
         // Copying paid media or giveaway messages without attribution (drop_author = true) strips the
@@ -312,7 +354,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             RpcErrors.RpcErrors406.ChatForwardsRestricted.ThrowRpcError();
         }
 
-        await RecordPaidMediaForwardAnchorsAsync(input.UserId, fromPeer, obj.Id, obj.RandomId, messagesToCheck);
+        await RecordPaidMediaForwardAnchorsAsync(input.UserId, fromPeer, obj.Id, obj.RandomId!, messagesToCheck);
 
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip). Checked before
         // Stars deduction and before the paths split: the saga path returns without reaching the tail below.
@@ -332,7 +374,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         }
 
         long? paidMessageStars = null;
-        if (toPeer.PeerType == PeerType.User)
+        if (toPeer.PeerType == PeerType.User && toPeer.PeerId != input.UserId)
         {
             var targetGps = await queryProcessor.ProcessAsync(new GetGlobalPrivacySettingsQuery(toPeer.PeerId));
             var requiredStars = targetGps?.NoncontactPeersPaidStars ?? 0;
@@ -365,14 +407,15 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         // The forward saga has no notion of a schedule queue, so a scheduled forward is built here and
         // handed to the same path a scheduled sendMessage takes.
         // See https://corefork.telegram.org/api/scheduled-messages
-        if (!isMonoforum && !obj.ScheduleDate.HasValue)
+        if (!useSendPipeline)
         {
             if (shouldRecordSlowMode && slowModeTracker != null)
             {
                 await slowModeTracker.RecordSendAsync(toPeer.PeerId, input.UserId, CurrentDate);
             }
 
-            var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames, obj.VideoTimestamp);
+            var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId!.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames, obj.VideoTimestamp,
+                topMsgId, effect, paidMessageStars);
             await commandBus.PublishAsync(command);
             await RecordForwardUsageAsync(input, toPeer);
 
@@ -393,28 +436,13 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
-        var messageMap = messagesToCheck.ToDictionary(m => m.MessageId);
         var inputs = new List<SendMessageInput>();
-        var seenMessageIds = new HashSet<int>();
         var scheduledGroupIdMap = new Dictionary<long, long>();
+        var replyTo = topMsgId is int topicId ? new TInputReplyToMessage { ReplyToMsgId = topicId } : obj.ReplyTo;
         for (var i = 0; i < obj.Id.Count; i++)
         {
             var sourceMessageId = obj.Id[i];
-            if (!seenMessageIds.Add(sourceMessageId))
-            {
-                continue;
-            }
-
-            if (!messageMap.TryGetValue(sourceMessageId, out var sourceMessage))
-            {
-                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-            }
-
-            if (sourceMessage.MessageType == MessageType.Poll || sourceMessage.Media2 is TMessageMediaPoll)
-            {
-                RpcErrors.RpcErrors403.ChatSendPollForbidden.ThrowRpcError();
-            }
-
+            var sourceMessage = messageMap[sourceMessageId];
             var media = sourceMessage.Media2 ?? sourceMessage.Media?.ToTObject<IMessageMedia>();
             if (obj.VideoTimestamp.HasValue && media is TMessageMediaDocument { Video: true } mediaDocument)
             {
@@ -438,7 +466,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                     sourceMessage.EncryptedData.Value);
             }
 
-            if (string.IsNullOrEmpty(messageText) && media == null)
+            if (string.IsNullOrEmpty(messageText) && media == null && sourceMessage.RichMessage == null)
             {
                 continue;
             }
@@ -481,21 +509,20 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 input.UserId,
                 toPeer,
                 messageText,
-                obj.RandomId[i],
+                obj.RandomId![i],
                 entities,
-                obj.ReplyTo,
+                replyTo,
                 media: media,
                 groupId: itemGroupId,
                 sendMessageType: media == null ? SendMessageType.Text : SendMessageType.Media,
                 messageType: sourceMessage.MessageType,
-                topMsgId: obj.TopMsgId,
+                topMsgId: topMsgId,
                 sendAs: shaped.SendAs,
                 inputQuickReplyShortcut: obj.QuickReplyShortcut,
                 effect: effect,
                 silent: obj.Silent,
                 scheduleDate: obj.ScheduleDate,
-                // "schedule_repeat_period can only be used when sending/forwarding a single message"
-                scheduleRepeatPeriod: obj.Id.Count == 1 ? obj.ScheduleRepeatPeriod : null,
+                scheduleRepeatPeriod: obj.ScheduleRepeatPeriod,
                 paidMessageStars: paidMessageStars,
                 savedPeerId: itemSavedPeerId,
                 suggestedPost: inputs.Count == 0 ? sanitizedSuggestedPost : null,
@@ -505,8 +532,10 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 views: MessageForwardViewsHelper.ResolveForwardedViews(post, fwdHeader),
                 pollId: sourceMessage.PollId,
                 invertMedia: invertMedia,
-                noForwards: botNoForwards
-            );
+                noForwards: botNoForwards)
+            {
+                RichMessage = dropCaption ? null : sourceMessage.RichMessage
+            };
             inputs.Add(sendInput);
         }
 
