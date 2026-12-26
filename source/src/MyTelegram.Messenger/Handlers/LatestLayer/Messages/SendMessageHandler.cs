@@ -176,7 +176,7 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         var channelForMonoforum = toPeer.PeerType == PeerType.Channel
             ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(toPeer.PeerId))
             : null;
-        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo);
+        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo, input.UserId);
         var savedPeerId = ResolveMonoforumSavedPeer(input, channelForMonoforum, obj.ReplyTo);
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
         if (isMonoforum && savedPeerId != null)

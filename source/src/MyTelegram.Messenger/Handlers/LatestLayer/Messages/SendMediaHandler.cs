@@ -216,7 +216,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             SuggestedPostHelper.ValidateInputMediaOrThrow(obj.Media);
         }
 
-        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo);
+        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo, input.UserId);
         Peer? savedPeerId = null;
         if (obj.ReplyTo is TInputReplyToMessage { MonoforumPeerId: not null } earlyReplyToMessage)
         {

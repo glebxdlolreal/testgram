@@ -61,6 +61,15 @@ internal static class ForumTopicHelper
 
     public static long GetCreatorId(BsonDocument doc) => GetInt64(doc, "CreatorId", 0);
 
+    public static void CheckTopicForSend(IChannelReadModel channel, BsonDocument topic, long userId)
+    {
+        if (!GetBoolean(topic, "Closed", false) || channel.CreatorId == userId || GetCreatorId(topic) == userId)
+            return;
+
+        if (!channel.AdminList.Any(admin => admin.UserId == userId && admin.AdminRights.ManageTopics))
+            RpcErrors.RpcErrors406.TopicClosed.ThrowRpcError();
+    }
+
     public static TForumTopic ToForumTopic(
         BsonDocument doc,
         long channelId,
@@ -162,7 +171,7 @@ internal static class ForumTopicHelper
     }
 
     public static async Task<int?> ResolveTopicForSendAsync(IMongoDatabase database, IQueryProcessor queries,
-        IChannelReadModel? channel, IInputReplyTo? inputReplyTo)
+        IChannelReadModel? channel, IInputReplyTo? inputReplyTo, long userId)
     {
         if (inputReplyTo is not TInputReplyToMessage reply || reply.MonoforumPeerId != null)
             return null;
@@ -191,8 +200,7 @@ internal static class ForumTopicHelper
 
         if (topic == null)
             RpcErrors.RpcErrors406.TopicDeleted.ThrowRpcError();
-        if (GetBoolean(topic!, "Closed", false))
-            RpcErrors.RpcErrors406.TopicClosed.ThrowRpcError();
+        CheckTopicForSend(channel, topic!, userId);
 
         return reply.TopMsgId = topicId;
     }

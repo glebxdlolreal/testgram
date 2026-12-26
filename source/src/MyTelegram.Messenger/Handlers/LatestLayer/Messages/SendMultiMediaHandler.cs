@@ -128,7 +128,7 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         }
 
         await messageAppService.ValidateReplyToAsync(input.UserId, toPeerForPaid, obj.ReplyTo);
-        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo);
+        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo, input.UserId);
 
         var prevalidatedStoryMedia = new IMessageMedia?[obj.MultiMedia.Count];
         for (var i = 0; i < obj.MultiMedia.Count; i++)

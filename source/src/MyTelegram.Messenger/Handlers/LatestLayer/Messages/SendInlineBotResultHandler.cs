@@ -113,7 +113,7 @@ internal sealed class SendInlineBotResultHandler(
         if (peer.PeerType == PeerType.Channel && obj.ReplyTo is TInputReplyToMessage)
         {
             var channel = await channelAppService.GetAsync((long?)peer.PeerId);
-            await Helpers.ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channel, obj.ReplyTo);
+            await Helpers.ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channel, obj.ReplyTo, input.UserId);
         }
 
         var (messageText, entities, replyMarkup, media, richMessage) = await InlineResultConverter.ResolveSendAsync(
