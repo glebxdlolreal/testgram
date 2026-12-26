@@ -893,11 +893,7 @@ public record GetMessagesWithUnreadMentionsQuery(
     int? TopMsgId,
     int ReadMaxId,
     IReadOnlyList<int> ReadIds,
-    int OffsetId,
-    int AddOffset,
-    int Limit,
-    int MaxId,
-    int MinId) : IQuery<IReadOnlyCollection<IMessageReadModel>>;
+    OffsetInfo Offset) : IQuery<IReadOnlyCollection<IMessageReadModel>>;
 
 /// <summary>Total number of unread mentions matching <see cref="GetMessagesWithUnreadMentionsQuery"/>.</summary>
 public record GetUnreadMentionsCountQuery(
@@ -926,6 +922,7 @@ public record GetUnreadMentionIdListQuery(
     int? TopMsgId,
     int ReadMaxId,
     IReadOnlyList<int> ReadIds,
-    int Limit) : IQuery<IReadOnlyCollection<int>>;
+    int Limit,
+    int ThroughId = int.MaxValue) : IQuery<IReadOnlyCollection<int>>;
 
 public record GetMonoforumDialogsQuery(long MonoforumChannelId, int Limit, int OffsetId) : IQuery<IReadOnlyCollection<IDialogReadModel>>;

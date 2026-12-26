@@ -77,11 +77,10 @@ public sealed class MentionReadIntentService(IMongoDatabase database, IAggregate
             // bounded; a crash may enqueue a duplicate child, whose per-message proof is idempotent.
             var state = await readState.GetAsync(user, peer);
             var maxId = job["max_id"].AsInt32;
-            var page = await queries.ProcessAsync(new GetMessagesWithUnreadMentionsQuery(
+            var page = await queries.ProcessAsync(new GetUnreadMentionIdListQuery(
                 peer.PeerType == PeerType.Channel ? peer.PeerId : user, user, peer, null,
-                state?.ReadMaxId ?? 0, state?.ReadIds ?? [], 0, 0, 100,
-                maxId == int.MaxValue ? 0 : maxId + 1, 0), ct);
-            var ids = page.Select(x => x.MessageId).Where(x => x <= maxId).Distinct().ToArray();
+                state?.ReadMaxId ?? 0, state?.ReadIds ?? [], 100, maxId), ct);
+            var ids = page.Distinct().ToArray();
             if (ids.Length > 0)
             {
                 var child = await EnqueueAsync(user, peer, ids, "ids", 0, ct);
