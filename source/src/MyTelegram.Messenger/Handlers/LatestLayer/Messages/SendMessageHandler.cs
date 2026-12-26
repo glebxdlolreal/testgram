@@ -173,10 +173,11 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
             }
         }
 
-        var (topMsgId, savedPeerId) = await ResolveThreadRoutingAsync(input, toPeer, obj.ReplyTo);
         var channelForMonoforum = toPeer.PeerType == PeerType.Channel
             ? await queryProcessor.ProcessAsync(new GetChannelByIdQuery(toPeer.PeerId))
             : null;
+        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo);
+        var savedPeerId = ResolveMonoforumSavedPeer(input, channelForMonoforum, obj.ReplyTo);
         var isMonoforum = channelForMonoforum?.IsMonoforum == true;
         if (isMonoforum && savedPeerId != null)
         {
@@ -279,84 +280,20 @@ internal sealed class SendMessageHandler(IMessageAppService messageAppService, I
         return null !;
     }
 
-    private async Task<(int? TopMsgId, Peer? SavedPeerId)> ResolveThreadRoutingAsync(IRequestInput input, Peer toPeer, IInputReplyTo? replyTo)
+    private Peer? ResolveMonoforumSavedPeer(IRequestInput input, IChannelReadModel? channel, IInputReplyTo? replyTo)
     {
-        if (replyTo is TInputReplyToMonoForum monoForumReply)
+        var rawPeer = replyTo switch
         {
-            var savedPeer = await ResolveMonoforumSavedPeerAsync(input, toPeer, monoForumReply.MonoforumPeerId);
-            return (null, savedPeer);
-        }
+            TInputReplyToMonoForum mono => mono.MonoforumPeerId,
+            TInputReplyToMessage message => message.MonoforumPeerId,
+            _ => null
+        };
+        if (rawPeer == null) return null;
 
-        if (replyTo is TInputReplyToMessage { MonoforumPeerId: not null } messageReply)
-        {
-            var savedPeer = await ResolveMonoforumSavedPeerAsync(input, toPeer, messageReply.MonoforumPeerId);
-            return (null, savedPeer);
-        }
-
-        if (toPeer.PeerType != PeerType.Channel)
-        {
-            return (null, null);
-        }
-
-        var channelDoc = await GetChannelDocumentAsync(toPeer.PeerId);
-        if (channelDoc == null)
-        {
-            return (null, null);
-        }
-
-        if (channelDoc.Contains("IsMonoforum") && channelDoc["IsMonoforum"].AsBoolean)
-        {
-            return (null, null);
-        }
-
-        if (!channelDoc.Contains("Forum") || !channelDoc["Forum"].AsBoolean)
-        {
-            return (null, null);
-        }
-
-        var topicId = ForumTopicHelper.GetRequestedTopicId(replyTo);
-        if (!topicId.HasValue)
-        {
-            return (null, null);
-        }
-
-        await ForumTopicHelper.ValidateTopicForSendAsync(mongoDatabase, toPeer.PeerId, topicId.Value);
-        if (topicId.Value != ForumTopicHelper.GeneralTopicId &&
-            replyTo is TInputReplyToMessage topicReply &&
-            topicReply.TopMsgId == null)
-        {
-            topicReply.TopMsgId = topicId.Value;
-        }
-
-        return (topicId.Value == ForumTopicHelper.GeneralTopicId ? null : topicId.Value, null);
-    }
-
-    private async Task<Peer> ResolveMonoforumSavedPeerAsync(IRequestInput input, Peer toPeer, IInputPeer monoforumPeerId)
-    {
-        if (toPeer.PeerType != PeerType.Channel)
-        {
+        var savedPeer = peerHelper.GetPeer(rawPeer, input.UserId);
+        if (channel?.IsMonoforum != true || savedPeer?.PeerType != PeerType.User)
             RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
-        }
-
-        var channelDoc = await GetChannelDocumentAsync(toPeer.PeerId);
-        if (channelDoc == null || !channelDoc.Contains("IsMonoforum") || !channelDoc["IsMonoforum"].AsBoolean)
-        {
-            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
-        }
-
-        var savedPeer = peerHelper.GetPeer(monoforumPeerId, input.UserId);
-        if (savedPeer == null || savedPeer.PeerType != PeerType.User)
-        {
-            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
-        }
 
         return savedPeer;
     }
-
-    private async Task<BsonDocument?> GetChannelDocumentAsync(long channelId)
-    {
-        var collection = mongoDatabase.GetCollection<BsonDocument>("eventflow-channelreadmodel");
-        return await collection.Find(Builders<BsonDocument>.Filter.Eq("ChannelId", channelId)).FirstOrDefaultAsync();
-    }
-
 }

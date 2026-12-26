@@ -1100,6 +1100,8 @@ public class MessageAppService(
 
         await ClearTodoItemIdIfNotChecklistAsync(input, ownerPeerId, replyToMsgId);
         var botTopic = input.BotForumRoots ?? (botForums == null ? null : await botForums.ResolveMessageAsync(input));
+        var forumTopic = botTopic != null || (channelReadModel?.Forum == true &&
+            (input.TopMsgId.HasValue || (!input.IsSendGroupedMessage && input.InputReplyTo is TInputReplyToMessage { TopMsgId: > 1 })));
         var topMsgId = botTopic?.Local ?? await ResolveThreadRootAsync(input, ownerPeerId);
         if (botTopic != null && input.InputReplyTo is TInputReplyToMessage replyToTopic)
             replyToTopic.TopMsgId = botTopic.Local;
@@ -1322,7 +1324,7 @@ public class MessageAppService(
             // A bot's inputKeyboardButtonUrlAuth is input-only; clients get keyboardButtonUrlAuth.
             ReplyMarkup: await urlAuthService.NormalizeAsync(input.SenderUserId, input.ReplyMarkup),
             TopMsgId: topMsgId,
-            ForumTopic: botTopic != null || (topMsgId.HasValue && channelReadModel?.Forum == true),
+            ForumTopic: forumTopic,
             PrivateTopicPeerRoot: botTopic?.Remote,
             PostAuthor: postAuthor,
             SendAs: sendAs,
@@ -1384,7 +1386,8 @@ public class MessageAppService(
     {
         var inputReplyToMessage = input.InputReplyTo as TInputReplyToMessage;
         var topMsgId = input.TopMsgId ?? inputReplyToMessage?.TopMsgId;
-        if (topMsgId.HasValue || inputReplyToMessage == null || input.ToPeer.PeerType != PeerType.Channel)
+        if (topMsgId.HasValue || inputReplyToMessage == null || input.ToPeer.PeerType != PeerType.Channel ||
+            inputReplyToMessage.ReplyToPeerId != null)
         {
             return topMsgId;
         }

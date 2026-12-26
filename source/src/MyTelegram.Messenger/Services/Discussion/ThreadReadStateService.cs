@@ -140,9 +140,9 @@ public class ThreadReadStateService(IMongoDatabase database) : IThreadReadStateS
     private static FilterDefinition<BsonDocument> ThreadFilter(int topMsgId, bool generalTopic)
     {
         var filter = Builders<BsonDocument>.Filter;
-        return filter.Eq("TopMsgId", topMsgId) | (generalTopic
-            ? filter.Eq("TopMsgId", BsonNull.Value)
-            : filter.Eq("ReplyToMsgId", topMsgId));
+        return generalTopic
+            ? Helpers.ForumTopicHelper.GeneralMessages()
+            : filter.Eq("TopMsgId", topMsgId) | filter.Eq("ReplyToMsgId", topMsgId);
     }
 
     public async Task<IReadOnlyCollection<long>> MarkOutboxReadAsync(long channelId, int topMsgId, int readMaxId, long readerUserId, bool generalTopic = false)

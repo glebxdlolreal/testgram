@@ -216,16 +216,11 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             SuggestedPostHelper.ValidateInputMediaOrThrow(obj.Media);
         }
 
-        int? topMsgId = null;
+        var topMsgId = await ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channelForMonoforum, obj.ReplyTo);
         Peer? savedPeerId = null;
-        if (obj.ReplyTo is TInputReplyToMessage earlyReplyToMessage)
+        if (obj.ReplyTo is TInputReplyToMessage { MonoforumPeerId: not null } earlyReplyToMessage)
         {
-            topMsgId = earlyReplyToMessage.TopMsgId;
-            if (earlyReplyToMessage.MonoforumPeerId != null)
-            {
-                savedPeerId = await ResolveMonoforumSavedPeerAsync(input, toPeer, earlyReplyToMessage.MonoforumPeerId);
-                topMsgId = null;
-            }
+            savedPeerId = await ResolveMonoforumSavedPeerAsync(input, toPeer, earlyReplyToMessage.MonoforumPeerId);
         }
         else if (obj.ReplyTo is TInputReplyToMonoForum earlyMonoForumReply)
         {

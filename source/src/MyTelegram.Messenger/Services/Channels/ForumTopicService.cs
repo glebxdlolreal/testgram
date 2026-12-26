@@ -925,11 +925,11 @@ public sealed class ForumTopicService(
     {
         if (documents.Count == 0) return [];
 
-        var topicIds = documents.Select(ForumTopicHelper.GetTopicId).ToList();
+        var topicIds = documents.Select(ForumTopicHelper.GetTopicId).ToHashSet();
         var filter = Builders<BsonDocument>.Filter;
         var roots = filter.In("TopMsgId", topicIds);
         if (topicIds.Contains(ForumTopicHelper.GeneralTopicId))
-            roots |= filter.Eq("TopMsgId", BsonNull.Value);
+            roots |= ForumTopicHelper.GeneralMessages();
 
         var latest = await mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel")
             .Aggregate()
@@ -943,8 +943,11 @@ public sealed class ForumTopicService(
             })
             .ToListAsync();
 
-        var byTopic = latest.GroupBy(row => ForumTopicHelper.GetInt32(row, "_id", ForumTopicHelper.GeneralTopicId))
-            .ToDictionary(group => group.Key, group => group.MaxBy(row => row["MessageId"].ToInt32())!);
+        var byTopic = latest.GroupBy(row =>
+        {
+            var root = ForumTopicHelper.GetInt32(row, "_id", ForumTopicHelper.GeneralTopicId);
+            return topicIds.Contains(root) ? root : ForumTopicHelper.GeneralTopicId;
+        }).ToDictionary(group => group.Key, group => group.MaxBy(row => row["MessageId"].ToInt32())!);
         return documents.Select(doc =>
         {
             var topicId = ForumTopicHelper.GetTopicId(doc);
