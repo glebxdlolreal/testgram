@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
@@ -31,12 +32,9 @@ internal sealed class GetConfigHandler(
         {
             var key = ((int)UserConfigType.DefaultReaction).ToString();
             var userConfig = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(input.UserId, key));
-            if (userConfig?.Value is { Length: > 0 })
+            if (ReactionConfigHelper.Decode(userConfig?.Value) is { } reaction)
             {
-                config.ReactionsDefault = userConfig.Value.StartsWith("custom:")
-                    && long.TryParse(userConfig.Value[7..], out var docId)
-                    ? new TReactionCustomEmoji { DocumentId = docId }
-                    : new TReactionEmoji { Emoticon = userConfig.Value };
+                config.ReactionsDefault = reaction;
             }
         }
 

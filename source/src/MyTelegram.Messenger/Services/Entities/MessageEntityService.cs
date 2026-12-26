@@ -1,6 +1,8 @@
+using System.Globalization;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Stickers;
 using MyTelegram.Schema;
 
 namespace MyTelegram.Messenger.Services.Entities;
@@ -155,44 +157,39 @@ public class MessageEntityService(
             return;
         }
 
-        var docCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-documentreadmodel");
-        var documentIds = customEmojiEntities
-            .Select(x => x.DocumentId)
-            .Where(x => x != 0)
-            .Distinct()
-            .ToList();
-        var documents = documentIds.Count == 0
-            ? []
-            : await docCol.Find(Builders<BsonDocument>.Filter.In("DocumentId",
-                documentIds.Select(x => (BsonValue)new BsonInt64(x)))).ToListAsync();
-        var documentMap = documents.ToDictionary(x => x["DocumentId"].ToInt64());
+        var attributes = await CustomEmojiAttributeHelper.LoadAsync(mongoDatabase, customEmojiEntities.Select(entity => entity.DocumentId));
+        var starts = StringInfo.ParseCombiningCharacters(message);
+        var pending = new List<(TMessageEntityCustomEmoji Entity, long SetId, string Emoji)>();
 
         foreach (var entity in customEmojiEntities)
         {
-            if (!documentMap.TryGetValue(entity.DocumentId, out var document) ||
-                !TryGetCustomEmojiAttributeForEntity(document, out var attribute))
+            var index = Array.BinarySearch(starts, entity.Offset);
+            if (index < 0 || entity.Offset + entity.Length != (index + 1 < starts.Length ? starts[index + 1] : message.Length) ||
+                !attributes.TryGetValue(entity.DocumentId, out var attribute))
             {
-                // No such document, or one that is not a custom emoji: among other things this is how
-                // an entity pointing into the legacy AnimatedEmojies set arrives, where the emoji is
-                // rendered from the plain text anyway.
                 entities.Remove(entity);
                 continue;
             }
 
-            var text = message.Substring(entity.Offset, entity.Length);
-            if (IsSameEmoji(text, attribute.Alt))
+            var emoji = ReactionKey.Normalize(message.Substring(entity.Offset, entity.Length));
+            if (emoji.Length > 0 && emoji == ReactionKey.Normalize(attribute.Alt))
             {
                 continue;
             }
 
-            var replacement = await TryResolveReplacementCustomEmojiDocumentAsync(text, attribute);
-            if (replacement != null)
+            if (emoji.Length > 0 && attribute.Stickerset is TInputStickerSetID { Id: not 0 } set)
             {
-                entity.DocumentId = replacement.Value;
-                continue;
+                pending.Add((entity, set.Id, emoji));
             }
+            else
+            {
+                entities.Remove(entity);
+            }
+        }
 
-            entities.Remove(entity);
+        if (pending.Count > 0)
+        {
+            await ResolveReplacementsAsync(pending, entities);
         }
 
         EnforceAnimatedEmojiLimit(entities);
@@ -232,76 +229,50 @@ public class MessageEntityService(
         }
     }
 
-    private async Task<long?> TryResolveReplacementCustomEmojiDocumentAsync(
-        string text,
-        TDocumentAttributeCustomEmoji attribute)
+    private async Task ResolveReplacementsAsync(
+        List<(TMessageEntityCustomEmoji Entity, long SetId, string Emoji)> pending, List<IMessageEntity> entities)
     {
-        if (attribute.Stickerset is not TInputStickerSetID stickerSetId || stickerSetId.Id == 0)
+        var keys = pending.Select(item => (item.SetId, item.Emoji)).ToHashSet();
+        var sets = await mongoDatabase.GetCollection<BsonDocument>(StickerSetStore.CollectionName)
+            .Find(Builders<BsonDocument>.Filter.In("StickerSetId", keys.Select(key => key.SetId).Distinct()))
+            .Project(Builders<BsonDocument>.Projection.Include("StickerSetId").Include("Packs"))
+            .ToListAsync();
+        var candidates = new Dictionary<(long, string), List<long>>();
+        foreach (var set in sets)
         {
-            return null;
-        }
-
-        var setCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-stickersetreadmodel");
-        var setDoc = await setCol.Find(Builders<BsonDocument>.Filter.Eq("StickerSetId", stickerSetId.Id))
-            .FirstOrDefaultAsync();
-        if (setDoc == null || !setDoc.Contains("Packs") || !setDoc["Packs"].IsBsonArray)
-        {
-            return null;
-        }
-
-        var candidateDocumentIds = setDoc["Packs"].AsBsonArray
-            .Where(x => x.IsBsonDocument)
-            .Select(x => x.AsBsonDocument)
-            .Where(x => x.Contains("Emoticon") && x["Emoticon"].IsString && IsSameEmoji(text, x["Emoticon"].AsString))
-            .Where(x => x.Contains("Documents") && x["Documents"].IsBsonArray)
-            .SelectMany(x => x["Documents"].AsBsonArray)
-            .Select(x => x.ToInt64())
-            .Distinct()
-            .ToList();
-
-        if (candidateDocumentIds.Count == 0)
-        {
-            return null;
-        }
-
-        var docCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-documentreadmodel");
-        var filter = Builders<BsonDocument>.Filter.In("DocumentId",
-            candidateDocumentIds.Select(x => (BsonValue)new BsonInt64(x)));
-        var docs = await docCol.Find(filter).ToListAsync();
-        foreach (var candidateDocumentId in candidateDocumentIds)
-        {
-            var candidate = docs.FirstOrDefault(x => x["DocumentId"].ToInt64() == candidateDocumentId);
-            if (candidate != null &&
-                TryGetCustomEmojiAttributeForEntity(candidate, out var candidateAttribute) &&
-                IsSameEmoji(text, candidateAttribute.Alt))
+            var setId = set.GetInt64("StickerSetId");
+            foreach (var pack in StickerSetPackReader.ReadPacks(set))
             {
-                return candidateDocumentId;
+                var key = (setId, ReactionKey.Normalize(pack.Emoticon));
+                if (!keys.Contains(key))
+                {
+                    continue;
+                }
+
+                if (!candidates.TryGetValue(key, out var ids))
+                {
+                    candidates[key] = ids = [];
+                }
+                ids.AddRange(pack.Documents);
             }
         }
 
-        return null;
-    }
-
-    private static bool TryGetCustomEmojiAttributeForEntity(BsonDocument document,
-        out TDocumentAttributeCustomEmoji attribute)
-    {
-        return CustomEmojiAttributeHelper.TryGetCustomEmojiAttribute(document, out attribute) ||
-               CustomEmojiAttributeHelper.TryGetStickerAttributeAsCustomEmoji(document, out attribute);
-    }
-
-    private static bool IsSameEmoji(string? left, string? right)
-    {
-        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+        var attributes = await CustomEmojiAttributeHelper.LoadAsync(mongoDatabase, candidates.Values.SelectMany(ids => ids));
+        foreach (var (entity, setId, emoji) in pending)
         {
-            return false;
+            var replacement = candidates.GetValueOrDefault((setId, emoji))?.FirstOrDefault(id =>
+                attributes.TryGetValue(id, out var candidate) &&
+                candidate.Stickerset is TInputStickerSetID set && set.Id == setId &&
+                ReactionKey.Normalize(candidate.Alt) == emoji);
+            if (replacement is > 0)
+            {
+                entity.DocumentId = replacement.Value;
+            }
+            else
+            {
+                entities.Remove(entity);
+            }
         }
-
-        return string.Equals(NormalizeEmoji(left), NormalizeEmoji(right), StringComparison.Ordinal);
-    }
-
-    private static string NormalizeEmoji(string value)
-    {
-        return value.Replace("️", string.Empty, StringComparison.Ordinal);
     }
 
     /// <summary>

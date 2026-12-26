@@ -17,7 +17,8 @@ internal sealed class ReadReactionsHandler(
     IPtsHelper ptsHelper,
     IPeerHelper peerHelper,
     ICommandBus commandBus,
-    IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadReactions, MyTelegram.Schema.Messages.IAffectedHistory>
+    IChannelAppService channelAppService,
+    IQueryProcessor? queryProcessor = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadReactions, MyTelegram.Schema.Messages.IAffectedHistory>
 {
     protected override async Task<MyTelegram.Schema.Messages.IAffectedHistory> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestReadReactions obj)
     {
@@ -40,20 +41,35 @@ internal sealed class ReadReactionsHandler(
         }
 
         var savedPeer = obj.SavedPeerId == null ? null : peerHelper.GetPeer(obj.SavedPeerId, input.UserId);
+        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+        var readAt = CurrentDate;
+        List<int>? messageIds = null;
+        if (obj.TopMsgId != null || savedPeer != null)
+        {
+            ArgumentNullException.ThrowIfNull(queryProcessor);
+            var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
+                input.UserId, peer, obj.TopMsgId, savedPeer));
+            var previous = dates.GetDate(peer, obj.TopMsgId, savedPeer);
+            var ids = await queryProcessor.ProcessAsync(new GetUnreadReactionMessageIdsQuery(
+                ownerPeerId, input.UserId, peer, previous, readAt, obj.TopMsgId, savedPeer));
+            messageIds = ids.ToList();
+        }
+
         var key = ReactionReadState.GetKey(peer, obj.TopMsgId, savedPeer);
         var command = new UpdateUserConfigCommand(
             UserConfigId.Create(input.UserId, key),
             input.ToRequestInfo(),
             input.UserId,
             key,
-            CurrentDate.ToString(CultureInfo.InvariantCulture));
+            readAt.ToString(CultureInfo.InvariantCulture));
         await commandBus.PublishAsync(command);
 
-        // Clear the dialog badge. A per-topic or per-saved-dialog read still clears the whole dialog
-        // counter, because the counter itself is not tracked per topic.
         try
         {
-            await commandBus.PublishAsync(new ReadUnreadReactionsCommand(DialogId.Create(input.UserId, peer)));
+            if (messageIds is not { Count: 0 })
+            {
+                await commandBus.PublishAsync(new ReadUnreadReactionsCommand(DialogId.Create(input.UserId, peer), messageIds));
+            }
         }
         catch (DomainError)
         {
@@ -62,7 +78,6 @@ internal sealed class ReadReactionsHandler(
 
         // Return the current authoritative pts with pts_count = 0 (matches official TDLib/server:
         // per-user reaction read state must never inflate a shared channel pts or fabricate user pts).
-        var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         var currentPts = (await ptsHelper.GetPtsForUserAsync(ownerPeerId)).Pts;
 
         return new TAffectedHistory

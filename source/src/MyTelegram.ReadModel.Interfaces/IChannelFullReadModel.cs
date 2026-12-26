@@ -32,6 +32,7 @@ public interface IChannelFullReadModel : IReadModel
     string? UserName { get; }
     ReactionType ReactionType { get; }
     bool AllowCustomReaction { get; }
+    int? ReactionsLimit { get; }
     List<string>? AvailableReactions { get; }
     bool AntiSpam { get; }
     int? TtlPeriod { get; }

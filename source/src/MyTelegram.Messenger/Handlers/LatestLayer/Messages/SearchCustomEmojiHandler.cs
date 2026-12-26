@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Emoji;
+using MyTelegram.Messenger.Services.Stickers;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -78,41 +79,28 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
 
     private async Task<List<long>> FindCustomEmojiDocumentIdsAsync(string originalQuery, HashSet<string> emoticons)
     {
-        var setCollection = mongoDatabase.GetCollection<BsonDocument>("eventflow-stickersetreadmodel");
-        var emojiSetFilter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("Emojis", true),
-            // inputStickerSetAnimatedEmoji is the built-in animated rendering for ordinary
-            // Unicode emoji, not a user-selectable custom-emoji set.
-            Builders<BsonDocument>.Filter.Ne("ShortName", "AnimatedEmojies"));
-        var emojiSets = await setCollection.Find(emojiSetFilter).ToListAsync();
+        var setCollection = mongoDatabase.GetCollection<BsonDocument>(StickerSetStore.CollectionName);
+        var emojiSets = await setCollection.Find(Builders<BsonDocument>.Filter.Eq("Emojis", true))
+            .Project(Builders<BsonDocument>.Projection.Include("ShortName").Include("Slug")
+                .Include("Packs").Include("Keywords"))
+            .ToListAsync();
         var candidateDocumentIds = new SortedSet<long>();
-
         foreach (var setDoc in emojiSets)
         {
+            var name = StickerSetPackReader.ReadShortName(setDoc);
+            if (name.Equals("AnimatedEmojies", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("EmojiAnimations", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("EmojiGenericAnimations", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             AddPackMatches(setDoc, emoticons, candidateDocumentIds);
             AddKeywordMatches(setDoc, originalQuery, emoticons, candidateDocumentIds);
         }
 
-        return await FilterValidCustomEmojiDocumentsAsync(candidateDocumentIds);
-    }
-
-    private async Task<List<long>> FilterValidCustomEmojiDocumentsAsync(IEnumerable<long> candidateDocumentIds)
-    {
-        var ids = candidateDocumentIds.ToList();
-        if (ids.Count == 0)
-        {
-            return [];
-        }
-
-        var documentCollection = mongoDatabase.GetCollection<BsonDocument>("eventflow-documentreadmodel");
-        var filter = Builders<BsonDocument>.Filter.In("DocumentId", ids.Select(x => (BsonValue)new BsonInt64(x)));
-        var docs = await documentCollection.Find(filter).ToListAsync();
-        var validIds = docs
-            .Where(IsValidCustomEmojiDocument)
-            .Select(x => GetInt64(x["DocumentId"]))
-            .ToHashSet();
-
-        return ids.Where(validIds.Contains).ToList();
+        var valid = await CustomEmojiAttributeHelper.LoadAsync(mongoDatabase, candidateDocumentIds);
+        return candidateDocumentIds.Where(valid.ContainsKey).ToList();
     }
 
     private static void AddPackMatches(BsonDocument setDoc, HashSet<string> emoticons, SortedSet<long> documentIds)
@@ -197,27 +185,5 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
                 result = 0;
                 return false;
         }
-    }
-
-    private static bool IsValidCustomEmojiDocument(BsonDocument document)
-    {
-        if (!document.Contains("Attributes2") || document["Attributes2"].IsBsonNull)
-        {
-            return false;
-        }
-
-        return CustomEmojiAttributeHelper.TryGetCustomEmojiAttribute(document, out _) ||
-               CustomEmojiAttributeHelper.TryGetStickerAttributeAsCustomEmoji(document, out _);
-    }
-
-    private static long GetInt64(BsonValue value)
-    {
-        return value.BsonType switch
-        {
-            BsonType.Int64 => value.AsInt64,
-            BsonType.Int32 => value.AsInt32,
-            BsonType.Double => (long)value.AsDouble,
-            _ => 0
-        };
     }
 }

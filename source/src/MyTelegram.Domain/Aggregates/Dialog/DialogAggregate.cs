@@ -199,12 +199,18 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
     /// <summary>
     /// Clears the unread reaction counter, called from messages.readReactions.
     /// </summary>
-    public void ReadUnreadReactions()
+    public void ReadUnreadReactions(List<int>? messageIds = null)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         var ownerUserId = _state.OwnerId;
-        var unreadReactionsCount = 0;
-        Emit(new UnreadReactionsReadEvent(ownerUserId, _state.ToPeer, unreadReactionsCount));
+        var removed = messageIds?.Where(_state.UnreadReactionMessageIds.Contains).Distinct().ToList();
+        if (removed is { Count: 0 })
+        {
+            return;
+        }
+
+        var unreadReactionsCount = removed == null ? 0 : Math.Max(0, _state.UnreadReactionsCount - removed.Count);
+        Emit(new UnreadReactionsReadEvent(ownerUserId, _state.ToPeer, unreadReactionsCount, removed));
     }
 
     public void OutboxMessageHasRead(RequestInfo requestInfo,

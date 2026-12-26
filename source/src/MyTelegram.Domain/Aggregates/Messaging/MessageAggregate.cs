@@ -74,7 +74,13 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
         else if (paid == null)
         {
             reactions = oldReactions.Where(r => r.UserId != senderUserId || r.IsPaid).ToList();
-            reactions.AddRange(senderReactions.Where(r => !r.IsPaid));
+            var previous = oldReactions.Where(r => r.UserId == senderUserId && !r.IsPaid)
+                .ToLookup(r => (r.SendAsChannelId, r.GetReactionKey()));
+            foreach (var reaction in senderReactions.Where(r => !r.IsPaid))
+            {
+                var existing = previous[(reaction.SendAsChannelId, reaction.GetReactionKey())].FirstOrDefault();
+                reactions.Add(existing ?? reaction);
+            }
         }
         else
         {

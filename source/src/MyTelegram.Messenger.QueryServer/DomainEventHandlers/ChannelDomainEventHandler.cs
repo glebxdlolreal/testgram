@@ -773,9 +773,12 @@ public class ChannelDomainEventHandler(
     {
         return NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo, domainEvent.AggregateEvent.ChannelId);
     }
-    public Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelAvailableReactionsChangedEvent> domainEvent, CancellationToken cancellationToken)
+    public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelAvailableReactionsChangedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        return NotifyUpdateChannelAsync(domainEvent.AggregateEvent.RequestInfo, domainEvent.AggregateEvent.ChannelId);
+        var e = domainEvent.AggregateEvent;
+        channelAppService.InvalidateCache(e.ChannelId);
+        await eventBus.PublishAsync(new ChannelCacheInvalidatedEvent(e.ChannelId));
+        await NotifyUpdateChannelAsync(e.RequestInfo, e.ChannelId, bareChannelUpdate: true);
     }
     public Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelJoinRequestUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {

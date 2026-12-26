@@ -102,6 +102,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     public ReactionType ReactionType { get; private set; }
     public List<string>? AvailableReactions { get; private set; }
     public bool AllowCustomReaction { get; private set; }
+    public int? ReactionsLimit { get; private set; }
     public bool PaidReactionsEnabled { get; private set; }
     public bool JoinRequest { get; private set; }
     public long? GuardBotId { get; private set; }
@@ -402,6 +403,11 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         Gigagroup = snapshot.Gigagroup;
         JoinToSend = snapshot.JoinToSend;
         SignatureProfilesEnabled = snapshot.SignatureProfilesEnabled;
+        ReactionType = snapshot.ReactionType;
+        AvailableReactions = snapshot.AvailableReactions;
+        AllowCustomReaction = snapshot.AllowCustomReaction;
+        PaidReactionsEnabled = snapshot.PaidReactionsEnabled;
+        ReactionsLimit = snapshot.ReactionsLimit;
     }
     public void Apply(ChannelTopMessageIdUpdatedEvent aggregateEvent)
     {
@@ -426,6 +432,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
         AvailableReactions = aggregateEvent.AvailableReactions;
         AllowCustomReaction = aggregateEvent.AllowCustom;
         PaidReactionsEnabled = aggregateEvent.PaidEnabled;
+        ReactionsLimit = aggregateEvent.ReactionsLimit ?? ReactionsLimit;
     }
     public void Apply(ChannelJoinRequestUpdatedEvent aggregateEvent)
     {
