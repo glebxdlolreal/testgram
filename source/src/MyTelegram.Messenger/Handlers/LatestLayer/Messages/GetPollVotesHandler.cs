@@ -15,7 +15,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatConverterService chatConverterService,
     IUserConverterService userConverterService, IChannelAppService channelAppService, IPeerHelper peerHelper,
-    IAccessHashHelper2 hashes) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollVotes, MyTelegram.Schema.Messages.IVotesList>
+    IAccessHashHelper2 hashes, IMessageAppService messageAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollVotes, MyTelegram.Schema.Messages.IVotesList>
 {
     protected override async Task<MyTelegram.Schema.Messages.IVotesList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestGetPollVotes obj)
     {
@@ -79,7 +79,8 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         // creator is exempt, since they need the breakdown regardless.
         if (pollReadModel!.CreatorUserId != input.UserId)
         {
-            var ownVotes = await queryProcessor.ProcessAsync(new GetPollAnswerVotersQuery(pollId, input.UserId));
+            var voterId = (await messageAppService.GetDefaultSendAsAsync(input.UserId, peer))?.PeerId ?? input.UserId;
+            var ownVotes = await queryProcessor.ProcessAsync(new GetPollAnswerVotersQuery(pollId, voterId));
             if (ownVotes.Count == 0)
             {
                 RpcErrors.RpcErrors403.PollVoteRequired.ThrowRpcError();
@@ -93,16 +94,10 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         }
 
         int.TryParse(obj.Offset, out var offset);
-        var pollVoterReadModels = await queryProcessor.ProcessAsync(new GetPollVotesQuery(pollId, obj.Option, offset, limit));
-
-        // Offsets count vote documents, not voters: with multiple_choice one voter can own
-        // several, so paging by voter would need a full scan to stay stable.
-        string? nextOffset = null;
-        if (pollVoterReadModels.Count == limit)
-        {
-            nextOffset = (offset + pollVoterReadModels.Count).ToString();
-        }
-
+        offset = Math.Max(offset, 0);
+        var votesPage = await queryProcessor.ProcessAsync(new GetPollVotesQuery(pollId, obj.Option, offset, limit + 1));
+        var voters = votesPage.GroupBy(p => p.VoterPeerId).ToList();
+        var nextOffset = voters.Count > limit ? ((long)offset + limit).ToString() : null;
         var totalCount = await queryProcessor.ProcessAsync(new GetPollVotesCountQuery(pollId, obj.Option));
 
         var result = new TVotesList
@@ -117,16 +112,26 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         };
 
         // One entry per voter: several options collapse into messagePeerVoteMultiple.
-        foreach (var group in pollVoterReadModels.GroupBy(p => p.VoterPeerId))
+        var userIds = new List<long>();
+        var channelIds = new HashSet<long>();
+        foreach (var group in voters.Take(limit))
         {
             var votes = group.ToList();
             var date = votes.Max(p => p.Date);
             if (date == 0)
             {
-                date = DateTime.UtcNow.ToTimestamp();
+                date = messageReadModel.Date;
             }
 
-            var voterPeer = new TPeerUser { UserId = group.Key };
+            var voterPeer = peerHelper.GetPeer(group.Key).ToPeer()!;
+            if (voterPeer is TPeerChannel channel)
+            {
+                channelIds.Add(channel.ChannelId);
+            }
+            else
+            {
+                userIds.Add(group.Key);
+            }
 
             result.Votes.Add(votes.Count == 1
                 ? new TMessagePeerVote
@@ -146,13 +151,21 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
 
         if (peer.PeerType == PeerType.Channel)
         {
-            var channel = await chatConverterService.GetChannelAsync(input, peer.PeerId, true, null);
-            result.Chats.Add(channel);
+            channelIds.Add(peer.PeerId);
         }
 
-        var userIds = pollVoterReadModels.Select(p => p.VoterPeerId).Distinct().ToList();
-        var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
-        result.Users.AddRange(users);
+        if (channelIds.Count > 0)
+        {
+            var ids = channelIds.ToList();
+            var members = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, ids));
+            result.Chats.AddRange(await chatConverterService.GetChannelListAsync(input, ids, members));
+        }
+
+        if (userIds.Count > 0)
+        {
+            result.Users.AddRange(await userConverterService.GetUserListAsync(input, userIds, false, false));
+        }
+
         return result;
     }
 }

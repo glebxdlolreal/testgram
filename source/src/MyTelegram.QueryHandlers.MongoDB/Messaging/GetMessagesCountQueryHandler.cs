@@ -12,8 +12,7 @@ public class GetMessagesCountQueryHandler(
 {
     public async Task<int> ExecuteQueryAsync(GetMessagesCountQuery query, CancellationToken cancellationToken)
     {
-        var messagesQuery = query.Query.SearchMode == MessageSearchMode.Text
-            ? query.Query : query.Query with { OffsetRate = 0 };
+        var messagesQuery = query.Query with { OffsetRate = 0 };
         if (messagesQuery.Tokens?.Count > 0 && messagesQuery.FilterSenderChannelId <= 0)
         {
             var tokenPredicate = GetMessagesQueryHandler.BuildTokenBasePredicate(messagesQuery);

@@ -65,6 +65,7 @@ public static class MessageSearchPipeline
             var sort = new BsonDocument();
             if (query.IsSearchGlobal) sort.Add("Date", -1);
             sort.Add("MessageId", ascending ? 1 : -1);
+            if (query.IsSearchGlobal) sort.Add("OwnerPeerId", -1);
             pipeline = pipeline.Sort(sort);
         }
 

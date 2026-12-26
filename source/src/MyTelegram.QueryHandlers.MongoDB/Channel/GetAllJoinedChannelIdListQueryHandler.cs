@@ -6,7 +6,7 @@ public class
     public async Task<IReadOnlyCollection<long>> ExecuteQueryAsync(GetAllJoinedChannelIdListQuery query,
         CancellationToken cancellationToken)
     {
-        return await store.FindAsync(p => p.UserId == query.SelfUserId,
+        return await store.FindAsync(p => p.UserId == query.SelfUserId && (!query.ActiveOnly || !p.Left && !p.Kicked),
             p => p.ChannelId, cancellationToken: cancellationToken);
     }
 }

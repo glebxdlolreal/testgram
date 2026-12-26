@@ -809,7 +809,7 @@ public sealed class ForumTopicService(
 
         // Compute per-topic unread counters.
         var pollDialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(DialogId.Create(input.UserId, peer).Value));
-        var unreadPollsByTopic = pollDialog?.UnreadPolls?.ToLookup(p => p.TopMsgId);
+        var unreadPollsByTopic = pollDialog?.UnreadPolls?.ToLookup(p => p.TopMsgId ?? 1);
         var topics = new TVector<IForumTopic>();
         var userIds = new HashSet<long>();
         var channelIds = new HashSet<long> { channelId };
@@ -976,42 +976,29 @@ public sealed class ForumTopicService(
         var global = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(userId, PollVoteReadState.GetKey(peer)));
         var readDate = Math.Max(PollVoteReadState.ParseReadDate(readState?.Value), PollVoteReadState.ParseReadDate(global?.Value));
 
-        var pollMessages = await queryProcessor.ProcessAsync(
-            new GetPollMessagesQuery(
-                peer.PeerId,
-                userId,
-                0,
-                0,
-                100,
-                0,
-                0,
-                topicId));
-
-        var pollIds = pollMessages
-            .Where(p => p.PollId.HasValue)
-            .Select(p => p.PollId!.Value)
-            .Distinct()
-            .ToList();
-        if (pollIds.Count == 0)
+        var unread = new HashSet<long>();
+        var offset = 0;
+        while (true)
         {
-            return 0;
+            var messages = await queryProcessor.ProcessAsync(new GetPollMessagesQuery(
+                peer.PeerId, userId, offset, 0, 100, 0, 0, topicId, peer.PeerId));
+            if (messages.Count == 0) break;
+
+            var pollIds = messages.Select(p => p.PollId!.Value).Distinct().ToList();
+            var polls = await queryProcessor.ProcessAsync(new GetPollsQuery(pollIds));
+            var publicPollIds = polls.Where(p => p.PublicVoters && p.CreatorUserId == userId)
+                .Select(p => p.PollId).ToList();
+            if (publicPollIds.Count > 0)
+            {
+                unread.UnionWith(await queryProcessor.ProcessAsync(
+                    new GetPollIdsWithUnreadVotesQuery(publicPollIds, readDate, userId)));
+            }
+
+            if (messages.Count < 100) break;
+            offset = messages.Last().MessageId;
         }
 
-        var polls = await queryProcessor.ProcessAsync(new GetPollsQuery(pollIds));
-        var publicPollIds = polls.Where(p => p.PublicVoters).Select(p => p.PollId).ToHashSet();
-        if (publicPollIds.Count == 0)
-        {
-            return 0;
-        }
-
-        var recentVotes = await queryProcessor.ProcessAsync(
-            new GetPollVotesByPollIdsQuery([.. publicPollIds], readDate));
-
-        return recentVotes
-            .Where(v => v.VoterPeerId != userId)
-            .Select(v => v.PollId)
-            .Distinct()
-            .Count();
+        return unread.Count;
     }
 
     private async Task<int> GetChannelPtsAsync(IChannelReadModel? channelReadModel)

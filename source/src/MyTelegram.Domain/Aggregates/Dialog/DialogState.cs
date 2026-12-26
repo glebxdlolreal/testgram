@@ -274,7 +274,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
 
     public void Apply(PollVotesReadEvent aggregateEvent)
     {
-        UnreadPolls.RemoveAll(p => aggregateEvent.TopMsgId == null || p.TopMsgId == aggregateEvent.TopMsgId);
+        UnreadPolls.RemoveAll(p => p.MatchesTopic(aggregateEvent.TopMsgId));
         UnreadPollVotesCount = aggregateEvent.Remaining;
     }
 
@@ -341,6 +341,15 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     public void Apply(TopMessageIdUpdatedEvent aggregateEvent)
     {
         TopMessageId = aggregateEvent.NewTopMessageId;
+        if (TopMessageId == 0 && aggregateEvent.DeletedThroughId.HasValue)
+        {
+            UnreadCount = 0;
+            UnreadMark = false;
+            if (aggregateEvent.RemoveEmptyDialog)
+            {
+                Pinned = false;
+            }
+        }
     }
 
     public void Apply(UpdateReadChannelInboxEvent aggregateEvent)

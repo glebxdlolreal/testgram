@@ -40,7 +40,7 @@ internal sealed class GetUnreadPollVotesHandler(
         var ids = dialog?.UnreadPolls;
         var limit = obj.Limit > 0 ? Math.Min(obj.Limit, 100) : 20;
         var page = ids == null ? null : PollVoteReadState.Page(ids, obj.TopMsgId, obj.OffsetId,
-            obj.AddOffset, obj.MaxId, obj.MinId, limit);
+            Math.Min(0, obj.AddOffset), obj.MaxId, obj.MinId, ids.Count);
         if (page is { Count: 0 }) return EmptyMessages();
 
         // Old projections only have a timestamp. Scan in bounded batches until the unread page is full.
@@ -56,18 +56,25 @@ internal sealed class GetUnreadPollVotesHandler(
         var unreadMessages = new List<IMessageReadModel>();
         var polls = new Dictionary<long, IPollReadModel>();
         var offset = page == null ? obj.OffsetId : 0;
-        var skip = page == null ? Math.Max(0, obj.AddOffset) : 0;
-        while (unreadMessages.Count < limit)
+        var skip = Math.Max(0, obj.AddOffset);
+        var position = 0;
+        while (unreadMessages.Count < limit && (page == null || position < page.Count))
         {
+            var batchIds = page?.Skip(position).Take(100).ToList();
+            position += batchIds?.Count ?? 0;
             var batch = await queryProcessor.ProcessAsync(new GetPollMessagesQuery(ownerPeerId, input.UserId,
-                offset, 0, 100, obj.MaxId, obj.MinId, obj.TopMsgId, peer.PeerId, page));
-            if (batch.Count == 0) break;
+                offset, 0, 100, obj.MaxId, obj.MinId, obj.TopMsgId, peer.PeerId, batchIds));
+            if (batch.Count == 0)
+            {
+                if (page == null) break;
+                continue;
+            }
             var candidates = await queryProcessor.ProcessAsync(new GetPollsQuery(batch.Select(m => m.PollId!.Value).Distinct().ToList()));
             var eligible = candidates.Where(p => p.PublicVoters && p.CreatorUserId == input.UserId).ToDictionary(p => p.PollId);
             if (page == null && eligible.Count != 0)
             {
-                var votes = await queryProcessor.ProcessAsync(new GetPollVotesByPollIdsQuery([.. eligible.Keys], readDate));
-                var voted = votes.Where(v => v.VoterPeerId != input.UserId).Select(v => v.PollId).ToHashSet();
+                var voted = await queryProcessor.ProcessAsync(
+                    new GetPollIdsWithUnreadVotesQuery([.. eligible.Keys], readDate, input.UserId));
                 eligible = eligible.Where(p => voted.Contains(p.Key)).ToDictionary();
             }
             foreach (var message in batch)
@@ -78,7 +85,8 @@ internal sealed class GetUnreadPollVotesHandler(
                 polls[poll.PollId] = poll;
                 if (unreadMessages.Count == limit) break;
             }
-            if (page != null || batch.Count < 100) break;
+            if (page != null) continue;
+            if (batch.Count < 100) break;
             offset = batch.Last().MessageId;
         }
         if (unreadMessages.Count == 0) return EmptyMessages();
@@ -100,7 +108,11 @@ internal sealed class GetUnreadPollVotesHandler(
         foreach (var poll in polls.Values)
         {
             userIds.UnionWith(poll.Answers.Where(a => a.AddedByPeerId.HasValue).Select(a => a.AddedByPeerId!.Value));
-            userIds.UnionWith((poll.AnswerVoters ?? []).SelectMany(v => v.RecentVoterIds ?? []));
+            foreach (var voterId in (poll.AnswerVoters ?? []).SelectMany(v => v.RecentVoterIds ?? []))
+            {
+                if (peerHelper.GetPeerType(voterId) == PeerType.Channel) channelIds.Add(voterId);
+                else userIds.Add(voterId);
+            }
         }
         var users = await userConverter.GetUserListAsync(input, [.. userIds], false, false);
         var memberships = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, [.. channelIds]));

@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Takeout;
 
@@ -35,6 +36,11 @@ internal sealed class GetDialogsHandler(
 
     protected override async Task<IDialogs> HandleCoreAsync(IRequestInput input, RequestGetDialogs obj)
     {
+        if (obj.FolderId.HasValue && obj.FolderId is not (0 or MyTelegramConsts.ArchiveFolderId))
+        {
+            RpcErrors.RpcErrors400.FolderIdInvalid.ThrowRpcError();
+        }
+
         var userId = input.UserId;
         var offsetPeer = peerHelper.GetPeer(obj.OffsetPeer, userId);
         bool? pinned = null;
@@ -95,6 +101,40 @@ internal sealed class GetDialogsHandler(
             if (dialogs is TDialogsSlice page) await communities.AddDialogsAsync(input, page.Dialogs, page.Chats, page.Users);
         }
 
+        if (obj.Hash != 0)
+        {
+            switch (dialogs)
+            {
+                case TDialogs full when DialogHash(full.Dialogs) == obj.Hash:
+                    return new TDialogsNotModified { Count = full.Dialogs.Count };
+                case TDialogsSlice slice when DialogHash(slice.Dialogs) == obj.Hash:
+                    return new TDialogsNotModified { Count = slice.Count };
+            }
+        }
+
         return dialogs;
+    }
+
+    private static long DialogHash(IEnumerable<IDialog> dialogs)
+    {
+        var hash = 0UL;
+        foreach (var dialog in dialogs)
+        {
+            var id = dialog switch
+            {
+                TDialog chat => chat.Peer.ToPeerId(),
+                TDialogFolder folder => folder.Folder.Id,
+                TDialogCommunity community => community.CommunityId,
+                _ => null
+            };
+            if (!id.HasValue)
+            {
+                return 0;
+            }
+
+            hash = VectorHashHelper.Mix(hash, id.Value);
+        }
+
+        return (long)hash;
     }
 }
