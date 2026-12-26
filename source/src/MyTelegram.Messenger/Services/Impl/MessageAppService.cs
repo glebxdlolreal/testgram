@@ -450,7 +450,7 @@ public class MessageAppService(
         var firstInput = inputs.First();
         var requestInfo = firstInput.RequestInfo;
 
-        await ValidateScheduledMessagesAsync(inputs);
+        inputs = await ResolveScheduledMessagesAsync(inputs);
         var quickReplies = new Dictionary<string, QuickReplyItem>(StringComparer.OrdinalIgnoreCase);
 
         var isMultiNonGroupedBatch = inputs.Count > 1 && !firstInput.IsSendGroupedMessage;
@@ -496,7 +496,7 @@ public class MessageAppService(
         // Save scheduled messages to the schedule queue
         if (scheduledItems.Count > 0)
         {
-            await SaveScheduledMessagesAsync(scheduledItems, requestInfo);
+            await SaveScheduledMessagesAsync(scheduledItems, requestInfo, firstInput.ClearDraft);
         }
 
         // Send immediate messages through command bus
@@ -1172,14 +1172,6 @@ public class MessageAppService(
         views = input.Views ?? views;
 
         var scheduleDate = quickReplyItem != null ? null : scheduleDateOverride ?? input.ScheduleDate;
-        if (scheduleDate.HasValue && !scheduleDateOverride.HasValue &&
-            ScheduledMessageRules.ShouldSendImmediately(scheduleDate.Value, CurrentDate))
-        {
-            // "If the schedule_date is less than 10 seconds in the future, the message will be sent
-            // immediately, generating a normal updateNewMessage/updateNewChannelMessage."
-            // See https://corefork.telegram.org/api/scheduled-messages
-            scheduleDate = null;
-        }
 
         var pts = 0;
         MessageReply? reply = null;
@@ -1474,52 +1466,73 @@ public class MessageAppService(
     /// <c>updateNewScheduledMessage</c> updates it expects.
     /// See https://corefork.telegram.org/api/scheduled-messages
     /// </summary>
-    private async Task SaveScheduledMessagesAsync(List<ScheduledQueueItem> scheduledItems, RequestInfo requestInfo)
+    private async Task SaveScheduledMessagesAsync(List<ScheduledQueueItem> scheduledItems, RequestInfo requestInfo, bool clearDraft)
     {
         var documents = await scheduledMessageStore.SaveAsync(scheduledItems, requestInfo);
+        var toPeer = scheduledItems[0].Item.ToPeer;
+        if (clearDraft && requestInfo.UserId != 0)
+        {
+            var topics = scheduledItems.Select(p => DraftTopic.ForMessage(p.Item)).DistinctBy(t => t.Key).ToList();
+            await commandBus.PublishAsync(new ClearDraftsCommand(DialogId.Create(requestInfo.UserId, toPeer),
+                requestInfo, requestInfo.UserId, toPeer, topics));
+        }
+
         var updates = scheduledMessageStore.BuildNewScheduledUpdates(documents, requestInfo.UserId, requestInfo.Layer);
 
         // Nothing else answers the request: a scheduled message never reaches the send saga, so the
         // domain event handler that normally produces the rpc result never runs.
         if (requestInfo.ReqMsgId != 0)
         {
-            await objectMessageSender.SendRpcMessageToClientAsync(requestInfo, updates);
+            var ids = documents.Select(p => new TUpdateMessageID { RandomId = p.RandomId, Id = p.ScheduledMessageId });
+            await objectMessageSender.SendRpcMessageToClientAsync(requestInfo, new TUpdates
+            {
+                Updates = [.. ids, .. updates.Updates],
+                Users = updates.Users,
+                Chats = updates.Chats,
+                Date = updates.Date,
+                Seq = updates.Seq
+            });
         }
 
         // In a broadcast channel the queue is shared, so every admin allowed to post is notified; the
         // clients key scheduled messages by peer, so the post drops straight into their scheduled view.
         // See https://corefork.telegram.org/api/scheduled-messages
-        var toPeer = scheduledItems[0].Item.ToPeer;
         var audience = await scheduledMessageStore.GetQueueAudienceAsync(toPeer, requestInfo.UserId);
         foreach (var userId in audience)
         {
             await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), updates,
-                excludeAuthKeyId: requestInfo.ReqMsgId != 0 && userId == requestInfo.UserId ? requestInfo.AuthKeyId : null);
+                excludeAuthKeyId: requestInfo.ReqMsgId != 0 && userId == requestInfo.UserId ? requestInfo.PermAuthKeyId : null);
         }
     }
 
     /// <summary>
     /// Validates every scheduling request of the batch before anything is written.
     /// </summary>
-    private async Task ValidateScheduledMessagesAsync(List<SendMessageInput> inputs)
+    private async Task<List<SendMessageInput>> ResolveScheduledMessagesAsync(List<SendMessageInput> inputs)
     {
-        var scheduledInputs = inputs.Where(p => p.ScheduleDate.HasValue).ToList();
-        if (scheduledInputs.Count == 0)
-        {
-            return;
-        }
+        if (inputs.Any(p => p.ScheduleRepeatPeriod.HasValue && !p.ScheduleDate.HasValue))
+            RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
 
-        foreach (var input in scheduledInputs)
+        if (!inputs.Any(p => p.ScheduleDate.HasValue))
+            return inputs;
+
+        var resolved = inputs.ToList();
+        var batches = inputs.Select((item, index) => (item, index))
+            .Where(p => p.item.ScheduleDate.HasValue)
+            .GroupBy(p => new { p.item.SenderUserId, p.item.ToPeer, p.item.ScheduleDate,
+                p.item.ScheduleRepeatPeriod, p.item.IsServerScheduledSuggestedPost });
+        foreach (var batch in batches)
         {
-            if (ScheduledMessageRules.ShouldSendImmediately(input.ScheduleDate!.Value, CurrentDate))
-            {
+            var key = batch.Key;
+            if (await scheduledMessageStore.ShouldQueueAsync(key.SenderUserId, key.ToPeer, key.ScheduleDate!.Value,
+                    key.ScheduleRepeatPeriod, batch.Count(), bypassBotCheck: key.IsServerScheduledSuggestedPost))
                 continue;
-            }
 
-            await scheduledMessageStore.ValidateAsync(input.SenderUserId, input.ToPeer, input.ScheduleDate.Value,
-                input.ScheduleRepeatPeriod, scheduledInputs.Count,
-                bypassBotCheck: input.IsServerScheduledSuggestedPost);
+            foreach (var (item, index) in batch)
+                resolved[index] = item with { ScheduleDate = null };
         }
+
+        return resolved;
     }
 
     private async Task CheckGlobalPrivacySettingsAsync(SendMessageInput input)

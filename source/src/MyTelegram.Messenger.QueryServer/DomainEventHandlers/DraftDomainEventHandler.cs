@@ -72,43 +72,23 @@ public class DraftDomainEventHandler(
             Draft = draftMessageFactory(topic)
         });
 
+        var peers = topics.Select(t => t.SavedPeerId).OfType<Peer>().Append(peer).ToList();
+        var userIds = peers.Where(p => p.PeerType is PeerType.User or PeerType.Self)
+            .Select(p => p.PeerId).Distinct().ToList();
+        var channelIds = peers.Where(p => p.PeerType == PeerType.Channel).Select(p => p.PeerId).Distinct().ToList();
         var updates = new TUpdates
         {
             Updates = [.. draftUpdates],
-            Users = [.. await GetUsersAsync(peer)],
-            Chats = [.. await GetChatsAsync(peer)],
+            Users = userIds.Count > 0 ? [.. await userConverterService.GetUserListAsync(requestInfo, userIds)] : [],
+            Chats = channelIds.Count > 0 ? [.. await chatConverterService.GetChannelListAsync(requestInfo, channelIds)] : [],
             Date = DateTime.UtcNow.ToTimestamp()
         };
 
         // Not IObjectMessageSender directly: this goes through the base so the update is persisted with
         // a globalSeqNo and a session that was offline still gets it from updates.getDifference.
         // updateDraftMessage carries no pts, so there is no pts to advance.
-        //
-        // The originating session is excluded: it already applied the draft locally, and an echo back
-        // rewrites the text the user is typing (Android posts newDraftReceived for it).
         await PushMessageToPeerAsync(new Peer(PeerType.User, ownerPeerId),
             updates,
-            excludeAuthKeyId: requestInfo.PermAuthKeyId);
-    }
-
-    /// <summary>
-    /// The peer of the draft has to travel with the update: TDLib repairs a draft for a dialog it does
-    /// not know by calling <c>messages.getPeerDialogs</c>, but only when it has read access to the peer
-    /// (<c>MessagesManager::on_update_dialog_draft_message</c>) — that is, only when it knows the user
-    /// or the chat. Typing into a chat with no history is exactly that case.
-    /// </summary>
-    private async Task<List<TUser>> GetUsersAsync(Peer peer)
-    {
-        // PeerType.Self is the Saved Messages chat: still a user, and its own draft.
-        return peer.PeerType is PeerType.User or PeerType.Self
-            ? await userConverterService.GetUserListAsync(RequestInfo.Empty, [peer.PeerId])
-            : [];
-    }
-
-    private async Task<List<IChat>> GetChatsAsync(Peer peer)
-    {
-        return peer.PeerType == PeerType.Channel
-            ? await chatConverterService.GetChannelListAsync(RequestInfo.Empty, [peer.PeerId])
-            : [];
+            excludeAuthKeyId: requestInfo.PermAuthKeyId == 0 ? null : requestInfo.PermAuthKeyId);
     }
 }

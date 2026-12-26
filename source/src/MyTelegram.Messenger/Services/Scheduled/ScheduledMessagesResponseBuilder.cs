@@ -1,4 +1,4 @@
-using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services.Hashing;
 
 namespace MyTelegram.Messenger.Services.Scheduled;
 
@@ -54,14 +54,14 @@ public class ScheduledMessagesResponseBuilder(
 
     public static long CalcHash(IReadOnlyList<ScheduledMessageDocument> documents)
     {
-        var hash = 0L;
+        var hash = 0UL;
         foreach (var document in documents)
         {
-            hash = MessageSearchMongoHelper.CalcHash(hash, document.ScheduledMessageId);
-            hash = MessageSearchMongoHelper.CalcHash(hash, document.EditDate ?? 0);
-            hash = MessageSearchMongoHelper.CalcHash(hash, document.ScheduleDate);
+            hash = VectorHashHelper.Mix(hash, document.ScheduledMessageId);
+            hash = VectorHashHelper.Mix(hash, document.EditDate ?? 0);
+            hash = VectorHashHelper.Mix(hash, document.ScheduleDate);
         }
 
-        return hash;
+        return (long)hash;
     }
 }

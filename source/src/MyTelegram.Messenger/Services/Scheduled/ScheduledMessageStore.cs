@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
+using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Services.Scheduled;
 
@@ -133,17 +134,51 @@ public class ScheduledMessageStore(
         return documents;
     }
 
-    public Task ReplaceAsync(ScheduledMessageDocument document)
+    public async Task<ScheduledMessageClaim> ClaimForUpdateAsync(IReadOnlyList<ScheduledMessageDocument> documents)
     {
-        return Collection.ReplaceOneAsync(
-            Builders<ScheduledMessageDocument>.Filter.Eq(p => p.Id, document.Id),
-            document,
-            new ReplaceOptions { IsUpsert = true });
+        var filter = Builders<ScheduledMessageDocument>.Filter;
+        var ids = documents.Select(p => p.Id).Distinct().ToList();
+        var claimed = await ClaimAsync(filter.In(p => p.Id, ids) & ReadableFilter() & AvailableFilter(),
+            ids.Count, 60, default);
+        var claim = new ScheduledMessageClaim(claimed, () => claimed.Count == 0
+            ? Task.CompletedTask
+            : Collection.UpdateManyAsync(ClaimFilter(claimed),
+                Builders<ScheduledMessageDocument>.Update.Set(p => p.ClaimedUntil, null)));
+        if (claimed.Count != ids.Count)
+        {
+            await claim.DisposeAsync();
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
+
+        return claim;
     }
 
-    public Task DeleteAsync(IEnumerable<string> documentIds)
+    private static FilterDefinition<ScheduledMessageDocument> ClaimFilter(IEnumerable<ScheduledMessageDocument> documents)
     {
-        return Collection.DeleteManyAsync(Builders<ScheduledMessageDocument>.Filter.In(p => p.Id, documentIds));
+        var filter = Builders<ScheduledMessageDocument>.Filter;
+        return filter.Or(documents.GroupBy(p => p.ClaimedUntil).Select(group =>
+            filter.In(p => p.Id, group.Select(d => d.Id)) & filter.Eq(p => p.ClaimedUntil, group.Key)));
+    }
+
+    public async Task ReplaceAsync(ScheduledMessageDocument document)
+    {
+        if (document.ClaimedUntil == null)
+        {
+            await Collection.InsertOneAsync(document);
+            return;
+        }
+
+        var result = await Collection.ReplaceOneAsync(ClaimFilter([document]), document);
+        if (result.MatchedCount == 0)
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+    }
+
+    public async Task DeleteAsync(IReadOnlyList<ScheduledMessageDocument> documents)
+    {
+        if (documents.Count == 0) return;
+        var result = await Collection.DeleteManyAsync(ClaimFilter(documents));
+        if (result.DeletedCount != documents.Count)
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
     }
 
     public Task<List<ScheduledMessageDocument>> ClaimDueAsync(int now, int limit, int leaseSeconds,
@@ -210,7 +245,7 @@ public class ScheduledMessageStore(
     public Task ReleaseAsync(ScheduledMessageDocument document, int nextAttemptDate)
     {
         return Collection.UpdateOneAsync(
-            Builders<ScheduledMessageDocument>.Filter.Eq(p => p.Id, document.Id),
+            ClaimFilter([document]),
             Builders<ScheduledMessageDocument>.Update
                 .Set(p => p.ClaimedUntil, null)
                 .Set(p => p.Attempts, document.Attempts + 1)
@@ -333,13 +368,17 @@ public class ScheduledMessageStore(
             noForwards: item.NoForwards,
             fromScheduled: true)
         {
+            ViaBotId = item.ViaBotId,
+            ViaBusinessBotId = item.ViaBusinessBotId,
+            BotInlineId = item.BotInlineId,
+            GuestInlineId = item.GuestInlineId,
             RichMessage = item.RichMessage,
             PaidSuggestedPostStars = item.PaidSuggestedPostStars,
             PaidSuggestedPostTon = item.PaidSuggestedPostTon
         };
     }
 
-    public async Task ValidateAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
+    public async Task<bool> ShouldQueueAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
         bool bypassBotCheck = false)
     {
         var now = DateTime.UtcNow.ToTimestamp();
@@ -369,12 +408,23 @@ public class ScheduledMessageStore(
             await privacyAppService.ApplyPrivacyAsync(senderUserId, toPeer.PeerId,
                 _ => RpcErrors.RpcErrors400.ScheduleStatusPrivate.ThrowRpcError(),
                 PrivacyType.StatusTimestamp);
+
+            var since = DateTime.UtcNow.AddSeconds(-UserStatusCacheAppService.OnlineWindowSeconds);
+            if (await mongoDatabase.GetCollection<UserStatusMongoModel>("user_status")
+                    .Find(p => p.UserId == toPeer.PeerId && p.Online && p.LastOnline > since).AnyAsync())
+                return false;
+        }
+        else if (ScheduledMessageRules.ShouldSendImmediately(scheduleDate, now))
+        {
+            return false;
         }
 
-        if (await CountAsync(toPeer, senderUserId) + batchSize > ScheduledMessageRules.MaxQueuedMessagesPerPeer)
+        if (batchSize > 0 && await CountAsync(toPeer, senderUserId) + batchSize > ScheduledMessageRules.MaxQueuedMessagesPerPeer)
         {
             RpcErrors.RpcErrors400.ScheduleTooMuch.ThrowRpcError();
         }
+
+        return true;
     }
 
     private static ScheduledMessageDocument CreateDocument(ScheduledQueueItem queueItem, RequestInfo requestInfo)
@@ -430,12 +480,16 @@ public class ScheduledMessageStore(
         return Builders<ScheduledMessageDocument>.Filter.Exists(p => p.Item);
     }
 
+    private static FilterDefinition<ScheduledMessageDocument> AvailableFilter()
+    {
+        var filter = Builders<ScheduledMessageDocument>.Filter;
+        return filter.Eq(p => p.ClaimedUntil, null) | filter.Lt(p => p.ClaimedUntil, DateTime.UtcNow);
+    }
+
     private static FilterDefinition<ScheduledMessageDocument> NotClaimedFilter(int now)
     {
         return Builders<ScheduledMessageDocument>.Filter.And(
-            Builders<ScheduledMessageDocument>.Filter.Or(
-                Builders<ScheduledMessageDocument>.Filter.Eq(p => p.ClaimedUntil, null),
-                Builders<ScheduledMessageDocument>.Filter.Lt(p => p.ClaimedUntil, DateTime.UtcNow)),
+            AvailableFilter(),
             Builders<ScheduledMessageDocument>.Filter.Or(
                 Builders<ScheduledMessageDocument>.Filter.Eq(p => p.NextAttemptDate, null),
                 Builders<ScheduledMessageDocument>.Filter.Lte(p => p.NextAttemptDate, now)));
@@ -447,7 +501,8 @@ public class ScheduledMessageStore(
         var claimed = new List<ScheduledMessageDocument>();
         var options = new FindOneAndUpdateOptions<ScheduledMessageDocument>
         {
-            Sort = Builders<ScheduledMessageDocument>.Sort.Ascending(p => p.ScheduleDate),
+            Sort = Builders<ScheduledMessageDocument>.Sort.Ascending(p => p.ScheduleDate)
+                .Ascending(p => p.ScheduledMessageId),
             ReturnDocument = ReturnDocument.After
         };
 

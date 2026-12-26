@@ -17,7 +17,7 @@ internal sealed class ClearAllDraftsHandler(IQueryProcessor queryProcessor, ICom
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestClearAllDrafts obj)
     {
         var drafts = await queryProcessor.ProcessAsync(new GetAllDraftQuery(input.UserId));
-        var requestInfo = input.ToRequestInfo();
+        var requestInfo = input.ToRequestInfo() with { PermAuthKeyId = 0 };
 
         // Grouped by dialog, one command each: a request command is deduplicated by the request's
         // msg_id alone, so a second command for the same dialog would be skipped and that draft would
@@ -31,7 +31,7 @@ internal sealed class ClearAllDraftsHandler(IQueryProcessor queryProcessor, ICom
             var peer = dialogDrafts.First().Peer;
             var topics = dialogDrafts
                 .Select(p => new DraftTopic(p.Draft?.TopMsgId, p.Draft?.SavedPeerId))
-                .Distinct()
+                .DistinctBy(t => t.Key)
                 .ToList();
 
             var command = new ClearDraftsCommand(DialogId.Create(input.UserId, peer),
