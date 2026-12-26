@@ -506,14 +506,15 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
         Emit(new DialogTtlPeriodUpdatedEvent(requestInfo, ownerId, toPeer, ttlPeriod));
     }
 
-    public void UpdateDialogTopMessageId(int newTopMessageId)
+    public void UpdateDialogTopMessageId(int newTopMessageId, bool removeEmptyDialog = false, int? deletedThroughId = null)
     {
         // History deletion can outlive either participant's dialog.
-        if (IsNew || _state.TopMessageId == newTopMessageId)
+        if (IsNew || (deletedThroughId.HasValue && _state.TopMessageId > deletedThroughId.Value) ||
+            (_state.TopMessageId == newTopMessageId && !removeEmptyDialog))
         {
             return;
         }
-        Emit(new TopMessageIdUpdatedEvent(_state.OwnerId, _state.ToPeer, newTopMessageId));
+        Emit(new TopMessageIdUpdatedEvent(_state.OwnerId, _state.ToPeer, newTopMessageId, removeEmptyDialog, deletedThroughId));
     }
     protected override Task<DialogSnapshot> CreateSnapshotAsync(CancellationToken cancellationToken)
     {

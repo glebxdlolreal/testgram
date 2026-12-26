@@ -299,12 +299,10 @@ public class DialogReadModel : IDialogReadModel,
         Id = domainEvent.AggregateIdentity.Value;
 
         ReadOutboxMaxId = domainEvent.AggregateEvent.MaxMessageId;
-        if (TopMessage < ReadOutboxMaxId)
+        if (!IsDeleted && TopMessage < ReadOutboxMaxId)
         {
             TopMessage = ReadOutboxMaxId;
         }
-
-        IsDeleted = false;
 
         return Task.CompletedTask;
     }
@@ -370,6 +368,7 @@ public class DialogReadModel : IDialogReadModel,
         CancellationToken cancellationToken)
     {
         Id = domainEvent.AggregateIdentity.Value;
+        IsDeleted = false;
         TopMessage = domainEvent.AggregateEvent.MessageId;
         //OwnerId = domainEvent.AggregateEvent.OwnerPeerId;
         //TopMessage = domainEvent.AggregateEvent.MessageId;
@@ -418,8 +417,7 @@ public class DialogReadModel : IDialogReadModel,
     {
         Id = DialogId.Create(domainEvent.AggregateEvent.RequestInfo.UserId,
             domainEvent.AggregateEvent.OutboxMessageItem.ToPeer).Value;
-        TopMessage = domainEvent.AggregateEvent.OutboxMessageItem.MessageId;
-
+        IsDeleted = false;
         TopMessage = domainEvent.AggregateEvent.OutboxMessageItem.MessageId;
         OwnerId = domainEvent.AggregateEvent.RequestInfo.UserId;
 
@@ -440,6 +438,7 @@ public class DialogReadModel : IDialogReadModel,
         Id = DialogId.Create(domainEvent.AggregateEvent.InboxMessageItem.OwnerPeer.PeerId,
             domainEvent.AggregateEvent.InboxMessageItem.ToPeer).Value;
 
+        IsDeleted = false;
         TopMessage = domainEvent.AggregateEvent.InboxMessageItem.MessageId;
         OwnerId = domainEvent.AggregateEvent.InboxMessageItem.OwnerPeer.PeerId;
 
@@ -461,6 +460,7 @@ public class DialogReadModel : IDialogReadModel,
             domainEvent.AggregateEvent.MessageItem.ToPeer).Value;
 
         Pts = domainEvent.AggregateEvent.MessageItem.Pts;
+        IsDeleted = false;
         TopMessage = domainEvent.AggregateEvent.MessageItem.MessageId;
 
         return Task.CompletedTask;
@@ -492,7 +492,24 @@ public class DialogReadModel : IDialogReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<DialogAggregate, DialogId, TopMessageIdUpdatedEvent> domainEvent, CancellationToken cancellationToken)
     {
-        TopMessage = domainEvent.AggregateEvent.NewTopMessageId;
+        var update = domainEvent.AggregateEvent;
+        if (update.DeletedThroughId.HasValue && TopMessage > update.DeletedThroughId.Value)
+        {
+            return Task.CompletedTask;
+        }
+
+        TopMessage = update.NewTopMessageId;
+        if (TopMessage == 0 && update.DeletedThroughId.HasValue)
+        {
+            UnreadCount = 0;
+            UnreadMark = false;
+            if (update.RemoveEmptyDialog)
+            {
+                IsDeleted = true;
+                Pinned = false;
+                PinnedOrder = 0;
+            }
+        }
 
         return Task.CompletedTask;
     }
