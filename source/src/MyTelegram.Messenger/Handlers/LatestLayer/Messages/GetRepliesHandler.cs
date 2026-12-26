@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Hashing;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -29,6 +30,7 @@ internal sealed class GetRepliesHandler(
     protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, RequestGetReplies obj)
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
+        var generalForumTopic = false;
 
         if (peer.PeerType == PeerType.User)
             await Services.Ai.AiMessageAccess.ResolvePeerAsync(input, obj.Peer, peerHelper, hashes, contexts);
@@ -60,13 +62,15 @@ internal sealed class GetRepliesHandler(
             {
                 return null!;
             }
+
+            generalForumTopic = channelReadModel!.Forum && obj.MsgId == ForumTopicHelper.GeneralTopicId;
         }
 
         // The read-model store only applies a Mongo limit when it is > 0, so limit=0 or a negative
         // value meant "no limit at all" and returned the whole thread in one response.
         var limit = obj.Limit is <= 0 or > MaxRepliesLimit ? MaxRepliesLimit : obj.Limit;
 
-        var generalBotTopic = peer.PeerType == PeerType.User && obj.MsgId == 1 &&
+        var generalBotTopic = peer.PeerType == PeerType.User && obj.MsgId == ForumTopicHelper.GeneralTopicId &&
             (peerHelper.IsBotUser(input.UserId) || peerHelper.IsBotUser(peer.PeerId));
         if (generalBotTopic) await forums.GetAsync(input, obj.Peer);
         var getMessageOutput = await messageAppService.GetRepliesAsync(new GetRepliesInput
@@ -74,7 +78,7 @@ internal sealed class GetRepliesHandler(
             ReplyToMsgId = obj.MsgId,
             OwnerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId,
             Peer = peer.PeerType is PeerType.User or PeerType.Chat ? peer : null,
-            GeneralBotTopic = generalBotTopic,
+            GeneralBotTopic = generalBotTopic || generalForumTopic,
             AddOffset = obj.AddOffset,
             Limit = limit,
             OffsetId = obj.OffsetId,

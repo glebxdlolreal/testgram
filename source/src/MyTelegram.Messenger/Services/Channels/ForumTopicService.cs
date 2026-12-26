@@ -45,7 +45,9 @@ public interface IForumTopicService
         int offsetDate,
         int offsetId,
         int offsetTopic,
-        int limit);
+        int limit,
+        long? iconEmojiId = null,
+        bool? closed = null);
 
     Task<IForumTopics> GetForumTopicsByIdAsync(
         IRequestInput input,
@@ -363,7 +365,9 @@ public sealed class ForumTopicService(
         int offsetDate,
         int offsetId,
         int offsetTopic,
-        int limit)
+        int limit,
+        long? iconEmojiId = null,
+        bool? closed = null)
     {
         var channelReadModel = await channelAppService.GetAsync((long?)channelId);
         if (channelReadModel == null || channelReadModel.IsDeleted)
@@ -392,31 +396,48 @@ public sealed class ForumTopicService(
             filter &= filterBuilder.Regex("Title", new BsonRegularExpression(Regex.Escape(trimmedQuery), "i"));
         }
 
-        if (offsetDate > 0)
+        if (iconEmojiId.HasValue)
         {
-            filter &= filterBuilder.Lt("Date", offsetDate);
+            filter &= filterBuilder.Eq("IconEmojiId", iconEmojiId.Value);
         }
 
-        if (offsetTopic > 0)
+        if (closed.HasValue)
         {
-            filter &= filterBuilder.Lt("TopicId", offsetTopic);
+            filter &= closed.Value ? filterBuilder.Eq("Closed", true) : filterBuilder.Ne("Closed", true);
         }
 
-        if (offsetId > 0)
-        {
-            filter &= filterBuilder.Lt("TopMessageId", offsetId);
-        }
+        var topics = await ResolveTopicActivityAsync(channelId, await topicsCol.Find(filter).ToListAsync());
+        var ordered = topics.OrderByDescending(t => t.Pinned)
+            .ThenByDescending(t => t.PinOrder)
+            .ThenByDescending(t => t.LastDate)
+            .ThenByDescending(t => t.LastId)
+            .ThenByDescending(t => t.TopicId)
+            .ToList();
 
-        var count = (int)await topicsCol.CountDocumentsAsync(filter);
         var effectiveLimit = limit > 0 ? Math.Min(limit, MaxLimit) : MaxLimit;
-        var sort = Builders<BsonDocument>.Sort
-            .Descending("Pinned")
-            .Descending("PinOrder")
-            .Descending("Date")
-            .Descending("TopicId");
+        var page = AfterOffset(ordered, offsetDate, offsetId, offsetTopic).Take(effectiveLimit).ToList();
+        return await BuildForumTopicsResponseAsync(input, channelReadModel, page, ordered.Count);
+    }
 
-        var topicDocs = await topicsCol.Find(filter).Sort(sort).Limit(effectiveLimit).ToListAsync();
-        return await BuildForumTopicsResponseAsync(input, channelReadModel, topicDocs, count);
+    private static IEnumerable<TopicActivity> AfterOffset(List<TopicActivity> topics, int date, int id, int topicId)
+    {
+        if (date <= 0 && id <= 0 && topicId <= 0) return topics;
+
+        var index = topics.FindIndex(t => t.TopicId == topicId);
+        if (index >= 0)
+        {
+            var anchor = topics[index];
+            if (anchor.Pinned || ((date <= 0 || anchor.LastDate == date) && (id <= 0 || anchor.LastId == id)))
+                return topics.Skip(index + 1);
+        }
+
+        return topics.Where(t =>
+        {
+            if (t.TopicId == topicId || (t.Pinned && (topicId > 0 || id > 0))) return false;
+            if (date > 0 && t.LastDate != date) return t.LastDate < date;
+            if (id > 0 && t.LastId != id) return t.LastId < id;
+            return topicId > 0 && t.TopicId < topicId;
+        });
     }
 
     public async Task<IForumTopics> GetForumTopicsByIdAsync(
@@ -443,7 +464,7 @@ public sealed class ForumTopicService(
             return new TForumTopics
             {
                 Count = 0,
-                OrderByCreateDate = true,
+                OrderByCreateDate = false,
                 Topics = new TVector<IForumTopic>(),
                 Messages = new TVector<IMessage>(),
                 Chats = new TVector<IChat>(),
@@ -469,7 +490,8 @@ public sealed class ForumTopicService(
             }
         }
 
-        return await BuildForumTopicsResponseAsync(input, channelReadModel, orderedDocs, orderedDocs.Count);
+        var topics = await ResolveTopicActivityAsync(channelId, orderedDocs);
+        return await BuildForumTopicsResponseAsync(input, channelReadModel, topics, topics.Count);
     }
 
     public async Task<IAffectedHistory> DeleteTopicHistoryAsync(
@@ -778,12 +800,12 @@ public sealed class ForumTopicService(
     private async Task<IForumTopics> BuildForumTopicsResponseAsync(
         IRequestInput input,
         IChannelReadModel channelReadModel,
-        List<BsonDocument> topicDocs,
+        List<TopicActivity> page,
         int totalCount)
     {
         var channelId = channelReadModel.ChannelId;
         var peer = new Peer(PeerType.Channel, channelId);
-        var topicIds = topicDocs.Select(ForumTopicHelper.GetTopicId).Distinct().ToList();
+        var topicIds = page.Select(t => t.TopicId).Distinct().ToList();
 
         var mentionCounts = await mentionReadStateService.GetTopicMentionCountsAsync(input.UserId, peer)
             ?? new Dictionary<int, int>();
@@ -799,10 +821,7 @@ public sealed class ForumTopicService(
             topicIds.Select(id => (channelId, id)).ToList())
             ?? new Dictionary<string, ThreadReadStateDocument>();
 
-        // Resolve actual latest message ID per topic in a single batch query against eventflow-messagereadmodel.
-        var resolvedTopMsgIds = await ResolveLatestTopMessageIdsAsync(channelId, topicDocs);
-
-        var topMessageIdList = resolvedTopMsgIds.Values.Where(id => id > 0).Distinct().ToList();
+        var topMessageIdList = page.Select(t => t.LastId).Where(id => id > 0).Distinct().ToList();
         IReadOnlyCollection<IMessageReadModel> topMessageReadModels = topMessageIdList.Count > 0
             ? (await queryProcessor.ProcessAsync(new GetMessagesByOwnerAndMessageIdListQuery(channelId, topMessageIdList)) ?? [])
             : [];
@@ -814,9 +833,10 @@ public sealed class ForumTopicService(
         var userIds = new HashSet<long>();
         var channelIds = new HashSet<long> { channelId };
 
-        foreach (var doc in topicDocs)
+        foreach (var topic in page)
         {
-            var topicId = ForumTopicHelper.GetTopicId(doc);
+            var doc = topic.Document;
+            var topicId = topic.TopicId;
             var creatorId = ForumTopicHelper.GetCreatorId(doc);
             if (creatorId > 0)
             {
@@ -826,7 +846,8 @@ public sealed class ForumTopicService(
             readStates.TryGetValue(IThreadReadStateService.Key(channelId, topicId), out var readState);
             var readInboxMaxId = readState?.ReadInboxMaxId ?? 0;
             var readOutboxMaxId = readState?.ReadOutboxMaxId ?? 0;
-            var unreadCount = await threadReadStateService.GetUnreadCountAsync(channelId, topicId, readInboxMaxId, input.UserId);
+            var unreadCount = await threadReadStateService.GetUnreadCountAsync(channelId, topicId, readInboxMaxId,
+                input.UserId, channelReadModel.Forum && topicId == ForumTopicHelper.GeneralTopicId);
             var unreadReactionsCount = await CountUnreadReactionsInTopicAsync(input.UserId, peer, topicId);
             var unreadPollVotesCount = unreadPollsByTopic != null
                 ? unreadPollsByTopic[topicId].Count()
@@ -834,12 +855,9 @@ public sealed class ForumTopicService(
 
             mentionCounts.TryGetValue(topicId, out var unreadMentionsCount);
             topicDrafts.TryGetValue(topicId, out var draft);
-            var effectiveTopMsgId = resolvedTopMsgIds.TryGetValue(topicId, out var topId)
-                ? topId
-                : ForumTopicHelper.GetTopMessageId(doc);
 
             var counters = new ForumTopicCounters(
-                TopMessageId: effectiveTopMsgId,
+                TopMessageId: topic.LastId,
                 ReadInboxMaxId: readInboxMaxId,
                 ReadOutboxMaxId: readOutboxMaxId,
                 UnreadCount: unreadCount,
@@ -897,55 +915,47 @@ public sealed class ForumTopicService(
         };
     }
 
-    private async Task<Dictionary<int, int>> ResolveLatestTopMessageIdsAsync(long channelId, List<BsonDocument> topicDocs)
+    private sealed record TopicActivity(BsonDocument Document, int TopicId, int LastId, int LastDate)
     {
-        var result = new Dictionary<int, int>();
-        if (topicDocs.Count == 0)
-        {
-            return result;
-        }
+        public bool Pinned => ForumTopicHelper.GetBoolean(Document, "Pinned", false);
+        public int PinOrder => Pinned ? ForumTopicHelper.GetInt32(Document, "PinOrder", 0) : 0;
+    }
 
-        var topicIds = topicDocs.Select(ForumTopicHelper.GetTopicId).Distinct().ToList();
-        foreach (var doc in topicDocs)
+    private async Task<List<TopicActivity>> ResolveTopicActivityAsync(long channelId, List<BsonDocument> documents)
+    {
+        if (documents.Count == 0) return [];
+
+        var topicIds = documents.Select(ForumTopicHelper.GetTopicId).ToHashSet();
+        var filter = Builders<BsonDocument>.Filter;
+        var roots = filter.In("TopMsgId", topicIds);
+        if (topicIds.Contains(ForumTopicHelper.GeneralTopicId))
+            roots |= ForumTopicHelper.GeneralMessages();
+
+        var latest = await mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel")
+            .Aggregate()
+            .Match(filter.Eq("OwnerPeerId", channelId) & roots)
+            .Sort(Builders<BsonDocument>.Sort.Ascending("TopMsgId").Ascending("MessageId"))
+            .Group(new BsonDocument
+            {
+                { "_id", "$TopMsgId" },
+                { "MessageId", new BsonDocument("$last", "$MessageId") },
+                { "Date", new BsonDocument("$last", "$Date") }
+            })
+            .ToListAsync();
+
+        var byTopic = latest.GroupBy(row =>
+        {
+            var root = ForumTopicHelper.GetInt32(row, "_id", ForumTopicHelper.GeneralTopicId);
+            return topicIds.Contains(root) ? root : ForumTopicHelper.GeneralTopicId;
+        }).ToDictionary(group => group.Key, group => group.MaxBy(row => row["MessageId"].ToInt32())!);
+        return documents.Select(doc =>
         {
             var topicId = ForumTopicHelper.GetTopicId(doc);
-            result[topicId] = ForumTopicHelper.GetTopMessageId(doc);
-        }
-
-        var messagesCol = mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel");
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("OwnerPeerId", channelId),
-            Builders<BsonDocument>.Filter.Or(
-                Builders<BsonDocument>.Filter.In("TopMsgId", topicIds),
-                Builders<BsonDocument>.Filter.In("MessageId", topicIds)
-            )
-        );
-
-        var projection = Builders<BsonDocument>.Projection
-            .Include("MessageId")
-            .Include("TopMsgId");
-
-        var msgDocs = await messagesCol.Find(filter).Project(projection).ToListAsync();
-        foreach (var msgDoc in msgDocs)
-        {
-            var msgId = ForumTopicHelper.GetInt32(msgDoc, "MessageId", 0);
-            if (msgId <= 0)
-            {
-                continue;
-            }
-
-            var topMsgId = ForumTopicHelper.GetInt32(msgDoc, "TopMsgId", 0);
-            var targetTopicId = topMsgId > 0 && result.ContainsKey(topMsgId)
-                ? topMsgId
-                : result.ContainsKey(msgId) ? msgId : 0;
-
-            if (targetTopicId > 0 && msgId > result[targetTopicId])
-            {
-                result[targetTopicId] = msgId;
-            }
-        }
-
-        return result;
+            var date = ForumTopicHelper.GetInt32(doc, "Date", 0);
+            return byTopic.TryGetValue(topicId, out var last)
+                ? new TopicActivity(doc, topicId, last["MessageId"].ToInt32(), ForumTopicHelper.GetInt32(last, "Date", date))
+                : new TopicActivity(doc, topicId, ForumTopicHelper.GetTopMessageId(doc), date);
+        }).ToList();
     }
 
     private async Task<int> CountUnreadReactionsInTopicAsync(long userId, Peer peer, int topicId)

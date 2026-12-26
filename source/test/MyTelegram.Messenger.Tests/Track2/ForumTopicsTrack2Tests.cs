@@ -11,6 +11,7 @@ using MyTelegram.Domain.Shared;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services;
 using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Discussion;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -91,6 +92,39 @@ public sealed class ForumTopicsTrack2Tests
 
         Unwrap<TUpdates>(await new MyTelegram.Messenger.Handlers.LatestLayer.Messages.ReorderPinnedForumTopicsHandler(svc.Object)
             .HandleAsync(MakeInput(), new MyTelegram.Schema.Messages.RequestReorderPinnedForumTopics { Peer = peer, Order = [10, 1], Force = true }));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task ClosedTopic_AllowsManagersAndCreatorsButRejectsOtherMembers()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const int topicId = 42;
+        const long owner = UserId + 1, author = UserId + 2, manager = UserId + 3, admin = UserId + 4;
+        await mongo.Database.GetCollection<BsonDocument>("forum_topics").InsertOneAsync(new BsonDocument
+        {
+            ["ChannelId"] = ChannelIdValue, ["TopicId"] = topicId, ["CreatorId"] = author, ["Closed"] = true
+        });
+        var channel = new Mock<IChannelReadModel>();
+        channel.SetupGet(c => c.ChannelId).Returns(ChannelIdValue);
+        channel.SetupGet(c => c.Forum).Returns(true);
+        channel.SetupGet(c => c.CreatorId).Returns(owner);
+        channel.SetupGet(c => c.AdminList).Returns(new List<ChatAdmin>
+        {
+            new(owner, false, manager, new ChatAdminRights { ManageTopics = true }, ""),
+            new(owner, false, admin, new ChatAdminRights(), "")
+        });
+
+        Task<int?> Resolve(long id) => ForumTopicHelper.ResolveTopicForSendAsync(mongo.Database,
+            Mock.Of<IQueryProcessor>(), channel.Object, new TInputReplyToMessage { ReplyToMsgId = topicId }, id);
+
+        foreach (var id in new[] { owner, author, manager })
+            (await Resolve(id)).ShouldBe(topicId);
+
+        foreach (var id in new[] { UserId, admin })
+        {
+            var error = await Should.ThrowAsync<RpcException>(() => Resolve(id));
+            error.RpcError.Message.ShouldBe("TOPIC_CLOSED");
+        }
     }
 
     [RequiresMongoDbFact]

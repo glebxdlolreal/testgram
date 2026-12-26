@@ -54,14 +54,14 @@ public interface IThreadReadStateService
     Task<bool> SetOutboxAsync(long userId, long channelId, int topMsgId, int readMaxId);
 
     /// <summary>Number of messages in the thread above <paramref name="readInboxMaxId"/> not sent by the user.</summary>
-    Task<int> GetUnreadCountAsync(long channelId, int topMsgId, int readInboxMaxId, long selfUserId);
+    Task<int> GetUnreadCountAsync(long channelId, int topMsgId, int readInboxMaxId, long selfUserId, bool generalTopic = false);
 
     /// <summary>
     /// Advances the outbox pointer of everyone whose messages in the thread were just read by
     /// <paramref name="readerUserId"/>, and returns the users whose pointer actually moved so the
     /// caller can push updateReadChannelDiscussionOutbox to them.
     /// </summary>
-    Task<IReadOnlyCollection<long>> MarkOutboxReadAsync(long channelId, int topMsgId, int readMaxId, long readerUserId);
+    Task<IReadOnlyCollection<long>> MarkOutboxReadAsync(long channelId, int topMsgId, int readMaxId, long readerUserId, bool generalTopic = false);
 
     static string Key(long channelId, int topMsgId) => $"{channelId}-{topMsgId}";
 }
@@ -137,16 +137,22 @@ public class ThreadReadStateService(IMongoDatabase database) : IThreadReadStateS
         return (previousMaxId ?? 0) < readMaxId;
     }
 
-    public async Task<IReadOnlyCollection<long>> MarkOutboxReadAsync(long channelId, int topMsgId, int readMaxId, long readerUserId)
+    private static FilterDefinition<BsonDocument> ThreadFilter(int topMsgId, bool generalTopic)
+    {
+        var filter = Builders<BsonDocument>.Filter;
+        return generalTopic
+            ? Helpers.ForumTopicHelper.GeneralMessages()
+            : filter.Eq("TopMsgId", topMsgId) | filter.Eq("ReplyToMsgId", topMsgId);
+    }
+
+    public async Task<IReadOnlyCollection<long>> MarkOutboxReadAsync(long channelId, int topMsgId, int readMaxId, long readerUserId, bool generalTopic = false)
     {
         var builder = Builders<BsonDocument>.Filter;
         var filter = builder.And(
             builder.Eq("OwnerPeerId", channelId),
             builder.Lte("MessageId", readMaxId),
             builder.Ne("SenderUserId", readerUserId),
-            builder.Or(
-                builder.Eq("ReplyToMsgId", topMsgId),
-                builder.Eq("TopMsgId", topMsgId)));
+            ThreadFilter(topMsgId, generalTopic));
 
         var senderUserIds = await database.GetCollection<BsonDocument>("eventflow-messagereadmodel")
             .Distinct<long>("SenderUserId", filter)
@@ -169,16 +175,14 @@ public class ThreadReadStateService(IMongoDatabase database) : IThreadReadStateS
         return affected;
     }
 
-    public async Task<int> GetUnreadCountAsync(long channelId, int topMsgId, int readInboxMaxId, long selfUserId)
+    public async Task<int> GetUnreadCountAsync(long channelId, int topMsgId, int readInboxMaxId, long selfUserId, bool generalTopic = false)
     {
         var builder = Builders<BsonDocument>.Filter;
         var filter = builder.And(
             builder.Eq("OwnerPeerId", channelId),
             builder.Gt("MessageId", readInboxMaxId),
             builder.Ne("SenderUserId", selfUserId),
-            builder.Or(
-                builder.Eq("ReplyToMsgId", topMsgId),
-                builder.Eq("TopMsgId", topMsgId)));
+            ThreadFilter(topMsgId, generalTopic));
 
         return (int)await database.GetCollection<BsonDocument>("eventflow-messagereadmodel")
             .CountDocumentsAsync(filter);

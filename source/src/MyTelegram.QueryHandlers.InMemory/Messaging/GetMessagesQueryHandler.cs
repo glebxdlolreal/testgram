@@ -58,7 +58,8 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
                 (p.ToPeerType == PeerType.Self || p.ToPeerType == PeerType.User))
             .WhereIf(!savedMessages && query.Peer != null && query.Peer.PeerType != PeerType.Empty,
                 p => p.ToPeerType == query.Peer!.PeerType && p.ToPeerId == query.Peer.PeerId)
-            .WhereIf(query.GeneralBotTopic, p => p.TopMsgId == null || p.TopMsgId == 1)
+            .WhereIf(query.GeneralBotTopic, p => p.TopMsgId == null || p.TopMsgId == 1 ||
+                (p.ToPeerType == PeerType.Channel && !p.ForumTopic && p.ReplyToMsgId > 0))
             .WhereIf(!query.GeneralBotTopic && query.ReplyToMsgId > 0, p => p.ReplyToMsgId == query.ReplyToMsgId || p.TopMsgId == query.ReplyToMsgId)
             .WhereIf(query.FolderPeerIds != null, p => query.FolderPeerIds!.Contains(p.ToPeerId))
             .WhereIf(query.BroadcastsOnly, p => p.ToPeerType == PeerType.Channel)

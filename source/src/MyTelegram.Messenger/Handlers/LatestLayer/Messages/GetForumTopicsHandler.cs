@@ -26,6 +26,8 @@ internal sealed class GetForumTopicsHandler(
             obj.OffsetDate,
             obj.OffsetId,
             obj.OffsetTopic,
-            obj.Limit);
+            obj.Limit,
+            obj.IconEmojiId,
+            obj.Closed);
     }
 }

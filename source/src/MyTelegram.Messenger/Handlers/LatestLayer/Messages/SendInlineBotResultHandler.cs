@@ -132,6 +132,12 @@ internal sealed class SendInlineBotResultHandler(
                 throw RichMarkup.Invalid();
             resolved = body;
         }
+        if (peer.PeerType == PeerType.Channel && obj.ReplyTo is TInputReplyToMessage)
+        {
+            var channel = await channelAppService.GetAsync((long?)peer.PeerId);
+            await Helpers.ForumTopicHelper.ResolveTopicForSendAsync(mongoDatabase, queryProcessor, channel, obj.ReplyTo, input.UserId);
+        }
+
         var (messageText, entities, replyMarkup, media, richMessage) = await InlineResultConverter.ResolveSendAsync(
             input, input.UserId, selected, richMessages, mediaResolver, resolved);
         await sentGifProcessor.PrepareAsync(input, media);
