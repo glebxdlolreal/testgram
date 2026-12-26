@@ -1,3 +1,5 @@
+using MongoDB.Driver.Linq;
+
 namespace MyTelegram.QueryHandlers.MongoDB.Poll;
 
 public class GetPollVotesCountQueryHandler(IQueryOnlyReadModelStore<PollAnswerVoterReadModel> store)
@@ -8,6 +10,6 @@ public class GetPollVotesCountQueryHandler(IQueryOnlyReadModelStore<PollAnswerVo
         Expression<Func<PollAnswerVoterReadModel, bool>> predicate = p => p.PollId == query.PollId;
         predicate = predicate.WhereIf(!string.IsNullOrEmpty(query.Option), p => p.Option == query.Option);
 
-        return await store.CountAsync(predicate, cancellationToken);
+        return await store.GetAll().Where(predicate).Select(p => p.VoterPeerId).Distinct().LongCountAsync(cancellationToken);
     }
 }

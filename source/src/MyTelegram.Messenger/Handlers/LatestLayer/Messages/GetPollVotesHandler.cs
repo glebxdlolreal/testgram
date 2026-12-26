@@ -93,16 +93,10 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         }
 
         int.TryParse(obj.Offset, out var offset);
-        var pollVoterReadModels = await queryProcessor.ProcessAsync(new GetPollVotesQuery(pollId, obj.Option, offset, limit));
-
-        // Offsets count vote documents, not voters: with multiple_choice one voter can own
-        // several, so paging by voter would need a full scan to stay stable.
-        string? nextOffset = null;
-        if (pollVoterReadModels.Count == limit)
-        {
-            nextOffset = (offset + pollVoterReadModels.Count).ToString();
-        }
-
+        offset = Math.Max(offset, 0);
+        var votesPage = await queryProcessor.ProcessAsync(new GetPollVotesQuery(pollId, obj.Option, offset, limit + 1));
+        var voters = votesPage.GroupBy(p => p.VoterPeerId).ToList();
+        var nextOffset = voters.Count > limit ? ((long)offset + limit).ToString() : null;
         var totalCount = await queryProcessor.ProcessAsync(new GetPollVotesCountQuery(pollId, obj.Option));
 
         var result = new TVotesList
@@ -117,13 +111,13 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
         };
 
         // One entry per voter: several options collapse into messagePeerVoteMultiple.
-        foreach (var group in pollVoterReadModels.GroupBy(p => p.VoterPeerId))
+        foreach (var group in voters.Take(limit))
         {
             var votes = group.ToList();
             var date = votes.Max(p => p.Date);
             if (date == 0)
             {
-                date = DateTime.UtcNow.ToTimestamp();
+                date = messageReadModel.Date;
             }
 
             var voterPeer = new TPeerUser { UserId = group.Key };
@@ -150,7 +144,7 @@ internal sealed class GetPollVotesHandler(IQueryProcessor queryProcessor, IChatC
             result.Chats.Add(channel);
         }
 
-        var userIds = pollVoterReadModels.Select(p => p.VoterPeerId).Distinct().ToList();
+        var userIds = voters.Take(limit).Select(g => g.Key).ToList();
         var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
         result.Users.AddRange(users);
         return result;
