@@ -12,8 +12,7 @@ public interface IReactionListAppService
     /// </summary>
     Task<List<IReaction>> GetActiveEmojiReactionsAsync(int limit);
 
-    /// <summary>
-    /// True when the emoticon exists in the catalogue and is not marked inactive.
-    /// </summary>
-    Task<bool> IsKnownEmoticonAsync(string emoticon);
+    Task<bool> AreKnownEmoticonsAsync(IEnumerable<string> emoticons);
+
+    Task<bool> AreCustomEmojiAsync(IEnumerable<long> documentIds);
 }

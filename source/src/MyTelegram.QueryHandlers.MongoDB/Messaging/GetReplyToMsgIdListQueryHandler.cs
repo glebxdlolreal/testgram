@@ -32,7 +32,7 @@ public class
                     // Reply to a message sent by myself
                     var item = await store.FirstOrDefaultAsync(p =>
                         p.OwnerPeerId == query.ToPeer.PeerId && p.ToPeerId == query.SelfUserId &&
-                        p.SenderMessageId == query.ReplyToMsgId,
+                        !p.Out && p.SenderMessageId == query.ReplyToMsgId,
                         p => new ReplyToMsgItem(p.OwnerPeerId, p.MessageId), cancellationToken: cancellationToken);
 
                     if (item != null)

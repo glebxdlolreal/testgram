@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Helpers;
 using MyTelegram.Domain.Aggregates.UserConfig;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
@@ -10,12 +11,10 @@ internal sealed class ClearRecentReactionsHandler(
     IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestClearRecentReactions, IBool>
 {
-    private const string RecentKey = "recent_reactions";
-
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestClearRecentReactions obj)
     {
-        var configId = UserConfigId.Create(input.UserId, RecentKey);
-        await commandBus.PublishAsync(new UpdateUserConfigCommand(configId, input.ToRequestInfo(), input.UserId, RecentKey, ""));
+        var configId = UserConfigId.Create(input.UserId, ReactionConfigHelper.RecentKey);
+        await commandBus.PublishAsync(new UpdateUserConfigCommand(configId, input.ToRequestInfo(), input.UserId, ReactionConfigHelper.RecentKey, ""));
 
         // Tell the user's other sessions the recent list changed.
         var updates = new TUpdates

@@ -1,5 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Helpers;
+using MyTelegram.Messenger.Services.Stickers;
 
 namespace MyTelegram.Messenger.Services.Impl;
 
@@ -27,13 +29,39 @@ public class ReactionListAppService(IMongoDatabase database) : IReactionListAppS
             .ToList();
     }
 
-    public async Task<bool> IsKnownEmoticonAsync(string emoticon)
+    public async Task<bool> AreKnownEmoticonsAsync(IEnumerable<string> emoticons)
     {
-        var collection = database.GetCollection<BsonDocument>(CollectionName);
-        var filter = Builders<BsonDocument>.Filter.And(
-            Builders<BsonDocument>.Filter.Eq("Reaction", emoticon),
-            Builders<BsonDocument>.Filter.Ne("Inactive", true));
+        var values = emoticons.ToList();
+        if (values.Count == 0)
+        {
+            return true;
+        }
 
-        return await collection.Find(filter).AnyAsync();
+        var requested = values.Select(ReactionKey.Normalize).ToHashSet(StringComparer.Ordinal);
+        var filter = Builders<BsonDocument>.Filter;
+        var match = filter.Ne("Inactive", true);
+        if (!requested.Any(value => value.Contains('\u200D')))
+        {
+            var variants = requested.Concat(requested.Select(value => value + "\uFE0F"));
+            match &= filter.In("Reaction", variants);
+        }
+
+        var active = await database.GetCollection<BsonDocument>(CollectionName)
+            .Find(match)
+            .Project(Builders<BsonDocument>.Projection.Include("Reaction"))
+            .ToListAsync();
+        return requested.IsSubsetOf(active.Select(row => ReactionKey.Normalize(row.GetString("Reaction"))));
+    }
+
+    public async Task<bool> AreCustomEmojiAsync(IEnumerable<long> documentIds)
+    {
+        var ids = documentIds.Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return true;
+        }
+
+        var attributes = await CustomEmojiAttributeHelper.LoadAsync(database, ids);
+        return ids.All(attributes.ContainsKey);
     }
 }

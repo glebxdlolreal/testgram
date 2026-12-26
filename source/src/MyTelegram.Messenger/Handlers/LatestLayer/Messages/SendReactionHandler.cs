@@ -28,12 +28,10 @@ internal sealed class SendReactionHandler(
     IUserAppService userAppService,
     IChannelAppService channelAppService,
     IAppConfigHelper appConfigHelper,
+    IReactionListAppService reactionList,
     IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendReaction, MyTelegram.Schema.IUpdates>
 {
-    private const string RecentKey = "recent_reactions";
-    private const int RecentReactionsMaxCount = 20;
-
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSendReaction obj)
     {
         var peer = peerHelper.GetPeer(obj.Peer, input.UserId);
@@ -63,7 +61,8 @@ internal sealed class SendReactionHandler(
         }
 
         var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.MsgId)) as MessageReadModel;
-        if (messageReadModel == null)
+        if (messageReadModel == null ||
+            (peer.PeerType is PeerType.User or PeerType.Self && messageReadModel.ToPeerId != peer.PeerId))
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }
@@ -74,8 +73,11 @@ internal sealed class SendReactionHandler(
             .ToList() ?? [];
 
         var newUserReactions = ParseRequestedReactions(obj);
+        var added = newUserReactions.ExceptBy(
+            previousOwnReactions.Select(SavedReactionTagAppService.GetCanonicalKey),
+            SavedReactionTagAppService.GetCanonicalKey).ToList();
         var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
-        await ValidateAsync(input, peer, isSavedMessages, messageReadModel!, previousOwnReactions, newUserReactions);
+        await ValidateAsync(input, peer, isSavedMessages, messageReadModel!, added, newUserReactions);
 
         // Clearing reactions must still work after losing access to the selected channel.
         var sender = newUserReactions.Count == 0 ? null
@@ -87,20 +89,30 @@ internal sealed class SendReactionHandler(
             _ => throw new InvalidOperationException("Unsupported reaction type")
         }) with { SendAsChannelId = sender?.PeerType == PeerType.Channel ? sender.PeerId : null }).ToList();
 
-        var messageId = MessageId.Create(ownerPeerId, obj.MsgId);
-        await PublishReactionsAsync(messageId, input, ownReactions);
-
-        // For PM inbox messages, also update the outbox copy at the sender's side
-        if (!isSavedMessages && peer.PeerType == PeerType.User && !messageReadModel.Out && messageReadModel.SenderMessageId > 0)
+        var otherMessageId = 0;
+        if (!isSavedMessages && peer.PeerType == PeerType.User)
         {
-            var outboxMessageId = MessageId.Create(messageReadModel.SenderUserId, messageReadModel.SenderMessageId);
-            await PublishReactionsAsync(outboxMessageId, input, ownReactions);
+            if (messageReadModel.Out)
+            {
+                var copies = await queryProcessor.ProcessAsync(new GetReplyToMsgIdListQuery(peer, input.UserId, obj.MsgId));
+                otherMessageId = copies?.FirstOrDefault(copy => copy.UserId == peer.PeerId)?.MessageId ?? 0;
+            }
+            else
+            {
+                otherMessageId = messageReadModel.SenderMessageId;
+            }
+        }
+
+        await PublishReactionsAsync(MessageId.Create(ownerPeerId, obj.MsgId), input, ownReactions);
+        if (otherMessageId > 0)
+        {
+            await PublishReactionsAsync(MessageId.Create(peer.PeerId, otherMessageId), input, ownReactions);
         }
 
         // Saved Messages tags must not pollute recent_reactions (matches TDLib MessagesManager).
-        if (!isSavedMessages && obj.AddToRecent && newUserReactions.Count > 0)
+        if (!isSavedMessages && obj.AddToRecent && added.Count > 0)
         {
-            await UpdateRecentReactionsAsync(input, newUserReactions);
+            await UpdateRecentReactionsAsync(input, added);
         }
 
         return null!;
@@ -158,11 +170,10 @@ internal sealed class SendReactionHandler(
     /// https://corefork.telegram.org/api/config#client-configuration plus the per-chat reaction whitelist.
     /// </summary>
     private async Task ValidateAsync(IRequestInput input, Peer peer, bool isSavedMessages, MessageReadModel messageReadModel,
-        List<IReaction> previousOwnReactions, List<IReaction> newUserReactions)
+        List<IReaction> added, List<IReaction> newUserReactions)
     {
-        if (newUserReactions.Count == 0)
+        if (added.Count == 0)
         {
-            // Removing all of your reactions is always allowed.
             return;
         }
 
@@ -174,24 +185,9 @@ internal sealed class SendReactionHandler(
 
         var isPremium = user!.Premium;
 
-        if (isSavedMessages)
+        if (isSavedMessages && !isPremium)
         {
-            var prevKeys = previousOwnReactions
-                .Select(SavedReactionTagAppService.GetCanonicalKey)
-                .ToHashSet(StringComparer.Ordinal);
-            var isAddingNewTag = newUserReactions.Any(r => !prevKeys.Contains(SavedReactionTagAppService.GetCanonicalKey(r)));
-
-            // Adding any new tag on Saved Messages requires Telegram Premium; removing tags or
-            // keeping a subset of existing tags remains allowed after Premium expires.
-            if (!isAddingNewTag)
-            {
-                return;
-            }
-
-            if (!isPremium)
-            {
-                RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
-            }
+            RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
         }
 
         var userMax = isPremium
@@ -218,7 +214,17 @@ internal sealed class SendReactionHandler(
             RpcErrors.RpcErrors400.CustomReactionsTooMany.ThrowRpcError();
         }
 
-        await ValidateChatWhitelistAsync(input, peer, newUserReactions, customReactions.Count > 0);
+        if (!await reactionList.AreKnownEmoticonsAsync(added.OfType<TReactionEmoji>().Select(r => r.Emoticon)))
+        {
+            RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+        }
+
+        if (!await reactionList.AreCustomEmojiAsync(added.OfType<TReactionCustomEmoji>().Select(r => r.DocumentId)))
+        {
+            RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
+        }
+
+        await ValidateChatWhitelistAsync(input, peer, added, added.Any(r => r is TReactionCustomEmoji));
         ValidateUniqueReactionLimit(input, messageReadModel, newUserReactions);
     }
 
@@ -274,7 +280,8 @@ internal sealed class SendReactionHandler(
                 var allowed = channelFull.AvailableReactions;
                 foreach (var reaction in newUserReactions.OfType<TReactionEmoji>())
                 {
-                    if (allowed == null || !allowed.Contains(reaction.Emoticon))
+                    var emoji = ReactionKey.Normalize(reaction.Emoticon);
+                    if (allowed == null || !allowed.Any(value => ReactionKey.Normalize(value) == emoji))
                     {
                         RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
                     }
@@ -291,7 +298,7 @@ internal sealed class SendReactionHandler(
         var uniqMax = appConfigHelper.GetInt32Value("reactions_uniq_max", 11);
 
         // Count distinct reactions that will remain on the message: everyone else's, plus ours.
-        var reactionIds = new HashSet<long>();
+        var reactionIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var existing in messageReadModel.RecentReactions2 ?? [])
         {
             if (existing.SenderUserId == input.UserId && existing.Reaction is not TReactionPaid)
@@ -300,12 +307,12 @@ internal sealed class SendReactionHandler(
                 continue;
             }
 
-            reactionIds.Add(existing.Reaction.GetReactionId());
+            reactionIds.Add(existing.Reaction.GetReactionKey());
         }
 
         foreach (var reaction in newUserReactions)
         {
-            reactionIds.Add(reaction.GetReactionId());
+            reactionIds.Add(reaction.GetReactionKey());
         }
 
         if (reactionIds.Count > uniqMax)
@@ -328,23 +335,21 @@ internal sealed class SendReactionHandler(
 
     private async Task UpdateRecentReactionsAsync(IRequestInput input, List<IReaction> newUserReactions)
     {
-        var recentConfig = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(input.UserId, RecentKey));
-        var existing = recentConfig?.Value?.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList() ?? [];
-
-        foreach (var reaction in newUserReactions)
+        const string key = ReactionConfigHelper.RecentKey;
+        var recentConfig = await queryProcessor.ProcessAsync(new GetUserConfigByKeyQuery(input.UserId, key));
+        var recent = newUserReactions.AsEnumerable().Reverse()
+            .Concat(ReactionConfigHelper.ReadRecent(recentConfig?.Value))
+            .DistinctBy(SavedReactionTagAppService.GetCanonicalKey)
+            .Take(ReactionConfigHelper.RecentLimit)
+            .Select(ReactionConfigHelper.Encode);
+        var value = string.Join(',', recent);
+        if (recentConfig?.Value == value)
         {
-            if (reaction is not TReactionEmoji emoji) continue;
-            existing.Remove(emoji.Emoticon);
-            existing.Insert(0, emoji.Emoticon);
+            return;
         }
 
-        if (existing.Count > RecentReactionsMaxCount)
-        {
-            existing = existing.Take(RecentReactionsMaxCount).ToList();
-        }
-
-        var configId = UserConfigId.Create(input.UserId, RecentKey);
-        await commandBus.PublishAsync(new UpdateUserConfigCommand(configId, input.ToRequestInfo(), input.UserId, RecentKey, string.Join(',', existing)));
+        var configId = UserConfigId.Create(input.UserId, key);
+        await commandBus.PublishAsync(new UpdateUserConfigCommand(configId, input.ToRequestInfo(), input.UserId, key, value));
 
         // Tell the user's other sessions the recent list changed.
         var updates = new TUpdates

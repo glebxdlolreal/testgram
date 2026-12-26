@@ -1,4 +1,5 @@
 using MyTelegram.Domain.Aggregates.UserConfig;
+using MyTelegram.Messenger.Helpers;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -10,20 +11,16 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </summary>
 internal sealed class SetDefaultReactionHandler(
     ICommandBus commandBus,
+    IReactionListAppService reactionList,
     IObjectMessageSender objectMessageSender)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetDefaultReaction, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSetDefaultReaction obj)
     {
-        // An unusable reaction is rejected rather than silently replaced with a thumbs up.
-        var value = obj.Reaction switch
-        {
-            TReactionEmoji { Emoticon: { Length: > 0 } emoticon } => emoticon,
-            TReactionCustomEmoji custom => $"custom:{custom.DocumentId}",
-            _ => null
-        };
-
-        if (value == null)
+        var value = ReactionConfigHelper.Encode(obj.Reaction);
+        if (value == null ||
+            obj.Reaction is TReactionEmoji emoji && !await reactionList.AreKnownEmoticonsAsync([emoji.Emoticon]) ||
+            obj.Reaction is TReactionCustomEmoji custom && !await reactionList.AreCustomEmojiAsync([custom.DocumentId]))
         {
             RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
         }

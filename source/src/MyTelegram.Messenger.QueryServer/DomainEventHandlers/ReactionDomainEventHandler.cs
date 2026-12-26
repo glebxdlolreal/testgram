@@ -13,7 +13,6 @@ public class ReactionDomainEventHandler(
     IIdGenerator idGenerator,
     IAckCacheService ackCacheService,
     IQueryProcessor queryProcessor,
-    IPtsHelper ptsHelper,
     IChannelAppService channelAppService,
     IPeerHelper peerHelper,
     IChatConverterService chatConverterService,
@@ -43,18 +42,30 @@ public class ReactionDomainEventHandler(
             messageItem.ToPeer.PeerId,
             messageItem.QuickReplyItem != null);
 
+        var ownerPeer = messageItem.OwnerPeer;
+        var isPrivate = messageItem.ToPeer.PeerType == PeerType.User && !reactionsAsTags;
+        var isCaller = !isPrivate || ownerPeer.PeerId == e.RequestInfo.UserId;
+        var viewer = isPrivate ? ownerPeer.PeerId : e.RequestInfo.UserId;
+        var readDate = 0;
+        if (!isChannel && messageItem.SenderUserId == viewer && reactions.Any(r => !r.IsPaid && r.UserId != viewer))
+        {
+            var readState = await queryProcessor.ProcessAsync(
+                new GetUserConfigByKeyQuery(viewer, ReactionReadState.GetKey(messageItem.ToPeer)));
+            readDate = ReactionReadState.ParseReadDate(readState?.Value);
+        }
+
         // chosen_order, my and unread are per-viewer, so the payload is rebuilt for each recipient
         // rather than sharing one object across the broadcast.
         TMessageReactions BuildMessageReactions(long viewerUserId)
         {
             var viewerReactionOrders = reactions
                 .Where(r => r.UserId == viewerUserId && !r.IsPaid)
-                .Select((r, i) => (Id: r.GetReactionId(), Order: i))
+                .Select((r, i) => (Id: r.GetReactionKey(), Order: i))
                 .GroupBy(x => x.Id)
                 .ToDictionary(g => g.Key, g => g.First().Order);
 
             var reactionCounts = reactions
-                .GroupBy(r => r.GetReactionId())
+                .GroupBy(r => r.GetReactionKey())
                 .Select(g =>
                 {
                     var first = g.First();
@@ -80,7 +91,7 @@ public class ReactionDomainEventHandler(
                     Date = r.Date ?? 0,
                     Big = r.Big,
                     My = r.UserId == viewerUserId,
-                    Unread = r.UserId != viewerUserId && messageItem.SenderUserId == viewerUserId,
+                    Unread = r.UserId != viewerUserId && messageItem.SenderUserId == viewerUserId && r.Date > readDate,
                     Reaction = string.IsNullOrEmpty(r.Emoticon)
                         ? new TReactionCustomEmoji { DocumentId = r.CustomEmojiDocumentId!.Value }
                         : new TReactionEmoji { Emoticon = r.Emoticon }
@@ -97,9 +108,7 @@ public class ReactionDomainEventHandler(
             };
         }
 
-        var messageReactions = BuildMessageReactions(e.RequestInfo.UserId);
-
-        var ownerPeer = messageItem.OwnerPeer;
+        var messageReactions = BuildMessageReactions(viewer);
         // TUpdateMessageReactions carries no pts in MTProto; never fabricate or advance PTS here.
         const int pts = 0;
 
@@ -143,7 +152,7 @@ public class ReactionDomainEventHandler(
             Seq = 0
         };
 
-        if (!e.Bulk)
+        if (!e.Bulk && isCaller)
             await SendRpcMessageToClientAsync(e.RequestInfo, updates, ownerPeer.PeerId, pts, ownerPeer.PeerType);
 
         if (reactionsAsTags)
@@ -160,52 +169,22 @@ public class ReactionDomainEventHandler(
         await NotifyBotsAsync(e, messageItem, isChannel);
 
         var toPeer = messageItem.ToPeer;
-        if (toPeer.PeerType == PeerType.User)
+        if (isPrivate)
         {
-            // For outbox PM messages (Out=true), the inbox event already handles both sides.
-            // Only push to the other party from the inbox event (Out=false) to avoid duplicates.
-            if (messageItem.IsOut)
-                return;
-
-            var otherUserId = messageItem.SenderUserId == e.RequestInfo.UserId
-                ? toPeer.PeerId
-                : messageItem.SenderUserId;
-
-            // Get the outbox MessageId at the sender's side
-            var inboxReadModel = await queryProcessor.ProcessAsync(
-                new GetMessageByPeerIdAndMessageIdQuery(ownerPeer.PeerId, messageItem.MessageId)) as IMessageReadModel;
-            var outboxMsgId = inboxReadModel?.SenderMessageId > 0
-                ? inboxReadModel.SenderMessageId
-                : messageItem.MessageId;
-
-            // The other user (sender of the original message) sees peer = the reactor (ownerPeer)
-            var otherPeer = new Peer(PeerType.User, otherUserId);
-            var otherUpdate = new TUpdateMessageReactions
-            {
-                Peer = ownerPeer.ToPeer(),
-                MsgId = outboxMsgId,
-                Reactions = BuildMessageReactions(otherUserId)
-            };
-            var otherUpdates = new TUpdates
-            {
-                Updates = new TVector<IUpdate>(otherUpdate),
-                Users = new TVector<IUser>(),
-                Chats = new TVector<IChat>(),
-                Date = DateTime.UtcNow.ToTimestamp(),
-                Seq = 0
-            };
             PushData? notification = null;
-            var added = e.Reactions.FirstOrDefault(r => r.UserId == e.RequestInfo.UserId && !r.IsPaid &&
-                !string.IsNullOrEmpty(r.Emoticon) && !e.OldReactions.Any(old => old.UserId == r.UserId && old.Emoticon == r.Emoticon));
-            if (pushBuilder != null && added != null && otherUserId != e.RequestInfo.UserId)
+            if (!isCaller && messageItem.IsOut && pushBuilder != null)
             {
-                notification = pushBuilder.BuildReaction(otherUserId,
-                    messageItem with { MessageId = outboxMsgId, ToPeer = ownerPeer },
-                    await pushBuilder.GetDisplayNameAsync(e.RequestInfo.UserId), added.Emoticon!);
+                var added = e.Reactions.FirstOrDefault(r => !r.IsPaid && !string.IsNullOrEmpty(r.Emoticon) && IsAdded(e, r));
+                if (added != null)
+                {
+                    notification = pushBuilder.BuildReaction(ownerPeer.PeerId, messageItem,
+                        await pushBuilder.GetDisplayNameAsync(e.RequestInfo.UserId), added.Emoticon!);
+                }
             }
-            await PushUpdatesToPeerAsync(otherPeer, otherUpdates,
+
+            await PushUpdatesToPeerAsync(ownerPeer, updates,
                 pushData: notification,
-                excludeAuthKeyId: e.RequestInfo.PermAuthKeyId,
+                excludeAuthKeyId: isCaller ? e.RequestInfo.PermAuthKeyId : null,
                 pts: pts);
         }
         else if (toPeer.PeerType == PeerType.Channel || toPeer.PeerType == PeerType.Chat)
@@ -238,6 +217,18 @@ public class ReactionDomainEventHandler(
                 excludeAuthKeyId: e.Bulk ? 0 : e.RequestInfo.PermAuthKeyId,
                 pts: pts);
         }
+    }
+
+    private static bool IsAdded(MessageReactionsUpdatedEvent e, Reaction reaction)
+    {
+        if (e.ModeratedPeer != null || reaction.UserId != e.RequestInfo.UserId)
+        {
+            return false;
+        }
+
+        var key = reaction.GetReactionKey();
+        return !e.OldReactions.Any(old => old.UserId == reaction.UserId && old.GetReactionKey() == key &&
+            old.Count >= reaction.Count);
     }
 
     /// <summary>
@@ -284,8 +275,10 @@ public class ReactionDomainEventHandler(
             // ignores repeats and removals of messages it is not counting.
             if (e.Reactions.Any(r => r.UserId != authorUserId))
             {
-                if (e.ModeratedPeer == null)
+                if (e.Reactions.Any(r => IsAdded(e, r)))
+                {
                     await commandBus.PublishAsync(new CreateUnreadReactionCommand(dialogId, messageItem.MessageId));
+                }
             }
             else
             {
@@ -318,7 +311,7 @@ public class ReactionDomainEventHandler(
         if (isBroadcast)
         {
             var reactionCounts = e.Reactions
-                .GroupBy(r => r.GetReactionId())
+                .GroupBy(r => r.GetReactionKey())
                 .Select(g => (IReactionCount)new TReactionCount
                 {
                     Reaction = ToReaction(g.First()),
@@ -351,7 +344,7 @@ public class ReactionDomainEventHandler(
         {
             var oldReactions = before.Where(r => r.GetVisiblePeer() == actor).Select(ToReaction).ToList();
             var newReactions = after.Where(r => r.GetVisiblePeer() == actor).Select(ToReaction).ToList();
-            if (oldReactions.Select(r => r.GetReactionId()).SequenceEqual(newReactions.Select(r => r.GetReactionId())))
+            if (oldReactions.Select(r => r.GetReactionKey()).SequenceEqual(newReactions.Select(r => r.GetReactionKey())))
                 continue;
 
             foreach (var botUserId in botUserIds)
@@ -380,12 +373,8 @@ public class ReactionDomainEventHandler(
                 return channel?.Bots?.Distinct().ToList() ?? [];
             }
 
-            // In a private chat the counterparty may itself be a bot.
             case PeerType.User:
-            {
-                var counterpartyUserId = messageItem.ToPeer.PeerId;
-                return peerHelper.IsBotUser(counterpartyUserId) ? [counterpartyUserId] : [];
-            }
+                return peerHelper.IsBotUser(messageItem.OwnerPeer.PeerId) ? [messageItem.OwnerPeer.PeerId] : [];
 
             default:
                 return [];
