@@ -38,7 +38,8 @@ internal sealed class SendInlineBotResultHandler(
     IAccessHashHelper2 hashes,
     IFromMessagePeerResolver contexts,
     IInlineBotMessageStore? inlineBotMessageStore = null,
-    IOptions<MyTelegramMessengerServerOptions>? serverOptions = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
+    IOptions<MyTelegramMessengerServerOptions>? serverOptions = null,
+    IMessageAppService? messageAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
     private const string ResultsCollection = "inline_bot_results";
 
@@ -101,6 +102,24 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         await CheckSendInlineRightAsync(input.UserId, peer);
+        var shortcut = obj.QuickReplyShortcut;
+        if (shortcut != null && (peer.PeerType is not (PeerType.User or PeerType.Self) || peer.PeerId != input.UserId))
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+
+        Peer? sendAs = null;
+        if (obj.SendAs != null)
+        {
+            sendAs = await AiMessageAccess.ResolvePeerAsync(input, obj.SendAs, peerHelper, hashes, contexts);
+            if (peer.PeerType != PeerType.Channel && sendAs.PeerType is PeerType.User or PeerType.Self && sendAs.PeerId == input.UserId)
+                sendAs = null;
+            else
+                await messageAppService!.CheckSendAsAsync(input.UserId, peer, sendAs);
+        }
+
+        var savedPeer = await ResolveSavedPeerAsync(input, peer, obj.ReplyTo);
+        if (obj.ReplyTo != null)
+            await messageAppService!.ValidateReplyToAsync(input.UserId, peer, obj.ReplyTo);
+        var hideVia = obj.HideVia && await CanHideViaAsync(botId);
         TRichMessage? resolved = null;
         if (selected!.SendMessage is TInputBotInlineMessageRichMessage)
         {
@@ -114,7 +133,11 @@ internal sealed class SendInlineBotResultHandler(
             input, input.UserId, selected, richMessages, mediaResolver, resolved);
         var notify = botId > 0 && await InlineFeedback.ShouldNotifyAsync(mongoDatabase, botId);
         TInputBotInlineMessageID64? inlineMsgId = null;
-        if (botId > 0 && replyMarkup is TReplyInlineMarkup && inlineBotMessageStore != null)
+        if (shortcut != null)
+        {
+            notify = false;
+        }
+        else if (botId > 0 && replyMarkup is TReplyInlineMarkup && inlineBotMessageStore != null)
         {
             var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
             var dcId = serverOptions?.Value.ThisDcId ?? 2;
@@ -141,7 +164,9 @@ internal sealed class SendInlineBotResultHandler(
             ClearDraft: obj.ClearDraft,
             Silent: obj.Silent,
             ScheduleDate: obj.ScheduleDate,
-            ViaBotId: botId > 0 ? botId : null,
+            SendAs: sendAs,
+            ViaBotId: botId > 0 && !hideVia ? botId : null,
+            InlineOptions: new InlineSendOptions(obj.AllowPaidStars ?? 0, shortcut?.ToBytes(), savedPeer?.PeerId),
             ReplyRequestInfo: input.ToRequestInfo(), BotInlineId: inlineMsgId?.Id, RichMessage: richMessage));
 
         // A GIF the user picked from search is added to their saved GIFs, the same as sending one from
@@ -168,6 +193,38 @@ internal sealed class SendInlineBotResultHandler(
         // The RPC result (TUpdates with TUpdateMessageID + TUpdateNewMessage) is replied by
         // MessageDomainEventHandler once the command server finishes the saga.
         return null!;
+    }
+
+    private async Task<bool> CanHideViaAsync(long botId)
+    {
+        if (botId == MyTelegramConsts.GifSearchBotUserId) return true;
+        if (botId <= 0) return false;
+        var bot = await userAppService.GetAsync((long?)botId);
+        return bot?.Bot == true && (IsSearchBot(bot.UserName) ||
+            bot.Usernames?.Any(u => u.Active && IsSearchBot(u.Username)) == true);
+    }
+
+    private static bool IsSearchBot(string? username) =>
+        string.Equals(username, MyTelegramConsts.GifSearchUsername, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(username, MyTelegramConsts.VenueSearchUsername, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(username, MyTelegramConsts.ImgSearchUsername, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<Peer?> ResolveSavedPeerAsync(IRequestInput input, Peer peer, IInputReplyTo? replyTo)
+    {
+        var raw = replyTo switch
+        {
+            TInputReplyToMonoForum mono => mono.MonoforumPeerId,
+            TInputReplyToMessage message => message.MonoforumPeerId,
+            _ => null
+        };
+        if (raw == null) return null;
+        var channel = peer.PeerType == PeerType.Channel ? await channelAppService.GetAsync((long?)peer.PeerId) : null;
+        var savedPeer = await AiMessageAccess.ResolvePeerAsync(input, raw, peerHelper, hashes, contexts);
+        if (channel?.IsMonoforum != true || savedPeer.PeerType is not (PeerType.User or PeerType.Self))
+            RpcErrors.RpcErrors400.ReplyToMonoforumPeerInvalid.ThrowRpcError();
+        savedPeer = new Peer(PeerType.User, savedPeer.PeerId);
+        await MonoforumAccessHelper.EnsureCanWriteTopicAsync(channel!, savedPeer, input.UserId, channelAppService);
+        return savedPeer;
     }
 
     private async Task CheckPeerTypesAllowedAsync(long userId, long botId, Peer peer,

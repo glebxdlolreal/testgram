@@ -140,6 +140,7 @@ public record SendMessageInput
     public int? ScheduleRepeatPeriod { get; }
     public bool InvertMedia { get; }
     public long? PaidMessageStars { get; }
+    public long? InlinePaidStarsLimit { get; init; }
     public int? TtlPeriod { get; }
     public Peer? SavedPeerId { get; }
     public int? MessageId { get; }

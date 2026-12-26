@@ -85,7 +85,7 @@ internal sealed class GetInlineBotResultsHandler(
             Query = obj.Query,
             Offset = obj.Offset,
             Geo = botState!.GetValue("InlineGeo", false).ToBoolean() ? ToGeoPoint(obj.GeoPoint) : null,
-            PeerType = ResolvePeerType(peer, inputBot.UserId, input.UserId)
+            PeerType = await ResolvePeerTypeAsync(peer, inputBot.UserId)
         };
 
         var result = await botUpdatesSender.SendQueryAndWaitAsync(
@@ -170,22 +170,26 @@ internal sealed class GetInlineBotResultsHandler(
     /// <summary>
     /// Tells the bot what kind of chat the query was typed in, so it can tailor its results.
     /// </summary>
-    private static IInlineQueryPeerType? ResolvePeerType(Peer peer, long botId, long userId)
+    private async Task<IInlineQueryPeerType?> ResolvePeerTypeAsync(Peer? peer, long botId)
     {
-        switch (peer.PeerType)
+        switch (peer?.PeerType)
         {
             case PeerType.Channel:
-                // Broadcast vs megagroup is not distinguishable from the peer alone here; the
-                // megagroup case is the one bots care about for permissions, so report it.
-                return new TInlineQueryPeerTypeMegagroup();
+                var channel = await queryProcessor.ProcessAsync(new GetChannelByIdQuery(peer.PeerId));
+                if (channel == null || channel.IsDeleted)
+                    RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+                return channel!.Broadcast ? new TInlineQueryPeerTypeBroadcast() : new TInlineQueryPeerTypeMegagroup();
             case PeerType.Chat:
                 return new TInlineQueryPeerTypeChat();
             case PeerType.User when peer.PeerId == botId:
                 return new TInlineQueryPeerTypeSameBotPM();
-            case PeerType.User when peer.PeerId == userId:
+            case PeerType.User:
+                var user = await userAppService.GetAsync((long?)peer.PeerId);
+                return user?.Bot == true ? new TInlineQueryPeerTypeBotPM() : new TInlineQueryPeerTypePM();
+            case PeerType.Self:
                 return new TInlineQueryPeerTypePM();
             default:
-                return new TInlineQueryPeerTypePM();
+                return null;
         }
     }
 

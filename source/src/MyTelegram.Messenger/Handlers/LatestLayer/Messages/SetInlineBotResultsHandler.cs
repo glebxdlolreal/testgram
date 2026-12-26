@@ -1,3 +1,4 @@
+using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Bots;
@@ -52,7 +53,7 @@ internal sealed class SetInlineBotResultsHandler(
             RpcErrors.RpcErrors400.ResultsTooMuch.ThrowRpcError();
         }
 
-        if (obj.NextOffset is { Length: > MaxNextOffsetLength })
+        if (obj.NextOffset != null && Encoding.UTF8.GetByteCount(obj.NextOffset) > MaxNextOffsetLength)
         {
             RpcErrors.RpcErrors400.NextOffsetInvalid.ThrowRpcError();
         }
