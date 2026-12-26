@@ -28,14 +28,14 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
 {
     protected override async Task<MyTelegram.Schema.IEmojiList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSearchCustomEmoji obj)
     {
-        var emoticon = ReactionKey.Normalize(obj.Emoticon?.Trim());
+        var emoticon = obj.Emoticon?.Trim() ?? string.Empty;
         if (string.IsNullOrEmpty(emoticon))
         {
             RpcErrors.RpcErrors400.EmoticonEmpty.ThrowRpcError();
         }
 
         var emoticons = await ResolveEmoticonsAsync(emoticon);
-        var documentIds = await FindCustomEmojiDocumentIdsAsync(emoticons);
+        var documentIds = await FindCustomEmojiDocumentIdsAsync(emoticon, emoticons);
         var hash = EmojiListHashHelper.ComputeHash(documentIds);
         if (obj.Hash != 0 && obj.Hash == hash)
         {
@@ -51,7 +51,7 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
 
     private async Task<HashSet<string>> ResolveEmoticonsAsync(string emoticon)
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { emoticon };
+        var result = new HashSet<string>(StringComparer.Ordinal) { emoticon };
         var keywordCollection = mongoDatabase.GetCollection<BsonDocument>("emoji_keywords");
         // Expand only from an exact keyword match. Looking up every keyword row that
         // merely contains the emoji pulls in broad buckets such as "animated emoji",
@@ -69,7 +69,7 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
             {
                 if (value.IsString && !string.IsNullOrWhiteSpace(value.AsString))
                 {
-                    result.Add(ReactionKey.Normalize(value.AsString));
+                    result.Add(value.AsString);
                 }
             }
         }
@@ -77,17 +77,17 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
         return result;
     }
 
-    private async Task<List<long>> FindCustomEmojiDocumentIdsAsync(HashSet<string> emoticons)
+    private async Task<List<long>> FindCustomEmojiDocumentIdsAsync(string originalQuery, HashSet<string> emoticons)
     {
         var setCollection = mongoDatabase.GetCollection<BsonDocument>(StickerSetStore.CollectionName);
-        var sets = await setCollection.Find(Builders<BsonDocument>.Filter.Eq("Emojis", true))
+        var emojiSets = await setCollection.Find(Builders<BsonDocument>.Filter.Eq("Emojis", true))
             .Project(Builders<BsonDocument>.Projection.Include("ShortName").Include("Slug")
                 .Include("Packs").Include("Keywords"))
             .ToListAsync();
-        var ids = new SortedSet<long>();
-        foreach (var set in sets)
+        var candidateDocumentIds = new SortedSet<long>();
+        foreach (var setDoc in emojiSets)
         {
-            var name = StickerSetPackReader.ReadShortName(set);
+            var name = StickerSetPackReader.ReadShortName(setDoc);
             if (name.Equals("AnimatedEmojies", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("EmojiAnimations", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("EmojiGenericAnimations", StringComparison.OrdinalIgnoreCase))
@@ -95,24 +95,95 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
                 continue;
             }
 
-            foreach (var pack in StickerSetPackReader.ReadPacks(set))
+            AddPackMatches(setDoc, emoticons, candidateDocumentIds);
+            AddKeywordMatches(setDoc, originalQuery, emoticons, candidateDocumentIds);
+        }
+
+        var valid = await CustomEmojiAttributeHelper.LoadAsync(mongoDatabase, candidateDocumentIds);
+        return candidateDocumentIds.Where(valid.ContainsKey).ToList();
+    }
+
+    private static void AddPackMatches(BsonDocument setDoc, HashSet<string> emoticons, SortedSet<long> documentIds)
+    {
+        if (!setDoc.Contains("Packs") || !setDoc["Packs"].IsBsonArray)
+        {
+            return;
+        }
+
+        foreach (var packValue in setDoc["Packs"].AsBsonArray)
+        {
+            if (!packValue.IsBsonDocument)
             {
-                if (emoticons.Contains(ReactionKey.Normalize(pack.Emoticon)))
-                {
-                    ids.UnionWith(pack.Documents);
-                }
+                continue;
             }
 
-            foreach (var entry in StickerSetPackReader.ReadKeywords(set))
+            var pack = packValue.AsBsonDocument;
+            var packEmoticon = pack.Contains("Emoticon") && pack["Emoticon"].IsString
+                ? pack["Emoticon"].AsString
+                : string.Empty;
+            if (!emoticons.Contains(packEmoticon) || !pack.Contains("Documents") || !pack["Documents"].IsBsonArray)
             {
-                if (entry.Keyword.Any(word => emoticons.Contains(ReactionKey.Normalize(word))))
+                continue;
+            }
+
+            foreach (var value in pack["Documents"].AsBsonArray)
+            {
+                if (TryGetInt64(value, out var documentId))
                 {
-                    ids.Add(entry.DocumentId);
+                    documentIds.Add(documentId);
                 }
             }
         }
+    }
 
-        var valid = await CustomEmojiAttributeHelper.LoadAsync(mongoDatabase, ids);
-        return ids.Where(valid.ContainsKey).ToList();
+    private static void AddKeywordMatches(BsonDocument setDoc, string originalQuery, HashSet<string> emoticons, SortedSet<long> documentIds)
+    {
+        if (!setDoc.Contains("Keywords") || !setDoc["Keywords"].IsBsonArray)
+        {
+            return;
+        }
+
+        foreach (var keywordValue in setDoc["Keywords"].AsBsonArray)
+        {
+            if (!keywordValue.IsBsonDocument)
+            {
+                continue;
+            }
+
+            var keywordDoc = keywordValue.AsBsonDocument;
+            if (!keywordDoc.Contains("Keyword") || !keywordDoc["Keyword"].IsBsonArray ||
+                !keywordDoc.Contains("DocumentId") || !TryGetInt64(keywordDoc["DocumentId"], out var documentId))
+            {
+                continue;
+            }
+
+            var matches = keywordDoc["Keyword"].AsBsonArray
+                .Where(x => x.IsString)
+                .Select(x => x.AsString)
+                .Any(x => string.Equals(x, originalQuery, StringComparison.OrdinalIgnoreCase) || emoticons.Contains(x));
+            if (matches)
+            {
+                documentIds.Add(documentId);
+            }
+        }
+    }
+
+    private static bool TryGetInt64(BsonValue value, out long result)
+    {
+        switch (value.BsonType)
+        {
+            case BsonType.Int64:
+                result = value.AsInt64;
+                return true;
+            case BsonType.Int32:
+                result = value.AsInt32;
+                return true;
+            case BsonType.Double:
+                result = (long)value.AsDouble;
+                return true;
+            default:
+                result = 0;
+                return false;
+        }
     }
 }
