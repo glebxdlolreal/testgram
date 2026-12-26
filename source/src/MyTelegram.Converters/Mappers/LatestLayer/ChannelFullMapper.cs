@@ -55,35 +55,9 @@ internal sealed class ChannelFullMapper
         destination.LinkedChatId = source.LinkedChatId;
         destination.SlowmodeSeconds = source.SlowModeSeconds;
         destination.SlowmodeNextSendDate = source.SlowModeNextSendDate;
-        switch (source.ReactionType)
-        {
-            case ReactionType.ReactionNone:
-                // Default to all reactions enabled (ReactionNone means not explicitly set)
-                destination.AvailableReactions = new TChatReactionsAll();
-                break;
-            case ReactionType.ReactionAll:
-                destination.AvailableReactions = new TChatReactionsAll
-                {
-                    AllowCustom = source.AllowCustomReaction
-                };
-                break;
-            case ReactionType.ReactionSome:
-                // An empty whitelist means reactions are disabled entirely (chatReactionsNone).
-                // Leaving the field null would be read by clients as "no restriction".
-                destination.AvailableReactions = source.AvailableReactions?.Count > 0
-                    ? new TChatReactionsSome
-                    {
-                        Reactions = new TVector<IReaction>(source.AvailableReactions.Select(p => new TReactionEmoji
-                        {
-                            Emoticon = p
-                        }))
-                    }
-                    : new TChatReactionsNone();
-
-                break;
-            default:
-                throw new ArgumentOutOfRangeException();
-        }
+        destination.ReactionsLimit = source.ReactionsLimit;
+        destination.AvailableReactions = ReactionConfigHelper.ToChatReactions(
+            source.ReactionType, source.AllowCustomReaction, source.AvailableReactions);
 
         destination.Antispam = source.AntiSpam;
         // channelFull.translations_disabled is per caller, not per channel, so it is set by the

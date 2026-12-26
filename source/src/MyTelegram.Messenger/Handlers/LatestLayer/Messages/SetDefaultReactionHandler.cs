@@ -19,10 +19,14 @@ internal sealed class SetDefaultReactionHandler(
     {
         var value = ReactionConfigHelper.Encode(obj.Reaction);
         if (value == null ||
-            obj.Reaction is TReactionEmoji emoji && !await reactionList.AreKnownEmoticonsAsync([emoji.Emoticon]) ||
             obj.Reaction is TReactionCustomEmoji custom && !await reactionList.AreCustomEmojiAsync([custom.DocumentId]))
         {
             RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+        }
+
+        if (obj.Reaction is TReactionEmoji emoji)
+        {
+            await reactionList.ValidateEmoticonsAsync([emoji.Emoticon]);
         }
 
         var key = ((int)UserConfigType.DefaultReaction).ToString();

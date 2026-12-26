@@ -12,7 +12,7 @@ public interface IReactionListAppService
     /// </summary>
     Task<List<IReaction>> GetActiveEmojiReactionsAsync(int limit);
 
-    Task<bool> AreKnownEmoticonsAsync(IEnumerable<string> emoticons);
+    Task ValidateEmoticonsAsync(IEnumerable<string> emoticons, bool isPremium = true);
 
     Task<bool> AreCustomEmojiAsync(IEnumerable<long> documentIds);
 }

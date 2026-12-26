@@ -166,12 +166,13 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         ReactionType reactionType,
         List<string>? availableReactions,
         bool allowCustom,
-        bool paidEnabled)
+        bool paidEnabled,
+        int? reactionsLimit = null)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
         CheckAdminRights(requestInfo, r => r.ChangeInfo);
         Emit(new ChannelAvailableReactionsChangedEvent(requestInfo, _state.ChannelId, reactionType,
-            availableReactions, allowCustom, paidEnabled));
+            availableReactions, allowCustom, paidEnabled, reactionsLimit));
     }
 
     public void UpdateParticipantCount(int updatedCount)
@@ -886,7 +887,12 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
             _state.JoinToSend,
             _state.SignatureProfilesEnabled,
             _state.GuardBotId,
-            _state.ApplyToInvites
+            _state.ApplyToInvites,
+            _state.ReactionType,
+            _state.AvailableReactions,
+            _state.AllowCustomReaction,
+            _state.PaidReactionsEnabled,
+            _state.ReactionsLimit
         ));
     }
     protected override Task LoadSnapshotAsync(ChannelSnapshot snapshot,

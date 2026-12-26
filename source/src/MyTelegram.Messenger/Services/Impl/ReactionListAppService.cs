@@ -29,18 +29,17 @@ public class ReactionListAppService(IMongoDatabase database) : IReactionListAppS
             .ToList();
     }
 
-    public async Task<bool> AreKnownEmoticonsAsync(IEnumerable<string> emoticons)
+    public async Task ValidateEmoticonsAsync(IEnumerable<string> emoticons, bool isPremium = true)
     {
-        var values = emoticons.ToList();
-        if (values.Count == 0)
+        var requested = emoticons.Select(ReactionKey.Normalize).ToHashSet(StringComparer.Ordinal);
+        if (requested.Count == 0)
         {
-            return true;
+            return;
         }
 
-        var requested = values.Select(ReactionKey.Normalize).ToHashSet(StringComparer.Ordinal);
         var filter = Builders<BsonDocument>.Filter;
         var match = filter.Ne("Inactive", true);
-        if (!requested.Any(value => value.Contains('\u200D')))
+        if (!requested.Any(value => value.Contains('\u200D') || value.Contains('\u20E3')))
         {
             var variants = requested.Concat(requested.Select(value => value + "\uFE0F"));
             match &= filter.In("Reaction", variants);
@@ -48,9 +47,19 @@ public class ReactionListAppService(IMongoDatabase database) : IReactionListAppS
 
         var active = await database.GetCollection<BsonDocument>(CollectionName)
             .Find(match)
-            .Project(Builders<BsonDocument>.Projection.Include("Reaction"))
+            .Project(Builders<BsonDocument>.Projection.Include("Reaction").Include("Premium"))
             .ToListAsync();
-        return requested.IsSubsetOf(active.Select(row => ReactionKey.Normalize(row.GetString("Reaction"))));
+        if (requested.Contains(string.Empty) ||
+            !requested.IsSubsetOf(active.Select(row => ReactionKey.Normalize(row.GetString("Reaction")))))
+        {
+            RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+        }
+
+        if (!isPremium && active.Any(row => row.GetBool("Premium") &&
+            requested.Contains(ReactionKey.Normalize(row.GetString("Reaction")))))
+        {
+            RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
+        }
     }
 
     public async Task<bool> AreCustomEmojiAsync(IEnumerable<long> documentIds)

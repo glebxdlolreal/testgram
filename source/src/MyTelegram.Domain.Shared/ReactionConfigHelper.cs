@@ -1,8 +1,6 @@
-using MyTelegram.Messenger.Services.Impl;
+namespace MyTelegram;
 
-namespace MyTelegram.Messenger.Helpers;
-
-internal static class ReactionConfigHelper
+public static class ReactionConfigHelper
 {
     public const string RecentKey = "recent_reactions";
     public const int RecentLimit = 100;
@@ -33,5 +31,18 @@ internal static class ReactionConfigHelper
 
     public static IEnumerable<IReaction> ReadRecent(string? value) =>
         (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries)
-            .Select(Decode).OfType<IReaction>().DistinctBy(SavedReactionTagAppService.GetCanonicalKey);
+            .Select(Decode).OfType<IReaction>().DistinctBy(reaction => reaction.GetReactionKey());
+
+    public static IChatReactions ToChatReactions(ReactionType type, bool allowCustom, List<string>? values)
+    {
+        if (type != ReactionType.ReactionSome)
+        {
+            return new TChatReactionsAll { AllowCustom = type == ReactionType.ReactionAll && allowCustom };
+        }
+
+        var reactions = (values ?? []).Select(Decode).OfType<IReaction>().ToList();
+        return reactions.Count == 0
+            ? new TChatReactionsNone()
+            : new TChatReactionsSome { Reactions = new TVector<IReaction>(reactions) };
+    }
 }

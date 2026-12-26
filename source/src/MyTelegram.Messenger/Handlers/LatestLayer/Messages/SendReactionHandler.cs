@@ -38,13 +38,14 @@ internal sealed class SendReactionHandler(
 
         // For private chats, OwnerPeerId is the current user
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
+        IChannelReadModel? membershipChannel = null;
         if (peer.PeerType == PeerType.Channel)
         {
             if (obj.Peer is TInputPeerChannelFromMessage ch)
                 await fromMessageResolver.ResolveChannelIdAsync(input, ch.Peer, ch.MsgId, ch.ChannelId);
             else
                 await accessHashHelper.CheckAccessHashAsync(input, obj.Peer);
-            var membershipChannel = await channelAppService.GetAsync((long?)peer.PeerId);
+            membershipChannel = await channelAppService.GetAsync((long?)peer.PeerId);
             if (membershipChannel == null)
             {
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
@@ -56,8 +57,6 @@ internal sealed class SendReactionHandler(
             {
                 return null!;
             }
-            if (obj.Reaction is { Count: > 0 })
-                await BannedRightsHelper.CheckReactionsAsync(queryProcessor, membershipChannel!, input.UserId, CurrentDate);
         }
 
         var messageReadModel = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(ownerPeerId, obj.MsgId)) as MessageReadModel;
@@ -77,7 +76,7 @@ internal sealed class SendReactionHandler(
             previousOwnReactions.Select(SavedReactionTagAppService.GetCanonicalKey),
             SavedReactionTagAppService.GetCanonicalKey).ToList();
         var isSavedMessages = SavedMessagesHelper.IsSavedMessagesPeer(peer, input.UserId);
-        await ValidateAsync(input, peer, isSavedMessages, messageReadModel!, added, newUserReactions);
+        await ValidateAsync(input, membershipChannel, isSavedMessages, messageReadModel!, added, newUserReactions);
 
         // Clearing reactions must still work after losing access to the selected channel.
         var sender = newUserReactions.Count == 0 ? null
@@ -169,7 +168,8 @@ internal sealed class SendReactionHandler(
     /// Enforces the client configuration limits documented at
     /// https://corefork.telegram.org/api/config#client-configuration plus the per-chat reaction whitelist.
     /// </summary>
-    private async Task ValidateAsync(IRequestInput input, Peer peer, bool isSavedMessages, MessageReadModel messageReadModel,
+    private async Task ValidateAsync(IRequestInput input, IChannelReadModel? channel, bool isSavedMessages,
+        MessageReadModel messageReadModel,
         List<IReaction> added, List<IReaction> newUserReactions)
     {
         if (added.Count == 0)
@@ -203,121 +203,75 @@ internal sealed class SendReactionHandler(
             RpcErrors.RpcErrors400.ReactionsTooMany.ThrowRpcError();
         }
 
-        var customReactions = newUserReactions.OfType<TReactionCustomEmoji>().ToList();
-        if (customReactions.Count > 0 && !isPremium)
+        IChannelFullReadModel? full = null;
+        if (channel != null)
         {
-            RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
+            await BannedRightsHelper.CheckReactionsAsync(queryProcessor, channel, input.UserId, CurrentDate);
+            var admin = channel.AdminList?.FirstOrDefault(p => p.UserId == input.UserId);
+            if (admin?.AdminRights?.Anonymous == true)
+            {
+                RpcErrors.RpcErrors403.AnonymousReactionsDisabled.ThrowRpcError();
+            }
+
+            full = await channelAppService.GetChannelFullAsync(channel.ChannelId);
+            if (full == null)
+            {
+                RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
+            }
         }
 
-        if (customReactions.Count > userMax)
-        {
-            RpcErrors.RpcErrors400.CustomReactionsTooMany.ThrowRpcError();
-        }
-
-        if (!await reactionList.AreKnownEmoticonsAsync(added.OfType<TReactionEmoji>().Select(r => r.Emoticon)))
-        {
-            RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
-        }
-
+        await reactionList.ValidateEmoticonsAsync(added.OfType<TReactionEmoji>().Select(r => r.Emoticon), isPremium);
         if (!await reactionList.AreCustomEmojiAsync(added.OfType<TReactionCustomEmoji>().Select(r => r.DocumentId)))
         {
             RpcErrors.RpcErrors400.DocumentInvalid.ThrowRpcError();
         }
 
-        await ValidateChatWhitelistAsync(input, peer, added, added.Any(r => r is TReactionCustomEmoji));
-        ValidateUniqueReactionLimit(input, messageReadModel, newUserReactions);
-    }
-
-    private async Task ValidateChatWhitelistAsync(IRequestInput input, Peer peer, List<IReaction> newUserReactions,
-        bool hasCustomReactions)
-    {
-        if (peer.PeerType != PeerType.Channel)
+        var current = (messageReadModel.RecentReactions2 ?? []).Where(r => r.Reaction is not TReactionPaid).ToList();
+        var existing = current.Select(r => r.Reaction.GetReactionKey()).ToHashSet(StringComparer.Ordinal);
+        var allowed = full?.ReactionType == ReactionType.ReactionSome
+            ? (full.AvailableReactions ?? []).Select(ReactionConfigHelper.Decode).OfType<IReaction>()
+                .Select(r => r.GetReactionKey()).ToHashSet(StringComparer.Ordinal)
+            : null;
+        var addsNewType = false;
+        foreach (var reaction in added)
         {
-            return;
-        }
+            var key = reaction.GetReactionKey();
+            var alreadyUsed = existing.Contains(key);
+            var listed = allowed?.Contains(key) == true;
+            if (allowed != null && !listed && (!alreadyUsed || allowed.Count == 0))
+            {
+                RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+            }
 
-        var channel = await channelAppService.GetAsync(peer.PeerId);
-        if (channel == null)
-        {
-            RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
-        }
-
-        // Anonymous administrators have no peer to attribute the reaction to.
-        var admin = channel!.AdminList?.FirstOrDefault(p => p.UserId == input.UserId);
-        if (admin?.AdminRights?.Anonymous == true)
-        {
-            RpcErrors.RpcErrors403.AnonymousReactionsDisabled.ThrowRpcError();
-        }
-
-        var channelFull = await channelAppService.GetChannelFullAsync(peer.PeerId);
-        if (channelFull == null)
-        {
-            return;
-        }
-
-        switch (channelFull.ReactionType)
-        {
-            // Not explicitly configured: everything is allowed, matching ChannelFullMapper.
-            case ReactionType.ReactionNone:
-                return;
-
-            case ReactionType.ReactionAll:
-                if (hasCustomReactions && !channelFull.AllowCustomReaction)
+            if (reaction is TReactionCustomEmoji && !listed && !alreadyUsed)
+            {
+                if (channel?.Broadcast == true || full is { AllowCustomReaction: false })
                 {
                     RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
                 }
 
-                return;
-
-            case ReactionType.ReactionSome:
-            {
-                // Custom emoji are never part of a chatReactionsSome whitelist.
-                if (hasCustomReactions)
+                if (!isPremium)
                 {
-                    RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+                    RpcErrors.RpcErrors403.PremiumAccountRequired.ThrowRpcError();
                 }
-
-                var allowed = channelFull.AvailableReactions;
-                foreach (var reaction in newUserReactions.OfType<TReactionEmoji>())
-                {
-                    var emoji = ReactionKey.Normalize(reaction.Emoticon);
-                    if (allowed == null || !allowed.Any(value => ReactionKey.Normalize(value) == emoji))
-                    {
-                        RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
-                    }
-                }
-
-                return;
-            }
-        }
-    }
-
-    private void ValidateUniqueReactionLimit(IRequestInput input, MessageReadModel messageReadModel,
-        List<IReaction> newUserReactions)
-    {
-        var uniqMax = appConfigHelper.GetInt32Value("reactions_uniq_max", 11);
-
-        // Count distinct reactions that will remain on the message: everyone else's, plus ours.
-        var reactionIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var existing in messageReadModel.RecentReactions2 ?? [])
-        {
-            if (existing.SenderUserId == input.UserId && existing.Reaction is not TReactionPaid)
-            {
-                // Our own non-paid reactions are being replaced by this request.
-                continue;
             }
 
-            reactionIds.Add(existing.Reaction.GetReactionKey());
+            addsNewType |= !alreadyUsed;
         }
 
-        foreach (var reaction in newUserReactions)
+        if (addsNewType)
         {
-            reactionIds.Add(reaction.GetReactionKey());
-        }
+            var max = appConfigHelper.GetInt32Value("reactions_uniq_max", 11);
+            if (full?.ReactionsLimit is int limit && limit > 0)
+            {
+                max = Math.Min(max, limit);
+            }
 
-        if (reactionIds.Count > uniqMax)
-        {
-            RpcErrors.RpcErrors400.ReactionsTooMany.ThrowRpcError();
+            var remaining = current.Where(r => r.SenderUserId != input.UserId).Select(r => r.Reaction.GetReactionKey());
+            if (remaining.Union(newUserReactions.Select(r => r.GetReactionKey())).Count() > max)
+            {
+                RpcErrors.RpcErrors400.ReactionsTooMany.ThrowRpcError();
+            }
         }
     }
 

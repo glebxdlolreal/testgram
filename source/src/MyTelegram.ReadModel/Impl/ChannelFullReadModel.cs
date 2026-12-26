@@ -51,6 +51,7 @@ public class ChannelFullReadModel : IChannelFullReadModel,
     public virtual string? UserName { get; private set; }
     public ReactionType ReactionType { get; private set; }
     public bool AllowCustomReaction { get; private set; }
+    public int? ReactionsLimit { get; private set; }
     public List<string>? AvailableReactions { get; private set; }
     public bool AntiSpam { get; private set; }
 
@@ -89,6 +90,7 @@ public class ChannelFullReadModel : IChannelFullReadModel,
         ReactionType = domainEvent.AggregateEvent.ReactionType;
         AvailableReactions = domainEvent.AggregateEvent.AvailableReactions;
         AllowCustomReaction = domainEvent.AggregateEvent.AllowCustom;
+        ReactionsLimit = domainEvent.AggregateEvent.ReactionsLimit ?? ReactionsLimit;
         return Task.CompletedTask;
     }
 
