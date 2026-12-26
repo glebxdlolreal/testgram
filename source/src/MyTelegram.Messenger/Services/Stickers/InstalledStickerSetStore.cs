@@ -140,22 +140,31 @@ public class InstalledStickerSetStore(IMongoDatabase mongoDatabase)
             return [];
         }
 
-        var ids = stickerSetIds.Select(p => InstalledStickerSetDocument.MakeId(userId, p)).ToList();
-        var rows = await Collection
-            .Find(Builders<InstalledStickerSetDocument>.Filter.In(p => p.Id, ids))
-            .ToListAsync(cancellationToken);
-
-        var touched = rows.Where(p => p.Archived != archived).Select(p => p.StickerSetId).ToList();
+        var overlay = await GetOverlayAsync(userId, stickerSetIds, cancellationToken);
+        var touched = stickerSetIds.Distinct()
+            .Where(id => overlay.TryGetValue(id, out var row) && row.Archived != archived)
+            .ToList();
         if (touched.Count == 0)
         {
             return [];
         }
 
-        await Collection.UpdateManyAsync(
-            Builders<InstalledStickerSetDocument>.Filter.In(p => p.Id,
-                touched.Select(p => InstalledStickerSetDocument.MakeId(userId, p))),
-            Builders<InstalledStickerSetDocument>.Update.Set(p => p.Archived, archived),
-            cancellationToken: cancellationToken);
+        var filters = Builders<InstalledStickerSetDocument>.Filter;
+        var update = Builders<InstalledStickerSetDocument>.Update.Set(p => p.Archived, archived);
+        if (archived)
+        {
+            await Collection.UpdateManyAsync(
+                filters.In(p => p.Id, touched.Select(id => InstalledStickerSetDocument.MakeId(userId, id))),
+                update, cancellationToken: cancellationToken);
+        }
+        else
+        {
+            var firstOrder = await NextOrderAsync(userId, cancellationToken, touched.Count) - touched.Count + 1;
+            var writes = touched.Select((id, i) => new UpdateOneModel<InstalledStickerSetDocument>(
+                filters.Eq(p => p.Id, InstalledStickerSetDocument.MakeId(userId, id)) & filters.Eq(p => p.Archived, true),
+                update.Set(p => p.Order, firstOrder + i)));
+            await Collection.BulkWriteAsync(writes, cancellationToken: cancellationToken);
+        }
 
         return touched;
     }
@@ -227,7 +236,8 @@ public class InstalledStickerSetStore(IMongoDatabase mongoDatabase)
 
         var overflow = await Collection
             .Find(filter)
-            .Sort(Builders<InstalledStickerSetDocument>.Sort.Descending(p => p.Order))
+            .Sort(Builders<InstalledStickerSetDocument>.Sort.Descending(p => p.Order)
+                .Descending(p => p.StickerSetId))
             .Skip(limit)
             .ToListAsync(cancellationToken);
 

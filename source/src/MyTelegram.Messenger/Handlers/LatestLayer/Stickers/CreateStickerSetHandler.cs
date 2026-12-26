@@ -24,6 +24,7 @@ internal sealed class CreateStickerSetHandler(
     IStickerSetEditor stickerSetEditor,
     IStickerSetMapper stickerSetMapper,
     IInstalledStickerSetStore installedStickerSetStore,
+    IStickerLimitResolver limitResolver,
     IStickerUpdateNotifier updateNotifier,
     IUserAppService userAppService,
     ILogger<CreateStickerSetHandler> logger)
@@ -67,14 +68,21 @@ internal sealed class CreateStickerSetHandler(
 
         // The creator gets it installed, which is what makes it show up in their panel straight away.
         await installedStickerSetStore.InstallAsync(ownerUserId, setId, type, false);
+        var archived = await installedStickerSetStore.ArchiveOverflowAsync(ownerUserId, type,
+            limitResolver.GetInstalledLimit());
 
         logger.LogInformation("Created sticker set {SetId} ({ShortName}) with {Count} stickers for user {UserId}",
             setId, shortName, setDocument.GetInt32("Count"), ownerUserId);
 
         var result = await stickerSetMapper.BuildFullAsync(input, setDocument);
 
-        await updateNotifier.NotifyNewStickerSetAsync(ownerUserId, result, input.PermAuthKeyId);
-        await updateNotifier.NotifyStickerSetsAsync(ownerUserId, type, input.PermAuthKeyId);
+        if (ownerUserId == input.UserId)
+        {
+            await updateNotifier.NotifyNewStickerSetAsync(ownerUserId, result, input.PermAuthKeyId);
+        }
+
+        await updateNotifier.NotifyStickerSetsAsync(ownerUserId, type,
+            ownerUserId == input.UserId && archived.Count == 0 ? input.PermAuthKeyId : null);
 
         return result;
     }
