@@ -38,7 +38,12 @@ internal sealed class DeleteScheduledMessagesHandler(
 
         // Deleting an entry that already left the queue (it fired a moment ago, or another session
         // removed it) is not an error: the client only has to learn that it is gone.
-        await scheduledMessageStore.DeleteAsync(documents.Select(p => p.Id));
+        if (documents.Count == 0)
+            return scheduledMessageStore.BuildDeleteScheduledUpdates(peer, obj.Id.Distinct().ToList());
+
+        await using var claim = await scheduledMessageStore.ClaimForUpdateAsync(documents);
+        documents = claim.Documents;
+        await scheduledMessageStore.DeleteAsync(documents);
 
         // If any deleted scheduled post in a broadcast channel was a paid suggested post, refund
         // the payer from escrow immediately and emit messageActionSuggestedPostRefund.
@@ -59,7 +64,8 @@ internal sealed class DeleteScheduledMessagesHandler(
                 objectMessageSender: objectMessageSender);
         }
 
-        var updates = scheduledMessageStore.BuildDeleteScheduledUpdates(peer, obj.Id.ToList());
+        var updates = scheduledMessageStore.BuildDeleteScheduledUpdates(peer,
+            documents.Select(p => p.ScheduledMessageId).ToList());
 
         // The requesting session gets the update as the rpc result, the other ones by push. In a shared
         // broadcast-channel queue every admin that can see the queue is told the post is gone.

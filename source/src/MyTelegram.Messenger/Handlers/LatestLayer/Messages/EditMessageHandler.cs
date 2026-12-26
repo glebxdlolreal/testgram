@@ -534,6 +534,20 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             RpcErrors.RpcErrors403.MessageAuthorRequired.ThrowRpcError();
         }
 
+        await using var claim = await scheduledMessageStore.ClaimForUpdateAsync([document]);
+        document = claim.Documents[0];
+
+        if (obj.ScheduleDate.HasValue || obj.ScheduleRepeatPeriod.HasValue)
+        {
+            var date = obj.ScheduleDate ?? document.ScheduleDate;
+            var repeat = obj.ScheduleRepeatPeriod ?? document.RepeatPeriod;
+            if (repeat.HasValue && document.Item.GroupId.HasValue)
+                RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
+            await scheduledMessageStore.ValidateAsync(document.SenderUserId, peer, date, repeat, 0);
+            document.ScheduleDate = date;
+            document.RepeatPeriod = repeat;
+        }
+
         var item = document.Item;
         if (obj.RichMessage != null || obj.Message != null)
             item = item with { RichMessage = richMessage };
@@ -645,20 +659,10 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
             item = item with { ReplyMarkup = obj.ReplyMarkup };
         }
 
-        document.Item = item with { InvertMedia = obj.InvertMedia };
+        document.Item = obj.Message != null || obj.Media != null || obj.InvertMedia
+            ? item with { InvertMedia = obj.InvertMedia }
+            : item;
         document.EditDate = CurrentDate;
-
-        if (obj.ScheduleRepeatPeriod.HasValue)
-        {
-            document.RepeatPeriod = obj.ScheduleRepeatPeriod;
-        }
-
-        if (obj.ScheduleDate.HasValue)
-        {
-            await scheduledMessageStore.ValidateAsync(document.SenderUserId, peer, obj.ScheduleDate.Value,
-                document.RepeatPeriod, 0);
-            document.ScheduleDate = obj.ScheduleDate.Value;
-        }
 
         // Moving a queued message to (almost) now means sending it, exactly like
         // messages.sendScheduledMessages would.

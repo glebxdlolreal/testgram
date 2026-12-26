@@ -44,7 +44,9 @@ public interface IScheduledMessageStore
 
     Task ReplaceAsync(ScheduledMessageDocument document);
 
-    Task DeleteAsync(IEnumerable<string> documentIds);
+    Task<ScheduledMessageClaim> ClaimForUpdateAsync(IReadOnlyList<ScheduledMessageDocument> documents);
+
+    Task DeleteAsync(IReadOnlyList<ScheduledMessageDocument> documents);
 
     /// <summary>
     /// Entries whose time has come, already claimed for <paramref name="leaseSeconds"/> by this caller.
@@ -86,4 +88,11 @@ public interface IScheduledMessageStore
     /// </summary>
     Task ValidateAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
         bool bypassBotCheck = false);
+}
+
+public sealed class ScheduledMessageClaim(List<ScheduledMessageDocument> documents, Func<Task> release) : IAsyncDisposable
+{
+    public List<ScheduledMessageDocument> Documents { get; } = documents;
+
+    public ValueTask DisposeAsync() => new(release());
 }

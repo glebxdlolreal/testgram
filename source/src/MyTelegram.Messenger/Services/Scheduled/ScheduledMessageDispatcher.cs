@@ -110,7 +110,7 @@ public class ScheduledMessageDispatcher(
                 updates.Add(update);
             }
 
-            await store.DeleteAsync(peerDocuments.Select(p => p.Id));
+            await store.DeleteAsync(peerDocuments);
 
             // The queue may be shared (broadcast channel), so every admin that can see it is told the
             // post left the queue; the session that asked for the flush gets it as the rpc result.
@@ -118,7 +118,7 @@ public class ScheduledMessageDispatcher(
             foreach (var userId in audience)
             {
                 await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), deleteUpdates,
-                    excludeAuthKeyId: userId == requestInfo?.UserId ? requestInfo.AuthKeyId : null);
+                    excludeAuthKeyId: userId == requestInfo?.UserId ? requestInfo.PermAuthKeyId : null);
             }
 
             var repeated = await RescheduleRepeatingAsync(peerDocuments.Where(p => !droppedBlockedIds.Contains(p.Id)).ToList());
