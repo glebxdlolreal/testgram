@@ -215,6 +215,8 @@ internal sealed class ToggleNoPaidMessagesExceptionHandler(
             return;
         }
 
+        var paidMessageCount = (int)Math.Min(int.MaxValue,
+            revenueRecords.Sum(r => Math.Max(1L, StarsBalanceHelper.ReadBsonLong(r, "MessageCount"))));
         var recordIds = revenueRecords.Select(r => r["_id"]).ToList();
         var txId = StarsBalanceHelper.NewTransactionId();
 
@@ -240,7 +242,7 @@ internal sealed class ToggleNoPaidMessagesExceptionHandler(
                 peerChannelId: revenueChannelId,
                 title: "Paid message refund",
                 refund: true,
-                paidMessages: revenueRecords.Count,
+                paidMessages: paidMessageCount,
                 transactionId: txId);
 
             await revenueCol.UpdateManyAsync(
@@ -263,7 +265,7 @@ internal sealed class ToggleNoPaidMessagesExceptionHandler(
                 -refundAmount,
                 peerUserId: targetUserId,
                 refund: true,
-                paidMessages: revenueRecords.Count,
+                paidMessages: paidMessageCount,
                 transactionId: txId);
             await StarsBalanceHelper.AddTransactionAsync(
                 database,
@@ -271,7 +273,7 @@ internal sealed class ToggleNoPaidMessagesExceptionHandler(
                 refundAmount,
                 peerUserId: input.UserId,
                 refund: true,
-                paidMessages: revenueRecords.Count,
+                paidMessages: paidMessageCount,
                 transactionId: txId);
 
             await revenueCol.UpdateManyAsync(

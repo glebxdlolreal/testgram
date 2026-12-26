@@ -74,9 +74,9 @@ internal sealed class ConfigConverter(IObjectMapper objectMapper) : IConfigConve
             CallPacketTimeoutMs = 10000,
             MeUrlPrefix = "https://t.me/",
             //AutoupdateUrlPrefix = "",
-            GifSearchUsername = "gif",
-            VenueSearchUsername = "foursquare",
-            ImgSearchUsername = "bing",
+            GifSearchUsername = MyTelegramConsts.GifSearchUsername,
+            VenueSearchUsername = MyTelegramConsts.VenueSearchUsername,
+            ImgSearchUsername = MyTelegramConsts.ImgSearchUsername,
             StaticMapsProvider = "telegram,google:AIzaSyB0y3zA4LbA04ZPaHKsr_Xt5ZQWbMftj8I",
             CaptionLengthMax = 1024, // _options.CaptionLengthMax, //1024
             MessageLengthMax = 4096, // _options.MessageLengthMax, //4096

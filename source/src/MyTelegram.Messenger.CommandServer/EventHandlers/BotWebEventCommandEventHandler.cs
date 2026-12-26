@@ -69,9 +69,12 @@ public class BotWebEventCommandEventHandler(
                 messageAction: messageAction,
                 replyMarkup: replyMarkup,
                 sendAs: eventData.SendAs,
+                inputQuickReplyShortcut: Deserialize<IInputQuickReplyShortcut>(eventData.InlineOptions?.QuickReplyShortcut),
+                savedPeerId: eventData.InlineOptions?.SavedUserId is long savedId ? new Peer(PeerType.User, savedId) : null,
                 silent: eventData.Silent,
                 scheduleDate: eventData.ScheduleDate)
             {
+                InlinePaidStarsLimit = eventData.InlineOptions?.AllowPaidStars,
                 ViaBotId = eventData.ViaBotId,
                 GuestInlineId = eventData.GuestInlineId,
                 BotInlineId = eventData.BotInlineId,

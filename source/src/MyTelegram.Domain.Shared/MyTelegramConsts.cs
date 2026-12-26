@@ -31,6 +31,9 @@ public class MyTelegramConsts
     /// See https://corefork.telegram.org/api/gifs#searching-gifs
     /// </summary>
     public const long GifSearchBotUserId = SystemBotUserIdBase + 1;
+    public const string GifSearchUsername = "gif";
+    public const string VenueSearchUsername = "foursquare";
+    public const string ImgSearchUsername = "bing";
 
     /// <summary>Locally owned moderation actor, never a channel participant or administrator.</summary>
     public const long AntiSpamBotUserId = SystemBotUserIdBase + 2;
