@@ -1,5 +1,4 @@
 using MongoDB.Bson;
-using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Services.Stickers;
@@ -158,51 +157,55 @@ public class StickerSetMapper(
         {
             if (rows.TryGetValue(documentId, out var row))
             {
-                // No set document to normalise against: a document reached through a flat list keeps the
-                // attributes it was stored with, which already name its stickerset.
-                result.Add(BuildDocument(input, row, null, null, false, false));
+                var document = BuildDocument(input, row, null, null, false, false);
+                if (GetStickerReference(document).Set is { Id: not 0 } set)
+                {
+                    set.AccessHash = accessHashHelper.GenerateAccessHash(input.UserId, input.AccessHashKeyId,
+                        set.Id, AccessHashType.StickerSet);
+                }
+
+                result.Add(document);
             }
         }
 
         return result;
     }
 
-    public async Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<long> documentIds,
+    public async Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<IDocument> documents,
         CancellationToken cancellationToken = default)
     {
-        if (documentIds.Count == 0)
-        {
-            return [];
-        }
-
-        var rows = await LoadDocumentRowsAsync(documentIds, cancellationToken);
-        var byEmoticon = new Dictionary<string, List<long>>(StringComparer.Ordinal);
-
-        foreach (var documentId in documentIds)
-        {
-            if (!rows.TryGetValue(documentId, out var row))
-            {
-                continue;
-            }
-
-            var alt = ReadStoredAlt(row);
-            if (string.IsNullOrEmpty(alt))
-            {
-                continue;
-            }
-
-            if (!byEmoticon.TryGetValue(alt, out var bucket))
-            {
-                bucket = [];
-                byEmoticon[alt] = bucket;
-            }
-
-            bucket.Add(documentId);
-        }
-
-        return byEmoticon
-            .Select(p => (IStickerPack)new TStickerPack { Emoticon = p.Key, Documents = new TVector<long>(p.Value) })
+        var references = documents.OfType<TDocument>().DistinctBy(p => p.Id)
+            .Select(document => (document.Id, Reference: GetStickerReference(document)))
             .ToList();
+        var ids = references.Select(p => p.Reference.Set?.Id ?? 0).Where(id => id != 0).Distinct().ToList();
+        var sets = await stickerSetStore.FindManyAsync(ids, cancellationToken);
+        var indexes = sets.ToDictionary(p => p.Key, p => StickerSetPackReader.ReadEmojisByDocument(p.Value));
+        var emojis = new Dictionary<long, List<string>>();
+        foreach (var (id, reference) in references)
+        {
+            emojis[id] = reference.Set != null && indexes.TryGetValue(reference.Set.Id, out var index) &&
+                         index.TryGetValue(id, out var list)
+                ? list
+                : StickerSetPackReader.SplitEmojis(reference.Alt);
+        }
+
+        return StickerSetPackReader.GroupByEmoji(references.Select(p => p.Id), emojis);
+    }
+
+    private static (TInputStickerSetID? Set, string? Alt) GetStickerReference(TDocument document)
+    {
+        foreach (var attribute in document.Attributes)
+        {
+            switch (attribute)
+            {
+                case TDocumentAttributeSticker sticker:
+                    return (sticker.Stickerset as TInputStickerSetID, sticker.Alt);
+                case TDocumentAttributeCustomEmoji emoji:
+                    return (emoji.Stickerset as TInputStickerSetID, emoji.Alt);
+            }
+        }
+
+        return default;
     }
 
     public async Task<List<IDocument>> BuildPreviewDocumentsAsync(BsonDocument stickerSetDocument, int maxCount = 4,
@@ -323,7 +326,7 @@ public class StickerSetMapper(
         return result;
     }
 
-    private IDocument BuildDocument(IRequestInput input, BsonDocument row, TInputStickerSetID? stickerset,
+    private TDocument BuildDocument(IRequestInput input, BsonDocument row, TInputStickerSetID? stickerset,
         string? altFromPack, bool isEmojiSet, bool textColor, bool isMaskSet = false)
     {
         var documentId = row.GetInt64("DocumentId");
@@ -360,7 +363,7 @@ public class StickerSetMapper(
     private static TVector<IDocumentAttribute> BuildAttributes(BsonDocument row, TInputStickerSetID? stickerset,
         string? altFromPack, bool isEmojiSet, bool textColor, bool isMaskSet)
     {
-        var stored = ReadStoredAttributes(row);
+        var stored = StickerAttributeSerializer.Read(row);
 
         if (stickerset == null)
         {
@@ -428,41 +431,5 @@ public class StickerSetMapper(
     private static string PreferStoredAlt(string? storedAlt, string? altFromPack)
     {
         return string.IsNullOrEmpty(storedAlt) ? altFromPack ?? string.Empty : storedAlt;
-    }
-
-    private static List<IDocumentAttribute> ReadStoredAttributes(BsonDocument row)
-    {
-        if (!row.TryGetValue("Attributes2", out var value) || value.IsBsonNull)
-        {
-            return [];
-        }
-
-        try
-        {
-            return [..BsonSerializer.Deserialize<TVector<IDocumentAttribute>>(value.ToJson())];
-        }
-        catch
-        {
-            // A row written by an older shape of the serializer. Falling back to the set-derived
-            // attributes is better than failing the whole request over one document.
-            return [];
-        }
-    }
-
-    /// <summary>The emoji a document carries, for grouping flat lists into packs.</summary>
-    private static string? ReadStoredAlt(BsonDocument row)
-    {
-        foreach (var attribute in ReadStoredAttributes(row))
-        {
-            switch (attribute)
-            {
-                case TDocumentAttributeCustomEmoji customEmoji:
-                    return customEmoji.Alt;
-                case TDocumentAttributeSticker sticker:
-                    return sticker.Alt;
-            }
-        }
-
-        return null;
     }
 }
