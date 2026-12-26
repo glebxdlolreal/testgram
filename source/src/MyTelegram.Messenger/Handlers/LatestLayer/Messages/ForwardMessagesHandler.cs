@@ -77,7 +77,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null, IChannelAccessGuard? channelAccessGuard = null, IAppConfigHelper? appConfigHelper = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null, IChannelAccessGuard? channelAccessGuard = null, IAppConfigHelper? appConfigHelper = null,
+    IForwardedReplyMarkupProvider? forwardedReplyMarkupProvider = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
     private const int MaxForwardCount = 100;
 
@@ -309,7 +310,9 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
 
         foreach (var msg in messagesToCheck)
         {
-            if (msg.SendMessageType == SendMessageType.MessageService)
+            if (msg.SendMessageType == SendMessageType.MessageService ||
+                (string.IsNullOrEmpty(msg.Message) && msg.EncryptedData is not { Length: > 0 } &&
+                 msg.Media2 == null && msg.Media is not { Length: > 0 } && msg.RichMessage == null))
             {
                 RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
             }
@@ -339,6 +342,11 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
         }
 
+        var groupIds = messagesToCheck
+            .Where(p => p.GroupedId is not null and not 0)
+            .GroupBy(p => p.GroupedId!.Value)
+            .Where(g => g.Count() > 1)
+            .ToDictionary(g => g.Key, _ => Random.Shared.NextInt64(1, long.MaxValue));
         var useSendPipeline = isMonoforum || obj.ScheduleDate.HasValue || obj.QuickReplyShortcut != null ||
             (topMsgId.HasValue && toPeer.PeerType != PeerType.Channel);
         if (useSendPipeline && messagesToCheck.Any(m => m.MessageType == MessageType.Poll || m.Media2 is TMessageMediaPoll))
@@ -415,7 +423,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
 
             var command = new StartForwardMessagesCommand(TempId.New, requestInfo, obj.Silent, obj.Background, obj.WithMyScore, obj.DropAuthor, obj.DropMediaCaptions, botNoForwards, fromPeer, toPeer, obj.Id.ToList(), obj.RandomId!.ToList(), obj.ScheduleDate, sendAs, false, post, fromNames, obj.VideoTimestamp,
-                topMsgId, effect, paidMessageStars);
+                topMsgId, effect, paidMessageStars, groupIds);
             await commandBus.PublishAsync(command);
             await RecordForwardUsageAsync(input, toPeer);
 
@@ -437,7 +445,6 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         }
 
         var inputs = new List<SendMessageInput>();
-        var scheduledGroupIdMap = new Dictionary<long, long>();
         var replyTo = topMsgId is int topicId ? new TInputReplyToMessage { ReplyToMsgId = topicId } : obj.ReplyTo;
         for (var i = 0; i < obj.Id.Count; i++)
         {
@@ -467,9 +474,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             }
 
             if (string.IsNullOrEmpty(messageText) && media == null && sourceMessage.RichMessage == null)
-            {
-                continue;
-            }
+                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
 
             var shaped = SavedMessagesHelper.BuildForwardHeaderAndSavedPeer(
                 selfUserId: input.UserId,
@@ -492,17 +497,12 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             var fwdHeader = shaped.FwdHeader;
             var itemSavedPeerId = isMonoforum ? savedPeerId : shaped.SavedPeerId;
 
-            long? itemGroupId = null;
-            if (sourceMessage.GroupedId is > 0)
-            {
-                if (!scheduledGroupIdMap.TryGetValue(sourceMessage.GroupedId.Value, out var mappedGid))
-                {
-                    mappedGid = Random.Shared.NextInt64(1, long.MaxValue);
-                    scheduledGroupIdMap[sourceMessage.GroupedId.Value] = mappedGid;
-                }
-
-                itemGroupId = mappedGid;
-            }
+            long? itemGroupId = sourceMessage.GroupedId is long groupId && groupIds.TryGetValue(groupId, out var mapped)
+                ? mapped : null;
+            var replyMarkup = media is TMessageMediaInvoice && forwardedReplyMarkupProvider != null
+                ? await forwardedReplyMarkupProvider.GetForwardedReplyMarkupAsync(sourceMessage.SenderUserId, media,
+                    sourceMessage.ReplyMarkup2 ?? sourceMessage.ReplyMarkup?.ToTObject<IReplyMarkup>())
+                : null;
 
             var sendInput = new SendMessageInput(
                 requestInfo,
@@ -528,7 +528,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 suggestedPost: inputs.Count == 0 ? sanitizedSuggestedPost : null,
                 fwdHeader: fwdHeader,
                 messageSubType: MessageSubType.ForwardMessage,
-                postAuthor: sourceMessage.PostAuthor,
+                replyMarkup: replyMarkup,
                 views: MessageForwardViewsHelper.ResolveForwardedViews(post, fwdHeader),
                 pollId: sourceMessage.PollId,
                 invertMedia: invertMedia,
@@ -537,11 +537,6 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 RichMessage = dropCaption ? null : sourceMessage.RichMessage
             };
             inputs.Add(sendInput);
-        }
-
-        if (inputs.Count == 0)
-        {
-            return null!;
         }
 
         await messageAppService.SendMessageAsync(inputs);

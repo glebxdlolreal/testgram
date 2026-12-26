@@ -20,7 +20,8 @@ public class ForwardMessageSagaStartedSagaEvent(
     bool silent = false,
     int? topMsgId = null,
     long? effect = null,
-    long? paidMessageStars = null
+    long? paidMessageStars = null,
+    Dictionary<long, long>? groupIds = null
 )
     : RequestAggregateEvent2<ForwardMessageSaga, ForwardMessageSagaId>(requestInfo)
 {
@@ -44,4 +45,5 @@ public class ForwardMessageSagaStartedSagaEvent(
     public int? TopMsgId { get; } = topMsgId;
     public long? Effect { get; } = effect;
     public long? PaidMessageStars { get; } = paidMessageStars;
+    public Dictionary<long, long>? GroupIds { get; } = groupIds;
 }

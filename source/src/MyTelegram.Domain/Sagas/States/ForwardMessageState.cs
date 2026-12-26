@@ -27,6 +27,7 @@ public class ForwardMessageState : AggregateState<ForwardMessageSaga, ForwardMes
     public int? TopMsgId { get; private set; }
     public long? Effect { get; private set; }
     public long? PaidMessageStars { get; private set; }
+    public Dictionary<long, long> GroupIds { get; private set; } = new();
     public Dictionary<int, int> SourceToNewMessageId { get; private set; } = new();
     public void Apply(ForwardMessageSagaStartedSagaEvent aggregateEvent)
     {
@@ -49,6 +50,7 @@ public class ForwardMessageState : AggregateState<ForwardMessageSaga, ForwardMes
         TopMsgId = aggregateEvent.TopMsgId;
         Effect = aggregateEvent.Effect;
         PaidMessageStars = aggregateEvent.PaidMessageStars;
+        GroupIds = aggregateEvent.GroupIds ?? new();
         SourceToNewMessageId = aggregateEvent.SourceToNewMessageId ?? new();
     }
 

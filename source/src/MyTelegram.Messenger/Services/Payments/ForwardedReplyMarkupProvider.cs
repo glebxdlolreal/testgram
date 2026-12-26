@@ -15,10 +15,14 @@ public sealed class ForwardedReplyMarkupProvider(
     IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null)
     : IForwardedReplyMarkupProvider, ITransientDependency
 {
-    public async Task<IReplyMarkup?> GetForwardedReplyMarkupAsync(MessageItem original)
+    public Task<IReplyMarkup?> GetForwardedReplyMarkupAsync(MessageItem original) =>
+        GetForwardedReplyMarkupAsync(original.SenderUserId, original.Media, original.ReplyMarkup);
+
+    public async Task<IReplyMarkup?> GetForwardedReplyMarkupAsync(long senderUserId, IMessageMedia? media,
+        IReplyMarkup? replyMarkup)
     {
-        if (original.Media is not TMessageMediaInvoice { StartParam: { Length: > 0 } startParam } ||
-            original.ReplyMarkup is not TReplyInlineMarkup { Rows.Count: > 0 } markup)
+        if (media is not TMessageMediaInvoice { StartParam: { Length: > 0 } startParam } ||
+            replyMarkup is not TReplyInlineMarkup { Rows.Count: > 0 } markup)
         {
             return null;
         }
@@ -31,7 +35,7 @@ public sealed class ForwardedReplyMarkupProvider(
             return null;
         }
 
-        var bot = await userAppService.GetAsync(original.SenderUserId);
+        var bot = await userAppService.GetAsync(senderUserId);
         if (bot is not { Bot: true } || string.IsNullOrEmpty(bot.UserName))
         {
             return null;

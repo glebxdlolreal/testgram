@@ -20,7 +20,6 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
     private readonly IForwardedReplyMarkupProvider _forwardedReplyMarkupProvider;
     private readonly IForwardedGameScoreCopier _forwardedGameScoreCopier;
     private readonly ForwardMessageState _state = new();
-    private readonly Dictionary<long, long> _sourceToNewGroupId = new();
 
     public ForwardMessageSaga(ForwardMessageSagaId id, IEventStore eventStore, IIdGenerator idGenerator, IMessageEncryptionHelper encryptionHelper,
         IForwardedReplyMarkupProvider forwardedReplyMarkupProvider,
@@ -95,7 +94,8 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             e.Silent,
             e.TopMsgId,
             e.Effect,
-            e.PaidMessageStars
+            e.PaidMessageStars,
+            e.GroupIds
         ));
         ForwardMessage(e);
     }
@@ -222,18 +222,9 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = topicId };
         }
 
-        // Preserve album grouping with a fresh GroupId per original album in this batch.
-        long? mappedGroupId = null;
-        if (item.GroupId is > 0)
-        {
-            if (!_sourceToNewGroupId.TryGetValue(item.GroupId.Value, out var newGroupId))
-            {
-                newGroupId = Random.Shared.NextInt64(1, long.MaxValue);
-                _sourceToNewGroupId[item.GroupId.Value] = newGroupId;
-            }
-
-            mappedGroupId = newGroupId;
-        }
+        long? mappedGroupId = _state.ForwardFromLinkedChannel ? item.GroupId : null;
+        if (item.GroupId is long groupId && _state.GroupIds.TryGetValue(groupId, out var mapped))
+            mappedGroupId = mapped;
 
         var sendMessageType = item.Media != null
             ? SendMessageType.Media
@@ -280,7 +271,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             PaidMessageStars: _state.PaidMessageStars,
             RichMessage: dropCaption ? null : item.RichMessage,
             SavedPeerId: savedPeerId,
-            PostAuthor: aggregateEvent.OriginalMessageItem.PostAuthor,
+            PostAuthor: _state.ForwardFromLinkedChannel ? item.PostAuthor : null,
             InvertMedia: invertMedia,
             EncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) ? _encryptionHelper.Encrypt(ownerPeerId, message) : null,
             InboxMessageEncryptedData: _encryptionHelper.IsEnabled && !string.IsNullOrEmpty(message) && _state.ToPeer.PeerType == PeerType.User

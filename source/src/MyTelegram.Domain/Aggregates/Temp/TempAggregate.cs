@@ -164,12 +164,12 @@ public class TempAggregate : AggregateRoot<TempAggregate, TempId>, ISkipAggregat
         bool dropMediaCaptions, bool noForwards, Peer fromPeer, Peer toPeer,
         List<int> messageIds, List<long> randomIds, int? scheduleDate, Peer? sendAs, bool forwardFromLinkedChannel, bool post,
         Dictionary<long, string>? fromNames, int? videoTimestamp = null, int? topMsgId = null, long? effect = null,
-        long? paidMessageStars = null)
+        long? paidMessageStars = null, Dictionary<long, long>? groupIds = null)
     {
         int? ttlPeriod = null;
         Emit(new ForwardMessagesStartedEvent(requestInfo, silent, background, withMyScore, dropAuthor, dropMediaCaptions,
             noForwards, fromPeer, toPeer, messageIds, randomIds, scheduleDate, sendAs, forwardFromLinkedChannel, post, ttlPeriod, fromNames,
-            videoTimestamp, topMsgId, effect, paidMessageStars));
+            videoTimestamp, topMsgId, effect, paidMessageStars, groupIds));
     }
 
     public void StartDeleteReplyMessages(RequestInfo requestInfo, long channelId, List<int> messageIds, int newTopMessageId)
