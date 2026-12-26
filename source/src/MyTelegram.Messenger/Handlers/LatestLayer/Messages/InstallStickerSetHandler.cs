@@ -5,9 +5,6 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
 /// Install a stickerset.
-/// Possible errors
-/// Code Type Description
-/// 400 STICKERSET_INVALID The provided sticker set is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.installStickerSet"/> </c></para>
 /// </summary>
 /// <remarks>

@@ -62,11 +62,12 @@ public class StickerSetMapper(
         var installed = await GetInstalledAsync(input.UserId, stickerSetDocument.GetInt64("StickerSetId"),
             cancellationToken);
 
+        var (packs, keywords) = BuildIndexes(stickerSetDocument, documents, diceEmoticon);
         return new Schema.Messages.TStickerSet
         {
             Set = BuildHeader(input, stickerSetDocument, installed),
-            Packs = new TVector<IStickerPack>(StickerSetPackReader.ReadPacks(stickerSetDocument, diceEmoticon)),
-            Keywords = new TVector<IStickerKeyword>(StickerSetPackReader.ReadKeywords(stickerSetDocument)),
+            Packs = packs,
+            Keywords = keywords,
             Documents = new TVector<IDocument>(documents)
         };
     }
@@ -93,29 +94,27 @@ public class StickerSetMapper(
         var setIds = stickerSetDocuments.Select(p => p.GetInt64("StickerSetId")).ToList();
         var overlay = await installedStickerSetStore.GetOverlayAsync(input.UserId, setIds, cancellationToken);
 
-        // One query for every document of every set: a cover is one document per set, but the full form
-        // needs all of them, and either way N+1 is what made the trending page slow.
-        var wantedIds = stickerSetDocuments
-            .SelectMany(p => full ? p.GetInt64List("DocumentIds") : Cover(p))
-            .Distinct()
-            .ToList();
-        var documentRows = await LoadDocumentRowsAsync(wantedIds, cancellationToken);
+        var groups = stickerSetDocuments.Select(set => set.GetInt64List("DocumentIds")).ToList();
+        var documentRows = full
+            ? await LoadDocumentRowsAsync(groups.SelectMany(ids => ids).ToList(), cancellationToken)
+            : await LoadPreviewRowsAsync(groups, 1, cancellationToken);
 
         var result = new List<IStickerSetCovered>(stickerSetDocuments.Count);
-        foreach (var setDocument in stickerSetDocuments)
+        foreach (var (setDocument, ids) in stickerSetDocuments.Zip(groups))
         {
             var setId = setDocument.GetInt64("StickerSetId");
             var header = BuildHeader(input, setDocument, overlay.GetValueOrDefault(setId));
-            var documentIds = full ? setDocument.GetInt64List("DocumentIds") : Cover(setDocument);
+            var documentIds = full ? ids : ids.Where(documentRows.ContainsKey).Take(1).ToList();
             var documents = BuildDocuments(input, setDocument, documentIds, documentRows, null);
 
             if (full)
             {
+                var (packs, keywords) = BuildIndexes(setDocument, documents);
                 result.Add(new TStickerSetFullCovered
                 {
                     Set = header,
-                    Packs = new TVector<IStickerPack>(StickerSetPackReader.ReadPacks(setDocument)),
-                    Keywords = new TVector<IStickerKeyword>(StickerSetPackReader.ReadKeywords(setDocument)),
+                    Packs = packs,
+                    Keywords = keywords,
                     Documents = new TVector<IDocument>(documents)
                 });
 
@@ -134,12 +133,40 @@ public class StickerSetMapper(
         return result;
     }
 
-    /// <summary>The first document of a set, which is the preview clients draw on the trending page.</summary>
-    private static List<long> Cover(BsonDocument stickerSetDocument)
+    private static (TVector<IStickerPack>, TVector<IStickerKeyword>) BuildIndexes(BsonDocument set,
+        IReadOnlyList<IDocument> documents, string? diceEmoticon = null)
     {
-        var documentIds = stickerSetDocument.GetInt64List("DocumentIds");
+        var ids = documents.Select(document => document.Id).ToHashSet();
+        var packs = StickerSetPackReader.ReadPacks(set, diceEmoticon);
+        foreach (var pack in packs)
+        {
+            if (pack.Documents.Any(id => !ids.Contains(id)))
+            {
+                pack.Documents = new TVector<long>(pack.Documents.Where(ids.Contains));
+            }
+        }
 
-        return documentIds.Count == 0 ? [] : [documentIds[0]];
+        var keywords = StickerSetPackReader.ReadKeywords(set);
+        return (new TVector<IStickerPack>(packs.Where(pack => pack.Documents.Count > 0)),
+            new TVector<IStickerKeyword>(keywords.Where(keyword => ids.Contains(keyword.DocumentId))));
+    }
+
+    private async Task<Dictionary<long, BsonDocument>> LoadPreviewRowsAsync(IReadOnlyList<List<long>> groups,
+        int limit, CancellationToken cancellationToken)
+    {
+        var firstIds = groups.SelectMany(ids => ids.Take(limit)).Distinct().ToList();
+        var rows = await LoadDocumentRowsAsync(firstIds, cancellationToken);
+        if (rows.Count < firstIds.Count)
+        {
+            var fallbackIds = groups.Where(ids => ids.Take(limit).Any(id => !rows.ContainsKey(id)))
+                .SelectMany(ids => ids.Skip(limit)).Where(id => !rows.ContainsKey(id)).Distinct().ToList();
+            foreach (var (id, row) in await LoadDocumentRowsAsync(fallbackIds, cancellationToken))
+            {
+                rows[id] = row;
+            }
+        }
+
+        return rows;
     }
 
     public async Task<List<IDocument>> BuildDocumentsAsync(IRequestInput input, IReadOnlyList<long> documentIds,
@@ -212,13 +239,9 @@ public class StickerSetMapper(
         CancellationToken cancellationToken = default)
     {
         var limit = Math.Clamp(maxCount, 1, 10);
-        var documentIds = stickerSetDocument.GetInt64List("DocumentIds").Take(limit).ToList();
-        if (documentIds.Count == 0)
-        {
-            return [];
-        }
-
-        var rows = await LoadDocumentRowsAsync(documentIds, cancellationToken);
+        var ids = stickerSetDocument.GetInt64List("DocumentIds");
+        var rows = await LoadPreviewRowsAsync([ids], limit, cancellationToken);
+        var documentIds = ids.Where(rows.ContainsKey).Take(limit).ToList();
         var isEmojiSet = stickerSetDocument.GetBool("Emojis");
         var textColor = stickerSetDocument.GetBool("TextColor");
         var isMaskSet = stickerSetDocument.GetBool("Masks");
@@ -230,11 +253,7 @@ public class StickerSetMapper(
         var result = new List<IDocument>(documentIds.Count);
         foreach (var documentId in documentIds)
         {
-            if (!rows.TryGetValue(documentId, out var row))
-            {
-                continue;
-            }
-
+            var row = rows[documentId];
             result.Add(new TDocument
             {
                 Id = documentId,
