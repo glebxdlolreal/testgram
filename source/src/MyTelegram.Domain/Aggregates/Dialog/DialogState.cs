@@ -262,7 +262,14 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
     public void Apply(UnreadReactionsReadEvent aggregateEvent)
     {
         UnreadReactionsCount = aggregateEvent.UnreadReactionsCount;
-        UnreadReactionMessageIds.Clear();
+        if (aggregateEvent.Removed == null)
+        {
+            UnreadReactionMessageIds.Clear();
+        }
+        else
+        {
+            UnreadReactionMessageIds.ExceptWith(aggregateEvent.Removed);
+        }
     }
 
     public void Apply(PollVoteCreatedEvent aggregateEvent)

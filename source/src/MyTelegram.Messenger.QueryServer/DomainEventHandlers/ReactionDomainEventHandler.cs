@@ -47,11 +47,13 @@ public class ReactionDomainEventHandler(
         var isCaller = !isPrivate || ownerPeer.PeerId == e.RequestInfo.UserId;
         var viewer = isPrivate ? ownerPeer.PeerId : e.RequestInfo.UserId;
         var readDate = 0;
-        if (!isChannel && messageItem.SenderUserId == viewer && reactions.Any(r => !r.IsPaid && r.UserId != viewer))
+        var author = messageItem.SenderUserId;
+        if (!isChannel && author != 0 && (!isPrivate || ownerPeer.PeerId == author) &&
+            reactions.Any(r => !r.IsPaid && r.UserId != author))
         {
-            var readState = await queryProcessor.ProcessAsync(
-                new GetUserConfigByKeyQuery(viewer, ReactionReadState.GetKey(messageItem.ToPeer)));
-            readDate = ReactionReadState.ParseReadDate(readState?.Value);
+            var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
+                author, messageItem.ToPeer, messageItem.TopMsgId, messageItem.SavedPeerId));
+            readDate = dates.GetDate(messageItem.ToPeer, messageItem.TopMsgId, messageItem.SavedPeerId);
         }
 
         // chosen_order, my and unread are per-viewer, so the payload is rebuilt for each recipient
@@ -165,7 +167,7 @@ public class ReactionDomainEventHandler(
             return;
         }
 
-        await TryIncrementUnreadReactionsAsync(e, messageItem, isChannel);
+        await TryIncrementUnreadReactionsAsync(e, messageItem, isChannel, readDate);
         await NotifyBotsAsync(e, messageItem, isChannel);
 
         var toPeer = messageItem.ToPeer;
@@ -237,7 +239,7 @@ public class ReactionDomainEventHandler(
     /// See https://corefork.telegram.org/api/reactions
     /// </summary>
     private async Task TryIncrementUnreadReactionsAsync(MessageReactionsUpdatedEvent e, MessageItem messageItem,
-        bool isBroadcast)
+        bool isBroadcast, int readDate)
     {
         // A broadcast post belongs to the channel, not to the admin who wrote it, and its reactions are
         // anonymous (recent_reactions is never sent). Counting them left a badge on the admin's dialog
@@ -271,16 +273,14 @@ public class ReactionDomainEventHandler(
 
         try
         {
-            // The badge counts messages that still carry someone else's reaction; the aggregate
-            // ignores repeats and removals of messages it is not counting.
-            if (e.Reactions.Any(r => r.UserId != authorUserId))
+            bool IsUnread(Reaction reaction) =>
+                !reaction.IsPaid && reaction.UserId != authorUserId && reaction.Date > readDate;
+
+            if (e.Reactions.Any(r => IsUnread(r) && IsAdded(e, r)))
             {
-                if (e.Reactions.Any(r => IsAdded(e, r)))
-                {
-                    await commandBus.PublishAsync(new CreateUnreadReactionCommand(dialogId, messageItem.MessageId));
-                }
+                await commandBus.PublishAsync(new CreateUnreadReactionCommand(dialogId, messageItem.MessageId));
             }
-            else
+            else if (!e.Reactions.Any(IsUnread))
             {
                 await commandBus.PublishAsync(new RemoveUnreadReactionCommand(dialogId, messageItem.MessageId));
             }

@@ -52,9 +52,13 @@ internal sealed class GetMessageReactionsListHandler(
             reactions = reactions.Where(r => r.Reaction.GetReactionKey() == key).ToList();
         }
 
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(input.UserId, ReactionReadState.GetKey(peer)));
-        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
+        var readDate = 0;
+        if (msg.SenderUserId == input.UserId && reactions.Any(r => r.SenderUserId != input.UserId))
+        {
+            var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
+                input.UserId, peer, msg.TopMsgId, msg.SavedPeerId));
+            readDate = dates.GetDate(msg);
+        }
 
         // Pagination via offset (index-based)
         int.TryParse(obj.Offset, out var offset);

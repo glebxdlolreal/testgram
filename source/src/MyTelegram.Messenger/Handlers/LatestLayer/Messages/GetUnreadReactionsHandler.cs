@@ -30,6 +30,11 @@ internal sealed class GetUnreadReactionsHandler(
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
 
+            if (await channelAppService.SendRpcErrorIfNotChannelMemberAsync(input, channel!))
+            {
+                return null!;
+            }
+
             if (channel!.Broadcast)
             {
                 return new TMessages
@@ -42,24 +47,16 @@ internal sealed class GetUnreadReactionsHandler(
             }
         }
 
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(input.UserId, ReactionReadState.GetKey(peer, obj.TopMsgId, savedPeer)));
-        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
-
-        var limit = obj.Limit > 0 && obj.Limit <= 100 ? obj.Limit : 20;
-        var messageReadModels = await queryProcessor.ProcessAsync(
-            new GetMessagesWithUnreadReactionsQuery(
-                ownerPeerId,
-                input.UserId,
-                peer,
-                obj.OffsetId,
-                obj.AddOffset,
-                limit,
-                obj.MaxId,
-                obj.MinId,
-                readDate,
-                obj.TopMsgId,
-                savedPeer));
+        var allTopics = obj.TopMsgId == null && savedPeer == null;
+        var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
+            input.UserId, peer, obj.TopMsgId, savedPeer, includeTopics: allTopics));
+        var readDate = dates.GetDate(peer, obj.TopMsgId, savedPeer);
+        var limit = obj.Limit > 0 ? Math.Min(obj.Limit, 100) : 20;
+        var query = new GetMessagesWithUnreadReactionsQuery(ownerPeerId, input.UserId, peer,
+            obj.OffsetId, obj.AddOffset, limit, obj.MaxId, obj.MinId, readDate, obj.TopMsgId, savedPeer);
+        var messageReadModels = allTopics && dates.HasTopicReadsAfter(readDate)
+            ? await GetUnreadAcrossTopicsAsync(query, dates)
+            : await queryProcessor.ProcessAsync(query);
 
         // Build the real messages: returning stubs would leave the client with blank rows.
         var messages = messageConverterService.ToMessageList(input.UserId, messageReadModels, [], [], []);
@@ -78,5 +75,46 @@ internal sealed class GetUnreadReactionsHandler(
             Users = [.. users],
             Topics = new TVector<IForumTopic>()
         };
+    }
+
+    private async Task<IReadOnlyCollection<IMessageReadModel>> GetUnreadAcrossTopicsAsync(
+        GetMessagesWithUnreadReactionsQuery query, ReactionReadDates dates)
+    {
+        var result = new List<IMessageReadModel>(query.Limit);
+        var skip = Math.Max(0, query.AddOffset);
+        var page = query with { AddOffset = 0, Limit = 100 };
+        while (result.Count < query.Limit)
+        {
+            var candidates = await queryProcessor.ProcessAsync(page);
+            foreach (var message in candidates)
+            {
+                var readDate = dates.GetDate(message);
+                if (message.RecentReactions2?.Any(r => ReactionReadState.IsUnread(r, query.SenderUserId, readDate)) != true)
+                {
+                    continue;
+                }
+
+                if (skip > 0)
+                {
+                    skip--;
+                    continue;
+                }
+
+                result.Add(message);
+                if (result.Count == query.Limit)
+                {
+                    break;
+                }
+            }
+
+            if (candidates.Count < page.Limit)
+            {
+                break;
+            }
+
+            page = page with { OffsetId = candidates.Last().MessageId };
+        }
+
+        return result;
     }
 }

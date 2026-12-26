@@ -37,9 +37,6 @@ internal sealed class GetMessagesReactionsHandler(
             }
         }
 
-        var readState = await queryProcessor.ProcessAsync(
-            new GetUserConfigByKeyQuery(input.UserId, ReactionReadState.GetKey(peer)));
-        var readDate = ReactionReadState.ParseReadDate(readState?.Value);
         var updates = new List<IUpdate>();
         var peers = new HashSet<Peer>();
 
@@ -47,6 +44,7 @@ internal sealed class GetMessagesReactionsHandler(
         var ids = messageIds.Select(id => MessageId.Create(ownerPeerId, id).Value).ToList();
         var messages = (await queryProcessor.ProcessAsync(new GetMessagesByIdListQuery(ids)))
             .ToDictionary(m => m.MessageId);
+        var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForMessages(input.UserId, messages.Values));
         foreach (var msgId in messageIds)
         {
             if (!messages.TryGetValue(msgId, out var msg) ||
@@ -56,6 +54,7 @@ internal sealed class GetMessagesReactionsHandler(
             }
 
             var recentReactions2 = msg.RecentReactions2 ?? [];
+            var readDate = dates.GetDate(msg);
 
             var nonPaidReactions = recentReactions2.Where(r => r.Reaction is not TReactionPaid).ToList();
             var chosenOrders = nonPaidReactions.Where(r => r.SenderUserId == input.UserId)
