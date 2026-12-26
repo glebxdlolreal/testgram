@@ -496,7 +496,7 @@ public class MessageAppService(
         // Save scheduled messages to the schedule queue
         if (scheduledItems.Count > 0)
         {
-            await SaveScheduledMessagesAsync(scheduledItems, requestInfo);
+            await SaveScheduledMessagesAsync(scheduledItems, requestInfo, firstInput.ClearDraft);
         }
 
         // Send immediate messages through command bus
@@ -1474,27 +1474,42 @@ public class MessageAppService(
     /// <c>updateNewScheduledMessage</c> updates it expects.
     /// See https://corefork.telegram.org/api/scheduled-messages
     /// </summary>
-    private async Task SaveScheduledMessagesAsync(List<ScheduledQueueItem> scheduledItems, RequestInfo requestInfo)
+    private async Task SaveScheduledMessagesAsync(List<ScheduledQueueItem> scheduledItems, RequestInfo requestInfo, bool clearDraft)
     {
         var documents = await scheduledMessageStore.SaveAsync(scheduledItems, requestInfo);
+        var toPeer = scheduledItems[0].Item.ToPeer;
+        if (clearDraft && requestInfo.UserId != 0)
+        {
+            var topics = scheduledItems.Select(p => DraftTopic.ForMessage(p.Item)).DistinctBy(t => t.Key).ToList();
+            await commandBus.PublishAsync(new ClearDraftsCommand(DialogId.Create(requestInfo.UserId, toPeer),
+                requestInfo, requestInfo.UserId, toPeer, topics));
+        }
+
         var updates = scheduledMessageStore.BuildNewScheduledUpdates(documents, requestInfo.UserId, requestInfo.Layer);
 
         // Nothing else answers the request: a scheduled message never reaches the send saga, so the
         // domain event handler that normally produces the rpc result never runs.
         if (requestInfo.ReqMsgId != 0)
         {
-            await objectMessageSender.SendRpcMessageToClientAsync(requestInfo, updates);
+            var ids = documents.Select(p => new TUpdateMessageID { RandomId = p.RandomId, Id = p.ScheduledMessageId });
+            await objectMessageSender.SendRpcMessageToClientAsync(requestInfo, new TUpdates
+            {
+                Updates = [.. ids, .. updates.Updates],
+                Users = updates.Users,
+                Chats = updates.Chats,
+                Date = updates.Date,
+                Seq = updates.Seq
+            });
         }
 
         // In a broadcast channel the queue is shared, so every admin allowed to post is notified; the
         // clients key scheduled messages by peer, so the post drops straight into their scheduled view.
         // See https://corefork.telegram.org/api/scheduled-messages
-        var toPeer = scheduledItems[0].Item.ToPeer;
         var audience = await scheduledMessageStore.GetQueueAudienceAsync(toPeer, requestInfo.UserId);
         foreach (var userId in audience)
         {
             await objectMessageSender.PushMessageToPeerAsync(new Peer(PeerType.User, userId), updates,
-                excludeAuthKeyId: requestInfo.ReqMsgId != 0 && userId == requestInfo.UserId ? requestInfo.AuthKeyId : null);
+                excludeAuthKeyId: requestInfo.ReqMsgId != 0 && userId == requestInfo.UserId ? requestInfo.PermAuthKeyId : null);
         }
     }
 

@@ -10,6 +10,9 @@ public record DraftTopic(int? TopMsgId = null, Peer? SavedPeerId = null)
     /// <summary>The draft of the chat itself, the one <c>dialog.draft</c> is built from.</summary>
     public static DraftTopic ChatLevel { get; } = new();
 
+    public static DraftTopic ForMessage(MessageItem item) =>
+        new(item.TopMsgId, item.ToPeer.PeerType == PeerType.Channel ? item.SavedPeerId : null);
+
     public string Key => DraftTopicKey.Create(TopMsgId, SavedPeerId);
 
     public bool IsChatLevel => DraftTopicKey.IsChatLevel(Key);
