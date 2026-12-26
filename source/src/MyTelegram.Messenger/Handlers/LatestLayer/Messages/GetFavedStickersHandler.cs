@@ -44,7 +44,7 @@ internal sealed class GetFavedStickersHandler(
         {
             Hash = hash,
             Stickers = new TVector<IDocument>(documents),
-            Packs = new TVector<IStickerPack>(await stickerSetMapper.BuildPacksForDocumentsAsync(presentIds))
+            Packs = new TVector<IStickerPack>(await stickerSetMapper.BuildPacksForDocumentsAsync(documents))
         };
     }
 }

@@ -24,6 +24,7 @@ internal sealed class CreateStickerSetHandler(
     IStickerSetEditor stickerSetEditor,
     IStickerSetMapper stickerSetMapper,
     IInstalledStickerSetStore installedStickerSetStore,
+    IStickerLimitResolver limitResolver,
     IStickerUpdateNotifier updateNotifier,
     IUserAppService userAppService,
     ILogger<CreateStickerSetHandler> logger)
@@ -41,28 +42,47 @@ internal sealed class CreateStickerSetHandler(
             RpcErrors.RpcErrors400.PackTitleInvalid.ThrowRpcError();
         }
 
-        var ownerUserId = await ResolveOwnerAsync(input, obj.UserId);
+        if (obj.Masks && obj.Emojis)
+        {
+            RpcErrors.RpcErrors400.PackTypeInvalid.ThrowRpcError();
+        }
+
+        var caller = await userAppService.GetAsync(input.UserId);
+        var ownerUserId = await ResolveOwnerAsync(input, obj.UserId, caller?.Bot == true);
+        if (caller?.Bot == true && (string.IsNullOrEmpty(caller.UserName) ||
+            obj.ShortName?.EndsWith($"_by_{caller.UserName}", StringComparison.OrdinalIgnoreCase) != true))
+        {
+            RpcErrors.RpcErrors400.PackShortNameInvalid.ThrowRpcError();
+        }
+
         var shortName = await ResolveShortNameAsync(obj.ShortName, title!);
 
         var setId = await NextStickerSetIdAsync();
         var thumbDocumentId = obj.Thumb is TInputDocument thumb ? thumb.Id : (long?)null;
 
         var setDocument = await stickerSetEditor.CreateAsync(ownerUserId, setId, title!, shortName,
-            obj.Masks, obj.Emojis, obj.TextColor, [..obj.Stickers.OfType<TInputStickerSetItem>()],
+            obj.Masks, obj.Emojis, obj.Emojis && obj.TextColor, [..obj.Stickers.OfType<TInputStickerSetItem>()],
             thumbDocumentId);
 
         var type = stickerSetStore.GetStickerSetType(setDocument);
 
         // The creator gets it installed, which is what makes it show up in their panel straight away.
         await installedStickerSetStore.InstallAsync(ownerUserId, setId, type, false);
+        var archived = await installedStickerSetStore.ArchiveOverflowAsync(ownerUserId, type,
+            limitResolver.GetInstalledLimit());
 
         logger.LogInformation("Created sticker set {SetId} ({ShortName}) with {Count} stickers for user {UserId}",
             setId, shortName, setDocument.GetInt32("Count"), ownerUserId);
 
         var result = await stickerSetMapper.BuildFullAsync(input, setDocument);
 
-        await updateNotifier.NotifyNewStickerSetAsync(ownerUserId, result, input.AuthKeyId);
-        await updateNotifier.NotifyStickerSetsAsync(ownerUserId, type, input.AuthKeyId);
+        if (ownerUserId == input.UserId)
+        {
+            await updateNotifier.NotifyNewStickerSetAsync(ownerUserId, result, input.PermAuthKeyId);
+        }
+
+        await updateNotifier.NotifyStickerSetsAsync(ownerUserId, type,
+            ownerUserId == input.UserId && archived.Count == 0 ? input.PermAuthKeyId : null);
 
         return result;
     }
@@ -72,7 +92,7 @@ internal sealed class CreateStickerSetHandler(
     /// is talking to them; a user account may only name itself, and the field was previously ignored
     /// altogether, so a bot's sets were recorded as belonging to the bot.
     /// </summary>
-    private async Task<long> ResolveOwnerAsync(IRequestInput input, IInputUser? inputUser)
+    private async Task<long> ResolveOwnerAsync(IRequestInput input, IInputUser? inputUser, bool isBot)
     {
         var targetUserId = inputUser switch
         {
@@ -92,8 +112,7 @@ internal sealed class CreateStickerSetHandler(
             return targetUserId;
         }
 
-        var caller = await userAppService.GetAsync(input.UserId);
-        if (caller?.Bot != true)
+        if (!isBot)
         {
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         }
@@ -113,7 +132,7 @@ internal sealed class CreateStickerSetHandler(
     /// </summary>
     private async Task<string> ResolveShortNameAsync(string? requested, string title)
     {
-        var shortName = requested?.Trim() ?? string.Empty;
+        var shortName = requested ?? string.Empty;
         if (shortName.Length == 0)
         {
             shortName = await SuggestFreeShortNameAsync(StickerShortNameHelper.FromTitle(title));
@@ -148,7 +167,9 @@ internal sealed class CreateStickerSetHandler(
             }
         }
 
-        return $"{baseName}{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+        var suffix = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var length = Math.Min(baseName.Length, StickerShortNameHelper.MaxLength - suffix.Length);
+        return baseName[..length] + suffix;
     }
 
     /// <summary>

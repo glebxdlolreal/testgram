@@ -36,7 +36,7 @@ internal sealed class SaveRecentStickerHandler(
             if (await listStore.RemoveAsync(StickerDocumentListKind.Recent, input.UserId, inputDocument.Id,
                     attached))
             {
-                await updateNotifier.NotifyRecentAsync(input.UserId, input.AuthKeyId);
+                await updateNotifier.NotifyRecentAsync(input.UserId, input.PermAuthKeyId);
             }
 
             return new TBoolTrue();
@@ -52,7 +52,7 @@ internal sealed class SaveRecentStickerHandler(
         await listStore.AddAsync(StickerDocumentListKind.Recent, input.UserId, inputDocument.Id, attached,
             limitResolver.GetRecentLimit());
 
-        await updateNotifier.NotifyRecentAsync(input.UserId, input.AuthKeyId);
+        await updateNotifier.NotifyRecentAsync(input.UserId, input.PermAuthKeyId);
 
         return new TBoolTrue();
     }

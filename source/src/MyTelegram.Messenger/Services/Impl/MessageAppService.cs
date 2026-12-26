@@ -1081,6 +1081,7 @@ public class MessageAppService(
 
         var entityResult = await ProcessMessageEntitiesAsync(input.Message, input.Entities, input.ToPeer);
         var entities = entityResult.Entities;
+        input.ProcessedEntities = entities;
         var mentionedUserIds = entityResult.MentionedUserIds;
         var ownerPeerId = input.ToPeer.PeerType == PeerType.Channel ? input.ToPeer.PeerId : input.SenderUserId;
         var replyToMsgId = input.InputReplyTo.ToReplyToMsgId();

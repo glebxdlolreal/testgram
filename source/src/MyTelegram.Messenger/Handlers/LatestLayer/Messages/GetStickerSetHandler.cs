@@ -7,7 +7,6 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Possible errors
 /// Code Type Description
 /// 400 EMOTICON_STICKERPACK_MISSING inputStickerSetDice.emoji cannot be empty.
-/// 400 STICKERSET_INVALID The provided sticker set is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.getStickerSet"/> </c></para>
 /// </summary>
 /// <remarks>
@@ -31,18 +30,16 @@ internal sealed class GetStickerSetHandler(IStickerSetStore stickerSetStore, ISt
         {
             // A synthetic empty set with access_hash = 0 used to go out here, which clients cache as a
             // real pack and then draw as an empty tab forever.
-            RpcErrors.RpcErrors400.StickersetInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors406.StickersetInvalid.ThrowRpcError();
         }
-
-        var result = await stickerSetMapper.BuildFullAsync(input, lookup.Set!, lookup.Emoticon);
 
         // A zero request hash means the client has nothing cached, so it can never be satisfied by
         // notModified even if our hash happened to be zero — which it never is.
-        if (obj.Hash != 0 && obj.Hash == result.Set.Hash)
+        if (obj.Hash != 0 && obj.Hash == StickerSetHashHelper.ComputeHash(lookup.Set!))
         {
             return new MyTelegram.Schema.Messages.TStickerSetNotModified();
         }
 
-        return result;
+        return await stickerSetMapper.BuildFullAsync(input, lookup.Set!, lookup.Emoticon);
     }
 }

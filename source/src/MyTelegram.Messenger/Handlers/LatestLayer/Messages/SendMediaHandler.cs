@@ -324,10 +324,6 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             // packs. See https://corefork.telegram.org/api/stickers#attached-stickers
             media = await attachedStickerRecorder.ProcessAsync(obj.Media, media);
 
-            // A sticker sent from the panel moves its set to the front, when the client asked for it.
-            // See https://corefork.telegram.org/api/stickers#recent-stickersets
-            await sentStickerProcessor.ProcessAsync(input, media, obj.UpdateStickersetsOrder);
-
             if (obj.Media is TInputMediaInvoice)
             {
                 // The server side half of the invoice is keyed by the sender's own copy of the
@@ -379,6 +375,11 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             }
 
             throw;
+        }
+
+        if (obj.UpdateStickersetsOrder)
+        {
+            await sentStickerProcessor.ProcessAsync(input, sendMessageInput);
         }
 
         if (obj.Media is TInputMediaInvoice invoiceInput && preallocatedMessageId.HasValue)

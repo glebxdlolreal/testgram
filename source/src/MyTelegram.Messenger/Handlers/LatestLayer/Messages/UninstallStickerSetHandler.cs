@@ -40,7 +40,7 @@ internal sealed class UninstallStickerSetHandler(
         }
 
         await updateNotifier.NotifyStickerSetsAsync(input.UserId, stickerSetStore.GetStickerSetType(setDocument),
-            input.AuthKeyId);
+            input.PermAuthKeyId);
 
         return new TBoolTrue();
     }

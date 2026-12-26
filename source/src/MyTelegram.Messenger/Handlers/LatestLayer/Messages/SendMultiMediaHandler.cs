@@ -204,7 +204,6 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
             // result to the sender's saved GIFs.
             media = await sentGifProcessor.ProcessAsync(input, media);
             media = await attachedStickerRecorder.ProcessAsync(inputSingleMedia.Media, media);
-            await sentStickerProcessor.ProcessAsync(input, media, obj.UpdateStickersetsOrder);
             var sendMessageInput = new SendMessageInput(requestInfo, input.UserId, peerHelper.GetPeer(obj.Peer, input.UserId), inputSingleMedia.Message, inputSingleMedia.RandomId, clearDraft: obj.ClearDraft, entities: inputSingleMedia.Entities, media: media, //replyToMsgId: replyToMsgId,
  inputReplyTo: obj.ReplyTo, sendMessageType: SendMessageType.Media, messageType: mediaHelper.GeMessageType(media), groupId: groupId, groupItemCount: groupItemCount, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, isSendGroupedMessage: true, silent: obj.Silent, scheduleDate: obj.ScheduleDate, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, savedPeerId: savedPeerId, noForwards: obj.Noforwards);
             inputs.Add(sendMessageInput);
@@ -215,6 +214,14 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
         // Bots: the broadcast limit, and the paid messages over it (allow_paid_floodskip).
         await botBroadcastLimiter.CheckAsync(input.UserId, inputs.Count, obj.AllowPaidFloodskip);
         await messageAppService.SendMessageAsync(inputs);
+        if (obj.UpdateStickersetsOrder)
+        {
+            foreach (var message in inputs)
+            {
+                await sentStickerProcessor.ProcessAsync(input, message);
+            }
+        }
+
         return null !;
     }
 }

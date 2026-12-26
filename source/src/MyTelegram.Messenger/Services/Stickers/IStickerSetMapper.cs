@@ -56,7 +56,7 @@ public interface IStickerSetMapper
     /// carry one too, and clients build their emoji-to-sticker index from it; returning it empty is why
     /// typing an emoji suggested nothing from the favourites.
     /// </summary>
-    Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<long> documentIds,
+    Task<List<IStickerPack>> BuildPacksForDocumentsAsync(IReadOnlyList<IDocument> documents,
         CancellationToken cancellationToken = default);
 
     /// <summary>

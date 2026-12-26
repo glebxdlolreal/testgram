@@ -48,7 +48,7 @@ internal sealed class GetRecentStickersHandler(
             Stickers = new TVector<IDocument>(documents),
             Dates = new TVector<int>(kept.Select(p => p.Date)),
             Packs = new TVector<IStickerPack>(
-                await stickerSetMapper.BuildPacksForDocumentsAsync(kept.ConvertAll(p => p.DocumentId)))
+                await stickerSetMapper.BuildPacksForDocumentsAsync(documents))
         };
     }
 }

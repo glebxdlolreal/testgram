@@ -5,9 +5,6 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
 /// Install a stickerset.
-/// Possible errors
-/// Code Type Description
-/// 400 STICKERSET_INVALID The provided sticker set is invalid.
 /// <para><c>See <a href="https://corefork.telegram.org/method/messages.installStickerSet"/> </c></para>
 /// </summary>
 /// <remarks>
@@ -27,7 +24,7 @@ internal sealed class InstallStickerSetHandler(
         var lookup = await stickerSetStore.FindAsync(obj.Stickerset);
         if (lookup.Set == null)
         {
-            RpcErrors.RpcErrors400.StickersetInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors406.StickersetInvalid.ThrowRpcError();
         }
 
         var setDocument = lookup.Set!;
@@ -38,13 +35,9 @@ internal sealed class InstallStickerSetHandler(
         // store rewrites Archived either way and moves the set back to the front.
         await installedStickerSetStore.InstallAsync(input.UserId, setId, type, obj.Archived);
 
-        var stickerSet = await stickerSetMapper.BuildFullAsync(input, setDocument, lookup.Emoticon);
-
-        await updateNotifier.NotifyNewStickerSetAsync(input.UserId, stickerSet, input.AuthKeyId);
-        await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.AuthKeyId);
-
         if (obj.Archived)
         {
+            await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.PermAuthKeyId);
             return new TStickerSetInstallResultSuccess();
         }
 
@@ -52,6 +45,10 @@ internal sealed class InstallStickerSetHandler(
         // refusing the install. Clients show the returned covers in an "archived stickers" popup.
         var archived = await installedStickerSetStore.ArchiveOverflowAsync(input.UserId, type,
             limitResolver.GetInstalledLimit());
+        var stickerSet = await stickerSetMapper.BuildFullAsync(input, setDocument, lookup.Emoticon);
+        await updateNotifier.NotifyNewStickerSetAsync(input.UserId, stickerSet, input.PermAuthKeyId);
+        await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.PermAuthKeyId);
+
         if (archived.Count == 0)
         {
             return new TStickerSetInstallResultSuccess();

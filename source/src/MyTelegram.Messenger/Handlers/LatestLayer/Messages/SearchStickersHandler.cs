@@ -64,13 +64,7 @@ internal sealed class SearchStickersHandler(
     /// </summary>
     private async Task<List<long>> FindAsync(string emoticon, string query, bool emojiSets)
     {
-        var result = new List<long>();
-
-        // A space-separated list of emoji is one query, so every one of them contributes.
-        foreach (var single in emoticon.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            result.AddRange(await stickerSearchService.FindByEmoticonAsync(single, emojiSets));
-        }
+        var result = await stickerSearchService.FindByEmoticonAsync(emoticon, emojiSets);
 
         if (query.Length > 0)
         {

@@ -24,8 +24,13 @@ internal sealed class SetStickerSetThumbHandler(
     {
         var setDocument = await ownedStickerSetResolver.ResolveAsync(input, obj.Stickerset);
 
-        // Either form names a document already in the set; thumb_document_id is what custom emoji sets use,
-        // where the thumbnail is one of the emoji rather than a separately uploaded image.
+        var emojis = setDocument.GetBool("Emojis");
+        if ((emojis && obj.Thumb != null) || (!emojis && obj.ThumbDocumentId.HasValue) ||
+            (obj.ThumbDocumentId is long id && id != 0 && !setDocument.GetInt64List("DocumentIds").Contains(id)))
+        {
+            RpcErrors.RpcErrors400.StickersetInvalid.ThrowRpcError();
+        }
+
         var thumbDocumentId = obj.Thumb is TInputDocument inputDocument
             ? inputDocument.Id
             : obj.ThumbDocumentId;

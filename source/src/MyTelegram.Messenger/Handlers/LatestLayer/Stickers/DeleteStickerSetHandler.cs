@@ -34,7 +34,7 @@ internal sealed class DeleteStickerSetHandler(
 
         logger.LogInformation("Deleted sticker set {SetId} by user {UserId}", setId, input.UserId);
 
-        await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.AuthKeyId);
+        await updateNotifier.NotifyStickerSetsAsync(input.UserId, type, input.PermAuthKeyId);
 
         return new TBoolTrue();
     }

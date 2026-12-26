@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 using MyTelegram.Messenger.Services.Emoji;
+using MyTelegram.Messenger.Services.Stickers;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -28,7 +29,7 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
     protected override async Task<MyTelegram.Schema.IEmojiList> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSearchCustomEmoji obj)
     {
         var emoticon = obj.Emoticon?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(emoticon))
+        if (string.IsNullOrWhiteSpace(StickerSetPackReader.EmojiKey(emoticon)))
         {
             RpcErrors.RpcErrors400.EmoticonEmpty.ThrowRpcError();
         }
@@ -50,7 +51,12 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
 
     private async Task<HashSet<string>> ResolveEmoticonsAsync(string emoticon)
     {
-        var result = new HashSet<string>(StringComparer.Ordinal) { emoticon };
+        var result = new HashSet<string>(StringComparer.Ordinal) { StickerSetPackReader.EmojiKey(emoticon) };
+        if (!emoticon.Any(char.IsLetter))
+        {
+            result.UnionWith(StickerSetPackReader.SplitEmojis(emoticon).Select(StickerSetPackReader.EmojiKey));
+        }
+
         var keywordCollection = mongoDatabase.GetCollection<BsonDocument>("emoji_keywords");
         // Expand only from an exact keyword match. Looking up every keyword row that
         // merely contains the emoji pulls in broad buckets such as "animated emoji",
@@ -68,7 +74,7 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
             {
                 if (value.IsString && !string.IsNullOrWhiteSpace(value.AsString))
                 {
-                    result.Add(value.AsString);
+                    result.Add(StickerSetPackReader.EmojiKey(value.AsString));
                 }
             }
         }
@@ -133,7 +139,8 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
             var packEmoticon = pack.Contains("Emoticon") && pack["Emoticon"].IsString
                 ? pack["Emoticon"].AsString
                 : string.Empty;
-            if (!emoticons.Contains(packEmoticon) || !pack.Contains("Documents") || !pack["Documents"].IsBsonArray)
+            if (!emoticons.Contains(StickerSetPackReader.EmojiKey(packEmoticon)) ||
+                !pack.Contains("Documents") || !pack["Documents"].IsBsonArray)
             {
                 continue;
             }
@@ -172,7 +179,8 @@ internal sealed class SearchCustomEmojiHandler(IMongoDatabase mongoDatabase) : R
             var matches = keywordDoc["Keyword"].AsBsonArray
                 .Where(x => x.IsString)
                 .Select(x => x.AsString)
-                .Any(x => string.Equals(x, originalQuery, StringComparison.OrdinalIgnoreCase) || emoticons.Contains(x));
+                .Any(x => string.Equals(x, originalQuery, StringComparison.OrdinalIgnoreCase) ||
+                          emoticons.Contains(StickerSetPackReader.EmojiKey(x)));
             if (matches)
             {
                 documentIds.Add(documentId);
