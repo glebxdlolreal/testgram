@@ -45,6 +45,9 @@ internal sealed class SendInlineBotResultHandler(
 
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestSendInlineBotResult obj)
     {
+        if (obj.RandomId == 0)
+            RpcErrors.RpcErrors400.RandomIdEmpty.ThrowRpcError();
+
         if (obj.QueryId == 0)
         {
             RpcErrors.RpcErrors400.QueryIdEmpty.ThrowRpcError();

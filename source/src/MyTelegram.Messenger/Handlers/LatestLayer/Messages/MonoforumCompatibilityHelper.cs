@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
+using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Schema;
 using MyTelegram.Services.Services;
 
@@ -66,19 +67,18 @@ internal static class MonoforumCompatibilityHelper
                 return (channel, null);
 
             appConfigHelper?.EnsurePaidMessageAllowed(groupRequiredStars);
-            if ((allowPaidStars ?? 0) < groupRequiredStars)
-                RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)groupRequiredStars);
+            var groupTotalStars = PaidMessagesPolicyService.GetTotalPrice(groupRequiredStars, messageCount, allowPaidStars);
 
             var groupBalance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, userId);
-            if (groupBalance < groupRequiredStars)
+            if (groupBalance < groupTotalStars)
                 RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
-            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, userId, groupRequiredStars);
-            var groupTransactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -groupRequiredStars,
+            await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, userId, groupTotalStars);
+            var groupTransactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -groupTotalStars,
                 peerChannelId: toPeer.PeerId, title: "Paid message",
                 paidMessages: messageCount);
             await ChannelRevenueHelper.CreditAsync(mongoDatabase, toPeer.PeerId,
-                ChannelRevenueHelper.StarsCurrency, groupRequiredStars,
+                ChannelRevenueHelper.StarsCurrency, groupTotalStars,
                 sourceUserId: userId, transactionId: groupTransactionId,
                 title: "Paid message revenue", paidMessages: messageCount);
 
@@ -122,23 +122,22 @@ internal static class MonoforumCompatibilityHelper
             return (channel, null);
 
         appConfigHelper?.EnsurePaidMessageAllowed(requiredStars);
-        if ((allowPaidStars ?? 0) < requiredStars)
-            RpcErrors.RpcErrors403.AllowPaymentRequiredX.ThrowRpcError((int)requiredStars);
+        var totalStars = PaidMessagesPolicyService.GetTotalPrice(requiredStars, messageCount, allowPaidStars);
 
         var balance = await StarsBalanceHelper.GetBalanceAsync(mongoDatabase, userId);
-        if (balance < requiredStars)
+        if (balance < totalStars)
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
 
         // Debit sender stars; credit revenue to the BROADCAST channel (the public side
         // of the monoforum), not to the creator's personal wallet.
         var revenueChannelId = channel.LinkedMonoforumId ?? toPeer.PeerId;
-        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, userId, requiredStars);
-        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -requiredStars,
+        await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, userId, totalStars);
+        var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, userId, -totalStars,
             peerChannelId: revenueChannelId,
             title: "Paid message",
             paidMessages: messageCount);
         await ChannelRevenueHelper.CreditAsync(mongoDatabase, revenueChannelId,
-            ChannelRevenueHelper.StarsCurrency, requiredStars,
+            ChannelRevenueHelper.StarsCurrency, totalStars,
             sourceUserId: userId, transactionId: transactionId,
             title: "Paid message revenue", paidMessages: messageCount);
 
@@ -147,7 +146,8 @@ internal static class MonoforumCompatibilityHelper
         {
             ["ReceiverUserId"] = channel.CreatorId,
             ["SenderUserId"] = userId,
-            ["StarsAmount"] = requiredStars,
+            ["StarsAmount"] = totalStars,
+            ["MessageCount"] = messageCount,
             ["MessageId"] = 0,
             ["Date"] = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             ["Refunded"] = false,

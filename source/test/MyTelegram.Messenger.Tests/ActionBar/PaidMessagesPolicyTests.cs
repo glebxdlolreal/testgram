@@ -3,9 +3,11 @@ using MongoDB.Driver;
 using Moq;
 using MyTelegram.Core;
 using MyTelegram.Domain.Shared;
+using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.PaidMessages;
 using MyTelegram.Messenger.Services.Privacy;
+using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Schema;
 using MyTelegram.Services.Services;
@@ -138,6 +140,39 @@ public class PaidMessagesPolicyTests
             .Returns(Task.CompletedTask);
 
         (await h.Build().GetRequiredStarsToSendAsync(SenderId, RecipientId)).ShouldBe(0L);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task PaidAlbum_ChargesEveryItemAndReturnsTheUnitPrice()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var db = mongo.Database;
+        var h = new Harness(recipientStars: 10);
+        var policy = new PaidMessagesPolicyService(h.PrivacyApp.Object, h.ContactApp.Object, h.UserApp.Object,
+            db, h.Sender.Object);
+        await StarsBalanceHelper.AddBalanceAsync(db, SenderId, 20);
+
+        var limitError = await Should.ThrowAsync<RpcException>(() =>
+            policy.EnforceAndChargePrivateMessageAsync(SenderId, RecipientId, allowPaidStars: 10, messageCount: 3));
+        limitError.RpcError.Message.ShouldBe("ALLOW_PAYMENT_REQUIRED_10");
+        var balanceError = await Should.ThrowAsync<RpcException>(() =>
+            policy.EnforceAndChargePrivateMessageAsync(SenderId, RecipientId, allowPaidStars: 30, messageCount: 3));
+        balanceError.RpcError.Message.ShouldBe("BALANCE_TOO_LOW");
+        (await StarsBalanceHelper.GetBalanceAsync(db, SenderId)).ShouldBe(20L);
+        (await StarsBalanceHelper.GetBalanceAsync(db, RecipientId)).ShouldBe(0L);
+
+        await StarsBalanceHelper.AddBalanceAsync(db, SenderId, 10);
+        var price = await policy.EnforceAndChargePrivateMessageAsync(SenderId, RecipientId, allowPaidStars: 30, messageCount: 3);
+        price.ShouldBe(10L);
+        (await StarsBalanceHelper.GetBalanceAsync(db, SenderId)).ShouldBe(0L);
+        (await StarsBalanceHelper.GetBalanceAsync(db, RecipientId)).ShouldBe(30L);
+
+        var entries = await db.GetCollection<BsonDocument>("star-transactions").Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+        entries.Count.ShouldBe(2);
+        entries.ShouldAllBe(e => e["PaidMessages"].AsInt32 == 3);
+        entries.Select(e => e["TransactionId"].AsString).Distinct().Count().ShouldBe(1);
+        entries.Single(e => e["UserId"].AsInt64 == SenderId)["Amount"].AsInt64.ShouldBe(-30L);
+        entries.Single(e => e["UserId"].AsInt64 == RecipientId)["Amount"].AsInt64.ShouldBe(30L);
     }
 
     [Fact]

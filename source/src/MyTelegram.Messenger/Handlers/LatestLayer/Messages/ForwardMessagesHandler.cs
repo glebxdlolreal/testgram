@@ -346,10 +346,9 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                     RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
                 await StarsBalanceHelper.DebitOrThrowAsync(mongoDatabase, input.UserId, requiredStars);
                 await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, toPeer.PeerId, requiredStars);
-                var transactionId = await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars,
-                    peerUserId: toPeer.PeerId, paidMessages: messagesToCheck.Count);
-                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, toPeer.PeerId, requiredStars,
-                    peerUserId: input.UserId, paidMessages: messagesToCheck.Count, transactionId: transactionId);
+                var paidMsgCount = (int)Math.Max(1, requiredStars);
+                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -requiredStars, peerUserId: toPeer.PeerId, paidMessages: paidMsgCount);
+                await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, toPeer.PeerId, requiredStars, peerUserId: input.UserId, paidMessages: paidMsgCount);
                 await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);
                 await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, toPeer.PeerId);
                 paidMessageStars = requiredStars;
@@ -390,7 +389,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 obj.AllowPaidStars,
                 queryProcessor,
                 mongoDatabase,
-                objectMessageSender, appConfigHelper, messagesToCheck.Count);
+                objectMessageSender, appConfigHelper);
             paidMessageStars = chargedStars ?? paidMessageStars;
         }
 
