@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Services.Services;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -93,6 +94,29 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
             ChannelHistoryMinId = channelHistoryMinId,
             SavedPeerId = monoforumSavedPeerId
         });
+        if (obj.Hash != 0 && (obj.Hash == VectorHashHelper.ComputeHash(r.MessageList.Select(p => (long)p.MessageId))
+                              || obj.Hash == HistoryStateHash(r.MessageList)))
+        {
+            return new TMessagesNotModified { Count = r.TotalCount ?? r.MessageList.Count };
+        }
+
         return getHistoryConverterService.ToMessages(input, r);
+    }
+
+    private static long HistoryStateHash(IEnumerable<IMessageReadModel> messages)
+    {
+        var hash = 0UL;
+        foreach (var message in messages.OrderByDescending(p => p.Date).ThenByDescending(p => p.MessageId))
+        {
+            hash = VectorHashHelper.Mix(hash, message.MessageId);
+            if (message.Pinned)
+            {
+                hash = VectorHashHelper.Mix(hash, 1);
+            }
+
+            hash = VectorHashHelper.Mix(hash, message.EditDate ?? message.Date);
+        }
+
+        return (long)hash;
     }
 }
