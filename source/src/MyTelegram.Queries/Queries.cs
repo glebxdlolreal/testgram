@@ -358,7 +358,7 @@ public record GetPollVotesCountQuery(long PollId, string? Option) : IQuery<long>
 
 /// <summary>Most recent voters of a poll, newest first, for <c>pollResults.recent_voters</c>.</summary>
 public record GetRecentPollVotersQuery(long PollId, int Limit)
-    : IQuery<IReadOnlyCollection<IPollAnswerVoterReadModel>>;
+    : IQuery<IReadOnlyCollection<long>>;
 
 /// <summary>All votes cast by one peer across several polls, keyed by poll.</summary>
 public record GetPollVotesByPollIdsQuery(List<long> PollIds, int MinDate)
