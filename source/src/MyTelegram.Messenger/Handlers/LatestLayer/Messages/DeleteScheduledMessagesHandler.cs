@@ -34,12 +34,13 @@ internal sealed class DeleteScheduledMessagesHandler(
         }
 
         var sharedQueue = await scheduledMessageStore.CheckQueueAccessAsync(peer, input.UserId);
-        var documents = await scheduledMessageStore.GetQueueAsync(peer, input.UserId, sharedQueue, obj.Id.ToList());
+        var requestedIds = obj.Id.Distinct().ToList();
+        var documents = await scheduledMessageStore.GetQueueAsync(peer, input.UserId, sharedQueue, requestedIds);
 
         // Deleting an entry that already left the queue (it fired a moment ago, or another session
         // removed it) is not an error: the client only has to learn that it is gone.
         if (documents.Count == 0)
-            return scheduledMessageStore.BuildDeleteScheduledUpdates(peer, obj.Id.Distinct().ToList());
+            return scheduledMessageStore.BuildDeleteScheduledUpdates(peer, requestedIds);
 
         await using var claim = await scheduledMessageStore.ClaimForUpdateAsync(documents);
         documents = claim.Documents;
@@ -76,6 +77,8 @@ internal sealed class DeleteScheduledMessagesHandler(
                 excludeAuthKeyId: userId == input.UserId ? input.PermAuthKeyId : null);
         }
 
-        return updates;
+        return requestedIds.Count == documents.Count
+            ? updates
+            : scheduledMessageStore.BuildDeleteScheduledUpdates(peer, requestedIds);
     }
 }

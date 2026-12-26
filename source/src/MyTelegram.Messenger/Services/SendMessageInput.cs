@@ -131,7 +131,7 @@ public record SendMessageInput
     /// <summary>Set when a connected business bot sends this through <c>invokeWithBusinessConnection</c>.</summary>
     public long? ViaBusinessBotId { get; init; }
     public bool Silent { get; }
-    public int? ScheduleDate { get; }
+    public int? ScheduleDate { get; init; }
 
     /// <summary>
     /// <c>schedule_repeat_period</c>: the message is re-scheduled this many seconds after every send.

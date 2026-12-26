@@ -450,7 +450,7 @@ public class MessageAppService(
         var firstInput = inputs.First();
         var requestInfo = firstInput.RequestInfo;
 
-        await ValidateScheduledMessagesAsync(inputs);
+        inputs = await ResolveScheduledMessagesAsync(inputs);
         var quickReplies = new Dictionary<string, QuickReplyItem>(StringComparer.OrdinalIgnoreCase);
 
         var isMultiNonGroupedBatch = inputs.Count > 1 && !firstInput.IsSendGroupedMessage;
@@ -1172,14 +1172,6 @@ public class MessageAppService(
         views = input.Views ?? views;
 
         var scheduleDate = quickReplyItem != null ? null : scheduleDateOverride ?? input.ScheduleDate;
-        if (scheduleDate.HasValue && !scheduleDateOverride.HasValue &&
-            ScheduledMessageRules.ShouldSendImmediately(scheduleDate.Value, CurrentDate))
-        {
-            // "If the schedule_date is less than 10 seconds in the future, the message will be sent
-            // immediately, generating a normal updateNewMessage/updateNewChannelMessage."
-            // See https://corefork.telegram.org/api/scheduled-messages
-            scheduleDate = null;
-        }
 
         var pts = 0;
         MessageReply? reply = null;
@@ -1516,25 +1508,31 @@ public class MessageAppService(
     /// <summary>
     /// Validates every scheduling request of the batch before anything is written.
     /// </summary>
-    private async Task ValidateScheduledMessagesAsync(List<SendMessageInput> inputs)
+    private async Task<List<SendMessageInput>> ResolveScheduledMessagesAsync(List<SendMessageInput> inputs)
     {
-        var scheduledInputs = inputs.Where(p => p.ScheduleDate.HasValue).ToList();
-        if (scheduledInputs.Count == 0)
-        {
-            return;
-        }
+        if (inputs.Any(p => p.ScheduleRepeatPeriod.HasValue && !p.ScheduleDate.HasValue))
+            RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
 
-        foreach (var input in scheduledInputs)
+        if (!inputs.Any(p => p.ScheduleDate.HasValue))
+            return inputs;
+
+        var resolved = inputs.ToList();
+        var batches = inputs.Select((item, index) => (item, index))
+            .Where(p => p.item.ScheduleDate.HasValue)
+            .GroupBy(p => new { p.item.SenderUserId, p.item.ToPeer, p.item.ScheduleDate,
+                p.item.ScheduleRepeatPeriod, p.item.IsServerScheduledSuggestedPost });
+        foreach (var batch in batches)
         {
-            if (ScheduledMessageRules.ShouldSendImmediately(input.ScheduleDate!.Value, CurrentDate))
-            {
+            var key = batch.Key;
+            if (await scheduledMessageStore.ShouldQueueAsync(key.SenderUserId, key.ToPeer, key.ScheduleDate!.Value,
+                    key.ScheduleRepeatPeriod, batch.Count(), bypassBotCheck: key.IsServerScheduledSuggestedPost))
                 continue;
-            }
 
-            await scheduledMessageStore.ValidateAsync(input.SenderUserId, input.ToPeer, input.ScheduleDate.Value,
-                input.ScheduleRepeatPeriod, scheduledInputs.Count,
-                bypassBotCheck: input.IsServerScheduledSuggestedPost);
+            foreach (var (item, index) in batch)
+                resolved[index] = item with { ScheduleDate = null };
         }
+
+        return resolved;
     }
 
     private async Task CheckGlobalPrivacySettingsAsync(SendMessageInput input)

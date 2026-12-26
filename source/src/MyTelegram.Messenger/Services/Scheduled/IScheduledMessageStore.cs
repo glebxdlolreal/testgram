@@ -86,7 +86,7 @@ public interface IScheduledMessageStore
     /// <summary>
     /// Peer and account dependent validation of a scheduling request (dates, limits, premium, privacy).
     /// </summary>
-    Task ValidateAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
+    Task<bool> ShouldQueueAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
         bool bypassBotCheck = false);
 }
 

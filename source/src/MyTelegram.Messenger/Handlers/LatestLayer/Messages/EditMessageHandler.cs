@@ -537,13 +537,14 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
         await using var claim = await scheduledMessageStore.ClaimForUpdateAsync([document]);
         document = claim.Documents[0];
 
+        var sendNow = false;
         if (obj.ScheduleDate.HasValue || obj.ScheduleRepeatPeriod.HasValue)
         {
             var date = obj.ScheduleDate ?? document.ScheduleDate;
             var repeat = obj.ScheduleRepeatPeriod ?? document.RepeatPeriod;
             if (repeat.HasValue && document.Item.GroupId.HasValue)
                 RpcErrors.RpcErrors400.ScheduleDateInvalid.ThrowRpcError();
-            await scheduledMessageStore.ValidateAsync(document.SenderUserId, peer, date, repeat, 0);
+            sendNow = !await scheduledMessageStore.ShouldQueueAsync(document.SenderUserId, peer, date, repeat, 0);
             document.ScheduleDate = date;
             document.RepeatPeriod = repeat;
         }
@@ -620,6 +621,13 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
                 MessageType = mediaHelper.GeMessageType(previewMedia)
             };
         }
+        else if (media is TMessageMediaEmpty)
+        {
+            if (string.IsNullOrEmpty(item.Message) && item.EncryptedData is not { Length: > 0 } && item.RichMessage == null)
+                RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
+
+            item = item with { Media = null, SendMessageType = SendMessageType.Text, MessageType = MessageType.Text };
+        }
         else if (media != null)
         {
             item = item with
@@ -666,11 +674,13 @@ internal sealed class EditMessageHandler(IMediaHelper mediaHelper, ICommandBus c
 
         // Moving a queued message to (almost) now means sending it, exactly like
         // messages.sendScheduledMessages would.
-        if (ScheduledMessageRules.ShouldSendImmediately(document.ScheduleDate, CurrentDate))
+        if (sendNow)
         {
             return await scheduledMessageDispatcher.FlushAsync([document], input.ToRequestInfo());
         }
 
+        document.NextAttemptDate = null;
+        document.Attempts = 0;
         await scheduledMessageStore.ReplaceAsync(document);
 
         var updates = scheduledMessageStore.BuildNewScheduledUpdates([document], input.UserId, input.Layer);

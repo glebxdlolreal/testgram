@@ -1,5 +1,6 @@
 using MongoDB.Driver;
 using MyTelegram.Domain.Shared;
+using MyTelegram.Messenger.Services.Caching;
 
 namespace MyTelegram.Messenger.Services.Scheduled;
 
@@ -377,7 +378,7 @@ public class ScheduledMessageStore(
         };
     }
 
-    public async Task ValidateAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
+    public async Task<bool> ShouldQueueAsync(long senderUserId, Peer toPeer, int scheduleDate, int? repeatPeriod, int batchSize,
         bool bypassBotCheck = false)
     {
         var now = DateTime.UtcNow.ToTimestamp();
@@ -407,12 +408,23 @@ public class ScheduledMessageStore(
             await privacyAppService.ApplyPrivacyAsync(senderUserId, toPeer.PeerId,
                 _ => RpcErrors.RpcErrors400.ScheduleStatusPrivate.ThrowRpcError(),
                 PrivacyType.StatusTimestamp);
+
+            var since = DateTime.UtcNow.AddSeconds(-UserStatusCacheAppService.OnlineWindowSeconds);
+            if (await mongoDatabase.GetCollection<UserStatusMongoModel>("user_status")
+                    .Find(p => p.UserId == toPeer.PeerId && p.Online && p.LastOnline > since).AnyAsync())
+                return false;
+        }
+        else if (ScheduledMessageRules.ShouldSendImmediately(scheduleDate, now))
+        {
+            return false;
         }
 
-        if (await CountAsync(toPeer, senderUserId) + batchSize > ScheduledMessageRules.MaxQueuedMessagesPerPeer)
+        if (batchSize > 0 && await CountAsync(toPeer, senderUserId) + batchSize > ScheduledMessageRules.MaxQueuedMessagesPerPeer)
         {
             RpcErrors.RpcErrors400.ScheduleTooMuch.ThrowRpcError();
         }
+
+        return true;
     }
 
     private static ScheduledMessageDocument CreateDocument(ScheduledQueueItem queueItem, RequestInfo requestInfo)
