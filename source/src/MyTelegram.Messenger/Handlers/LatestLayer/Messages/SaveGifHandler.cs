@@ -49,7 +49,7 @@ internal sealed class SaveGifHandler(
 
             if (removed)
             {
-                await updateNotifier.NotifyAsync(input.UserId, input.AuthKeyId);
+                await updateNotifier.NotifyAsync(input.UserId, input.PermAuthKeyId);
             }
 
             return new TBoolTrue();
@@ -59,7 +59,7 @@ internal sealed class SaveGifHandler(
 
         var limit = await limitResolver.GetLimitAsync(input.UserId);
         await savedGifStore.AddAsync(input.UserId, documentId, limit);
-        await updateNotifier.NotifyAsync(input.UserId, input.AuthKeyId);
+        await updateNotifier.NotifyAsync(input.UserId, input.PermAuthKeyId);
 
         return new TBoolTrue();
     }
