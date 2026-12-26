@@ -305,19 +305,10 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         ));
 
         var messageMap = messagesToCheck.ToDictionary(m => m.MessageId);
-        if (obj.Id.Any(id => !messageMap.ContainsKey(id)))
+        if (obj.Id.Any(id => !messageMap.ContainsKey(id)) ||
+            messagesToCheck.Any(msg => msg.SendMessageType == SendMessageType.MessageService))
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-        }
-
-        foreach (var msg in messagesToCheck)
-        {
-            if (msg.SendMessageType == SendMessageType.MessageService ||
-                (string.IsNullOrEmpty(msg.Message) && msg.EncryptedData is not { Length: > 0 } &&
-                 msg.Media2 == null && msg.Media is not { Length: > 0 } && msg.RichMessage == null))
-            {
-                RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-            }
         }
 
         if (fromPeer.PeerType is PeerType.User or PeerType.Self)
@@ -355,6 +346,12 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             RpcErrors.RpcErrors403.ChatSendPollForbidden.ThrowRpcError();
 
         await ThrowIfForwardingRestrictedAsync(input.UserId, fromPeer, messagesToCheck);
+
+        if (messagesToCheck.Any(msg => string.IsNullOrEmpty(msg.Message) && msg.EncryptedData is not { Length: > 0 } &&
+                                       msg.Media2 == null && msg.Media is not { Length: > 0 } && msg.RichMessage == null))
+        {
+            RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        }
 
         // Copying paid media or giveaway messages without attribution (drop_author = true) strips the
         // forward header linking back to the original channel post. TDLib's can_copy_message_content is
