@@ -444,6 +444,53 @@ public class MediaHelper(
 
     private async Task<IMessageMedia> CreateMediaOnFileServerAsync(IInputMedia media, long userId)
     {
+        var result = await ResolveFileMediaAsync(media, userId);
+        if (result is TMessageMediaDocument document)
+        {
+            var (spoiler, ttl, timestamp, cover) = media switch
+            {
+                TInputMediaDocument d => (d.Spoiler, d.TtlSeconds, d.VideoTimestamp, d.VideoCover),
+                TInputMediaUploadedDocument d => (d.Spoiler, d.TtlSeconds, d.VideoTimestamp, d.VideoCover),
+                TInputMediaDocumentExternal d => (d.Spoiler, d.TtlSeconds, d.VideoTimestamp, d.VideoCover),
+                _ => default
+            };
+
+            document.Spoiler |= spoiler;
+            document.TtlSeconds ??= ttl;
+            document.VideoTimestamp ??= timestamp;
+            if (cover is TInputPhoto requested &&
+                (document.VideoCover is not TPhoto current || current.Id != requested.Id))
+            {
+                var resolved = await ResolveFileMediaAsync(new TInputMediaPhoto { Id = requested }, userId);
+                if (resolved is TMessageMediaPhoto { Photo: TPhoto photo } && photo.Id == requested.Id)
+                {
+                    document.VideoCover = photo;
+                }
+                else
+                {
+                    RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
+                }
+            }
+        }
+        else if (result is TMessageMediaPhoto photo)
+        {
+            var (spoiler, ttl) = media switch
+            {
+                TInputMediaPhoto p => (p.Spoiler, p.TtlSeconds),
+                TInputMediaUploadedPhoto p => (p.Spoiler, p.TtlSeconds),
+                TInputMediaPhotoExternal p => (p.Spoiler, p.TtlSeconds),
+                _ => default
+            };
+
+            photo.Spoiler |= spoiler;
+            photo.TtlSeconds ??= ttl;
+        }
+
+        return result;
+    }
+
+    private async Task<IMessageMedia> ResolveFileMediaAsync(IInputMedia media, long userId)
+    {
         try
         {
             // Check if this is an existing document (from sticker pack)
@@ -498,10 +545,17 @@ public class MediaHelper(
                     logger.LogInformation("CreateMediaOnFileServerAsync: found doc from MongoDB, name={Name}, mime={Mime}, isTgs={IsTgs}, isWebp={IsWebp}, attributes={Attributes}",
                         name, document.MimeType, isTgs, isWebp, document.Attributes.Count);
 
-                    return new TMessageMediaDocument
+                    var attachment = new TMessageMediaDocument { Document = document };
+                    var type = ClassifyDocumentMedia(attachment);
+                    attachment.Voice = type == MessageType.Voice;
+                    if (type == MessageType.Video &&
+                        document.Attributes.OfType<TDocumentAttributeVideo>().FirstOrDefault() is { } video)
                     {
-                        Document = document
-                    };
+                        attachment.Round = video.RoundMessage;
+                        attachment.Video = !video.RoundMessage;
+                    }
+
+                    return attachment;
                 }
             }
 

@@ -200,9 +200,7 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
             await premiumLimitGuard.EnsureUploadPartsAsync(input.UserId, inputSingleMedia.Media);
             var media = prevalidatedStoryMedia[i] ?? await mediaHelper.SaveMediaAsync(inputSingleMedia.Media, input.UserId);
 
-            // Same GIF handling as the single-media path: convert to MPEG4 when needed and add the
-            // result to the sender's saved GIFs.
-            media = await sentGifProcessor.ProcessAsync(input, media);
+            await sentGifProcessor.PrepareAsync(input, media);
             media = await attachedStickerRecorder.ProcessAsync(inputSingleMedia.Media, media);
             await sentStickerProcessor.ProcessAsync(input, media, obj.UpdateStickersetsOrder);
             var sendMessageInput = new SendMessageInput(requestInfo, input.UserId, peerHelper.GetPeer(obj.Peer, input.UserId), inputSingleMedia.Message, inputSingleMedia.RandomId, clearDraft: obj.ClearDraft, entities: inputSingleMedia.Entities, media: media, //replyToMsgId: replyToMsgId,

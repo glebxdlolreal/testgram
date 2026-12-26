@@ -315,10 +315,7 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
             if (media is TMessageMediaPoll sentPoll && pendingPoll != null)
                 sentPoll.AttachedMedia = pendingPoll.AttachedMedia.ToTObject<IMessageMedia>();
 
-            // An animation is converted to MPEG4 here if it is not one already, and the result is
-            // added to the sender's saved GIFs — "Uploading a GIF will automatically add it to the
-            // saved gifs list". See https://corefork.telegram.org/api/gifs#uploading-gifs
-            media = await sentGifProcessor.ProcessAsync(input, media);
+            await sentGifProcessor.PrepareAsync(input, media);
 
             // Stickers the client baked into the image are recorded here, so other users can find their
             // packs. See https://corefork.telegram.org/api/stickers#attached-stickers
