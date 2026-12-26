@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Services.Services;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -30,6 +31,11 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
         // A wrong hash is CHANNEL_INVALID for a channel and PEER_ID_INVALID for a user, as on Telegram.
         await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
         var peer = peerHelper.GetPeer(obj.Peer, userId);
+        if (peer.PeerType == PeerType.Empty)
+        {
+            RpcErrors.RpcErrors400.PeerIdInvalid.ThrowRpcError();
+        }
+
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : userId;
         Peer? monoforumSavedPeerId = null;
         if (peer.PeerType == PeerType.Channel)
@@ -93,6 +99,29 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
             ChannelHistoryMinId = channelHistoryMinId,
             SavedPeerId = monoforumSavedPeerId
         });
+        if (obj.Hash != 0 && (obj.Hash == VectorHashHelper.ComputeHash(r.MessageList.Select(p => (long)p.MessageId))
+                              || obj.Hash == HistoryStateHash(r.MessageList)))
+        {
+            return new TMessagesNotModified { Count = r.TotalCount ?? r.MessageList.Count };
+        }
+
         return getHistoryConverterService.ToMessages(input, r);
+    }
+
+    private static long HistoryStateHash(IEnumerable<IMessageReadModel> messages)
+    {
+        var hash = 0UL;
+        foreach (var message in messages.OrderByDescending(p => p.Date).ThenByDescending(p => p.MessageId))
+        {
+            hash = VectorHashHelper.Mix(hash, message.MessageId);
+            if (message.Pinned)
+            {
+                hash = VectorHashHelper.Mix(hash, 1);
+            }
+
+            hash = VectorHashHelper.Mix(hash, message.EditDate ?? message.Date);
+        }
+
+        return (long)hash;
     }
 }

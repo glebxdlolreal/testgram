@@ -22,6 +22,7 @@ internal sealed class GetUnreadMentionsHandler(
     IAggregateStore aggregateStore,
     MyTelegram.Messenger.Services.AntiSpam.AntiSpamMentionRecountService recounts,
     IPeerHelper peerHelper,
+    IOffsetHelper offsetHelper,
     IMentionReadStateService mentionReadStateService,
     IChannelAppService channelAppService,
     IMessageAppService messageAppService,
@@ -56,7 +57,7 @@ internal sealed class GetUnreadMentionsHandler(
         var readMaxId = readState?.ReadMaxId ?? 0;
         IReadOnlyList<int> readIds = readState?.ReadIds ?? [];
 
-        var limit = obj.Limit > 0 && obj.Limit <= 100 ? obj.Limit : 20;
+        var offset = offsetHelper.GetOffsetInfo(obj.AddOffset, obj.OffsetId, obj.Limit, obj.MinId, obj.MaxId, 0, 0);
         var messageReadModels = await queryProcessor.ProcessAsync(
             new GetMessagesWithUnreadMentionsQuery(
                 ownerPeerId,
@@ -65,11 +66,7 @@ internal sealed class GetUnreadMentionsHandler(
                 obj.TopMsgId,
                 readMaxId,
                 readIds,
-                obj.OffsetId,
-                obj.AddOffset,
-                limit,
-                obj.MaxId,
-                obj.MinId));
+                offset));
 
         // The @ button counts down through the mention history, so the client needs the total, not
         // just the page: answer with messagesSlice.

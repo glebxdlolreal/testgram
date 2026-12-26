@@ -11,22 +11,13 @@ public class GetMessagesWithUnreadMentionsQueryHandler(IQueryOnlyReadModelStore<
     {
         // add_offset is how the official client walks back through the mention history: it asks for
         // limit=1 at add_offset=count-1 to land on the oldest unread mention first.
-        var skip = query.AddOffset > 0 ? query.AddOffset : 0;
-
-        return await store.FindAsync(
-            UnreadMentionFilter.Build(query.OwnerPeerId,
-                query.UserId,
-                query.ToPeer,
-                query.TopMsgId,
-                query.ReadMaxId,
-                query.ReadIds,
-                query.OffsetId,
-                query.MaxId,
-                query.MinId),
-            skip,
-            query.Limit,
-            new SortOptions<MessageReadModel>(p => p.MessageId, SortType.Descending),
-            cancellationToken);
+        var predicate = UnreadMentionFilter.Build(query.OwnerPeerId, query.UserId, query.ToPeer,
+            query.TopMsgId, query.ReadMaxId, query.ReadIds);
+        return await OffsetPagination.FindAsync<MessageReadModel, MessageReadModel>(query.Offset,
+            predicate, p => p.MessageId, null,
+            (filter, skip, limit, ascending) => store.FindAsync(filter, skip, limit,
+                new SortOptions<MessageReadModel>(p => p.MessageId, ascending ? SortType.Ascending : SortType.Descending),
+                cancellationToken));
     }
 }
 
@@ -41,10 +32,7 @@ public class GetUnreadMentionsCountQueryHandler(IQueryOnlyReadModelStore<Message
                 query.ToPeer,
                 query.TopMsgId,
                 query.ReadMaxId,
-                query.ReadIds,
-                0,
-                0,
-                0),
+                query.ReadIds),
             cancellationToken);
     }
 }
@@ -61,10 +49,7 @@ public class GetUnreadMentionIdListQueryHandler(IQueryOnlyReadModelStore<Message
                 query.ToPeer,
                 query.TopMsgId,
                 query.ReadMaxId,
-                query.ReadIds,
-                0,
-                0,
-                0),
+                query.ReadIds).And(m => m.MessageId <= query.ThroughId),
             p => p.MessageId,
             0,
             query.Limit,
@@ -79,27 +64,16 @@ public class GetUnreadMentionCountByTopicQueryHandler(IQueryOnlyReadModelStore<M
     public async Task<IReadOnlyDictionary<int, int>> ExecuteQueryAsync(GetUnreadMentionCountByTopicQuery query,
         CancellationToken cancellationToken)
     {
-        var channelId = query.ChannelId;
-        var userId = query.UserId;
-        var readMaxId = query.ReadMaxId;
-        var readIds = query.ReadIds;
-
-        var groups = await store.GroupByAsync(
-            m => m.OwnerPeerId == channelId &&
-                 m.MentionedUserIds != null &&
-                 m.MentionedUserIds.Contains(userId) &&
-                 m.MessageId > readMaxId &&
-                 !readIds.Contains(m.MessageId) &&
-                 m.TopMsgId != null,
-            m => m.TopMsgId,
+        var filter = UnreadMentionFilter.Build(query.ChannelId, query.UserId,
+            new Peer(PeerType.Channel, query.ChannelId), null, query.ReadMaxId, query.ReadIds);
+        var groups = await store.GroupByAsync(filter,
+            m => m.TopMsgId ?? 1,
             g => new TopicMentionCount(g.Key, g.Count()));
 
-        return groups
-            .Where(p => p.TopMsgId.HasValue)
-            .ToDictionary(p => p.TopMsgId!.Value, p => p.Count);
+        return groups.ToDictionary(p => p.TopMsgId, p => p.Count);
     }
 
-    private record TopicMentionCount(int? TopMsgId, int Count);
+    private record TopicMentionCount(int TopMsgId, int Count);
 }
 
 internal static class UnreadMentionFilter
@@ -110,10 +84,7 @@ internal static class UnreadMentionFilter
         Peer toPeer,
         int? topMsgId,
         int readMaxId,
-        IReadOnlyList<int> readIds,
-        int offsetId,
-        int maxId,
-        int minId)
+        IReadOnlyList<int> readIds)
     {
         var toPeerType = toPeer.PeerType;
         var toPeerId = toPeer.PeerId;
@@ -125,9 +96,6 @@ internal static class UnreadMentionFilter
                     m.MentionedUserIds.Contains(userId) &&
                     m.MessageId > readMaxId &&
                     !readIds.Contains(m.MessageId) &&
-                    (!topMsgId.HasValue || m.TopMsgId == topMsgId.Value) &&
-                    (offsetId == 0 || m.MessageId < offsetId) &&
-                    (maxId == 0 || m.MessageId <= maxId) &&
-                    (minId == 0 || m.MessageId >= minId);
+                    (!topMsgId.HasValue || (m.TopMsgId ?? 1) == topMsgId);
     }
 }

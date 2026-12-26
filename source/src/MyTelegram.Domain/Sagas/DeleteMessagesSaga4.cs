@@ -11,7 +11,8 @@ public class DeleteMessageSaga4StartedEvent(RequestInfo requestInfo,
     bool isDeletePhoneCallHistory,
     bool isLastBatch = false,
     bool isSavedMessages = false,
-    bool hasSavedReactionTags = false
+    bool hasSavedReactionTags = false,
+    bool removeEmptyDialog = false
     ) : AggregateEvent<DeleteMessagesSaga4, DeleteMessagesSaga4Id>
 {
     public bool DeleteGroupMessagesForEveryone { get; } = deleteGroupMessagesForEveryone;
@@ -23,6 +24,7 @@ public class DeleteMessageSaga4StartedEvent(RequestInfo requestInfo,
     public bool IsLastBatch { get; } = isLastBatch;
     public bool IsSavedMessages { get; } = isSavedMessages;
     public bool HasSavedReactionTags { get; } = hasSavedReactionTags;
+    public bool RemoveEmptyDialog { get; } = removeEmptyDialog;
 
     //public List<int> MessageIds { get; } = messageIds;
     public RequestInfo RequestInfo { get; } = requestInfo;
@@ -119,7 +121,8 @@ public class
             domainEvent.AggregateEvent.IsDeletePhoneCallHistory,
             domainEvent.AggregateEvent.IsLastBatch,
             domainEvent.AggregateEvent.IsSavedMessages,
-            domainEvent.AggregateEvent.HasSavedReactionTags
+            domainEvent.AggregateEvent.HasSavedReactionTags,
+            domainEvent.AggregateEvent.RemoveEmptyDialog
             );
 
         return Task.CompletedTask;
@@ -160,23 +163,29 @@ public class
         }
     }
 
+    private void UpdateTopMessage(long ownerId, Peer peer, int topMessageId, bool removeEmptyDialog)
+    {
+        int? deletedThroughId = _state.IsDeleteHistory && topMessageId == 0
+            ? _state.DeletedMessageIds.GetValueOrDefault(ownerId)?.MessageIds.Max() ?? 0
+            : null;
+        Publish(new UpdateDialogTopMessageIdCommand(
+            DialogId.Create(ownerId, peer), topMessageId, removeEmptyDialog, deletedThroughId));
+    }
+
     private async Task HandleDeleteMessagesCompletedAsync(CancellationToken cancellationToken)
     {
         if (_state.DeletedCount == _state.TotalCount)
         {
             if (_state.NewTopMessageId.HasValue)
             {
-                var command = new UpdateDialogTopMessageIdCommand(
-                    DialogId.Create(_state.RequestInfo.UserId, _state.ToPeer), _state.NewTopMessageId.Value);
-                Publish(command);
+                UpdateTopMessage(_state.RequestInfo.UserId, _state.ToPeer, _state.NewTopMessageId.Value,
+                    _state.RemoveEmptyDialog);
             }
 
             if (_state.NewTopMessageIdForOtherParticipant.HasValue)
             {
-                var command = new UpdateDialogTopMessageIdCommand(
-                    DialogId.Create(_state.ToPeer.PeerId, PeerType.User, _state.RequestInfo.UserId),
-                    _state.NewTopMessageIdForOtherParticipant.Value);
-                Publish(command);
+                UpdateTopMessage(_state.ToPeer.PeerId, new Peer(PeerType.User, _state.RequestInfo.UserId),
+                    _state.NewTopMessageIdForOtherParticipant.Value, false);
             }
 
             // A previous local deletion can leave a revoke page containing only the peer's copies.
@@ -251,10 +260,11 @@ public class
         bool isDeletePhoneCallHistory,
         bool isLastBatch,
         bool isSavedMessages,
-        bool hasSavedReactionTags
+        bool hasSavedReactionTags,
+        bool removeEmptyDialog = false
         )
     {
-        Emit(new DeleteMessageSaga4StartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, isDeleteHistory, newTopMessageId, newTopMessageIdForOtherParticipant, isDeletePhoneCallHistory, isLastBatch, isSavedMessages, hasSavedReactionTags));
+        Emit(new DeleteMessageSaga4StartedEvent(requestInfo, messageItems, revoke, deleteGroupMessagesForEveryone, isDeleteHistory, newTopMessageId, newTopMessageIdForOtherParticipant, isDeletePhoneCallHistory, isLastBatch, isSavedMessages, hasSavedReactionTags, removeEmptyDialog));
         foreach (var item in messageItems)
         {
             var command = new DeleteMessageCommand(
@@ -317,6 +327,7 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
     public bool IsLastBatch { get; private set; }
     public bool IsSavedMessages { get; private set; }
     public bool HasSavedReactionTags { get; private set; }
+    public bool RemoveEmptyDialog { get; private set; }
 
     public void Apply(DeleteMessageSaga4StartedEvent aggregateEvent)
     {
@@ -330,6 +341,7 @@ public class DeleteMessagesSaga4State : AggregateState<DeleteMessagesSaga4, Dele
         IsLastBatch = aggregateEvent.IsLastBatch;
         IsSavedMessages = aggregateEvent.IsSavedMessages;
         HasSavedReactionTags = aggregateEvent.HasSavedReactionTags;
+        RemoveEmptyDialog = aggregateEvent.RemoveEmptyDialog;
         //UserIdToDeletedItems.TryAdd(aggregateEvent.RequestInfo.UserId, new DeletedItem
         //{
         //    TotalCount = aggregateEvent.MessageItems.Count,

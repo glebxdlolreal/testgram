@@ -190,32 +190,27 @@ public class DialogAppService(
 
         // Apply pagination cursor (offset_peer / offset_date / offset_id) and limit.
         IEnumerable<IDialogReadModel> pagedDialogs = orderedDialogs;
-        var hasOffsetPeer = input.OffsetPeer != null && input.OffsetPeer.PeerType != PeerType.Empty;
-        if (hasOffsetPeer)
+        var offsetPeer = input.OffsetPeer is { PeerType: not PeerType.Empty } ? input.OffsetPeer : null;
+        var index = offsetPeer == null ? -1 : orderedDialogs.FindIndex(d => IsSamePeer(d, offsetPeer, input.OwnerId));
+        var anchor = index >= 0 ? orderedDialogs[index] : null;
+        if (anchor != null && (input.OffsetDate <= 0 || anchor.Pinned && !input.IncludeAllFolders ||
+                               GetTopMessageDate(anchor) == input.OffsetDate &&
+                               (input.OffsetId <= 0 || anchor.TopMessage == input.OffsetId)))
         {
-            var offsetPeer = input.OffsetPeer!;
-            var idx = orderedDialogs.FindIndex(d => IsSamePeer(d, offsetPeer, input.OwnerId));
-            if (idx >= 0)
-            {
-                pagedDialogs = orderedDialogs.Skip(idx + 1);
-            }
-            else if (input.OffsetDate > 0)
-            {
-                pagedDialogs = orderedDialogs.Where(d =>
-                {
-                    var date = GetTopMessageDate(d);
-                    return date < input.OffsetDate ||
-                           (date == input.OffsetDate && input.OffsetId > 0 && d.TopMessage < input.OffsetId);
-                });
-            }
+            pagedDialogs = orderedDialogs.Skip(index + 1);
         }
         else if (input.OffsetDate > 0)
         {
             pagedDialogs = orderedDialogs.Where(d =>
             {
+                if (d == anchor || d.Pinned && input.Pinned != true && !input.IncludeAllFolders)
+                    return false;
+
                 var date = GetTopMessageDate(d);
-                return date < input.OffsetDate ||
-                       (date == input.OffsetDate && input.OffsetId > 0 && d.TopMessage < input.OffsetId);
+                if (date != input.OffsetDate) return date < input.OffsetDate;
+                if (input.OffsetId <= 0) return false;
+                return d.TopMessage < input.OffsetId ||
+                       d.TopMessage == input.OffsetId && offsetPeer != null && d.ToPeerId < offsetPeer.PeerId;
             });
         }
 

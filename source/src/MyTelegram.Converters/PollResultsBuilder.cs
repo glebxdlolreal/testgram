@@ -8,6 +8,10 @@ namespace MyTelegram.Converters;
 /// </summary>
 public static class PollResultsBuilder
 {
+    private static IPeer VoterPeer(long id) => id >= MyTelegramConsts.ChannelInitId
+        ? new TPeerChannel { ChannelId = id }
+        : new TPeerUser { UserId = id };
+
     public static bool CanViewStats(IPollReadModel poll, long userId) =>
         userId > 0 && poll.CreatorUserId == userId && poll.VoteTimeline is { Count: >= 2 } points &&
         points.Any(point => point.Voters > 0);
@@ -59,7 +63,7 @@ public static class PollResultsBuilder
                 {
                     voter.Voters = p.Voters;
                     voter.RecentVoters = pollReadModel.PublicVoters && p.RecentVoterIds != null
-                        ? new TVector<IPeer>(p.RecentVoterIds.Select(id => new TPeerUser { UserId = id }))
+                        ? new TVector<IPeer>(p.RecentVoterIds.Select(VoterPeer))
                         : [];
                 }
                 else
@@ -111,7 +115,7 @@ public static class PollResultsBuilder
             pollResults.RecentVoters = new TVector<IPeer>(
                 recentVoterPeerIds
                     .Take(MyTelegramConsts.MaxPollRecentVoters)
-                    .Select(IPeer (p) => new TPeerUser { UserId = p }));
+                    .Select(VoterPeer));
         }
 
         pollResults.SolutionMedia = revealQuizAnswers

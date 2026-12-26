@@ -1,6 +1,8 @@
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MyTelegram.Domain.Shared;
+using MyTelegram.Schema;
+using System.Text.RegularExpressions;
 
 namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 
@@ -51,22 +53,80 @@ public static class MessageSearchPipeline
             new("$eq", new BsonArray { "$" + field, "$$" + variable });
     }
 
+    internal static BsonDocument Sort(bool global, bool ascending)
+    {
+        var sort = new BsonDocument();
+        if (global) sort.Add("Date", -1);
+        sort.Add("MessageId", ascending ? 1 : -1);
+        if (global) sort.Add("OwnerPeerId", -1);
+        return sort;
+    }
+
+    private static FilterDefinition<BsonDocument> MessageFilter(GetMessagesQuery query,
+        Expression<Func<MessageReadModel, bool>> predicate)
+    {
+        var registry = BsonSerializer.SerializerRegistry;
+        FilterDefinition<BsonDocument> filter = Builders<MessageReadModel>.Filter.Where(predicate)
+            .Render(new RenderArgs<MessageReadModel>(registry.GetSerializer<MessageReadModel>(), registry));
+        var f = Builders<BsonDocument>.Filter;
+        if (query.MyMentionsOnly)
+        {
+            var mentions = f.Eq("MentionedUserIds", query.SelfUserId) | f.Eq("Entities2.UserId", query.SelfUserId);
+            if (query.MentionNames is { Count: > 0 })
+            {
+                var names = string.Join("|", query.MentionNames.Select(Regex.Escape));
+                mentions |= f.Eq("Entities2._t", nameof(TMessageEntityMention)) &
+                    f.Regex("Message", new BsonRegularExpression($"@(?:{names})(?![a-z0-9_])", "i"));
+            }
+            filter &= mentions;
+        }
+        if (query.RoundVideoOnly || query.RoundVoiceOnly)
+        {
+            var round = f.Eq("Media2.Round", true) | f.Eq("Media2.Document.Attributes.RoundMessage", true);
+            filter &= query.RoundVoiceOnly ? round | f.Eq("MessageType", (int)MessageType.Voice) : round;
+        }
+        if (query.PhoneCallMissedOnly)
+            filter &= f.Eq("MessageAction.Reason._t", nameof(TPhoneCallDiscardReasonMissed));
+
+        return filter;
+    }
+
+    internal static IAggregateFluent<BsonDocument> JoinTokens(IMongoDatabase database, GetMessagesQuery query,
+        Expression<Func<MessageTokenReadModel, bool>> predicate)
+    {
+        var registry = BsonSerializer.SerializerRegistry;
+        var filter = Builders<MessageTokenReadModel>.Filter.Where(predicate)
+            .Render(new RenderArgs<MessageTokenReadModel>(registry.GetSerializer<MessageTokenReadModel>(), registry));
+        var lookup = new BsonDocument
+        {
+            { "from", Collection },
+            { "let", new BsonDocument { { "owner", "$OwnerPeerId" }, { "id", "$MessageId" } } },
+            { "pipeline", new BsonArray
+                {
+                    new BsonDocument("$match", new BsonDocument("$expr", new BsonDocument("$and", new BsonArray
+                    {
+                        new BsonDocument("$eq", new BsonArray { "$OwnerPeerId", "$$owner" }),
+                        new BsonDocument("$eq", new BsonArray { "$MessageId", "$$id" })
+                    })))
+                } },
+            { "as", "row" }
+        };
+        var messages = GetMessagesQueryHandler.BuildBasePredicate(query with { Q = null });
+        return database.GetCollection<BsonDocument>("eventflow-messagetokenreadmodel").Aggregate().Match(filter)
+            .AppendStage<BsonDocument>(new BsonDocument("$lookup", lookup))
+            .Unwind("row")
+            .AppendStage<BsonDocument>(new BsonDocument("$replaceWith", "$row"))
+            .Match(MessageFilter(query, messages));
+    }
+
     internal static async Task<int> ReadAsync(IMongoDatabase database, IMessageEncryptionHelper encryption,
         GetMessagesQuery query, Expression<Func<MessageReadModel, bool>> predicate, CancellationToken ct,
         List<MessageReadModel>? page = null, int skip = 0, int limit = 0, bool ascending = false)
     {
-        var registry = BsonSerializer.SerializerRegistry;
-        var filter = Builders<MessageReadModel>.Filter.Where(predicate)
-            .Render(new RenderArgs<MessageReadModel>(registry.GetSerializer<MessageReadModel>(), registry));
-        var pipeline = Match(database, filter, query.SearchMode, query.SelfUserId);
+        var pipeline = Match(database, MessageFilter(query, predicate), query.SearchMode, query.SelfUserId);
         var pattern = new MessageSearch(query.SearchMode, query.Q ?? "").TextPattern();
         if (page != null)
-        {
-            var sort = new BsonDocument();
-            if (query.IsSearchGlobal) sort.Add("Date", -1);
-            sort.Add("MessageId", ascending ? 1 : -1);
-            pipeline = pipeline.Sort(sort);
-        }
+            pipeline = pipeline.Sort(Sort(query.IsSearchGlobal, ascending));
 
         if (pattern == null)
         {

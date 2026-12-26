@@ -13,6 +13,8 @@ public class VoteDomainEventHandler(
     IQueryProcessor queryProcessor,
     ISendVoteConverterService sendVoteConverterService,
     IPtsHelper ptsHelper,
+    IPeerHelper peerHelper,
+    IChatConverterService chatConverterService,
     IBotQtsCounter? botQtsCounter = null,
     IUserConverterService? userConverterService = null,
     IReactionsNotifySettingsStore? voteSettings = null
@@ -201,22 +203,27 @@ public class VoteDomainEventHandler(
             : (await ptsHelper.GetPtsForUserAsync(creatorUserId)).Qts + 1;
         await ptsHelper.IncrementQtsAsync(creatorUserId, qts);
 
+        var voter = peerHelper.GetPeer(aggregateEvent.VoterPeerId);
         var voteUpdates = sendVoteConverterService.ToPollVoteUpdates(
             pollReadModel,
-            new Peer(PeerType.User, aggregateEvent.VoterPeerId),
+            voter,
             aggregateEvent.ChosenOptions,
             qts);
 
-        if (userConverterService != null && voteUpdates is TUpdates tVoteUpdates)
+        if (voteUpdates is TUpdates tVoteUpdates)
         {
+            var recipient = RequestInfo.Empty with { UserId = creatorUserId };
             try
             {
-                var voterUser = await userConverterService.GetUserAsync(
-                    RequestInfo.Empty,
-                    aggregateEvent.VoterPeerId,
-                    skipSetContactProperties: false,
-                    skipPrivacy: false);
-                tVoteUpdates.Users.Add(voterUser);
+                if (voter.PeerType == PeerType.Channel)
+                {
+                    tVoteUpdates.Chats.AddRange(await chatConverterService.GetChannelListAsync(recipient, [voter.PeerId]));
+                }
+                else if (userConverterService != null)
+                {
+                    tVoteUpdates.Users.Add(await userConverterService.GetUserAsync(recipient, voter.PeerId,
+                        skipSetContactProperties: false, skipPrivacy: false));
+                }
             }
             catch
             {
@@ -240,8 +247,8 @@ public class VoteDomainEventHandler(
                 now,
                 globalSeqNo,
                 persistedUpdates.Updates.ToArray(),
-                [aggregateEvent.VoterPeerId],
-                null), cancellationToken);
+                voter.PeerType == PeerType.User ? [voter.PeerId] : null,
+                voter.PeerType == PeerType.Channel ? [voter.PeerId] : null), cancellationToken);
         }
 
         await commandBus.PublishAsync(new UpdateQtsCommand(
@@ -293,10 +300,8 @@ public class VoteDomainEventHandler(
             return null;
         }
 
-        var recentVoters = await queryProcessor.ProcessAsync(
+        return await queryProcessor.ProcessAsync(
             new GetRecentPollVotersQuery(pollReadModel.PollId, MyTelegramConsts.MaxPollRecentVoters),
             cancellationToken);
-
-        return recentVoters.Select(p => p.VoterPeerId).Distinct().ToList();
     }
 }

@@ -3,6 +3,7 @@
 public class SearchGlobalInput : GetPagedListInput
 {
     public int? FolderId { get; set; }
+    public Peer? OffsetPeer { get; init; }
     public bool CommunityOnly { get; init; }
     public bool IsSearchGlobal => true;
     public MessageType MessageType { get; set; }
@@ -24,9 +25,6 @@ public class SearchGlobalInput : GetPagedListInput
     /// </summary>
     public List<MessageType>? MessageTypes { get; set; }
 
-    /// <summary>
-    /// inputMessagesFilterMyMentions: resolved from message entities after the query runs.
-    /// </summary>
     public bool MyMentionsOnly { get; set; }
 
     public MessageActionType? MessageActionType { get; set; }

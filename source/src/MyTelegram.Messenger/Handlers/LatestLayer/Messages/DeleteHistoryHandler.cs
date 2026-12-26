@@ -55,11 +55,23 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, IAccessHashHe
             }
         }
 
+        var removeEmptyDialog = !obj.JustClear && !hasDateRange && peer.PeerType == PeerType.User &&
+                                peer.PeerId != input.UserId;
         var pageSize = MyTelegramConsts.ClearHistoryDefaultPageSize;
         var messageItemsToBeDeleted = await queryProcessor.ProcessAsync(new GetMessageItemListToBeDeletedQuery2(
             input.UserId, peer.PeerId, obj.MaxId, pageSize, obj.Revoke, peer.PeerType, obj.MinDate ?? 0, obj.MaxDate ?? 0));
         if (messageItemsToBeDeleted.Count == 0)
         {
+            if (removeEmptyDialog)
+            {
+                var dialogId = DialogId.Create(input.UserId, peer);
+                var dialog = await queryProcessor.ProcessAsync(new GetDialogByIdQuery(dialogId.Value));
+                if (dialog is { IsDeleted: false, TopMessage: 0 })
+                {
+                    await commandBus.PublishAsync(new UpdateDialogTopMessageIdCommand(dialogId, 0, true, 0));
+                }
+            }
+
             var cachedPts = (await ptsHelper.GetPtsForUserAsync(input.UserId))?.Pts ?? ptsHelper.GetCachedPts(input.UserId);
             return new TAffectedHistory
             {
@@ -103,7 +115,7 @@ internal sealed class DeleteHistoryHandler(ICommandBus commandBus, IAccessHashHe
         }
 
         var command = new StartDeleteHistoryCommand(TempId.New, input.ToRequestInfo(), messageItemsToBeDeleted, obj.Revoke, obj.Revoke, false, newTopMessageId, isLastBatch: isLastBatch, isSavedMessages: isSavedMessages, hasSavedReactionTags: hasSavedReactionTags,
-            newTopMessageIdForOtherParticipant: otherTop);
+            newTopMessageIdForOtherParticipant: otherTop, removeEmptyDialog: removeEmptyDialog && newTopMessageId == 0);
         await commandBus.PublishAsync(command);
         return null !;
     }

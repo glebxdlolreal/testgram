@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Messenger.Services.Channels;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
@@ -27,7 +28,7 @@ internal sealed class GetParticipantsHandler(
 {
     protected override async Task<IChannelParticipants> HandleCoreAsync(IRequestInput input, RequestGetParticipants obj)
     {
-        if (await communities.ParticipantsAsync(input, obj) is { } community) return community;
+        if (await communities.ParticipantsAsync(input, obj) is { } community) return WithHash(community, obj.Hash);
         var channelId = await channelInputResolver.ResolveChannelIdAsync(input, obj.Channel);
         var channelReadModel = await channelAppService.GetAsync(channelId);
         channelReadModel.ThrowExceptionIfChannelDeleted();
@@ -148,6 +149,29 @@ internal sealed class GetParticipantsHandler(
 
         var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-        return chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft);
+        var result = chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft);
+        return WithHash(result, obj.Hash);
+    }
+
+    private static IChannelParticipants WithHash(IChannelParticipants result, long hash)
+    {
+        if (hash == 0 || result is not TChannelParticipants page)
+        {
+            return result;
+        }
+
+        var ids = page.Participants.Select(p => p switch
+        {
+            MyTelegram.Schema.TChannelParticipant member => member.UserId,
+            TChannelParticipantSelf self => self.UserId,
+            TChannelParticipantCreator creator => creator.UserId,
+            TChannelParticipantAdmin admin => admin.UserId,
+            TChannelParticipantBanned { Peer: TPeerUser user } => user.UserId,
+            TChannelParticipantLeft { Peer: TPeerUser user } => user.UserId,
+            _ => 0L
+        }).ToList();
+        return !ids.Contains(0) && VectorHashHelper.ComputeHash(ids) == hash
+            ? new TChannelParticipantsNotModified()
+            : result;
     }
 }

@@ -270,19 +270,31 @@ public class MessageAppService(
 
     public async Task<GetMessageOutput> SearchAsync(SearchInput input)
     {
-        var output = await GetMessagesCoreAsync(input);
-        output = ApplyPostQuerySearchFilters(output, input.RoundVideoOnly, input.RoundVoiceOnly, input.PhoneCallMissedOnly);
-        if (input.MyMentionsOnly)
+        var query = objectMapper.Map<SearchInput, GetMessagesQuery>(input);
+        var offset = offsetHelper.GetOffsetInfo(input);
+        query.Offset = offset;
+        if (!query.HasContentFilter && !(query.Tokens?.Count > 0 && query.NeedsTokenJoin))
         {
-            output = await FilterMyMentionsAsync(output, input.SelfUserId);
+            var result = await GetMessagesInternalAsync(query);
+            return input.SavedReaction?.Count > 0 ? FilterBySavedReaction(result, input.SavedReaction) : result;
         }
 
-        if (input.SavedReaction?.Count > 0)
-        {
-            output = FilterBySavedReaction(output, input.SavedReaction);
-        }
+        if (query.MyMentionsOnly)
+            query = query with { MentionNames = await GetMentionNamesAsync(input.SelfUserId) };
 
-        return output;
+        var window = offsetHelper.GetOffsetInfo(input);
+        if (window.NewerTake > 0) window.NewerTake++;
+        if (window.OlderTake > 0) window.OlderTake++;
+        var rows = await queryProcessor.ProcessAsync(query with { Offset = window });
+        var newer = rows.Count(row => offset.HasIdAnchor ? row.MessageId >= offset.OffsetId :
+            offset.HasDateAnchor && row.Date > offset.OffsetDate);
+        var more = newer > offset.NewerTake || rows.Count - newer > offset.OlderTake;
+        var messages = rows.Skip(Math.Max(0, newer - offset.NewerTake))
+            .Take(Math.Min(newer, offset.NewerTake) + offset.OlderTake).ToList();
+        var output = await BuildMessageOutputInternalAsync(input.SelfUserId, messages, offset.Limit, false, 0,
+            offset, hasMoreData: more);
+        if (!more && offset.StartsFromTop) output.TotalCount = messages.Count;
+        return input.SavedReaction?.Count > 0 ? FilterBySavedReaction(output, input.SavedReaction) : output;
     }
 
     /// <summary>
@@ -316,118 +328,62 @@ public class MessageAppService(
 
     public async Task<GetMessageOutput> SearchGlobalAsync(SearchGlobalInput input)
     {
-        var output = await GetMessagesCoreAsync(input);
-        output = ApplyPostQuerySearchFilters(output, input.RoundVideoOnly, input.RoundVoiceOnly, input.PhoneCallMissedOnly);
-        return input.MyMentionsOnly ? await FilterMyMentionsAsync(output, input.SelfUserId) : output;
-    }
-
-    private static GetMessageOutput ApplyPostQuerySearchFilters(
-        GetMessageOutput output,
-        bool roundVideoOnly,
-        bool roundVoiceOnly,
-        bool phoneCallMissedOnly)
-    {
-        if (output.MessageList.Count == 0)
+        var offsetOwner = input.OffsetPeer switch
         {
-            return output;
+            { PeerType: PeerType.Channel } channel => channel.PeerId,
+            { PeerType: PeerType.User or PeerType.Chat or PeerType.Self } => input.SelfUserId,
+            _ => 0
+        };
+        var query = objectMapper.Map<SearchGlobalInput, GetMessagesQuery>(input) with
+        {
+            Offset = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate),
+            OffsetRateId = input.OffsetId > 0 ? input.OffsetId : int.MaxValue,
+            OffsetOwnerPeerId = input.OffsetId > 0 ? offsetOwner : 0
+        };
+        if (input.FolderId.HasValue)
+        {
+            var peers = await queryProcessor.ProcessAsync(new GetDialogsByFolderIdQuery(input.SelfUserId, input.FolderId.Value));
+            query = query with { FolderPeerIds = peers.Select(p => p.PeerId).Distinct().ToList() };
         }
 
-        if (roundVideoOnly)
+        if (input.OffsetRate == 0 && input.OffsetId > 0 && offsetOwner != 0 &&
+            (offsetOwner == input.SelfUserId || input.JoinedChannelList.Contains(offsetOwner)))
         {
-            output.MessageList = output.MessageList
-                .Where(MessageFilterHelper.IsRoundVideoMessage)
-                .ToList();
-        }
-        else if (roundVoiceOnly)
-        {
-            output.MessageList = output.MessageList
-                .Where(m => m.MessageType == MessageType.Voice || MessageFilterHelper.IsRoundVideoMessage(m))
-                .ToList();
-        }
-
-        if (phoneCallMissedOnly)
-        {
-            output.MessageList = output.MessageList
-                .Where(MessageFilterHelper.IsMissedPhoneCallMessage)
-                .ToList();
-        }
-
-        return output;
-    }
-
-    /// <summary>
-    /// Applies inputMessagesFilterMyMentions. There is no indexed "mentions me" flag on the read
-    /// model, so mentions are resolved from message entities after the query runs. Consequence: a
-    /// page can come back shorter than the requested limit (the client keeps paging by offset_id).
-    /// </summary>
-    private async Task<GetMessageOutput> FilterMyMentionsAsync(GetMessageOutput output, long selfUserId)
-    {
-        if (output.MessageList.Count == 0)
-        {
-            return output;
-        }
-
-        var selfUser = await userAppService.GetAsync(selfUserId);
-        var userName = selfUser?.UserName;
-        var activeUserNames = selfUser?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
-
-        var mentioned = output.MessageList
-            .Where(p => MentionsUser(p, selfUserId, userName, activeUserNames))
-            .ToList();
-
-        output.MessageList = mentioned;
-        return output;
-    }
-
-    private static bool MentionsUser(IMessageReadModel message, long selfUserId, string? userName,
-        List<string> activeUserNames)
-    {
-        if (message.Entities2 != null)
-        {
-            foreach (var entity in message.Entities2)
+            var anchor = await queryProcessor.ProcessAsync(new GetMessageByPeerIdAndMessageIdQuery(offsetOwner, input.OffsetId));
+            if (anchor?.ToPeerId == input.OffsetPeer!.PeerId)
             {
-                switch (entity)
-                {
-                    case TMessageEntityMentionName mentionName when mentionName.UserId == selfUserId:
-                        return true;
-
-                    // messageEntityMention only carries offset/length, so the username has to be
-                    // read back out of the message text.
-                    case TMessageEntityMention mention:
-                        if (ContainsOwnUserName(message.Message, mention.Offset, mention.Length, userName,
-                                activeUserNames))
-                        {
-                            return true;
-                        }
-
-                        break;
-                }
+                query.OffsetRate = anchor.Date;
             }
         }
 
-        return false;
+        if (query.MyMentionsOnly)
+            query = query with { MentionNames = await GetMentionNamesAsync(input.SelfUserId) };
+
+        var window = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate);
+        window.Limit = input.Limit + 1;
+        var rows = await queryProcessor.ProcessAsync(query with { Offset = window });
+        var more = rows.Count > input.Limit;
+        var matches = rows.Take(input.Limit).ToList();
+        var output = await BuildMessageOutputInternalAsync(input.SelfUserId, matches, input.Limit, true, 0,
+            query.Offset, hasMoreData: more);
+        if (!more && query.OffsetRate == 0)
+        {
+            output.TotalCount = matches.Count;
+        }
+        else if (!query.HasContentFilter && !(query.Tokens?.Count > 0 && query.NeedsTokenJoin))
+        {
+            output.TotalCount = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query));
+        }
+
+        return output;
     }
 
-    private static bool ContainsOwnUserName(string? text, int offset, int length, string? userName,
-        List<string> activeUserNames)
+    private async Task<List<string>> GetMentionNamesAsync(long userId)
     {
-        if (string.IsNullOrEmpty(text) || offset < 0 || length <= 0 || offset + length > text.Length)
-        {
-            return false;
-        }
-
-        var mentioned = text.Substring(offset, length).TrimStart('@');
-        if (mentioned.Length == 0)
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(userName) && mentioned.Equals(userName, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return activeUserNames.Any(p => mentioned.Equals(p, StringComparison.OrdinalIgnoreCase));
+        var user = await userAppService.GetAsync(userId);
+        var names = user?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
+        if (!string.IsNullOrEmpty(user?.UserName)) names.Add(user.UserName);
+        return names.Where(name => !string.IsNullOrEmpty(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     internal static async Task<bool> ShouldQueueVideoAsync(SendMessageInput input, IVideoProcessingService service)
@@ -1562,20 +1518,7 @@ public class MessageAppService(
         where TRequest : GetPagedListInput
     {
         var query = objectMapper.Map<TRequest, GetMessagesQuery>(input);
-        if (input is SearchGlobalInput searchGlobalInput)
-        {
-            // Message ids of different peers are unrelated, so searchGlobal pages by (offset_rate, offset_id).
-            query.Offset = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate);
-            if (searchGlobalInput.OffsetRate > 0)
-            {
-                query.OffsetRate = searchGlobalInput.OffsetRate;
-                query.OffsetRateId = input.OffsetId > 0 ? input.OffsetId : int.MaxValue;
-            }
-        }
-        else
-        {
-            query.Offset = offsetHelper.GetOffsetInfo(input);
-        }
+        query.Offset = offsetHelper.GetOffsetInfo(input);
 
         return GetMessagesInternalAsync(query);
     }
@@ -1587,16 +1530,6 @@ public class MessageAppService(
         if (offset == null || query.SortByPtsAscending || query.Pts > 0 || query.MessageIdList?.Count > 0)
         {
             return (null, null);
-        }
-
-        if (query.IsSearchGlobal)
-        {
-            if (query.OffsetRate == 0 && messageList.Count < offset.Limit)
-            {
-                return (messageList.Count, null);
-            }
-
-            return (await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query)), null);
         }
 
         if (offset.StartsFromTop && messageList.Count < offset.OlderTake)

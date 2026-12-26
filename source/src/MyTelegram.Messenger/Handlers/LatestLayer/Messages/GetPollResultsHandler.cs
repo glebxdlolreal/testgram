@@ -14,7 +14,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
 internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPeerHelper peerHelper, IAccessHashHelper2 hashes,
- IPollConverterService pollConverterService, IChannelAppService channelAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollResults, MyTelegram.Schema.IUpdates>
+    IPollConverterService pollConverterService, IChannelAppService channelAppService, IMessageAppService messageAppService) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPollResults, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<IUpdates> HandleCoreAsync(IRequestInput input, RequestGetPollResults obj)
     {
@@ -63,14 +63,14 @@ internal sealed class GetPollResultsHandler(IQueryProcessor queryProcessor, IPee
             };
         }
 
-        var pollAnswers = await queryProcessor.ProcessAsync(new GetPollAnswerVotersQuery(pollId.Value, input.UserId), default);
+        var voterId = (await messageAppService.GetDefaultSendAsAsync(input.UserId, peer))?.PeerId ?? input.UserId;
+        var pollAnswers = await queryProcessor.ProcessAsync(new GetPollAnswerVotersQuery(pollId.Value, voterId));
 
         IReadOnlyCollection<long>? recentVoterPeerIds = null;
         if (pollReadModel!.PublicVoters)
         {
-            var recentVoters = await queryProcessor.ProcessAsync(
+            recentVoterPeerIds = await queryProcessor.ProcessAsync(
                 new GetRecentPollVotersQuery(pollReadModel.PollId, MyTelegramConsts.MaxPollRecentVoters));
-            recentVoterPeerIds = recentVoters.Select(p => p.VoterPeerId).Distinct().ToList();
         }
 
         // min: false — this answer goes to the requesting user, so the chosen flags matter.

@@ -118,6 +118,7 @@ internal sealed class SearchHandler(
                 limit);
         }
 
+        var generalTopic = false;
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : userId;
 
         // Channel messages are stored with OwnerPeerId = channelId, and the search query filters on
@@ -131,6 +132,8 @@ internal sealed class SearchHandler(
             {
                 RpcErrors.RpcErrors400.ChannelInvalid.ThrowRpcError();
             }
+
+            generalTopic = channelReadModel!.Forum && obj.TopMsgId == 1;
 
             // Per https://corefork.telegram.org/api/takeout: when exporting a left private channel
             // or supergroup, getHistory returns CHANNEL_PRIVATE and clients fall back to
@@ -182,6 +185,7 @@ internal sealed class SearchHandler(
             FilterSenderChannelId = fromPeer?.PeerType == PeerType.Channel ? fromPeer.PeerId : 0,
             SavedPeerId = savedPeer,
             SavedReaction = null,
+            GeneralTopic = generalTopic,
             TopMsgId = obj.TopMsgId ?? 0
         });
 
