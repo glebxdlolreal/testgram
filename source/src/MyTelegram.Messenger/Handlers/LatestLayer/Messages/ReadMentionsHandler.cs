@@ -24,10 +24,6 @@ internal sealed class ReadMentionsHandler(
     MentionReadIntentService mentionReadIntentService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadMentions, MyTelegram.Schema.Messages.IAffectedHistory>
 {
-    /// <summary>
-    /// Upper bound for a single topic-scoped read. The counter it clears is a badge, so a dialog is
-    /// never expected to hold more unread mentions than this.
-    /// </summary>
     private const int MaxTopicMentions = 1000;
 
     protected override async Task<MyTelegram.Schema.Messages.IAffectedHistory> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestReadMentions obj)
@@ -53,6 +49,7 @@ internal sealed class ReadMentionsHandler(
         var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
         var readState = await mentionReadStateService.GetAsync(input.UserId, peer);
 
+        var offset = 0;
         if (obj.TopMsgId.HasValue)
         {
             // A topic-scoped read must not clear the mentions of the rest of the dialog, so the
@@ -65,9 +62,15 @@ internal sealed class ReadMentionsHandler(
                     obj.TopMsgId,
                     readState?.ReadMaxId ?? 0,
                     readState?.ReadIds ?? [],
-                    MaxTopicMentions));
+                    MaxTopicMentions + 1));
 
-            await mentionReadIntentService.ReadAsync(input.UserId, peer, messageIds.ToList());
+            await mentionReadIntentService.ReadAsync(input.UserId, peer, messageIds.Take(MaxTopicMentions).ToList());
+            if (messageIds.Count > MaxTopicMentions)
+            {
+                var updated = await mentionReadStateService.GetAsync(input.UserId, peer);
+                offset = await queryProcessor.ProcessAsync(new GetUnreadMentionsCountQuery(
+                    ownerPeerId, input.UserId, peer, obj.TopMsgId, updated?.ReadMaxId ?? 0, updated?.ReadIds ?? []));
+            }
         }
         else
         {
@@ -95,7 +98,7 @@ internal sealed class ReadMentionsHandler(
         {
             Pts = currentPts,
             PtsCount = 0,
-            Offset = 0
+            Offset = offset
         };
     }
 }
