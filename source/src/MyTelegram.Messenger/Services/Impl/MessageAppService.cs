@@ -270,20 +270,70 @@ public class MessageAppService(
 
     public async Task<GetMessageOutput> SearchAsync(SearchInput input)
     {
-        var output = await GetMessagesCoreAsync(input);
-        output.MessageList = ApplyPostQuerySearchFilters(output.MessageList, input.RoundVideoOnly,
-            input.RoundVoiceOnly, input.PhoneCallMissedOnly);
-        if (input.MyMentionsOnly)
+        var filterTokens = input.Tokens?.Count > 0 &&
+                           (input.UrlOnly || input.MessageActionType.HasValue || input.FilterSenderChannelId > 0);
+        if (!input.RoundVideoOnly && !input.RoundVoiceOnly && !input.PhoneCallMissedOnly &&
+            !input.MyMentionsOnly && !filterTokens)
         {
-            output = await FilterMyMentionsAsync(output, input.SelfUserId);
+            var result = await GetMessagesCoreAsync(input);
+            return input.SavedReaction?.Count > 0 ? FilterBySavedReaction(result, input.SavedReaction) : result;
         }
 
-        if (input.SavedReaction?.Count > 0)
+        var query = objectMapper.Map<SearchInput, GetMessagesQuery>(input);
+        var offset = offsetHelper.GetOffsetInfo(input);
+        var self = input.MyMentionsOnly ? await userAppService.GetAsync(input.SelfUserId) : null;
+        var names = self?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
+
+        async Task<List<IMessageReadModel>> ReadSideAsync(bool newer, int skip, int take)
         {
-            output = FilterBySavedReaction(output, input.SavedReaction);
+            var rows = new List<IMessageReadModel>(take);
+            var anchor = offset.OffsetId;
+            while (rows.Count < take)
+            {
+                var window = offsetHelper.GetOffsetInfo(newer ? -OffsetHelper.MaxLimit : 0, anchor,
+                    OffsetHelper.MaxLimit, offset.MinId, offset.MaxId, offset.MinDate, offset.MaxDate, offset.OffsetDate);
+                var batch = await queryProcessor.ProcessAsync(query with { Offset = window });
+                var filtered = ApplyPostQuerySearchFilters(batch, input.RoundVideoOnly, input.RoundVoiceOnly,
+                    input.PhoneCallMissedOnly);
+                foreach (var row in newer ? filtered.Reverse() : filtered)
+                {
+                    if (input.MyMentionsOnly && !MentionsUser(row, input.SelfUserId, self?.UserName, names)) continue;
+                    if (skip > 0)
+                    {
+                        skip--;
+                        continue;
+                    }
+
+                    rows.Add(row);
+                    if (rows.Count == take) break;
+                }
+
+                if (batch.Count < window.Limit) break;
+                var lastId = newer ? batch.First().MessageId : batch.Last().MessageId;
+                if (newer && lastId == int.MaxValue) break;
+                var next = newer ? lastId + 1 : lastId;
+                if (next <= 0 || next == anchor) break;
+                anchor = next;
+            }
+
+            if (newer) rows.Reverse();
+            return rows;
         }
 
-        return output;
+        var messages = offset.NewerTake > 0
+            ? await ReadSideAsync(true, offset.NewerSkip, offset.NewerTake + 1)
+            : [];
+        var older = offset.OlderTake > 0
+            ? await ReadSideAsync(false, offset.OlderSkip, offset.OlderTake + 1)
+            : [];
+        var more = messages.Count > offset.NewerTake || older.Count > offset.OlderTake;
+        if (messages.Count > offset.NewerTake) messages.RemoveAt(0);
+        if (older.Count > offset.OlderTake) older.RemoveAt(offset.OlderTake);
+        messages.AddRange(older);
+        var output = await BuildMessageOutputInternalAsync(input.SelfUserId, messages, offset.Limit, false, 0,
+            offset, hasMoreData: more);
+        if (!more && offset.StartsFromTop) output.TotalCount = messages.Count;
+        return input.SavedReaction?.Count > 0 ? FilterBySavedReaction(output, input.SavedReaction) : output;
     }
 
     /// <summary>
@@ -419,33 +469,10 @@ public class MessageAppService(
         return messages;
     }
 
-    /// <summary>
-    /// Applies inputMessagesFilterMyMentions. There is no indexed "mentions me" flag on the read
-    /// model, so mentions are resolved from message entities after the query runs. Consequence: a
-    /// page can come back shorter than the requested limit (the client keeps paging by offset_id).
-    /// </summary>
-    private async Task<GetMessageOutput> FilterMyMentionsAsync(GetMessageOutput output, long selfUserId)
-    {
-        if (output.MessageList.Count == 0)
-        {
-            return output;
-        }
-
-        var selfUser = await userAppService.GetAsync(selfUserId);
-        var userName = selfUser?.UserName;
-        var activeUserNames = selfUser?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
-
-        var mentioned = output.MessageList
-            .Where(p => MentionsUser(p, selfUserId, userName, activeUserNames))
-            .ToList();
-
-        output.MessageList = mentioned;
-        return output;
-    }
-
     private static bool MentionsUser(IMessageReadModel message, long selfUserId, string? userName,
         List<string> activeUserNames)
     {
+        if (message.MentionedUserIds?.Contains(selfUserId) == true) return true;
         if (message.Entities2 != null)
         {
             foreach (var entity in message.Entities2)
@@ -475,7 +502,7 @@ public class MessageAppService(
     private static bool ContainsOwnUserName(string? text, int offset, int length, string? userName,
         List<string> activeUserNames)
     {
-        if (string.IsNullOrEmpty(text) || offset < 0 || length <= 0 || offset + length > text.Length)
+        if (string.IsNullOrEmpty(text) || offset < 0 || length <= 0 || offset > text.Length - length)
         {
             return false;
         }

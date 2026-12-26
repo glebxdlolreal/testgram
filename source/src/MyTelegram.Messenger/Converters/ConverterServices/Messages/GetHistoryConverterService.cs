@@ -31,7 +31,8 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
         minConstructorReducer.Reduce(request, output.MessageList, users, channels);
 
         var hasMessages = messages.Count > 0;
-        var minimumCount = output.IsSearchGlobal && output.HasMoreData ? messages.Count + 1 : messages.Count;
+        var paged = output.IsSearchGlobal || output.OffsetInfo != null;
+        var minimumCount = paged && output.HasMoreData && !output.TotalCount.HasValue ? messages.Count + 1 : messages.Count;
         var totalCount = Math.Max(output.TotalCount ?? 0, minimumCount);
 
         if (hasMessages && output.MessageList.All(p => p.ToPeerType == PeerType.Channel) && !output.IsSearchGlobal)
@@ -49,13 +50,13 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
                 Count = totalCount,
                 OffsetIdOffset = output.OffsetIdOffset,
                 Topics = [],
-                Inexact = false
+                Inexact = paged && !output.TotalCount.HasValue
             };
         }
 
         var isSlice = output.TotalCount.HasValue
             ? output.TotalCount.Value > messages.Count
-            : output.IsSearchGlobal ? output.HasMoreData : output.Limit > 0 && messages.Count == output.Limit;
+            : paged ? output.HasMoreData : output.Limit > 0 && messages.Count == output.Limit;
         if (isSlice)
         {
             int? nextRate = null;

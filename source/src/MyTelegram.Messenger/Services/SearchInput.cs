@@ -15,6 +15,7 @@ public class SearchInput : GetPagedListInput
     public int RangeMaxId { get; set; }
     public Peer? SavedPeerId { get; set; }
     public int TopMsgId { get; set; }
+    public bool GeneralTopic { get; init; }
 
     /// <summary>
     /// Message types matching the requested filter. See MessageFilterHelper - a filter maps to a
