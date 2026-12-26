@@ -201,7 +201,7 @@ public record GetJoinedChannelIdListQuery(
     long MemberUserId,
     List<long> ChannelIdList) : IQuery<IReadOnlyCollection<long>>;
 
-public record GetAllJoinedChannelIdListQuery(long SelfUserId) : IQuery<IReadOnlyCollection<long>>;
+public record GetAllJoinedChannelIdListQuery(long SelfUserId, bool ActiveOnly = false) : IQuery<IReadOnlyCollection<long>>;
 
 public record GetKickedChannelMembersQuery(
     long ChannelId,
@@ -315,6 +315,7 @@ public record GetMessagesQuery(
     public int OffsetRate { get; set; } = OffsetRate;
     public int OffsetRateId { get; set; }
     public long OffsetOwnerPeerId { get; init; }
+    public List<long>? FolderPeerIds { get; init; }
 }
 
 /// <summary>

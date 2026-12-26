@@ -64,9 +64,10 @@ public class GetMessagesQueryHandler(
             // See https://corefork.telegram.org/api/threads
             .WhereIf(query.GeneralBotTopic, p => p.TopMsgId == null || p.TopMsgId == 1)
             .WhereIf(!query.GeneralBotTopic && query.ReplyToMsgId > 0, p => p.ReplyToMsgId == query.ReplyToMsgId || p.TopMsgId == query.ReplyToMsgId)
-            .WhereIf(query.BroadcastsOnly, p => p.ToPeerType == PeerType.Channel && p.Post)
-            .WhereIf(query.GroupsOnly, p => p.ToPeerType == PeerType.Channel && !p.Post)
-            .WhereIf(query.UsersOnly, p => p.ToPeerType == PeerType.User)
+            .WhereIf(query.FolderPeerIds != null, p => query.FolderPeerIds!.Contains(p.ToPeerId))
+            .WhereIf(query.BroadcastsOnly, p => p.ToPeerType == PeerType.Channel)
+            .WhereIf(query.GroupsOnly, p => p.ToPeerType == PeerType.Chat || p.ToPeerType == PeerType.Channel)
+            .WhereIf(query.UsersOnly, p => p.ToPeerType == PeerType.User || p.ToPeerType == PeerType.Self)
             .WhereIf(query.FilterSenderUserId > 0, p => p.SenderUserId == query.FilterSenderUserId)
             .WhereIf(query.FilterSenderChannelId > 0,
                 p => p.SenderPeerId == query.FilterSenderChannelId ||
@@ -195,9 +196,10 @@ public class GetMessagesQueryHandler(
                 p => p.ToPeerType == query.Peer!.PeerType && p.ToPeerId == query.Peer.PeerId)
             .WhereIf(query.GeneralBotTopic, p => p.TopMsgId == null || p.TopMsgId == 1)
             .WhereIf(!query.GeneralBotTopic && query.ReplyToMsgId > 0, p => p.ReplyToMsgId == query.ReplyToMsgId || p.TopMsgId == query.ReplyToMsgId)
-            .WhereIf(query.BroadcastsOnly, p => p.ToPeerType == PeerType.Channel && p.Post)
-            .WhereIf(query.GroupsOnly, p => p.ToPeerType == PeerType.Channel && !p.Post)
-            .WhereIf(query.UsersOnly, p => p.ToPeerType == PeerType.User)
+            .WhereIf(query.FolderPeerIds != null, p => query.FolderPeerIds!.Contains(p.ToPeerId))
+            .WhereIf(query.BroadcastsOnly, p => p.ToPeerType == PeerType.Channel)
+            .WhereIf(query.GroupsOnly, p => p.ToPeerType == PeerType.Chat || p.ToPeerType == PeerType.Channel)
+            .WhereIf(query.UsersOnly, p => p.ToPeerType == PeerType.User || p.ToPeerType == PeerType.Self)
             .WhereIf(query.FilterSenderUserId > 0, p => p.SenderUserId == query.FilterSenderUserId)
             .WhereIf(query.SavedPeerId != null,
                 p => p.SavedPeerId != null &&

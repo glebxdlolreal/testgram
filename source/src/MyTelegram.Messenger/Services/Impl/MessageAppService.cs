@@ -329,6 +329,12 @@ public class MessageAppService(
             OffsetRateId = input.OffsetId > 0 ? input.OffsetId : int.MaxValue,
             OffsetOwnerPeerId = input.OffsetId > 0 ? offsetOwner : 0
         };
+        if (input.FolderId.HasValue)
+        {
+            var peers = await queryProcessor.ProcessAsync(new GetDialogsByFolderIdQuery(input.SelfUserId, input.FolderId.Value));
+            query = query with { FolderPeerIds = peers.Select(p => p.PeerId).Distinct().ToList() };
+        }
+
         if (input.OffsetRate == 0 && input.OffsetId > 0 && offsetOwner != 0 &&
             (offsetOwner == input.SelfUserId || input.JoinedChannelList.Contains(offsetOwner)))
         {

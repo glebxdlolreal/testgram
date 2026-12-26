@@ -24,6 +24,11 @@ internal sealed class SearchGlobalHandler(
 
     protected override async Task<IMessages> HandleCoreAsync(IRequestInput input, RequestSearchGlobal obj)
     {
+        if (obj.FolderId.HasValue && obj.FolderId is not (0 or MyTelegramConsts.ArchiveFolderId))
+        {
+            RpcErrors.RpcErrors400.FolderIdInvalid.ThrowRpcError();
+        }
+
         var userId = input.UserId;
         var search = MessageSearch.Parse(obj.Q, hasChat: false);
         var q = search.Text;
@@ -59,9 +64,16 @@ internal sealed class SearchGlobalHandler(
             q = string.Empty;
         }
 
-        var allJoinedChannelIdList = obj.Community == null
-            ? await queryProcessor.ProcessAsync(new GetAllJoinedChannelIdListQuery(input.UserId))
+        var channelIds = obj.Community == null
+            ? await queryProcessor.ProcessAsync(new GetAllJoinedChannelIdListQuery(input.UserId, ActiveOnly: true))
             : await communities.SearchChannelsAsync(input, obj.Community);
+        if (channelIds.Count > 0 && (obj.BroadcastsOnly || obj.GroupsOnly))
+        {
+            var channels = await queryProcessor.ProcessAsync(new GetChannelByChannelIdListQuery(channelIds.ToList()));
+            channelIds = channels.Where(c => (!obj.BroadcastsOnly || c.Broadcast) && (!obj.GroupsOnly || !c.Broadcast))
+                .Select(c => c.ChannelId).ToList();
+        }
+
         var tokens = search.Mode == MessageSearchMode.Text ? tokenizer.BuildSearchTokens(q) : null;
         var getMessageOutput = await messageAppService.SearchGlobalAsync(new SearchGlobalInput
         {
@@ -75,7 +87,7 @@ internal sealed class SearchGlobalHandler(
             OffsetId = obj.OffsetId,
             OffsetPeer = peerHelper.GetPeer(obj.OffsetPeer, userId),
             MessageType = MessageFilterHelper.IsPinnedFilter(obj.Filter) ? MessageType.Pinned : MessageType.Unknown,
-            JoinedChannelList = allJoinedChannelIdList.ToList(),
+            JoinedChannelList = channelIds.ToList(),
             BroadcastsOnly = obj.BroadcastsOnly,
             GroupsOnly = obj.GroupsOnly,
             UsersOnly = obj.UsersOnly,

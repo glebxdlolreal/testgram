@@ -36,6 +36,11 @@ internal sealed class GetDialogsHandler(
 
     protected override async Task<IDialogs> HandleCoreAsync(IRequestInput input, RequestGetDialogs obj)
     {
+        if (obj.FolderId.HasValue && obj.FolderId is not (0 or MyTelegramConsts.ArchiveFolderId))
+        {
+            RpcErrors.RpcErrors400.FolderIdInvalid.ThrowRpcError();
+        }
+
         var userId = input.UserId;
         var offsetPeer = peerHelper.GetPeer(obj.OffsetPeer, userId);
         bool? pinned = null;
