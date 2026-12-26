@@ -92,7 +92,7 @@ public class GetMessagesQueryHandler(
         }
 
         var predicate = BuildBasePredicate(query);
-        if (query.SearchMode != MessageSearchMode.Text)
+        if (query.SearchMode != MessageSearchMode.Text || query.HasContentFilter)
         {
             async Task<IReadOnlyCollection<MessageReadModel>> Slice(Expression<Func<MessageReadModel, bool>> filter,
                 int skip, int limit, bool ascending)
@@ -222,42 +222,26 @@ public class GetMessagesQueryHandler(
         async Task<IReadOnlyCollection<MessageReadModel>> ReadSliceAsync(
             Expression<Func<MessageTokenReadModel, bool>> filter, int skip, int limit, bool ascending)
         {
-            var sort = query.IsSearchGlobal
-                ? new SortOptions<MessageTokenReadModel>(p => p.Date, SortType.Descending)
-                    .ThenBy(p => p.MessageId, SortType.Descending).ThenBy(p => p.OwnerPeerId, SortType.Descending)
-                : new SortOptions<MessageTokenReadModel>(p => p.MessageId, ascending ? SortType.Ascending : SortType.Descending);
-            var filterRows = query.UrlOnly || query.MessageActionType.HasValue || query.FilterSenderChannelId > 0;
-            var position = filterRows ? 0 : skip;
-            skip -= position;
-            var page = new List<MessageReadModel>();
-            var size = filterRows ? Math.Max(100, limit) : limit;
-            while (page.Count < limit)
+            if (!query.NeedsTokenJoin && skip == 0)
             {
+                var sort = query.IsSearchGlobal
+                    ? new SortOptions<MessageTokenReadModel>(p => p.Date, SortType.Descending)
+                        .ThenBy(p => p.MessageId, SortType.Descending).ThenBy(p => p.OwnerPeerId, SortType.Descending)
+                    : new SortOptions<MessageTokenReadModel>(p => p.MessageId, ascending ? SortType.Ascending : SortType.Descending);
                 var batch = await messageTokenStore.FindAsync(filter,
-                    p => new TempMessageToken(p.OwnerPeerId, p.MessageId), position, size, sort, cancellationToken);
-                if (batch.Count == 0) break;
+                    p => new TempMessageToken(p.OwnerPeerId, p.MessageId), 0, limit, sort, cancellationToken);
+                if (batch.Count == 0) return [];
 
-                var rows = await LoadTokenMessagesAsync(query, batch, cancellationToken);
-                var byId = rows.ToDictionary(p => (p.OwnerPeerId, p.MessageId));
-                foreach (var token in batch)
-                {
-                    if (!byId.TryGetValue((token.OwnerPeerId, token.MessageId), out var row) || row.IsQuickReplyMessage)
-                        continue;
-                    if (skip > 0)
-                    {
-                        skip--;
-                        continue;
-                    }
-
-                    page.Add(row);
-                    if (page.Count == limit) break;
-                }
-
-                if (batch.Count < size) break;
-                position += batch.Count;
+                var ids = batch.Select(p => MessageId.Create(p.OwnerPeerId, p.MessageId).Value).ToList();
+                var rows = await store.FindAsync(p => ids.Contains(p.Id) && !p.IsQuickReplyMessage,
+                    cancellationToken: cancellationToken);
+                var byId = rows.ToDictionary(p => p.Id);
+                if (ids.All(byId.ContainsKey)) return ids.Select(id => byId[id]).ToList();
             }
 
-            return page;
+            return await MessageSearchPipeline.JoinTokens(database, query, filter)
+                .Sort(MessageSearchPipeline.Sort(query.IsSearchGlobal, ascending))
+                .Skip(skip).Limit(limit).As<MessageReadModel>().ToListAsync(cancellationToken);
         }
 
         if (query.Offset != null && !query.IsSearchGlobal)
@@ -269,43 +253,6 @@ public class GetMessagesQueryHandler(
         return await ReadSliceAsync(predicate, 0, query.Offset?.Limit ?? query.Limit, false);
     }
 
-    private async Task<IEnumerable<MessageReadModel>> LoadTokenMessagesAsync(GetMessagesQuery query,
-        IReadOnlyCollection<TempMessageToken> tokens, CancellationToken cancellationToken)
-    {
-        if (tokens.Count == 0)
-        {
-            return [];
-        }
-
-        var ids = tokens.Select(p => MessageId.Create(p.OwnerPeerId, p.MessageId).Value).ToList();
-        var messages = await store.FindAsync(p => ids.Contains(p.Id), cancellationToken: cancellationToken);
-        var filtered = FilterBySenderChannelIfNeeded(messages, query.FilterSenderChannelId);
-        if (query.MessageActionType.HasValue)
-        {
-            filtered = filtered.Where(p => p.MessageActionType == query.MessageActionType.Value);
-        }
-
-        if (query.UrlOnly)
-        {
-            filtered = filtered.Where(p => p.HasUrl || p.MessageType == MessageType.Url);
-        }
-
-        return filtered;
-    }
-
-    private static IEnumerable<MessageReadModel> FilterBySenderChannelIfNeeded(
-        IReadOnlyCollection<MessageReadModel> messages,
-        long filterSenderChannelId)
-    {
-        if (filterSenderChannelId <= 0)
-        {
-            return messages;
-        }
-
-        return messages.Where(p =>
-            p.SenderPeerId == filterSenderChannelId ||
-            (p.SendAs != null && p.SendAs.PeerType == PeerType.Channel && p.SendAs.PeerId == filterSenderChannelId));
-    }
 }
 
 public record TempMessageToken(long OwnerPeerId, int MessageId);

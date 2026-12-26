@@ -25,9 +25,6 @@ public class SearchGlobalInput : GetPagedListInput
     /// </summary>
     public List<MessageType>? MessageTypes { get; set; }
 
-    /// <summary>
-    /// inputMessagesFilterMyMentions: resolved from message entities after the query runs.
-    /// </summary>
     public bool MyMentionsOnly { get; set; }
 
     public MessageActionType? MessageActionType { get; set; }

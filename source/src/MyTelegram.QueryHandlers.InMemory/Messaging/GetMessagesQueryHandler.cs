@@ -1,4 +1,7 @@
-﻿namespace MyTelegram.QueryHandlers.InMemory.Messaging;
+﻿using MyTelegram.Schema;
+using MyTelegram.Schema.Extensions;
+
+namespace MyTelegram.QueryHandlers.InMemory.Messaging;
 
 // ReSharper disable once UnusedMember.Global
 public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> store)
@@ -30,6 +33,7 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
 
         return predicate
             .WhereIf(true, p => !p.IsQuickReplyMessage)
+            .WhereIf(query.HasContentFilter, p => MatchesContent(p, query))
             .WhereIf(query.MessageActionType.HasValue, p => p.MessageActionType == query.MessageActionType)
             .WhereIf(q.Length >= MinTextSearchLength, p => p.Message.Contains(q))
             .WhereIf(
@@ -70,6 +74,27 @@ public class GetMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> 
                      (p.SavedPeerId.PeerType == query.SavedPeerId.PeerType ||
                       ((query.SavedPeerId.PeerType == PeerType.Self || query.SavedPeerId.PeerType == PeerType.User) &&
                        (p.SavedPeerId.PeerType == PeerType.Self || p.SavedPeerId.PeerType == PeerType.User))));
+    }
+
+    private static bool MatchesContent(MessageReadModel row, GetMessagesQuery query)
+    {
+        if (query.MyMentionsOnly && row.MentionedUserIds?.Contains(query.SelfUserId) != true &&
+            row.Entities2?.Any(e => e is TMessageEntityMentionName m && m.UserId == query.SelfUserId ||
+                e is TMessageEntityMention mention && mention.Offset >= 0 && mention.Length > 0 &&
+                row.Message != null && mention.Offset <= row.Message.Length - mention.Length &&
+                query.MentionNames?.Contains(row.Message.Substring(mention.Offset, mention.Length).TrimStart('@'),
+                    StringComparer.OrdinalIgnoreCase) == true) != true)
+            return false;
+
+        if (query.PhoneCallMissedOnly && row.MessageAction is not TMessageActionPhoneCall { Reason: TPhoneCallDiscardReasonMissed })
+            return false;
+
+        if (!query.RoundVideoOnly && !query.RoundVoiceOnly || query.RoundVoiceOnly && row.MessageType == MessageType.Voice)
+            return true;
+
+        var media = row.Media2 ?? row.Media.ToTObject<IMessageMedia>();
+        return media is TMessageMediaDocument doc && (doc.Round || doc.Document is TDocument file &&
+            file.Attributes?.OfType<TDocumentAttributeVideo>().Any(a => a.RoundMessage) == true);
     }
 
     public async Task<IReadOnlyCollection<IMessageReadModel>> ExecuteQueryAsync(GetMessagesQuery query,

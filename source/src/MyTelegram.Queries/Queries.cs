@@ -315,6 +315,13 @@ public record GetMessagesQuery(
     public int OffsetRate { get; set; } = OffsetRate;
     public int OffsetRateId { get; set; }
     public long OffsetOwnerPeerId { get; init; }
+    public bool MyMentionsOnly { get; init; }
+    public bool RoundVideoOnly { get; init; }
+    public bool RoundVoiceOnly { get; init; }
+    public bool PhoneCallMissedOnly { get; init; }
+    public List<string>? MentionNames { get; init; }
+    public bool HasContentFilter => MyMentionsOnly || RoundVideoOnly || RoundVoiceOnly || PhoneCallMissedOnly;
+    public bool NeedsTokenJoin => HasContentFilter || UrlOnly || MessageActionType.HasValue || FilterSenderChannelId > 0;
     public List<long>? FolderPeerIds { get; init; }
 }
 

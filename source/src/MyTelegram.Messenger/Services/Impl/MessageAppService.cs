@@ -270,66 +270,27 @@ public class MessageAppService(
 
     public async Task<GetMessageOutput> SearchAsync(SearchInput input)
     {
-        var filterTokens = input.Tokens?.Count > 0 &&
-                           (input.UrlOnly || input.MessageActionType.HasValue || input.FilterSenderChannelId > 0);
-        if (!input.RoundVideoOnly && !input.RoundVoiceOnly && !input.PhoneCallMissedOnly &&
-            !input.MyMentionsOnly && !filterTokens)
+        var query = objectMapper.Map<SearchInput, GetMessagesQuery>(input);
+        var offset = offsetHelper.GetOffsetInfo(input);
+        query.Offset = offset;
+        if (!query.HasContentFilter && !(query.Tokens?.Count > 0 && query.NeedsTokenJoin))
         {
-            var result = await GetMessagesCoreAsync(input);
+            var result = await GetMessagesInternalAsync(query);
             return input.SavedReaction?.Count > 0 ? FilterBySavedReaction(result, input.SavedReaction) : result;
         }
 
-        var query = objectMapper.Map<SearchInput, GetMessagesQuery>(input);
-        var offset = offsetHelper.GetOffsetInfo(input);
-        var self = input.MyMentionsOnly ? await userAppService.GetAsync(input.SelfUserId) : null;
-        var names = self?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
+        if (query.MyMentionsOnly)
+            query = query with { MentionNames = await GetMentionNamesAsync(input.SelfUserId) };
 
-        async Task<List<IMessageReadModel>> ReadSideAsync(bool newer, int skip, int take)
-        {
-            var rows = new List<IMessageReadModel>(take);
-            var anchor = offset.OffsetId;
-            while (rows.Count < take)
-            {
-                var window = offsetHelper.GetOffsetInfo(newer ? -OffsetHelper.MaxLimit : 0, anchor,
-                    OffsetHelper.MaxLimit, offset.MinId, offset.MaxId, offset.MinDate, offset.MaxDate, offset.OffsetDate);
-                var batch = await queryProcessor.ProcessAsync(query with { Offset = window });
-                var filtered = ApplyPostQuerySearchFilters(batch, input.RoundVideoOnly, input.RoundVoiceOnly,
-                    input.PhoneCallMissedOnly);
-                foreach (var row in newer ? filtered.Reverse() : filtered)
-                {
-                    if (input.MyMentionsOnly && !MentionsUser(row, input.SelfUserId, self?.UserName, names)) continue;
-                    if (skip > 0)
-                    {
-                        skip--;
-                        continue;
-                    }
-
-                    rows.Add(row);
-                    if (rows.Count == take) break;
-                }
-
-                if (batch.Count < window.Limit) break;
-                var lastId = newer ? batch.First().MessageId : batch.Last().MessageId;
-                if (newer && lastId == int.MaxValue) break;
-                var next = newer ? lastId + 1 : lastId;
-                if (next <= 0 || next == anchor) break;
-                anchor = next;
-            }
-
-            if (newer) rows.Reverse();
-            return rows;
-        }
-
-        var messages = offset.NewerTake > 0
-            ? await ReadSideAsync(true, offset.NewerSkip, offset.NewerTake + 1)
-            : [];
-        var older = offset.OlderTake > 0
-            ? await ReadSideAsync(false, offset.OlderSkip, offset.OlderTake + 1)
-            : [];
-        var more = messages.Count > offset.NewerTake || older.Count > offset.OlderTake;
-        if (messages.Count > offset.NewerTake) messages.RemoveAt(0);
-        if (older.Count > offset.OlderTake) older.RemoveAt(offset.OlderTake);
-        messages.AddRange(older);
+        var window = offsetHelper.GetOffsetInfo(input);
+        if (window.NewerTake > 0) window.NewerTake++;
+        if (window.OlderTake > 0) window.OlderTake++;
+        var rows = await queryProcessor.ProcessAsync(query with { Offset = window });
+        var newer = rows.Count(row => offset.HasIdAnchor ? row.MessageId >= offset.OffsetId :
+            offset.HasDateAnchor && row.Date > offset.OffsetDate);
+        var more = newer > offset.NewerTake || rows.Count - newer > offset.OlderTake;
+        var messages = rows.Skip(Math.Max(0, newer - offset.NewerTake))
+            .Take(Math.Min(newer, offset.NewerTake) + offset.OlderTake).ToList();
         var output = await BuildMessageOutputInternalAsync(input.SelfUserId, messages, offset.Limit, false, 0,
             offset, hasMoreData: more);
         if (!more && offset.StartsFromTop) output.TotalCount = messages.Count;
@@ -395,39 +356,21 @@ public class MessageAppService(
             }
         }
 
-        var needsFiltering = input.RoundVideoOnly || input.RoundVoiceOnly || input.PhoneCallMissedOnly ||
-                             input.MyMentionsOnly || input.Tokens?.Count > 0 && (input.UrlOnly || input.MessageActionType.HasValue);
-        var self = input.MyMentionsOnly ? await userAppService.GetAsync(input.SelfUserId) : null;
-        var names = self?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
-        var matches = new List<IMessageReadModel>(input.Limit + 1);
-        var page = query;
-        while (matches.Count <= input.Limit)
-        {
-            var size = needsFiltering ? OffsetHelper.MaxLimit : input.Limit + 1 - matches.Count;
-            page = page with { Offset = offsetHelper.GetOffsetInfo(0, 0, size, 0, 0, input.MinDate, input.MaxDate) };
-            var candidates = await queryProcessor.ProcessAsync(page);
-            var filtered = ApplyPostQuerySearchFilters(candidates, input.RoundVideoOnly, input.RoundVoiceOnly,
-                input.PhoneCallMissedOnly);
-            matches.AddRange(filtered.Where(row => !input.MyMentionsOnly ||
-                MentionsUser(row, input.SelfUserId, self?.UserName, names)).Take(input.Limit + 1 - matches.Count));
-            if (matches.Count > input.Limit || candidates.Count < page.Offset!.Limit) break;
+        if (query.MyMentionsOnly)
+            query = query with { MentionNames = await GetMentionNamesAsync(input.SelfUserId) };
 
-            var last = candidates.Last();
-            if (last.Date <= 0 || last.Date == page.OffsetRate && last.MessageId == page.OffsetRateId &&
-                last.OwnerPeerId == page.OffsetOwnerPeerId) break;
-
-            page = page with { OffsetRate = last.Date, OffsetRateId = last.MessageId, OffsetOwnerPeerId = last.OwnerPeerId };
-        }
-
-        var more = matches.Count > input.Limit;
-        if (more) matches.RemoveAt(input.Limit);
+        var window = offsetHelper.GetOffsetInfo(0, 0, input.Limit, 0, 0, input.MinDate, input.MaxDate);
+        window.Limit = input.Limit + 1;
+        var rows = await queryProcessor.ProcessAsync(query with { Offset = window });
+        var more = rows.Count > input.Limit;
+        var matches = rows.Take(input.Limit).ToList();
         var output = await BuildMessageOutputInternalAsync(input.SelfUserId, matches, input.Limit, true, 0,
             query.Offset, hasMoreData: more);
         if (!more && query.OffsetRate == 0)
         {
             output.TotalCount = matches.Count;
         }
-        else if (!needsFiltering)
+        else if (!query.HasContentFilter && !(query.Tokens?.Count > 0 && query.NeedsTokenJoin))
         {
             output.TotalCount = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query));
         }
@@ -435,90 +378,12 @@ public class MessageAppService(
         return output;
     }
 
-    private static IReadOnlyCollection<IMessageReadModel> ApplyPostQuerySearchFilters(
-        IReadOnlyCollection<IMessageReadModel> messages,
-        bool roundVideoOnly,
-        bool roundVoiceOnly,
-        bool phoneCallMissedOnly)
+    private async Task<List<string>> GetMentionNamesAsync(long userId)
     {
-        if (messages.Count == 0)
-        {
-            return messages;
-        }
-
-        if (roundVideoOnly)
-        {
-            messages = messages
-                .Where(MessageFilterHelper.IsRoundVideoMessage)
-                .ToList();
-        }
-        else if (roundVoiceOnly)
-        {
-            messages = messages
-                .Where(m => m.MessageType == MessageType.Voice || MessageFilterHelper.IsRoundVideoMessage(m))
-                .ToList();
-        }
-
-        if (phoneCallMissedOnly)
-        {
-            messages = messages
-                .Where(MessageFilterHelper.IsMissedPhoneCallMessage)
-                .ToList();
-        }
-
-        return messages;
-    }
-
-    private static bool MentionsUser(IMessageReadModel message, long selfUserId, string? userName,
-        List<string> activeUserNames)
-    {
-        if (message.MentionedUserIds?.Contains(selfUserId) == true) return true;
-        if (message.Entities2 != null)
-        {
-            foreach (var entity in message.Entities2)
-            {
-                switch (entity)
-                {
-                    case TMessageEntityMentionName mentionName when mentionName.UserId == selfUserId:
-                        return true;
-
-                    // messageEntityMention only carries offset/length, so the username has to be
-                    // read back out of the message text.
-                    case TMessageEntityMention mention:
-                        if (ContainsOwnUserName(message.Message, mention.Offset, mention.Length, userName,
-                                activeUserNames))
-                        {
-                            return true;
-                        }
-
-                        break;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ContainsOwnUserName(string? text, int offset, int length, string? userName,
-        List<string> activeUserNames)
-    {
-        if (string.IsNullOrEmpty(text) || offset < 0 || length <= 0 || offset > text.Length - length)
-        {
-            return false;
-        }
-
-        var mentioned = text.Substring(offset, length).TrimStart('@');
-        if (mentioned.Length == 0)
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(userName) && mentioned.Equals(userName, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return activeUserNames.Any(p => mentioned.Equals(p, StringComparison.OrdinalIgnoreCase));
+        var user = await userAppService.GetAsync(userId);
+        var names = user?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
+        if (!string.IsNullOrEmpty(user?.UserName)) names.Add(user.UserName);
+        return names.Where(name => !string.IsNullOrEmpty(name)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     internal static async Task<bool> ShouldQueueVideoAsync(SendMessageInput input, IVideoProcessingService service)

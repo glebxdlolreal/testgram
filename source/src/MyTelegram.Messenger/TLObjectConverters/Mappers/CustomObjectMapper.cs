@@ -145,6 +145,10 @@ public class CustomObjectMapper : ILayeredMapper,
         {
             IsSearchGlobal = source.IsSearchGlobal,
             CommunityOnly = source.CommunityOnly,
+            MyMentionsOnly = source.MyMentionsOnly,
+            RoundVideoOnly = source.RoundVideoOnly,
+            RoundVoiceOnly = source.RoundVoiceOnly,
+            PhoneCallMissedOnly = source.PhoneCallMissedOnly,
             JoinedChannelIdList = source.JoinedChannelList
         };
     }
@@ -183,6 +187,12 @@ public class CustomObjectMapper : ILayeredMapper,
             FilterSenderChannelId: source.FilterSenderChannelId,
             SearchMode: source.SearchMode,
             UrlOnly: source.UrlOnly
-            );
+            )
+        {
+            MyMentionsOnly = source.MyMentionsOnly,
+            RoundVideoOnly = source.RoundVideoOnly,
+            RoundVoiceOnly = source.RoundVoiceOnly,
+            PhoneCallMissedOnly = source.PhoneCallMissedOnly
+        };
     }
 }
