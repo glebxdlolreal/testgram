@@ -31,7 +31,8 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
         minConstructorReducer.Reduce(request, output.MessageList, users, channels);
 
         var hasMessages = messages.Count > 0;
-        var totalCount = Math.Max(output.TotalCount ?? messages.Count, messages.Count);
+        var minimumCount = output.IsSearchGlobal && output.HasMoreData ? messages.Count + 1 : messages.Count;
+        var totalCount = Math.Max(output.TotalCount ?? 0, minimumCount);
 
         if (hasMessages && output.MessageList.All(p => p.ToPeerType == PeerType.Channel) && !output.IsSearchGlobal)
         {
@@ -58,7 +59,7 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
         if (isSlice)
         {
             int? nextRate = null;
-            if (output.IsSearchGlobal && hasMessages)
+            if (output.IsSearchGlobal && output.HasMoreData && hasMessages)
             {
                 // The client passes it back as offset_rate together with the peer and id of the last message
                 // See https://corefork.telegram.org/method/messages.searchGlobal

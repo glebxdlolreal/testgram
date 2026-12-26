@@ -256,16 +256,11 @@ public class GetMessagesQueryHandler(
         }
         else
         {
-            if (query.Offset != null)
-            {
-                predicate = OffsetPagination.ApplyFilters(predicate, query.Offset, p => p.MessageId, p => p.Date);
-            }
-
             var sortOptions = new SortOptions<MessageTokenReadModel>(p => p.MessageId);
             var result = await messageTokenStore.FindAsync(predicate,
                 p => new TempMessageToken(p.OwnerPeerId, p.MessageId),
                 0,
-                query.Offset?.Limit ?? query.Limit,
+                query.Limit,
                 sort: sortOptions,
                 cancellationToken: cancellationToken);
             tokens = result.ToList();

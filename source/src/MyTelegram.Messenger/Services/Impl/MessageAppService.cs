@@ -339,26 +339,27 @@ public class MessageAppService(
             }
         }
 
-        if (!input.RoundVideoOnly && !input.RoundVoiceOnly && !input.PhoneCallMissedOnly && !input.MyMentionsOnly &&
-            !(input.Tokens?.Count > 0 && (input.UrlOnly || input.MessageActionType.HasValue)))
-        {
-            return await GetMessagesInternalAsync(query);
-        }
-
+        var needsFiltering = input.RoundVideoOnly || input.RoundVoiceOnly || input.PhoneCallMissedOnly ||
+                             input.MyMentionsOnly || input.Tokens?.Count > 0 && (input.UrlOnly || input.MessageActionType.HasValue);
         var self = input.MyMentionsOnly ? await userAppService.GetAsync(input.SelfUserId) : null;
         var names = self?.Usernames?.Where(p => p.Active).Select(p => p.Username).ToList() ?? [];
         var matches = new List<IMessageReadModel>(input.Limit + 1);
-        var page = query with { Offset = offsetHelper.GetOffsetInfo(0, 0, 100, 0, 0, input.MinDate, input.MaxDate) };
+        var page = query;
         while (matches.Count <= input.Limit)
         {
+            var size = needsFiltering ? OffsetHelper.MaxLimit : input.Limit + 1 - matches.Count;
+            page = page with { Offset = offsetHelper.GetOffsetInfo(0, 0, size, 0, 0, input.MinDate, input.MaxDate) };
             var candidates = await queryProcessor.ProcessAsync(page);
             var filtered = ApplyPostQuerySearchFilters(candidates, input.RoundVideoOnly, input.RoundVoiceOnly,
                 input.PhoneCallMissedOnly);
             matches.AddRange(filtered.Where(row => !input.MyMentionsOnly ||
                 MentionsUser(row, input.SelfUserId, self?.UserName, names)).Take(input.Limit + 1 - matches.Count));
-            if (candidates.Count < page.Offset!.Limit) break;
+            if (matches.Count > input.Limit || candidates.Count < page.Offset!.Limit) break;
 
             var last = candidates.Last();
+            if (last.Date <= 0 || last.Date == page.OffsetRate && last.MessageId == page.OffsetRateId &&
+                last.OwnerPeerId == page.OffsetOwnerPeerId) break;
+
             page = page with { OffsetRate = last.Date, OffsetRateId = last.MessageId, OffsetOwnerPeerId = last.OwnerPeerId };
         }
 
@@ -369,6 +370,10 @@ public class MessageAppService(
         if (!more && query.OffsetRate == 0)
         {
             output.TotalCount = matches.Count;
+        }
+        else if (!needsFiltering)
+        {
+            output.TotalCount = await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query));
         }
 
         return output;
@@ -1626,16 +1631,6 @@ public class MessageAppService(
         if (offset == null || query.SortByPtsAscending || query.Pts > 0 || query.MessageIdList?.Count > 0)
         {
             return (null, null);
-        }
-
-        if (query.IsSearchGlobal)
-        {
-            if (query.OffsetRate == 0 && messageList.Count < offset.Limit)
-            {
-                return (messageList.Count, null);
-            }
-
-            return (await queryProcessor.ProcessAsync(new GetMessagesCountQuery(query)), null);
         }
 
         if (offset.StartsFromTop && messageList.Count < offset.OlderTake)
