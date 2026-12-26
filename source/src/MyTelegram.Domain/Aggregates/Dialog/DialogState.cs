@@ -274,7 +274,7 @@ public class DialogState : AggregateState<DialogAggregate, DialogId, DialogState
 
     public void Apply(PollVotesReadEvent aggregateEvent)
     {
-        UnreadPolls.RemoveAll(p => aggregateEvent.TopMsgId == null || p.TopMsgId == aggregateEvent.TopMsgId);
+        UnreadPolls.RemoveAll(p => p.MatchesTopic(aggregateEvent.TopMsgId));
         UnreadPollVotesCount = aggregateEvent.Remaining;
     }
 

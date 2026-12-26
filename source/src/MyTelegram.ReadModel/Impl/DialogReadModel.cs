@@ -114,7 +114,7 @@ public class DialogReadModel : IDialogReadModel,
         CancellationToken cancellationToken)
     {
         var read = domainEvent.AggregateEvent;
-        UnreadPolls?.RemoveAll(p => read.TopMsgId == null || p.TopMsgId == read.TopMsgId);
+        UnreadPolls?.RemoveAll(p => p.MatchesTopic(read.TopMsgId));
         UnreadPollVotesCount = read.Remaining;
 
         return Task.CompletedTask;

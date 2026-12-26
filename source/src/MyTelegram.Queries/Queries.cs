@@ -361,9 +361,8 @@ public record GetPollVotesCountQuery(long PollId, string? Option) : IQuery<long>
 public record GetRecentPollVotersQuery(long PollId, int Limit)
     : IQuery<IReadOnlyCollection<long>>;
 
-/// <summary>All votes cast by one peer across several polls, keyed by poll.</summary>
-public record GetPollVotesByPollIdsQuery(List<long> PollIds, int MinDate)
-    : IQuery<IReadOnlyCollection<IPollAnswerVoterReadModel>>;
+public record GetPollIdsWithUnreadVotesQuery(List<long> PollIds, int MinDate, long OwnerId)
+    : IQuery<IReadOnlyCollection<long>>;
 
 /// <summary>Resolves the message carrying a poll, so updates can include peer/msg_id.</summary>
 public record GetMessageIdByPollIdQuery(long OwnerPeerId, long PollId) : IQuery<int?>;

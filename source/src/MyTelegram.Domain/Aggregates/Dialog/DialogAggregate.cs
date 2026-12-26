@@ -150,7 +150,7 @@ public partial class DialogAggregate : MyInMemorySnapshotAggregateRoot<DialogAgg
         if (IsNew) return;
         var ownerUserId = _state.OwnerId;
         var remaining = topMsgId == null ? 0 : Math.Max(0, _state.UnreadPollVotesCount -
-            _state.UnreadPolls.Count(p => p.TopMsgId == topMsgId));
+            _state.UnreadPolls.Count(p => p.MatchesTopic(topMsgId)));
         Emit(new PollVotesReadEvent(ownerUserId, _state.ToPeer, topMsgId, remaining));
     }
 

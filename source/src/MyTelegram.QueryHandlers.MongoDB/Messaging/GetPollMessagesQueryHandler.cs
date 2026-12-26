@@ -15,7 +15,7 @@ public class GetPollMessagesQueryHandler(IQueryOnlyReadModelStore<MessageReadMod
                  (!query.ToPeerId.HasValue || m.ToPeerId == query.ToPeerId) &&
                  (query.MessageIds == null || query.MessageIds.Contains(m.MessageId)) &&
                  m.PollId != null &&
-                 (!query.TopMsgId.HasValue || m.TopMsgId == query.TopMsgId.Value) &&
+                 (!query.TopMsgId.HasValue || (m.TopMsgId ?? 1) == query.TopMsgId) &&
                  (query.OffsetId == 0 || m.MessageId < query.OffsetId) &&
                  (query.MaxId == 0 || m.MessageId < query.MaxId) &&
                  (query.MinId == 0 || m.MessageId > query.MinId),
