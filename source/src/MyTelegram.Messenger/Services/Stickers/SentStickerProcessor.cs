@@ -12,7 +12,7 @@ namespace MyTelegram.Messenger.Services.Stickers;
 /// </summary>
 public interface ISentStickerProcessor
 {
-    Task ProcessAsync(IRequestInput input, IMessageMedia? media, bool updateStickersetsOrder,
+    Task ProcessAsync(IRequestInput input, SendMessageInput message,
         CancellationToken cancellationToken = default);
 }
 
@@ -23,40 +23,41 @@ public class SentStickerProcessor(
     IStickerUpdateNotifier updateNotifier,
     ILogger<SentStickerProcessor> logger) : ISentStickerProcessor, ITransientDependency
 {
-    public async Task ProcessAsync(IRequestInput input, IMessageMedia? media, bool updateStickersetsOrder,
+    public async Task ProcessAsync(IRequestInput input, SendMessageInput message,
         CancellationToken cancellationToken = default)
     {
-        if (!updateStickersetsOrder)
+        if (message.Media is TMessageMediaDocument { Document: TDocument document } &&
+            document.Attributes?.Any(attribute => attribute is
+                TDocumentAttributeSticker { Stickerset: TInputStickerSetID } or
+                TDocumentAttributeCustomEmoji { Stickerset: TInputStickerSetID }) == true)
         {
-            return;
+            await MoveToTopAsync(input, document.Id, null, cancellationToken);
         }
 
-        if (media is not TMessageMediaDocument { Document: TDocument document })
+        var emojiIds = message.ProcessedEntities?.OfType<TMessageEntityCustomEmoji>()
+            .Select(entity => entity.DocumentId).Distinct().ToList();
+        if (emojiIds is { Count: > 0 })
         {
-            return;
+            await MoveToTopAsync(input, emojiIds[0], emojiIds, cancellationToken);
         }
+    }
 
-        // Only a sticker moves a set; a photo or a plain file has none.
-        var stickerset = document.Attributes?
-            .Select(p => p switch
-            {
-                TDocumentAttributeSticker sticker => sticker.Stickerset,
-                TDocumentAttributeCustomEmoji customEmoji => customEmoji.Stickerset,
-                _ => null
-            })
-            .FirstOrDefault(p => p is TInputStickerSetID);
-
-        if (stickerset == null)
-        {
-            return;
-        }
-
+    private async Task MoveToTopAsync(IRequestInput input, long documentId, IReadOnlyList<long>? emojiIds,
+        CancellationToken cancellationToken)
+    {
         try
         {
             // The set is resolved from the document rather than from the attribute's id, because the id a
             // client echoes back arrives with a per-session access hash and may name a set it no longer has.
-            var setDocument = await stickerSetStore.FindByDocumentIdAsync(document.Id, cancellationToken);
+            var setDocument = await stickerSetStore.FindByDocumentIdAsync(documentId, cancellationToken);
             if (setDocument == null)
+            {
+                return;
+            }
+
+            var type = stickerSetStore.GetStickerSetType(setDocument);
+            if (emojiIds != null && (type != StickerSetType.CustomEmoji ||
+                emojiIds.Count > 1 && !setDocument.GetInt64List("DocumentIds").ToHashSet().IsSupersetOf(emojiIds)))
             {
                 return;
             }
@@ -68,14 +69,13 @@ public class SentStickerProcessor(
                 return;
             }
 
-            await updateNotifier.NotifyMoveToTopAsync(input.UserId,
-                stickerSetStore.GetStickerSetType(setDocument), setId, input.PermAuthKeyId);
+            await updateNotifier.NotifyMoveToTopAsync(input.UserId, type, setId, input.PermAuthKeyId);
         }
         catch (Exception exception)
         {
             // Reordering the panel must never cost the user their message.
             logger.LogWarning(exception, "Failed to move sticker set of document {DocumentId} to top",
-                document.Id);
+                documentId);
         }
     }
 }

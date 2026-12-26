@@ -107,6 +107,7 @@ public record SendMessageInput
 
     public bool ClearDraft { get; }
     public TVector<IMessageEntity>? Entities { get; }
+    internal TVector<IMessageEntity>? ProcessedEntities { get; set; }
     public IInputReplyTo? InputReplyTo { get; }
     //public IReplyTo? ReplyTo { get; }
     public long? GroupId { get; }
