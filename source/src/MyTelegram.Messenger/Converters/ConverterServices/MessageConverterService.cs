@@ -231,12 +231,12 @@ public class MessageConverterService(
                     {
                         var myReactionIds = readModel.RecentReactions2
                             .Where(r => r.SenderUserId == selfUserId && r.Reaction is not TReactionPaid)
-                            .Select((r, i) => (Id: r.Reaction.GetReactionId(), Order: i))
+                            .Select((r, i) => (Id: r.Reaction.GetReactionKey(), Order: i))
                             .GroupBy(x => x.Id)
                             .ToDictionary(g => g.Key, g => g.First().Order);
                         foreach (var rc in mr.Results.OfType<TReactionCount>())
                         {
-                            if (myReactionIds.TryGetValue(rc.Reaction.GetReactionId(), out var order))
+                            if (myReactionIds.TryGetValue(rc.Reaction.GetReactionKey(), out var order))
                                 rc.ChosenOrder = order;
                         }
                         // Mark my reactions in recent_reactions
