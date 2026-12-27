@@ -38,6 +38,7 @@ namespace MyTelegram.Messenger.NativeAot;
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelColorUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelEmojiStatusUpdatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelUsernamesChangedEvent))]
+[JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelFakeHasSetEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelCreatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelCreatorCreatedEvent))]
 [JsonSerializable(typeof(MyTelegram.Domain.Aggregates.Channel.ChannelDefaultBannedRightsEditedEvent))]

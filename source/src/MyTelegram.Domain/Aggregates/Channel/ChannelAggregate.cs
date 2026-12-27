@@ -629,6 +629,12 @@ public class ChannelAggregate : MyInMemorySnapshotAggregateRoot<ChannelAggregate
         Emit(new ChannelUsernamesChangedEvent(requestInfo, _state.ChannelId, usernames, oldUsernames));
     }
 
+    public void SetFake(bool fake)
+    {
+        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        Emit(new ChannelFakeHasSetEvent(fake));
+    }
+
     public void UpdateChannelUserName(RequestInfo requestInfo,
             string userName)
     {

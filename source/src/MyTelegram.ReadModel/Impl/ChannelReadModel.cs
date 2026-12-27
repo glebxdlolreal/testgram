@@ -19,6 +19,7 @@ public class ChannelReadModel : IChannelReadModel,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelPhotoEditedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelUserNameChangedEvent>,
     IAmReadModelFor<ChannelAggregate, ChannelId, ChannelUsernamesChangedEvent>,
+    IAmReadModelFor<ChannelAggregate, ChannelId, ChannelFakeHasSetEvent>,
     IAmReadModelFor<ChannelMemberAggregate, ChannelMemberId, ChannelMemberLeftEvent>,
     IAmReadModelFor<ChannelMemberAggregate, ChannelMemberId, ChannelMemberBannedRightsChangedEvent>,
     //IAmReadModelFor<ChannelMemberAggregate, ChannelMemberId, ChannelMemberJoinedEvent>,
@@ -284,6 +285,14 @@ public class ChannelReadModel : IChannelReadModel,
         // Keeps the editable entry of the usernames vector in step; otherwise clearing the public
         // link left the old username active and the channel public.
         Usernames = UsernameListEditor.ChangeEditable(Usernames.ToUsernameItems(), UserName).ToUsernameInfos();
+        return Task.CompletedTask;
+    }
+
+    public Task ApplyAsync(IReadModelContext context,
+        IDomainEvent<ChannelAggregate, ChannelId, ChannelFakeHasSetEvent> domainEvent,
+        CancellationToken cancellationToken)
+    {
+        Fake = domainEvent.AggregateEvent.Fake;
         return Task.CompletedTask;
     }
 

@@ -2262,6 +2262,12 @@ builds the owner's view; `UserConverterService` (non-self, not the bot's creator
   888 number uses the normal SMS code (real Telegram sends `auth.sentCodeTypeFragmentSms`, which
   needs a Fragment site this deployment does not have).
 
+### Verified and fake badges
+`scripts/set-peer-badge.sh [--off] user <id> verified` / `channel <id> fake` records a request in
+`peer_badge_requests`; `PeerBadgeAssignmentService` (command server, every 5 s) turns it into
+`SetVerifiedCommand` / `SetFakeCommand` and pushes `updateUser` / `updateChannel`. Both messenger
+servers must know `ChannelFakeHasSetEvent`, so deploy them together.
+
 ### fragment.getCollectibleInfo
 `Handlers/LatestLayer/Fragment/GetCollectibleInfoHandler.cs`. Answers only for collectibles the
 caller can see: own (or own channel / owned bot), a username its holder activated, or a phone

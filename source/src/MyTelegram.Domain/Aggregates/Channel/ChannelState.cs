@@ -18,6 +18,7 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     IApply<ChannelPhotoEditedEvent>,
     IApply<ChannelUserNameChangedEvent>,
     IApply<ChannelUsernamesChangedEvent>,
+    IApply<ChannelFakeHasSetEvent>,
     IApply<CheckChannelStateCompletedEvent>,
     IApply<ChannelNoForwardsChangedEvent>,
     //IApply<ChatJoinRequestHiddenEvent>,
@@ -236,6 +237,10 @@ public class ChannelState : AggregateState<ChannelAggregate, ChannelId, ChannelS
     /// <summary>
     /// The usernames vector lives in the read model only; the aggregate keeps no copy of it.
     /// </summary>
+    public void Apply(ChannelFakeHasSetEvent aggregateEvent)
+    {
+    }
+
     public void Apply(ChannelUsernamesChangedEvent aggregateEvent)
     {
     }
