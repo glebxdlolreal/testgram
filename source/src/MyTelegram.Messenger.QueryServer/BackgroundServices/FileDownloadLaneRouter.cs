@@ -394,8 +394,14 @@ public sealed class FileDownloadLaneRouter(
         await ForwardRawAsync(body, routingKey);
     }
 
+    // sendMultiMedia quotes the photo returned by uploadMedia. Route it through the RPC
+    // sender so it gets the caller's access hash and a fresh file reference before reuse.
+    internal static bool ShouldDispatchUploadToMessenger(long userId, IInputMedia? media) =>
+        userId > 0 && (media is TInputMediaUploadedPhoto ||
+            media is TInputMediaUploadedDocument upload && GifDocumentHelper.NeedsServerPreview(upload));
+
     /// <summary>
-    /// Sends animations missing a thumbnail to the messenger upload handler.
+    /// Sends photo uploads and animations missing a thumbnail to the messenger upload handler.
     /// Rejects <c>messages.uploadMedia</c> calls carrying media types that cannot be pre-uploaded
     /// (such as <c>inputMediaPaidMedia</c> or <c>inputMediaDice</c>). The closed-source file-server
     /// otherwise silently responds with <c>messageMediaEmpty</c> instead of <c>400 MEDIA_INVALID</c>.
@@ -424,7 +430,7 @@ public sealed class FileDownloadLaneRouter(
             return false;
         }
 
-        if (eventData.UserId > 0 && media is TInputMediaUploadedDocument upload && GifDocumentHelper.NeedsServerPreview(upload))
+        if (ShouldDispatchUploadToMessenger(eventData.UserId, media))
         {
             await DispatchToMessengerAsync(eventData);
             return true;
