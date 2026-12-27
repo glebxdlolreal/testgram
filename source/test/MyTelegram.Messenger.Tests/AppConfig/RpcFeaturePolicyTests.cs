@@ -113,6 +113,13 @@ public class RpcFeaturePolicyTests
             await policy.CheckAsync(fresh, request);
         }
         await Assert.ThrowsAsync<RpcException>(() => guard.EnsureActiveAsync(13, 42));
+
+        var import = new Schema.Auth.RequestImportAuthorization();
+        var wait = await Assert.ThrowsAsync<RpcException>(() => policy.CheckAsync(input,
+            new RequestInvokeWithoutUpdates { Query = import }).AsTask());
+        Assert.Equal(420, wait.RpcError.ErrorCode);
+        Assert.Equal("FLOOD_WAIT_60", wait.RpcError.Message);
+        await policy.CheckAsync(fresh, import);
     }
 
     [Fact]

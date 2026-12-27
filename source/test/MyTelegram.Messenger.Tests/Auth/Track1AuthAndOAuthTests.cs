@@ -734,6 +734,17 @@ public class Track1AuthAndOAuthTests(MongoFixture fixture) : IClassFixture<Mongo
             It.Is<BindTempAuthKeyCommand>(c => c.PermAuthKeyId == permKeyId && c.TempAuthKeyId == tempKeyId && c.ExpiresAt == expiresAt),
             It.IsAny<CancellationToken>()), Times.Once);
 
+        // A quarantined key is refused with the error that makes clients generate a new permanent key
+        var owners = fixture.Server.Database.GetCollection<BsonDocument>("authkey-owner-registry");
+        await owners.InsertOneAsync(new BsonDocument { ["PermAuthKeyId"] = permKeyId, ["State"] = "Quarantined" });
+        var refused = await Should.ThrowAsync<RpcException>(() => InvokeAsync(handler, input, new RequestBindTempAuthKey
+        {
+            PermAuthKeyId = permKeyId, Nonce = nonce, ExpiresAt = expiresAt, EncryptedMessage = encryptedMsg
+        }));
+        refused.RpcError.ShouldBe(RpcErrors.RpcErrors400.EncryptedMessageInvalid);
+        commandBus.Verify(x => x.PublishAsync(It.IsAny<BindTempAuthKeyCommand>(), It.IsAny<CancellationToken>()), Times.Once);
+        await owners.DeleteOneAsync(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", permKeyId));
+
         // DeviceReadModel subscribes to DeviceTempAuthKeyBoundEvent
         var deviceRm = new DeviceReadModel();
         var devId = DeviceId.Create(permKeyId);

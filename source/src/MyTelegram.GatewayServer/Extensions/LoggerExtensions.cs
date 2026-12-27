@@ -6,15 +6,15 @@ public static partial class LoggerExtensions
 {
     [LoggerMessage(
         2001,
-        LogLevel.Warning,
-        "Cannot find cached client information; skipping message sending. ConnectionId: {ConnectionId}",
+        LogLevel.Debug,
+        "Message dropped, the connection is closed. ConnectionId: {ConnectionId}",
         EventName = "CachedClientInfoNotFound")]
     public static partial void CachedClientInfoNotFound(this ILogger logger, string connectionId);
 
     [LoggerMessage(
         2002,
-        LogLevel.Warning,
-        "Cannot find cached client information; skipping message sending. ConnectionId: {ConnectionId}, AuthKeyId: {AuthKeyId}",
+        LogLevel.Debug,
+        "Message dropped, the connection is closed. ConnectionId: {ConnectionId}, AuthKeyId: {AuthKeyId}",
         EventName = "CachedClientInfoNotFound2")]
     public static partial void CachedClientInfoNotFound2(this ILogger logger, string connectionId, long authKeyId);
 

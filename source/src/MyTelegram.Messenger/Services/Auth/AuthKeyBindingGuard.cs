@@ -8,6 +8,7 @@ namespace MyTelegram.Messenger.Services.Auth;
 public interface IAuthKeyBindingGuard
 {
     Task EnsureLoginKeyAsync(long key, CancellationToken ct = default);
+    Task<bool> IsQuarantinedAsync(long key, CancellationToken ct = default);
     Task EnsurePhoneLoginAsync(long permAuthKeyId, long targetUserId, CancellationToken cancellationToken = default);
     Task<bool> CanPersonalizeConfigAsync(long key, long user, CancellationToken ct = default);
     Task<bool> IsRevokedAsync(long key);
@@ -44,6 +45,9 @@ public sealed class AuthKeyBindingGuard(IMongoDatabase database, ILogger<AuthKey
             .Find(Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", key))
             .Project(Builders<BsonDocument>.Projection.Include("State").Include("OwnerUserId"))
             .SingleOrDefaultAsync(ct);
+
+    public async Task<bool> IsQuarantinedAsync(long key, CancellationToken ct = default) =>
+        (await GetOwnerAsync(key, ct))?.GetValue("State", "") == "Quarantined";
 
     public async Task EnsureLoginKeyAsync(long key, CancellationToken ct = default)
     {

@@ -9,6 +9,8 @@ namespace MyTelegram.Messenger.Services.Auth;
 public sealed class SessionAuthorizationPolicy(IAuthKeyBindingGuard guard, RpcFeaturePolicy features)
     : IRpcFeaturePolicy, IRpcSessionGuard
 {
+    private const int QuarantinedImportRetrySeconds = 60;
+
     public async ValueTask CheckAsync(IRequestInput input, IObject request)
     {
         // A deferred request may have lost its binding since admission.
@@ -25,6 +27,11 @@ public sealed class SessionAuthorizationPolicy(IAuthKeyBindingGuard guard, RpcFe
                 break;
             inner = wrapper.Query;
         }
+
+        // Android answers a 401 here by exporting and importing again without any delay, but it
+        // waits out a flood error. The key itself is replaced on the next auth.bindTempAuthKey.
+        if (inner is AuthApi.RequestImportAuthorization && await guard.IsQuarantinedAsync(input.PermAuthKeyId))
+            RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(QuarantinedImportRetrySeconds);
 
         // The transport may retain the previous user while completing a fresh login.
         // These methods either have no account access or enforce login proofs themselves.

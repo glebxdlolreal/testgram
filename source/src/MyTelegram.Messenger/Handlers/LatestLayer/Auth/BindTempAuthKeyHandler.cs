@@ -51,6 +51,13 @@ internal sealed class BindTempAuthKeyHandler(
             RpcErrors.RpcErrors400.EncryptedMessageInvalid.ThrowRpcError();
         }
 
+        // The only error that makes clients drop the permanent key and generate a new one.
+        // See https://corefork.telegram.org/method/auth.bindTempAuthKey
+        if (await guard.IsQuarantinedAsync(obj.PermAuthKeyId))
+        {
+            RpcErrors.RpcErrors400.EncryptedMessageInvalid.ThrowRpcError();
+        }
+
         await guard.EnsureAlternativeLoginAsync(obj.PermAuthKeyId, device!.UserId);
         if (input.UserId != 0 && input.UserId != device.UserId)
             RpcErrors.RpcErrors401.AuthKeyUnregistered.ThrowRpcError();
