@@ -11,12 +11,15 @@ internal sealed class DifferenceCheckpoint(IMongoDatabase database, long userId,
     private readonly IMongoCollection<BsonDocument> _store = database.GetCollection<BsonDocument>("difference_checkpoints");
     private readonly string _id = $"{userId}:{permAuthKeyId}";
 
+    // Telegram Desktop sends qts = -1 until it receives a non-zero value.
+    private static int ClientQts(RequestGetDifference request) => Math.Max(0, request.Qts);
+
     public async Task<long> ResumeAsync(RequestGetDifference request, long fallback)
     {
         var row = await _store.Find(Builders<BsonDocument>.Filter.Eq("_id", _id)).FirstOrDefaultAsync();
         if (row == null) return fallback;
         var acknowledged = request.Date >= row["Date"].ToInt32() && request.Pts >= row["Pts"].ToInt32()
-            && request.Qts >= row["Qts"].ToInt32();
+            && ClientQts(request) >= row["Qts"].ToInt32();
         return row[acknowledged ? "End" : "Start"].ToInt64();
     }
 
@@ -24,7 +27,7 @@ internal sealed class DifferenceCheckpoint(IMongoDatabase database, long userId,
     {
         // A page consisting only of channel or draft updates may otherwise echo the exact
         // same pts/qts/date tuple, making a retry indistinguishable from a continuation.
-        if (request.Pts == state.Pts && request.Qts == state.Qts && request.Date < int.MaxValue)
+        if (request.Pts == state.Pts && ClientQts(request) == state.Qts && request.Date < int.MaxValue)
             state.Date = Math.Max(state.Date, request.Date + 1);
         var filter = Builders<BsonDocument>.Filter;
         var update = Builders<BsonDocument>.Update.Set("Start", start).Set("End", end)
