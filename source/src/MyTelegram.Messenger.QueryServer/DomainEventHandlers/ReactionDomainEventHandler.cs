@@ -52,8 +52,9 @@ public class ReactionDomainEventHandler(
             reactions.Any(r => !r.IsPaid && r.UserId != author))
         {
             var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
-                author, messageItem.ToPeer, messageItem.TopMsgId, messageItem.SavedPeerId));
-            readDate = dates.GetDate(messageItem.ToPeer, messageItem.TopMsgId, messageItem.SavedPeerId);
+                author, messageItem.ToPeer, messageItem.TopMsgId, messageItem.SavedPeerId,
+                messageId: messageItem.MessageId));
+            readDate = dates.GetDate(messageItem.ToPeer, messageItem.TopMsgId, messageItem.SavedPeerId, messageItem.MessageId);
         }
 
         // chosen_order, my and unread are per-viewer, so the payload is rebuilt for each recipient

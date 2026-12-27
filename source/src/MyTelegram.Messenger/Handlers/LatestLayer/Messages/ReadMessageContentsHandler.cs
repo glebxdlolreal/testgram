@@ -17,7 +17,8 @@ internal sealed class ReadMessageContentsHandler(
     IIdGenerator idGenerator,
     ICommandBus commandBus,
     IObjectMessageSender objectMessageSender,
-    MentionReadIntentService mentionReadIntentService)
+    MentionReadIntentService mentionReadIntentService,
+    ReactionReadService reactionReadService)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReadMessageContents, MyTelegram.Schema.Messages.IAffectedMessages>
 {
     protected override async Task<MyTelegram.Schema.Messages.IAffectedMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Messages.RequestReadMessageContents obj)
@@ -51,6 +52,8 @@ internal sealed class ReadMessageContentsHandler(
             var ids = group.Select(p => p.MessageId).ToList();
             await mentionReadIntentService.ReadAsync(input.UserId, group.Key, ids);
         }
+
+        await reactionReadService.ReadAsync(input, messages);
 
         // Allocate a real user PTS, persist it, and push updateReadMessagesContents to other sessions
         // so clients stay strictly contiguous with the authoritative PTS sequence.

@@ -19,7 +19,8 @@ internal sealed class ReadMessageContentsHandler(
     IQueryProcessor queryProcessor,
     IChannelInputResolver channelInputResolver,
     IChannelAppService channelAppService,
-    MentionReadIntentService mentionReadIntentService)
+    MentionReadIntentService mentionReadIntentService,
+    ReactionReadService reactionReadService)
     : RpcResultObjectHandler<MyTelegram.Schema.Channels.RequestReadMessageContents, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestReadMessageContents obj)
@@ -44,6 +45,8 @@ internal sealed class ReadMessageContentsHandler(
 
         var messages = await queryProcessor.ProcessAsync(
             new GetMessagesByOwnerAndMessageIdListQuery(peer.PeerId, messageIds));
+
+        await reactionReadService.ReadAsync(input, messages);
 
         var mentionedIds = messages
             .Where(p => p.MentionedUserIds?.Contains(input.UserId) ?? false)

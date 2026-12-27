@@ -47,15 +47,14 @@ internal sealed class GetUnreadReactionsHandler(
             }
         }
 
-        var allTopics = obj.TopMsgId == null && savedPeer == null;
         var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
-            input.UserId, peer, obj.TopMsgId, savedPeer, includeTopics: allTopics));
+            input.UserId, peer, obj.TopMsgId, savedPeer, includeNested: true));
         var readDate = dates.GetDate(peer, obj.TopMsgId, savedPeer);
         var limit = obj.Limit > 0 ? Math.Min(obj.Limit, 100) : 20;
         var query = new GetMessagesWithUnreadReactionsQuery(ownerPeerId, input.UserId, peer,
             obj.OffsetId, obj.AddOffset, limit, obj.MaxId, obj.MinId, readDate, obj.TopMsgId, savedPeer);
-        var messageReadModels = allTopics && dates.HasTopicReadsAfter(readDate)
-            ? await GetUnreadAcrossTopicsAsync(query, dates)
+        var messageReadModels = dates.HasNestedReadsAfter(readDate)
+            ? await GetUnreadByMessageAsync(query, dates)
             : await queryProcessor.ProcessAsync(query);
 
         // Build the real messages: returning stubs would leave the client with blank rows.
@@ -77,7 +76,7 @@ internal sealed class GetUnreadReactionsHandler(
         };
     }
 
-    private async Task<IReadOnlyCollection<IMessageReadModel>> GetUnreadAcrossTopicsAsync(
+    private async Task<IReadOnlyCollection<IMessageReadModel>> GetUnreadByMessageAsync(
         GetMessagesWithUnreadReactionsQuery query, ReactionReadDates dates)
     {
         var result = new List<IMessageReadModel>(query.Limit);

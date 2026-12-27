@@ -136,6 +136,7 @@ internal sealed class GetDifferenceHandler(
         StoredUpdateNormalizer.RestoreChannelSends(input.UserId, channelUpdatesReadModels, allUpdateList);
         allUpdateList.AddRange(userUpdates.SelectMany(p => p.Updates ?? []));
         allUpdateList = StoredUpdateNormalizer.Normalize(allUpdateList).ToList();
+        await StoredReactionUpdates.RefreshAsync(queryProcessor, input.UserId, allUpdateList);
         if (mongoDatabase != null) await StoredUpdateNormalizer.RefreshCraftAsync(mongoDatabase, allUpdateList);
 
         // Include deleted channels referenced by updateChannel (e.g. from ChannelDeletedEvent) so

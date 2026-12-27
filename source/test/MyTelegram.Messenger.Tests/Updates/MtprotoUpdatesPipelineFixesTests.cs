@@ -240,7 +240,8 @@ public sealed class MtprotoUpdatesPipelineFixesTests
             idGenerator.Object,
             commandBus,
             sender.Object,
-            mentionIntent);
+            mentionIntent,
+            new ReactionReadService(queryProcessor.Object, commandBus));
 
         var input = SecretChatTestHarness.Input(userId, permAuthKeyId: permAuthKeyId);
 

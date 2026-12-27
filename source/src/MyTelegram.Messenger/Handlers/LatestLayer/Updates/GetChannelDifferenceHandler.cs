@@ -199,6 +199,7 @@ internal sealed class GetChannelDifferenceHandler(
                 updatesReadModels.Where(p => p.UpdatesType == UpdatesType.Updates).SelectMany(p => p.Updates ?? [])).ToList();
 
             await RestoreServiceMessagesAsync(input.UserId, channelId, allUpdateList);
+            await StoredReactionUpdates.RefreshAsync(queryProcessor, input.UserId, allUpdateList);
             if (mongoDatabase != null) await StoredUpdateNormalizer.RefreshCraftAsync(mongoDatabase, allUpdateList);
             if (messagesFilter != null)
             {

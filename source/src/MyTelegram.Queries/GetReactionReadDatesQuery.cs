@@ -4,16 +4,22 @@ public record GetReactionReadDatesQuery(long UserId, List<string> Keys, string? 
     : IQuery<ReactionReadDates>
 {
     public static GetReactionReadDatesQuery ForPeer(long userId, Peer peer, int? topMsgId = null, Peer? savedPeer = null,
-        bool includeTopics = false)
+        bool includeNested = false, int? messageId = null)
     {
         var key = ReactionReadState.GetKey(peer);
-        if (includeTopics && peer.PeerType == PeerType.Channel)
+        if (includeNested)
         {
             return new(userId, [key], key + ":");
         }
 
         var scope = ReactionReadState.GetKey(peer, topMsgId, savedPeer);
-        return new(userId, scope == key ? [key] : [key, scope]);
+        List<string> keys = scope == key ? [key] : [key, scope];
+        if (messageId.HasValue)
+        {
+            keys.Add(ReactionReadState.GetMessageKey(peer, messageId.Value));
+        }
+
+        return new(userId, keys);
     }
 
     public static GetReactionReadDatesQuery ForMessages(long userId, IEnumerable<IMessageReadModel> messages)
@@ -30,6 +36,7 @@ public record GetReactionReadDatesQuery(long UserId, List<string> Keys, string? 
             var peer = new Peer(msg.ToPeerType, msg.ToPeerId);
             keys.Add(ReactionReadState.GetKey(peer));
             keys.Add(ReactionReadState.GetKey(peer, msg.TopMsgId, msg.SavedPeerId));
+            keys.Add(ReactionReadState.GetMessageKey(peer, msg.MessageId));
         }
 
         return new(userId, [.. keys]);
@@ -41,13 +48,18 @@ public sealed class ReactionReadDates(IReadOnlyDictionary<string, int> dates)
     public static ReactionReadDates Empty { get; } = new(new Dictionary<string, int>());
 
     public int GetDate(IMessageReadModel message) =>
-        GetDate(new Peer(message.ToPeerType, message.ToPeerId), message.TopMsgId, message.SavedPeerId);
+        GetDate(new Peer(message.ToPeerType, message.ToPeerId), message.TopMsgId, message.SavedPeerId, message.MessageId);
 
-    public int GetDate(Peer peer, int? topMsgId = null, Peer? savedPeer = null) =>
-        Math.Max(dates.GetValueOrDefault(ReactionReadState.GetKey(peer)),
+    public int GetDate(Peer peer, int? topMsgId = null, Peer? savedPeer = null, int? messageId = null)
+    {
+        var date = Math.Max(dates.GetValueOrDefault(ReactionReadState.GetKey(peer)),
             dates.GetValueOrDefault(ReactionReadState.GetKey(peer, topMsgId, savedPeer)));
+        return messageId.HasValue
+            ? Math.Max(date, dates.GetValueOrDefault(ReactionReadState.GetMessageKey(peer, messageId.Value)))
+            : date;
+    }
 
-    public bool HasTopicReadsAfter(int date) => dates.Values.Any(value => value > date);
+    public bool HasNestedReadsAfter(int date) => dates.Values.Any(value => value > date);
 }
 
 public record GetUnreadReactionMessageIdsQuery(

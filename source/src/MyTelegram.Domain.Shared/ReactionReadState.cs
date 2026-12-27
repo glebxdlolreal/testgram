@@ -21,6 +21,9 @@ public static class ReactionReadState
         return $"{KeyPrefix}:{(int)peer.PeerType}:{peer.PeerId}";
     }
 
+    /// <summary>Key of the read date recorded when a client views a single message.</summary>
+    public static string GetMessageKey(Peer peer, int messageId) => $"{GetKey(peer)}:msg:{messageId}";
+
     public static int ParseReadDate(string? value)
     {
         return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var date) ? date : 0;

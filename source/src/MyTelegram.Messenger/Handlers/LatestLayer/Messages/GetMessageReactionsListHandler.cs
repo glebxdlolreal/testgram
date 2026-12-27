@@ -56,7 +56,7 @@ internal sealed class GetMessageReactionsListHandler(
         if (msg.SenderUserId == input.UserId && reactions.Any(r => r.SenderUserId != input.UserId))
         {
             var dates = await queryProcessor.ProcessAsync(GetReactionReadDatesQuery.ForPeer(
-                input.UserId, peer, msg.TopMsgId, msg.SavedPeerId));
+                input.UserId, peer, msg.TopMsgId, msg.SavedPeerId, messageId: msg.MessageId));
             readDate = dates.GetDate(msg);
         }
 

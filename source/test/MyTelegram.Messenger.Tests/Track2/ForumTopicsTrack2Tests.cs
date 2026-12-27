@@ -176,6 +176,14 @@ public sealed class ForumTopicsTrack2Tests
         qp.Setup(x => x.ProcessAsync(It.Is<GetReactionReadDatesQuery>(query => query.UserId == UserId),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(ReactionReadDates.Empty);
+        msgReadModel.SetupGet(m => m.RecentReactions2).Returns(
+        [
+            new MessagePeerReaction
+            {
+                PeerId = new Peer(PeerType.User, UserId + 1), SenderUserId = UserId + 1, Date = 1,
+                Reaction = new TReactionEmoji { Emoticon = "❤" }
+            }
+        ]);
         qp.Setup(x => x.ProcessAsync(It.IsAny<GetMessagesWithUnreadReactionsQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([msgReadModel.Object]);
         qp.Setup(x => x.ProcessAsync(It.IsAny<GetPollMessagesQuery>(), It.IsAny<CancellationToken>()))
