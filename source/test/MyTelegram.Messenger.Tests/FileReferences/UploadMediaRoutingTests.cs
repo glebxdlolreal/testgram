@@ -14,14 +14,27 @@ public class UploadMediaRoutingTests
         FileDownloadLaneRouter.ShouldDispatchUploadToMessenger(0, photo).ShouldBeFalse();
     }
 
-    [Fact]
-    public void Ordinary_documents_still_go_to_the_file_server()
+    [Theory]
+    [InlineData("application/pdf")]
+    [InlineData("image/jpeg")]
+    [InlineData("video/mp4")]
+    public void Album_document_uploads_use_the_authenticated_messenger_response_path(string mimeType)
     {
         var document = new TInputMediaUploadedDocument
         {
-            File = new TInputFile(), MimeType = "application/pdf", Attributes = []
+            File = new TInputFile(),
+            MimeType = mimeType,
+            Attributes = []
         };
 
-        FileDownloadLaneRouter.ShouldDispatchUploadToMessenger(123, document).ShouldBeFalse();
+        FileDownloadLaneRouter.ShouldDispatchUploadToMessenger(123, document).ShouldBeTrue();
+        FileDownloadLaneRouter.ShouldDispatchUploadToMessenger(0, document).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Existing_document_references_are_not_fresh_uploads()
+    {
+        var reference = new TInputMediaDocument { Id = new TInputDocument() };
+        FileDownloadLaneRouter.ShouldDispatchUploadToMessenger(123, reference).ShouldBeFalse();
     }
 }

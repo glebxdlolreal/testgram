@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
-using MyTelegram.Messenger.Services.Gifs;
 using MyTelegram.Messenger.Services.Phone;
 using MyTelegram.Messenger.Services.Premium;
 using MyTelegram.Messenger.QueryServer.Services;
@@ -394,14 +393,13 @@ public sealed class FileDownloadLaneRouter(
         await ForwardRawAsync(body, routingKey);
     }
 
-    // sendMultiMedia quotes the photo returned by uploadMedia. Route it through the RPC
-    // sender so it gets the caller's access hash and a fresh file reference before reuse.
+    // Desktop's uploadAlbumMedia copies the document, video cover and photo credentials
+    // from uploadMedia into sendMultiMedia. The RPC sender stamps each for this caller.
     internal static bool ShouldDispatchUploadToMessenger(long userId, IInputMedia? media) =>
-        userId > 0 && (media is TInputMediaUploadedPhoto ||
-            media is TInputMediaUploadedDocument upload && GifDocumentHelper.NeedsServerPreview(upload));
+        userId > 0 && media is TInputMediaUploadedPhoto or TInputMediaUploadedDocument;
 
     /// <summary>
-    /// Sends photo uploads and animations missing a thumbnail to the messenger upload handler.
+    /// Sends photo and document uploads to the messenger upload handler.
     /// Rejects <c>messages.uploadMedia</c> calls carrying media types that cannot be pre-uploaded
     /// (such as <c>inputMediaPaidMedia</c> or <c>inputMediaDice</c>). The closed-source file-server
     /// otherwise silently responds with <c>messageMediaEmpty</c> instead of <c>400 MEDIA_INVALID</c>.
