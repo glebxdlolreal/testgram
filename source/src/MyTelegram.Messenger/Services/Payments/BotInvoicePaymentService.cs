@@ -9,6 +9,8 @@ using MyTelegram.Messenger.Services.StarsSubscriptions;
 
 namespace MyTelegram.Messenger.Services.Payments;
 
+public enum BotRenewalResult { Renewed, AlreadyClaimed, InsufficientBalance, MissingInvoice }
+
 /// <summary>
 /// Settles a bot invoice: pre-checkout, the Stars transfer with its affiliate split, the service
 /// message both parties see, and the receipt behind it.
@@ -53,11 +55,11 @@ public interface IBotInvoicePaymentService
     /// <summary>
     /// Charges the next period of a bot subscription: debits the subscriber, credits the bot, writes
     /// both ledger rows and tells the bot with a <c>messageActionPaymentSentMe</c> carrying
-    /// <c>recurring_used</c> and the new <c>subscription_until_date</c>. Returns the new period end,
-    /// or null when the balance does not cover it (nothing moved then).
+    /// <c>recurring_used</c> and the new <c>subscription_until_date</c>. Only an actual failed
+    /// debit should trigger a payment_failed notification.
     /// See https://corefork.telegram.org/api/subscriptions#bot-subscriptions
     /// </summary>
-    Task<int?> RenewSubscriptionAsync(StarsSubscriptionDocument subscription);
+    Task<BotRenewalResult> RenewSubscriptionAsync(StarsSubscriptionDocument subscription);
 }
 
 public class BotInvoicePaymentService(
@@ -578,7 +580,8 @@ public class BotInvoicePaymentService(
                 effectiveTotalAmount,
                 storedInvoice.Title,
                 storedInvoice.Photo,
-                storedInvoice.Slug);
+                storedInvoice.Slug,
+                storedInvoice.Payload);
             subscriptionUntilDate = subscription.UntilDate;
         }
 
@@ -670,7 +673,7 @@ public class BotInvoicePaymentService(
 
     private Task ReleaseClaimAsync(string key) => Claims.DeleteOneAsync(new BsonDocument("_id", key));
 
-    public async Task<int?> RenewSubscriptionAsync(StarsSubscriptionDocument subscription)
+    public async Task<BotRenewalResult> RenewSubscriptionAsync(StarsSubscriptionDocument subscription)
     {
         var userId = subscription.UserId;
         var botId = subscription.PeerId;
@@ -678,18 +681,26 @@ public class BotInvoicePaymentService(
         var threaded = (await BotForumSettings.GetAsync(mongoDatabase, botId)).View;
         var (net, nanos) = NetSale(amount, 0, threaded);
         var key = $"renew:{subscription.Id}:{subscription.UntilDate}";
-        if (!await ClaimAsync(key)) return null;
+        var storedInvoice = await BotInvoiceHelper.FindBySlugAsync(mongoDatabase, subscription.InvoiceSlug);
+        if (storedInvoice?.BotId != botId)
+        {
+            storedInvoice = null;
+        }
+        var payload = await StarsSubscriptionService.OriginalPayloadAsync(mongoDatabase, subscription) ?? storedInvoice?.Payload;
+        if (payload == null)
+        {
+            logger.LogWarning("Cannot renew bot subscription {SubscriptionId}: original invoice payload missing", subscription.Id);
+            return BotRenewalResult.MissingInvoice;
+        }
 
+        if (!await ClaimAsync(key)) return BotRenewalResult.AlreadyClaimed;
         if (!await StarsBalanceHelper.TryDebitAsync(mongoDatabase, userId, amount))
         {
             await ReleaseClaimAsync(key);
-            return null;
+            return BotRenewalResult.InsufficientBalance;
         }
 
         await StarsBalanceHelper.CreditSaleAsync(mongoDatabase, botId, net, nanos);
-
-        var storedInvoice = await BotInvoiceHelper.FindBySlugAsync(mongoDatabase, subscription.InvoiceSlug);
-        var payload = storedInvoice?.Payload ?? [];
         var photo = storedInvoice != null ? BotInvoiceHelper.ReadPhoto(storedInvoice) : null;
         var description = string.IsNullOrEmpty(storedInvoice?.Description) ? null : storedInvoice.Description;
         var chargeId = StarsBalanceHelper.NewTransactionId();
@@ -768,6 +779,6 @@ public class BotInvoicePaymentService(
         logger.LogInformation("Renewed bot subscription {SubscriptionId} for {Amount} stars, next renewal at {UntilDate}",
             subscription.Id, amount, untilDate);
 
-        return untilDate;
+        return BotRenewalResult.Renewed;
     }
 }

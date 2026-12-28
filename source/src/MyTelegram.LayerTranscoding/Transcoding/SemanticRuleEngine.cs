@@ -12,6 +12,7 @@ public sealed class SemanticRuleEngine()
     private static readonly FrozenDictionary<string, string> LegacyMethodAliases =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
+            ["messages.setWebViewResult"] = "messages.sendWebViewResultMessage",
             ["channels.createForumTopic"] = "messages.createForumTopic",
             ["channels.editForumTopic"] = "messages.editForumTopic",
             ["channels.getForumTopics"] = "messages.getForumTopics",
@@ -263,6 +264,14 @@ public sealed class SemanticRuleEngine()
         var srcName = src.Definition.Name;
         var dstName = dstDef.Name;
         var fields = new Dictionary<string, TlValue>(src.Fields, StringComparer.Ordinal);
+
+        if (srcName == "messages.setWebViewResult" && dstName == "messages.sendWebViewResultMessage"
+            && fields["query_id"] is TlLong queryId)
+            fields["bot_query_id"] = new TlString(queryId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        // Before 229 a resale always showed the buyer. Handlers see the normalized layer.
+        if (srcName == "inputInvoiceStarGiftResale" && srcSchema.Layer < 229 && dstSchema.Layer >= 229)
+            fields["show_name"] = TlBool.True;
 
         // --- initConnection (Layers 9..110 -> 237) ---
         if (dstName == "initConnection")
@@ -797,6 +806,13 @@ public sealed class SemanticRuleEngine()
         Func<TlValue, TlLayerSchema, TlLayerSchema, string, bool, bool, string, string, TlValue?> transcodeValue,
         [NotNullWhen(true)] out TlValue? adapted)
     {
+        if (clientMethodName == "messages.setWebViewResult" && clientReturnType == "Bool" &&
+            canonicalValue is TlObject { Definition.Name: "webViewMessageSent" })
+        {
+            adapted = TlBool.True;
+            return true;
+        }
+
         // 1a. Canonical Layer 237 channels.joinChannel & messages.importChatInvite returns messages.ChatInviteJoinResult;
         //     Client Layer <= 225 expects Updates -> unwrap messages.chatInviteJoinResultOk.updates
         if (clientReturnType == "Updates"

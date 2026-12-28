@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <PackageReference Include="HtmlAgilityPack" />
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />
     <PackageReference Include="Markdig" />
     <PackageReference Include="LanguageDetection.NETStandard" />
     <PackageReference Include="SixLabors.ImageSharp" />

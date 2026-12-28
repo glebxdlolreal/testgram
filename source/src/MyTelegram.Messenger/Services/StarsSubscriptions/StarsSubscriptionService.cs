@@ -1,3 +1,6 @@
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Payments;
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Services.Services;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
@@ -39,6 +42,10 @@ public class StarsSubscriptionDocument
 
     /// <summary>For a bot subscription, the slug of the invoice it was bought through (<c>starsSubscription.invoice_slug</c>).</summary>
     public string? InvoiceSlug { get; set; }
+
+    /// <summary>Original bytes from checkout, independent of later changes to the invoice link.</summary>
+    [BsonIgnoreIfNull]
+    public byte[]? InvoicePayload { get; set; }
 
     /// <summary>For a bot subscription, the invoice title (<c>starsSubscription.title</c>).</summary>
     public string? Title { get; set; }
@@ -139,7 +146,7 @@ public interface IStarsSubscriptionService
     /// already moved in the checkout, so nothing is charged here.
     /// </summary>
     Task<StarsSubscriptionDocument> RecordBotSubscriptionAsync(long userId, long botId, string chargeId, int period,
-        long amount, string? title, byte[]? photo, string? invoiceSlug);
+        long amount, string? title, byte[]? photo, string? invoiceSlug, byte[] invoicePayload);
 
     /// <summary>Moves a renewed subscription's period end to <paramref name="untilDate"/>.</summary>
     Task ExtendAsync(string subscriptionId, int untilDate);
@@ -180,7 +187,8 @@ public interface IStarsSubscriptionService
     Task<bool> TryClaimRenewalAsync(string subscriptionId, int untilDate, int now, int leaseSeconds);
 }
 
-public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSender objectMessageSender) : IStarsSubscriptionService, ITransientDependency
+public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSender objectMessageSender,
+    IBotUpdatesSender botUpdatesSender) : IStarsSubscriptionService, ITransientDependency
 {
     public const string CollectionName = "star-subscriptions";
 
@@ -376,15 +384,19 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
         return document;
     }
 
-    public Task SetCanceledAsync(long userId, string subscriptionId, bool canceled)
+    public async Task SetCanceledAsync(long userId, string subscriptionId, bool canceled)
     {
-        return Collection.UpdateOneAsync(
-            x => x.Id == subscriptionId && x.UserId == userId,
+        var changed = await Collection.FindOneAndUpdateAsync(
+            x => x.Id == subscriptionId && x.UserId == userId && x.Canceled != canceled && !x.BotCanceled,
             Builders<StarsSubscriptionDocument>.Update.Set(x => x.Canceled, canceled));
+        if (changed is { Bot: true })
+        {
+            await NotifyBotAsync(changed, new TUpdateBotStarsSubscription { Canceled = canceled, Restored = !canceled });
+        }
     }
 
     public async Task<StarsSubscriptionDocument> RecordBotSubscriptionAsync(long userId, long botId, string chargeId,
-        int period, long amount, string? title, byte[]? photo, string? invoiceSlug)
+        int period, long amount, string? title, byte[]? photo, string? invoiceSlug, byte[] invoicePayload)
     {
         var now = DateTime.UtcNow.ToTimestamp();
         var document = new StarsSubscriptionDocument
@@ -395,6 +407,7 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
             Bot = true,
             ChargeId = chargeId,
             InvoiceSlug = invoiceSlug,
+            InvoicePayload = invoicePayload,
             Title = title,
             Photo = photo,
             InviteHash = string.Empty,
@@ -471,11 +484,48 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
             Builders<StarsSubscriptionDocument>.Update.Set(x => x.LowBalanceWarningUntilDate, untilDate));
     }
 
-    public Task MarkRenewalFailureReportedAsync(string subscriptionId, int untilDate)
+    public async Task MarkRenewalFailureReportedAsync(string subscriptionId, int untilDate)
     {
-        return Collection.UpdateOneAsync(
-            x => x.Id == subscriptionId,
+        var changed = await Collection.FindOneAndUpdateAsync(
+            x => x.Id == subscriptionId && x.UntilDate == untilDate && x.RenewalFailedUntilDate != untilDate
+                 && !x.Canceled && !x.BotCanceled,
             Builders<StarsSubscriptionDocument>.Update.Set(x => x.RenewalFailedUntilDate, untilDate));
+        if (changed is { Bot: true })
+        {
+            await NotifyBotAsync(changed, new TUpdateBotStarsSubscription { PaymentFailed = true });
+        }
+    }
+
+    internal static async Task<byte[]?> OriginalPayloadAsync(IMongoDatabase database, StarsSubscriptionDocument subscription)
+    {
+        var payload = subscription.InvoicePayload;
+        if (payload == null && !string.IsNullOrEmpty(subscription.ChargeId))
+        {
+            // Subscriptions created before the snapshot was added still have the original sale.
+            payload = await database.GetCollection<StarsTransactionDocument>("star-transactions")
+                .Find(x => x.UserId == subscription.PeerId && x.PeerUserId == subscription.UserId
+                           && x.TransactionId == subscription.ChargeId && !x.Refund && x.BotPayload != null)
+                .Project(x => x.BotPayload).FirstOrDefaultAsync();
+        }
+        return payload;
+    }
+
+    private async Task NotifyBotAsync(StarsSubscriptionDocument subscription, TUpdateBotStarsSubscription update)
+    {
+        var payload = await OriginalPayloadAsync(database, subscription);
+        if (payload == null)
+        {
+            var invoice = await BotInvoiceHelper.FindBySlugAsync(database, subscription.InvoiceSlug);
+            if (invoice == null || invoice.BotId != subscription.PeerId)
+            {
+                return;
+            }
+            payload = invoice.Payload;
+        }
+
+        update.UserId = subscription.UserId;
+        update.Payload = payload;
+        await botUpdatesSender.PushUpdateToBotAsync(subscription.PeerId, update);
     }
 
     public async Task<bool> TryClaimRenewalAsync(string subscriptionId, int untilDate, int now, int leaseSeconds)
@@ -483,7 +533,7 @@ public class StarsSubscriptionService(IMongoDatabase database, IObjectMessageSen
         // The filter also pins UntilDate: a subscription another worker has already renewed no
         // longer matches, so the charge cannot run twice for the same period.
         var result = await Collection.UpdateOneAsync(
-            x => x.Id == subscriptionId
+            x => x.Id == subscriptionId && !x.Canceled && !x.BotCanceled
                  && x.UntilDate == untilDate
                  && x.RenewalAttemptDate <= now - leaseSeconds,
             Builders<StarsSubscriptionDocument>.Update.Set(x => x.RenewalAttemptDate, now));

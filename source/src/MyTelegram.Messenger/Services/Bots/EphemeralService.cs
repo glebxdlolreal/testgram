@@ -8,13 +8,33 @@ using Send = MyTelegram.Schema.Ephemeral.RequestSendMessage;
 
 namespace MyTelegram.Messenger.Services.Bots;
 
-internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peers, IAccessHashHelper2 hashes,
+public interface IEphemeralForwardSource
+{
+    Task<IReadOnlyCollection<IMessageReadModel>> GetAsync(IRequestInput input, IInputPeer source, IReadOnlyList<int> ids);
+}
+
+internal sealed partial class EphemeralService(IQueryProcessor queries, IPeerHelper peers, IAccessHashHelper2 hashes,
     IFromMessagePeerResolver contexts, GroupBotCommands commands, IMessageEntityService entities,
     EphemeralStore store, IObjectMessageSender sender, IBlockCacheAppService blocks,
     IAppConfigHelper config, IMessageAppService messages, IMongoDatabase database, IMediaHelper mediaHelper,
-    IRichMessageService rich, IPremiumLimitGuard limits, IBotUpdatesSender botUpdates, ILogger<EphemeralService> logger)
-    : ITransientDependency
+    IRichMessageService rich, IPremiumLimitGuard limits, IBotUpdatesSender botUpdates, ILogger<EphemeralService> logger,
+    IWebViewSessionStore? webViews = null)
+    : IEphemeralForwardSource, ITransientDependency
 {
+    public async Task<IReadOnlyCollection<IMessageReadModel>> GetAsync(IRequestInput input, IInputPeer source, IReadOnlyList<int> ids)
+    {
+        var peer = await PeerAsync(input, source);
+        var originals = await store.ReadForForwardAsync(peer, input.UserId, ids);
+        var result = new List<IMessageReadModel>(originals.Length);
+        foreach (var original in originals)
+        {
+            var content = original.RichMessage is TRichMessage body ? await rich.StoreAsync(input, body) : null;
+            var type = original.Media == null ? MessageType.Text : mediaHelper.GeMessageType(original.Media);
+            result.Add(MessageReadModel.FromEphemeral(peer, original, type, content));
+        }
+        return result;
+    }
+
     private static int Now => DateTime.UtcNow.ToTimestamp();
 
     internal static bool Matches(string text, IUserReadModel bot, IEnumerable<IBotCommand> menu)
@@ -75,26 +95,39 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
 
     public async Task<IUpdates> SendAsync(IRequestInput input, Send obj)
     {
-        if (obj.Welcome || obj.Anchor) RpcErrors.RpcErrors400.MediaInvalid.ThrowRpcError();
-        var peer = await PeerAsync(input, obj.Peer);
-        var chat = peer.PeerId;
+        if (obj.Welcome) return await AddWelcomeAsync(input, obj);
         var receiver = await ReceiverAsync(input, obj.ReceiverId);
-        var (admin, bot, rights) = await CheckAsync(input, chat, receiver, obj.Media != null);
         var fromBot = BotCommunication.IsBot(input.UserId);
-        var botId = fromBot ? input.UserId : receiver;
-        var userId = fromBot ? receiver : input.UserId;
-
+        BsonDocument? callback = null;
         if (obj.QueryId is not (null or 0))
         {
             var pending = new BsonDocument
             {
                 ["query_id"] = obj.QueryId.Value, ["bot_id"] = input.UserId,
-                ["user_id"] = receiver, ["peer_id"] = chat, ["responded_at"] = 0,
+                ["user_id"] = receiver, ["responded_at"] = 0,
                 ["created_at"] = new BsonDocument("$gte", Now - 30)
             };
-            if (!fromBot || !await database.GetCollection<BsonDocument>("pending_callback_queries").Find(pending).AnyAsync())
-                new RpcError(400, "QUERY_ID_INVALID").ThrowRpcError();
+            if (fromBot)
+                callback = await database.GetCollection<BsonDocument>("pending_callback_queries").Find(pending).FirstOrDefaultAsync();
+            if (callback == null) RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
         }
+        // A bot may omit the peer only when a server-issued callback supplies the chat.
+        var peer = obj.Peer == null && callback != null
+            ? peers.GetPeer(callback["peer_id"].ToInt64()) : await PeerAsync(input, obj.Peer);
+        var chat = peer.PeerId;
+        if (callback != null && callback["peer_id"].ToInt64() != chat)
+            RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
+        int? anchor = null;
+        if (obj.Anchor)
+        {
+            if (callback == null || callback.GetValue("ephemeral", false).ToBoolean() ||
+                callback["msg_id"].ToInt32() <= 0)
+                RpcErrors.RpcErrors400.QueryIdInvalid.ThrowRpcError();
+            anchor = callback!["msg_id"].ToInt32();
+        }
+        var (admin, bot, rights) = await CheckAsync(input, chat, receiver, obj.Media != null);
+        var botId = fromBot ? input.UserId : receiver;
+        var userId = fromBot ? receiver : input.UserId;
         TMessageReplyHeader? reply = null;
         if (obj.ReplyTo is TInputReplyToEphemeralMessage previous)
         {
@@ -125,8 +158,10 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
         var message = new TEphemeralMessage
         {
             Date = Now, FromId = new TPeerUser { UserId = input.UserId }, PeerId = peer.ToPeer(),
-            ReceiverId = receiver, Message = obj.Message, Noforwards = true, InvertMedia = obj.InvertMedia,
-            ReplyTo = reply, TopMsgId = reply?.ReplyToTopId
+            ReceiverId = receiver, Message = obj.Message, Noforwards = !fromBot || obj.Noforwards, InvertMedia = obj.InvertMedia,
+            ChatInstance = long.Parse(WebAppInitDataBuilder.ComputeChatInstance(botId, peer,
+                webViews == null ? null : await webViews.GetBotTokenAsync(botId)), System.Globalization.CultureInfo.InvariantCulture),
+            AnchorMsgId = anchor, ReplyTo = reply, TopMsgId = reply?.ReplyToTopId
         };
         await ApplyAsync(input, peer, message, obj.Message, obj.Entities, obj.Media, obj.ReplyMarkup, obj.RichMessage, rights);
         await store.CreateAsync(chat, input.UserId, obj.RandomId, message);
@@ -154,6 +189,10 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
             // The 228 input supports rich content, but its output constructor only has text.
             if (string.IsNullOrEmpty(text))
                 text = string.Join("\n", resolved.Blocks.Select(b => RichMarkup.VisibleText(RichMarkup.BlockHtml(b))));
+        }
+        else if (text != null)
+        {
+            message.RichMessage = null;
         }
         if (text != null || formatted != null)
         {
@@ -189,6 +228,7 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
         await sender.PushMessageToPeerAsync(message.ReceiverId.ToUserPeer(), Updates(message));
         var outgoing = message.ToBytes().ToTObject<TEphemeralMessage>()!;
         outgoing.Out = true;
+        outgoing.AnchorMsgId = null;
         await sender.PushMessageToPeerAsync(input.UserId.ToUserPeer(), Updates(outgoing), input.PermAuthKeyId);
         var result = Updates(outgoing);
         if (randomId.HasValue)
@@ -198,13 +238,15 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
 
     public async Task<IUpdates> EditAsync(IRequestInput input, Schema.Ephemeral.RequestEditMessage obj)
     {
-        if (obj.Welcome) RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
-        var peer = await PeerAsync(input, obj.Peer);
+        if (obj.Welcome) return await EditWelcomeAsync(input, obj);
         var receiver = await ReceiverAsync(input, obj.ReceiverId);
+        var peer = obj.Peer != null ? await PeerAsync(input, obj.Peer)
+            : peers.GetPeer(await store.ResolveChatAsync(input.UserId, receiver, obj.Id));
         var entry = await store.ReadAsync(peer, obj.Id, input.UserId, receiver);
         var hasMedia = obj.Media == null ? entry.Message.Media != null : obj.Media is not TInputMediaEmpty;
         var (_, _, rights) = await CheckAsync(input, peer.PeerId, receiver, hasMedia);
         var before = entry.Message.ToBytes()!;
+        if (input.Layer >= 229) entry.Message.InvertMedia = obj.InvertMedia;
         await ApplyAsync(input, peer, entry.Message, obj.Message, obj.Entities, obj.Media, obj.ReplyMarkup, obj.RichMessage, rights);
         if (before.AsSpan().SequenceEqual(entry.Message.ToBytes())) new RpcError(400, "MESSAGE_NOT_MODIFIED").ThrowRpcError();
         await store.ChangeAsync(peer.PeerId, entry, false);
@@ -213,8 +255,9 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
 
     public async Task<IBool> DeleteAsync(IRequestInput input, Schema.Ephemeral.RequestDeleteMessage obj)
     {
-        var peer = await PeerAsync(input, obj.Peer);
         var receiver = await ReceiverAsync(input, obj.ReceiverId);
+        var peer = obj.Peer != null ? await PeerAsync(input, obj.Peer)
+            : peers.GetPeer(await store.ResolveChatAsync(input.UserId, receiver, obj.Id));
         var entry = await store.ReadAsync(peer, obj.Id, input.UserId, receiver);
         await store.ChangeAsync(peer.PeerId, entry, true);
         var updates = new TUpdates
@@ -232,7 +275,7 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
         var peer = await PeerAsync(input, obj.Peer);
         var entry = await store.ReadAsync(peer, obj.Id, null, input.UserId);
         return await ReportHandler.ReportAsync(database, input, peer, [obj.Id], obj.Option, obj.Message,
-            ((TPeerUser)entry.Message.FromId).UserId);
+            (entry.Message.FromId as TPeerUser)?.UserId ?? peer.PeerId);
     }
 
     public async Task<IBotCallbackAnswer> CallbackAsync(IRequestInput input, Schema.Ephemeral.RequestGetCallbackAnswer obj)
@@ -240,7 +283,7 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
         var peer = await PeerAsync(input, obj.Peer);
         var entry = await store.ReadAsync(peer, obj.Id, null, input.UserId);
         var message = entry.Message;
-        var bot = ((TPeerUser)message.FromId).UserId;
+        var bot = (message.FromId as TPeerUser)?.UserId ?? 0;
         var data = obj.Data.GetValueOrDefault();
         if (!BotCommunication.IsBot(bot) || data.Length is < 1 or > 64 ||
             message.ReplyMarkup is not TReplyInlineMarkup markup ||
@@ -252,7 +295,7 @@ internal sealed class EphemeralService(IQueryProcessor queries, IPeerHelper peer
         var queryId = Random.Shared.NextInt64(1, long.MaxValue);
         var update = new TUpdateEphemeralBotCallbackQuery
         {
-            QueryId = queryId, UserId = input.UserId, Peer = peer.ToPeer(),
+            QueryId = queryId, UserId = input.UserId, Peer = peer.ToPeer(), ChatInstance = message.ChatInstance,
             MsgId = obj.Id, Data = data, Message = message
         };
         return await GetBotCallbackAnswerHandler.SendCallbackAsync(botUpdates, logger, input.UserId, peer,

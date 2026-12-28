@@ -850,7 +850,7 @@ public class RevenueApiTests
 
         var txHandler = new GetStarsTransactionsHandler(
             mongo.Database, new PeerHelper(), Queries().Object, users.Object, chats.Object,
-            new StarsSubscriptionService(mongo.Database, Mock.Of<IObjectMessageSender>()));
+            new StarsSubscriptionService(mongo.Database, Mock.Of<IObjectMessageSender>(), Mock.Of<IBotUpdatesSender>()));
 
         var subEx = await Should.ThrowAsync<RpcException>(() => txHandler.HandleAsync(Input(), new RequestGetStarsTransactions
         {

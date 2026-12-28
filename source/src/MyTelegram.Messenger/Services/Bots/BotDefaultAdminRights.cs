@@ -32,6 +32,7 @@ public static class BotDefaultAdminRights
         ("PostStories", p => p.PostStories, (p, v) => p.PostStories = v),
         ("EditStories", p => p.EditStories, (p, v) => p.EditStories = v),
         ("DeleteStories", p => p.DeleteStories, (p, v) => p.DeleteStories = v),
+        ("ManageWelcomeMessages", p => p is TChatAdminRights { ManageWelcomeMessages: true }, (p, v) => p.ManageWelcomeMessages = v),
         ("ManageDirectMessages", p => p.ManageDirectMessages, (p, v) => p.ManageDirectMessages = v)
     ];
 

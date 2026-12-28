@@ -1,17 +1,12 @@
+using IAuthorization = MyTelegram.Schema.Auth.IAuthorization;
+using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class FinishFirebasePnvLoginHandler : RpcResultObjectHandler<MyTelegram.Schema.Auth.RequestFinishFirebasePnvLogin, MyTelegram.Schema.Auth.IAuthorization>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/auth.finishFirebasePnvLogin</summary>
+internal sealed class FinishFirebasePnvLoginHandler(FirebasePnvLogin login)
+    : RpcResultObjectHandler<RequestFinishFirebasePnvLogin, IAuthorization>
 {
-    protected override Task<MyTelegram.Schema.Auth.IAuthorization> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Auth.RequestFinishFirebasePnvLogin obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IAuthorization> HandleCoreAsync(IRequestInput input, RequestFinishFirebasePnvLogin obj) =>
+        login.FinishAsync(input, obj);
 }
-

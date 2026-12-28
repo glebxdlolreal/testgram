@@ -33,6 +33,7 @@ internal sealed class ChatAdminRightsMapper
         destination.PostStories = source.PostStories;
         destination.EditStories = source.EditStories;
         destination.DeleteStories = source.DeleteStories;
+        destination.ManageWelcomeMessages = source.ManageWelcomeMessages;
         destination.ManageDirectMessages = source.ManageDirectMessages;
         destination.ManageRanks = source.ManageRanks;
 

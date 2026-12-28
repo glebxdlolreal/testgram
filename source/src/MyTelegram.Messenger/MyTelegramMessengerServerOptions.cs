@@ -2,8 +2,17 @@
 
 namespace MyTelegram.Messenger;
 #nullable disable
+public sealed class FirebasePnvOptions
+{
+    public string ProviderUrl { get; set; } = "";
+    public string ProjectNumber { get; set; } = "";
+    public string ProviderToken { get; set; } = "";
+}
+
 public class MyTelegramMessengerServerOptions
 {
+    public FirebasePnvOptions FirebasePnv { get; set; } = new();
+
     public string BotFatherDomain { get; set; }
     public string FileServerGrpcServiceUrl { get; set; }
 

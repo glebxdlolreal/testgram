@@ -2,6 +2,7 @@ using EventFlow.Queries;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 using MyTelegram.Messenger.Services.PaidMedia;
@@ -83,7 +84,7 @@ public class StarsLedgerTests
         new(db, new PeerHelper(), (queries ?? Queries()).Object,
             Users(),
             Chats(),
-            new MyTelegram.Messenger.Services.StarsSubscriptions.StarsSubscriptionService(db, Mock.Of<IObjectMessageSender>()));
+            new MyTelegram.Messenger.Services.StarsSubscriptions.StarsSubscriptionService(db, Mock.Of<IObjectMessageSender>(), Mock.Of<IBotUpdatesSender>()));
 
     private static async Task SeedAsync(IMongoDatabase db, long userId, int count, int date)
     {

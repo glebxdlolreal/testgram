@@ -27,7 +27,7 @@ public interface IStarGiftCollectibleService
     Task<IUpdates?> TransferAsync(IRequestInput input, IInputSavedStarGift inputGift, IInputPeer toPeer, bool viaPaymentForm, long? quotedFee = null);
 
     Task<(UniqueStarGiftDocument Gift, long Price, bool Ton)> ResalePriceAsync(IRequestInput input, string slug, bool ton);
-    Task<IUpdates?> BuyResaleAsync(IRequestInput input, string slug, bool ton, IInputPeer toPeer, long quotedPrice, bool quotedTon);
+    Task<IUpdates?> BuyResaleAsync(IRequestInput input, TInputInvoiceStarGiftResale invoice, long quotedPrice, bool quotedTon);
 
     Task<IUpdates?> CraftAsync(IRequestInput input, IList<IInputSavedStarGift> inputGifts);
 
@@ -406,7 +406,7 @@ public sealed class StarGiftCollectibleService(
     public async Task<IUpdates?> TransferAsync(IRequestInput input, IInputSavedStarGift inputGift, IInputPeer toPeer, bool viaPaymentForm, long? quotedFee = null)
     {
         var (gift, owner, unique) = await ResolveTransferAsync(input, inputGift);
-        var recipient = await ResolveCollectibleRecipientAsync(input, toPeer, unique);
+        var recipient = await ResolveCollectibleRecipientAsync(input, toPeer);
         if ((recipient.PeerType == PeerType.User && recipient.PeerId == owner.UserId && !owner.IsChannel) ||
             (recipient.PeerType == PeerType.Channel && recipient.PeerId == owner.ChannelId))
         {
@@ -460,7 +460,7 @@ public sealed class StarGiftCollectibleService(
         return null;
     }
 
-    private async Task<Peer> ResolveCollectibleRecipientAsync(IRequestInput input, IInputPeer toPeer, UniqueStarGiftDocument unique)
+    private async Task<Peer> ResolveCollectibleRecipientAsync(IRequestInput input, IInputPeer toPeer, bool hasMessage = false)
     {
         var recipient = peerHelper.GetPeer(toPeer, input.UserId);
         if (recipient.PeerType == PeerType.Self) recipient = new Peer(PeerType.User, input.UserId);
@@ -476,6 +476,8 @@ public sealed class StarGiftCollectibleService(
             if (recipient.PeerId != input.UserId)
             {
                 var gps = await queryProcessor.ProcessAsync(new GetGlobalPrivacySettingsQuery(recipient.PeerId));
+                if (hasMessage && gps?.NoncontactPeersPaidStars > 0)
+                    StarGiftErrors.Throw("STARGIFT_MESSAGE_NOT_ALLOWED");
                 if (gps?.DisallowUniqueStargifts == true)
                 {
                     RpcErrors.RpcErrors403.UserPrivacyRestricted.ThrowRpcError();
@@ -503,7 +505,8 @@ public sealed class StarGiftCollectibleService(
     /// owner. Returns the random_id the delivering message must use.
     /// </summary>
     private async Task<long> MoveCollectibleAsync(UniqueStarGiftDocument unique, SavedStarGiftDocument? oldGift, StarGiftOwner oldOwner,
-        Peer recipient, long fromUserId, long? resaleStars, bool listed = false)
+        Peer recipient, long fromUserId, long? resaleStars, bool listed = false,
+        bool nameHidden = false, TTextWithEntities? message = null)
     {
         var newUserId = recipient.PeerType == PeerType.User ? recipient.PeerId : 0;
         var newChannelId = recipient.PeerType == PeerType.Channel ? recipient.PeerId : 0;
@@ -561,6 +564,9 @@ public sealed class StarGiftCollectibleService(
             OwnerUserId = newUserId,
             OwnerChannelId = newChannelId,
             FromUserId = fromUserId,
+            NameHidden = nameHidden,
+            MessageText = message?.Text,
+            MessageEntities = message?.Entities,
             GiftId = unique.GiftId,
             Stars = resaleStars ?? 0,
             IsUnique = true,
@@ -620,10 +626,16 @@ public sealed class StarGiftCollectibleService(
         return (unique, price, useTon);
     }
 
-    public async Task<IUpdates?> BuyResaleAsync(IRequestInput input, string slug, bool ton, IInputPeer toPeer, long quotedPrice, bool quotedTon)
+    public async Task<IUpdates?> BuyResaleAsync(IRequestInput input, TInputInvoiceStarGiftResale invoice, long quotedPrice, bool quotedTon)
     {
-        var (unique, price, useTon) = await ResalePriceAsync(input, slug, ton);
-        var recipient = await ResolveCollectibleRecipientAsync(input, toPeer, unique);
+        var slug = invoice.Slug;
+        var (unique, price, useTon) = await ResalePriceAsync(input, slug, invoice.Ton);
+        var message = invoice.Message as TTextWithEntities;
+        if (string.IsNullOrEmpty(message?.Text)) message = null;
+        if (message?.Text.Length > StarGiftLimits.GetMessageLengthMax(appConfigHelper))
+            RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
+        var recipient = await ResolveCollectibleRecipientAsync(input, invoice.ToId, message != null);
+        var nameHidden = input.Layer >= 229 && !invoice.ShowName;
         if (price != quotedPrice || useTon != quotedTon) RpcErrors.RpcErrors406.StarsFormAmountMismatch.ThrowRpcError();
         var sellerUserId = unique.OwnerUserId;
         var sellerChannelId = unique.OwnerChannelId;
@@ -641,7 +653,8 @@ public sealed class StarGiftCollectibleService(
         long randomId;
         try
         {
-            randomId = await MoveCollectibleAsync(unique, oldGift, oldOwner, recipient, input.UserId, useTon ? null : price, listed: true);
+            randomId = await MoveCollectibleAsync(unique, oldGift, oldOwner, recipient, input.UserId, useTon ? null : price,
+                listed: true, nameHidden: nameHidden, message: message);
         }
         catch
         {
@@ -735,6 +748,8 @@ public sealed class StarGiftCollectibleService(
 
         var buyerAction = new TMessageActionStarGiftUnique
         {
+            NameHidden = nameHidden,
+            Message = message,
             Gift = giftTl,
             Transferred = true,
             Saved = true,

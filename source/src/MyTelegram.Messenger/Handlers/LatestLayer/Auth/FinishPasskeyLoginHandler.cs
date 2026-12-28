@@ -1,3 +1,4 @@
+using IAuthorization = MyTelegram.Schema.Auth.IAuthorization;
 using Microsoft.Extensions.Logging;
 using MyTelegram.Messenger.Services.Passkey;
 using MyTelegram.Messenger.Services.TwoFactor;
@@ -56,6 +57,14 @@ internal sealed class FinishPasskeyLoginHandler(
             return null!;
         }
 
+        return await CompleteLoginAsync(input, userReadModel, authKeyBindingGuard, twoFactorService,
+            eventBus, photoAppService, userConverterService, layeredService);
+    }
+
+    internal static async Task<IAuthorization> CompleteLoginAsync(IRequestInput input, IUserReadModel userReadModel,
+        Services.Auth.IAuthKeyBindingGuard authKeyBindingGuard, ITwoFactorService twoFactorService, IEventBus eventBus,
+        IPhotoAppService photoAppService, IUserConverterService userConverterService, ILayeredService<IAuthorizationConverter> layeredService)
+    {
         await authKeyBindingGuard.EnsureAlternativeLoginAsync(input.PermAuthKeyId, userReadModel.UserId);
         var hasPassword = userReadModel.HasPassword || await twoFactorService.HasPasswordAsync(userReadModel.UserId);
         if (hasPassword)

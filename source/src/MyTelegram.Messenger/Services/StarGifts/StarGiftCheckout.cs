@@ -64,7 +64,7 @@ public sealed class StarGiftCheckout(
                 TInputInvoiceStarGiftPrepaidUpgrade p => await starGiftCollectibleService.PrepayUpgradeAsync(input, p.Peer, p.Hash),
                 TInputInvoiceStarGiftDropOriginalDetails d => await starGiftCollectibleService.DropOriginalDetailsAsync(input, d.Stargift),
                 TInputInvoiceStarGiftTransfer t => await starGiftCollectibleService.TransferAsync(input, t.Stargift, t.ToId, viaPaymentForm: true, quotedFee: price),
-                TInputInvoiceStarGiftResale r => await starGiftCollectibleService.BuyResaleAsync(input, r.Slug, r.Ton, r.ToId, price, ton),
+                TInputInvoiceStarGiftResale r => await starGiftCollectibleService.BuyResaleAsync(input, r, price, ton),
                 TInputInvoiceStarGiftAuctionBid bid => (await starGiftAuctionService.PlaceBidAsync(input, bid) as TPaymentResult)?.Updates,
                 _ => null
             };

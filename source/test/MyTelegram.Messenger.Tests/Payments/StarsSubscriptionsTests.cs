@@ -6,6 +6,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Caching;
+using MyTelegram.Messenger.Tests.SecretChat;
 using MyTelegram.Core;
 using MyTelegram.Domain;
 using MyTelegram.Domain.Aggregates.Channel;
@@ -56,7 +59,7 @@ public class StarsSubscriptionsTests
 
     private static IObject Unwrap(IObject result) => result is TRpcResult rpcResult ? rpcResult.Result : result;
 
-    private static StarsSubscriptionService Service(IMongoDatabase db) => new(db, Mock.Of<IObjectMessageSender>());
+    private static StarsSubscriptionService Service(IMongoDatabase db) => new(db, Mock.Of<IObjectMessageSender>(), Mock.Of<IBotUpdatesSender>());
 
     private static IMongoCollection<StarsSubscriptionDocument> Collection(IMongoDatabase db) =>
         db.GetCollection<StarsSubscriptionDocument>(StarsSubscriptionService.CollectionName);
@@ -86,6 +89,7 @@ public class StarsSubscriptionsTests
         Bot = true,
         ChargeId = chargeId,
         InvoiceSlug = "slug-" + chargeId,
+        InvoicePayload = "gold"u8.ToArray(),
         Title = "Gold plan",
         Period = Month,
         Amount = amount,
@@ -133,8 +137,8 @@ public class StarsSubscriptionsTests
         using var mongo = EmbeddedMongoServer.Start();
         var service = Service(mongo.Database);
 
-        var first = await service.RecordBotSubscriptionAsync(UserId, BotId, "c1", Month, 50, "Gold", null, "slug");
-        var second = await service.RecordBotSubscriptionAsync(UserId, BotId, "c2", Month, 50, "Gold", null, "slug");
+        var first = await service.RecordBotSubscriptionAsync(UserId, BotId, "c1", Month, 50, "Gold", null, "slug", "gold"u8.ToArray());
+        var second = await service.RecordBotSubscriptionAsync(UserId, BotId, "c2", Month, 50, "Gold", null, "slug", "gold"u8.ToArray());
 
         first.Id.ShouldNotBe(second.Id);
         (await service.GetSubscriptionsAsync(UserId)).Count.ShouldBe(2);
@@ -195,6 +199,76 @@ public class StarsSubscriptionsTests
         StarsSubscriptionService.GetShortfall([soon, later], balance: 30, now).Ids.ShouldBeEmpty();
     }
 
+    [RequiresMongoDbFact]
+    public async Task Bot_gets_the_original_invoice_payload_once_per_change_and_failed_period()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var sender = new RecordingObjectMessageSender();
+        var counter = new Mock<IBotQtsCounter>();
+        var qts = 0;
+        counter.Setup(x => x.NextAsync(BotId)).ReturnsAsync(() => ++qts);
+        var botUpdates = new BotUpdatesSender(sender, mongo.Database, Mock.Of<IPtsHelper>(), Mock.Of<IIdGenerator>(),
+            UpdateTestBus.Create(), counter.Object, NullLogger<BotUpdatesSender>.Instance);
+        var service = new StarsSubscriptionService(mongo.Database, sender, botUpdates);
+        var payload = "план:⭐/42"u8.ToArray();
+        var plan = await service.RecordBotSubscriptionAsync(UserId, BotId, "c1", Month, 7, "Gold", null, null, payload);
+        var handler = new ChangeStarsSubscriptionHandler(service);
+        Task Change(bool cancel) => handler.HandleAsync(Input(), new RequestChangeStarsSubscription
+        {
+            Peer = new TInputPeerSelf(), SubscriptionId = plan.Id, Canceled = cancel
+        });
+        await Task.WhenAll(Change(true), Change(true));
+        await Change(false);
+        await Change(false);
+        await service.ExtendAsync(plan.Id, Now - 5);
+        var worker = RenewalWorker(mongo.Database, service: service);
+        await worker.Service.ProcessDueSubscriptionsAsync();
+        var due = (await service.GetByIdAsync(plan.Id))!.UntilDate;
+        await service.MarkRenewalFailureReportedAsync(plan.Id, due);
+        await service.ExtendAsync(plan.Id, due + Month);
+        await service.MarkRenewalFailureReportedAsync(plan.Id, due);
+        await service.MarkRenewalFailureReportedAsync(plan.Id, due + Month);
+
+        var channel = ChannelSubscription(Now);
+        await InsertAsync(mongo.Database, channel);
+        await service.SetCanceledAsync(UserId, channel.Id, true);
+        await service.SetCanceledAsync(UserId, channel.Id, false);
+        await service.MarkRenewalFailureReportedAsync(channel.Id, channel.UntilDate);
+        var updates = sender.Pushed.Select((push, index) =>
+        {
+            push.Peer.PeerId.ShouldBe(BotId);
+            var update = push.Data.ShouldBeOfType<TUpdates>().Updates.ShouldHaveSingleItem()
+                .ShouldBeOfType<TUpdateBotStarsSubscription>();
+            update.Qts.ShouldBe(index + 1);
+            update.UserId.ShouldBe(UserId);
+            update.Payload.ToArray().ShouldBe(payload);
+            return update.CalculateFlags();
+        }).ToArray();
+        updates.ShouldBe(new[] { 1, 4, 2, 2 });
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Legacy_subscription_uses_the_bots_original_sale_even_if_the_invoice_link_is_gone()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var plan = BotSubscription("legacy", Now - 5);
+        plan.InvoicePayload = null;
+        await InsertAsync(mongo.Database, plan);
+        var payload = "original"u8.ToArray();
+        await StarsBalanceHelper.AddTransactionAsync(mongo.Database, BotId, 7, peerUserId: UserId,
+            transactionId: plan.ChargeId, subscriptionId: plan.Id, botPayload: payload);
+        var sender = new Mock<IBotUpdatesSender>();
+        var service = new StarsSubscriptionService(mongo.Database, Mock.Of<IObjectMessageSender>(), sender.Object);
+        await StarsBalanceHelper.AddBalanceAsync(mongo.Database, UserId, plan.Amount);
+        var worker = RenewalWorker(mongo.Database, service: service);
+        await worker.Service.ProcessDueSubscriptionsAsync();
+        worker.Sent.ShouldHaveSingleItem().MessageAction.ShouldBeOfType<TMessageActionPaymentSentMe>()
+            .Payload.ToArray().ShouldBe(payload);
+        await service.SetCanceledAsync(UserId, plan.Id, true);
+        sender.Verify(x => x.PushUpdateToBotAsync(BotId, It.Is<TUpdateBotStarsSubscription>(u =>
+            u.Canceled && u.UserId == UserId && u.Payload.ToArray().SequenceEqual(payload)), null, null), Times.Once);
+    }
+
     // ---- renewal worker ----------------------------------------------------------------------------
 
     private sealed record Worker(
@@ -202,7 +276,8 @@ public class StarsSubscriptionsTests
         List<SendMessageInput> Sent,
         Mock<ICommandBus> Bus);
 
-    private static Worker RenewalWorker(IMongoDatabase db, IChannelMemberReadModel? member = null, long creatorId = OtherUserId)
+    private static Worker RenewalWorker(IMongoDatabase db, IChannelMemberReadModel? member = null, long creatorId = OtherUserId,
+        IStarsSubscriptionService? service = null)
     {
         var sent = new List<SendMessageInput>();
         var messages = new Mock<IMessageAppService>();
@@ -216,7 +291,7 @@ public class StarsSubscriptionsTests
             .ReturnsAsync(42);
         var bus = new Mock<ICommandBus>();
         var queries = Queries(member, creatorId);
-        var subscriptions = Service(db);
+        var subscriptions = service ?? Service(db);
         var botPayments = new BotInvoicePaymentService(db, new PeerHelper(), queries.Object, Mock.Of<IObjectMessageSender>(),
             messages.Object, bus.Object, ids.Object, subscriptions, NullLogger<BotInvoicePaymentService>.Instance);
 
@@ -276,6 +351,33 @@ public class StarsSubscriptionsTests
             .Find(row => row.UserId == BotId && row.SubscriptionId == due.Id).SingleAsync();
         sale.GrossStars.ShouldBe(10);
         (sale.Amount, sale.Nanos).ShouldBe((8L, 500000000));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Already_claimed_and_unrecoverable_invoices_do_not_charge_or_report_a_failed_payment()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var db = mongo.Database;
+        var claimed = BotSubscription("claimed", Now - 10);
+        var missing = BotSubscription("missing", Now - 10);
+        missing.InvoicePayload = null;
+        await InsertAsync(db, claimed);
+        await InsertAsync(db, missing);
+        await db.GetCollection<BsonDocument>("bot-stars-charges").InsertOneAsync(
+            new BsonDocument("_id", $"renew:{claimed.Id}:{claimed.UntilDate}"));
+        await StarsBalanceHelper.AddBalanceAsync(db, UserId, 30);
+        var sender = new Mock<IBotUpdatesSender>();
+        var service = new StarsSubscriptionService(db, Mock.Of<IObjectMessageSender>(), sender.Object);
+        var worker = RenewalWorker(db, service: service);
+
+        await worker.Service.ProcessDueSubscriptionsAsync();
+
+        worker.Sent.ShouldBeEmpty();
+        sender.Verify(x => x.PushUpdateToBotAsync(It.IsAny<long>(), It.IsAny<IUpdate>(),
+            It.IsAny<IList<IUser>?>(), It.IsAny<IList<IChat>?>()), Times.Never);
+        (await StarsBalanceHelper.GetBalanceAsync(db, UserId)).ShouldBe(30);
+        (await service.GetByIdAsync(claimed.Id))!.RenewalFailedUntilDate.ShouldBe(0);
+        (await service.GetByIdAsync(missing.Id))!.RenewalFailedUntilDate.ShouldBe(0);
     }
 
     [RequiresMongoDbFact]

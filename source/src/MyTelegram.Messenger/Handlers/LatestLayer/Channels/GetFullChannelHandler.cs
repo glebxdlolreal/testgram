@@ -50,7 +50,7 @@ internal sealed class GetFullChannelHandler(
     IInstalledStickerSetStore installedStickerSetStore,
     ISlowModeTracker slowModeTracker,
     IChannelInputResolver channelInputResolver,
-    GroupBotCommands groupBotCommands, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
+    EphemeralService ephemeral, GroupBotCommands groupBotCommands, Services.Communities.CommunityService communities) : RpcResultObjectHandler<RequestGetFullChannel, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Channels.RequestGetFullChannel obj)
     {
@@ -105,6 +105,7 @@ internal sealed class GetFullChannelHandler(
             var fullChat = chatFull.FullChat;
             if (fullChat is TChannelFull layeredChannelFull)
             {
+                layeredChannelFull.HasWelcomeMessages = await ephemeral.HasWelcomeAsync(channelId);
                 // ChannelReadModel.Pts only advances on SetChannelPtsEvent (new posts), whereas
                 // edits, deletes, pins, reply updates, and fact-checks advance PtsReadModel via UpdatePtsCommand.
                 var channelPts = await queryProcessor.ProcessAsync(new GetPtsByPeerIdQuery(channelId));

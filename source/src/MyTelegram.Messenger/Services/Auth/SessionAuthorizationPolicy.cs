@@ -36,7 +36,8 @@ public sealed class SessionAuthorizationPolicy(IAuthKeyBindingGuard guard, RpcFe
         // The transport may retain the previous user while completing a fresh login.
         // These methods either have no account access or enforce login proofs themselves.
         if (inner is AuthApi.RequestSendCode or AuthApi.LayerN.RequestSendCode or AuthApi.RequestSignIn or AuthApi.RequestResendCode
-            or AuthApi.RequestSignUp or AuthApi.LayerN.RequestSignUp or AuthApi.RequestInitPasskeyLogin)
+            or AuthApi.RequestSignUp or AuthApi.LayerN.RequestSignUp or AuthApi.RequestInitPasskeyLogin
+            or AuthApi.RequestInitFirebasePnvLogin or AuthApi.RequestFinishFirebasePnvLogin or AuthApi.RequestFirebasePnvSignUp)
             await guard.EnsureLoginKeyAsync(input.PermAuthKeyId);
         else if (input.UserId != 0 && inner is MyTelegram.Schema.Account.RequestGetPassword)
             await guard.EnsurePasswordContextAsync(input.PermAuthKeyId, input.UserId, requirePending: false);

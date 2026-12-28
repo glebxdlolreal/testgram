@@ -48,6 +48,19 @@ public class MessageReadModel : IMessageReadModel,
         return Task.CompletedTask;
     }
 
+    // Transient source for the normal forwarding policy and send pipeline. Never persisted as history.
+    public static MessageReadModel FromEphemeral(Peer peer, TEphemeralMessage message, MessageType type,
+        StoredRichMessage? rich) => new()
+    {
+        OwnerPeerId = peer.PeerId, ToPeerId = peer.PeerId, ToPeerType = peer.PeerType,
+        MessageId = message.Id, Date = message.Date, Message = message.Message, MessageType = type,
+        SenderPeerId = (message.FromId as TPeerUser)?.UserId ?? peer.PeerId,
+        SenderUserId = (message.FromId as TPeerUser)?.UserId ?? 0,
+        Entities2 = message.Entities, Media2 = message.Media, RichMessage = rich,
+        InvertMedia = message.InvertMedia, NoForwards = message.Noforwards,
+        SendMessageType = message.Media == null ? SendMessageType.Text : SendMessageType.Media
+    };
+
     public int Date { get; private set; }
     public int? EditDate { get; private set; }
     public bool EditHide { get; private set; }

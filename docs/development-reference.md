@@ -344,6 +344,31 @@ deletion only push to the two parties. No group history entry is created. Callba
 `pending_callback_queries`; submitted complaints go to `message_reports` with `ephemeral` and
 `author_id`.
 
+### Layer 229 (Android 12.10.4, build 7099)
+
+The [stable schema](https://telegra.ph/Layer-229-Preview-08-20-5) omits the preview Firebase passkey
+credential and includes `messages.setWebViewResult#e41cd11d`. The gateway maps its numeric query ID
+to the bot webview checkout and maps a successful `webViewMessageSent` back to Bool. The canonical
+layer stays at 237.
+
+`ephemeral_welcome_messages_max` is an integer (default 3, 0 disables the feature). The creator or an
+active administrator with `manage_welcome_messages` (bit 20) can manage templates. Use
+`ephemeral.sendMessage` / `editMessage` with `welcome`, the chat peer and `inputUserEmpty`.
+`ephemeral_welcome_messages` stores ordered TL bodies and a compare-and-swap hash per chat; pass
+the last hash to `getWelcomeMessages` for NotModified. The membership event delivers individual
+copies through Redis. Peerless edits/deletes require an unambiguous author, receiver and message ID.
+Forwards with `from_ephemeral` use that temporary store, never a history lookup by the same ID.
+
+Firebase PNV requires a Firebase project and an HTTPS adapter for the
+[Android PNV credential exchange](https://firebase.google.com/docs/phone-number-verification/android/custom-flow).
+Configure `App__FirebasePnv__ProviderUrl`, `App__FirebasePnv__ProjectNumber` and the bearer secret
+`App__FirebasePnv__ProviderToken` on command-server. The adapter contract is POST `/intent` with
+`{nonce}` returning `{digital_credential_payload}` (a JSON string), then POST `/exchange` with
+`{nonce, google_token}` returning `{token}` (Firebase JWT). The server checks the signature against
+Google's JWKS, project, expiry, nonce, phone and test-number flag. Each step consumes a five-minute
+Redis state bound to the permanent key. Without configuration the RPC returns `FIREBASE_PNV_UNAVAILABLE`.
+Verify that the deployed session-server admits all three anonymous auth RPCs before enabling the flow.
+
 ## MongoDB
 
 | Collection | Purpose | Key fields |
@@ -1986,6 +2011,8 @@ Rules:
 
 Spec: https://corefork.telegram.org/api/subscriptions. Collection `star-subscriptions` (`StarsSubscriptionService`):
 - Ids: channel `{userId}-{channelId}` (one per channel); bot `{userId}-{botId}-{chargeId}` — every paid subscription invoice starts its own subscription.
+- Bot subscriptions snapshot the original `InvoicePayload` bytes at checkout. On older subscriptions, both notifications and renewals look up the bot's original sale by charge and buyer (excluding refunds), then the bot's own invoice by slug. If neither exists, renewal stops before debiting the user and logs the missing payload.
+- A user cancellation, reactivation or the first insufficient balance per billing period sends `updateBotStarsSubscription` via `BotUpdatesSender` (qts and offline difference). Exactly one flag is set: `canceled`, `restored` or `payment_failed`. Repeated requests, already claimed renewals and channel subscriptions do not trigger this update.
 - `StarsSubscriptionRenewalService` (command-server, every minute): charges channel and bot subscriptions at `UntilDate`, retries for 3 days (`RenewalRetryWindow`), warns channel subscribers 3 days ahead (`ExpiringLeadTime`). A lapsed channel subscription (cancelled → at `UntilDate`, otherwise after the retry window) makes the subscriber leave the channel (not a ban; creator/admins stay).
 - Bot renewal (`IBotInvoicePaymentService.RenewSubscriptionAsync`) sends the bot `messageActionPaymentSentMe{recurring_used, subscription_until_date}`; the first payment carries `recurring_init`.
 - `missing_balance` / `subscriptions_missing_balance` / `STARS_SUBSCRIPTION_LOW_BALANCE` (appConfig + promoData) all come from `StarsSubscriptionService.GetShortfall`.

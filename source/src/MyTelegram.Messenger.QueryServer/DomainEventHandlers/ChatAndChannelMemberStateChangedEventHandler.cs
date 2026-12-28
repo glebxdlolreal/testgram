@@ -1,6 +1,7 @@
 ﻿namespace MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 
-public class ChatAndChannelMemberStateChangedEventHandler(IEventBus eventBus) :
+public class ChatAndChannelMemberStateChangedEventHandler(IEventBus eventBus,
+    MyTelegram.Messenger.Services.Bots.IWelcomeDelivery welcome) :
     ISubscribeSynchronousTo<ChannelAggregate, ChannelId, ChannelCreatedEvent>,
     ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberCreatedEvent>,
     //ISubscribeSynchronousTo<ChannelMemberAggregate, ChannelMemberId, ChannelMemberJoinedEvent>,
@@ -38,13 +39,14 @@ public class ChatAndChannelMemberStateChangedEventHandler(IEventBus eventBus) :
         //    [domainEvent.AggregateEvent.MemberUserId]));
     }
 
-    public Task HandleAsync(
+    public async Task HandleAsync(
         IDomainEvent<ChannelMemberAggregate, ChannelMemberId, ChannelMemberCreatedEvent> domainEvent,
         CancellationToken cancellationToken)
     {
-        return eventBus.PublishAsync(new ChannelMemberChangedEvent(domainEvent.AggregateEvent.ChannelId,
-            MemberStateChangeType.Add,
-            new[] { domainEvent.AggregateEvent.UserId }));
+        var member = domainEvent.AggregateEvent;
+        await eventBus.PublishAsync(new ChannelMemberChangedEvent(member.ChannelId,
+            MemberStateChangeType.Add, [member.UserId]));
+        await welcome.DeliverAsync(member.ChannelId, member.UserId);
     }
 
     //public Task HandleAsync(IDomainEvent<ChannelMemberAggregate, ChannelMemberId, ChannelMemberJoinedEvent> domainEvent,

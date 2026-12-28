@@ -22,6 +22,7 @@ public class ChatAdminRights
         true,
         true,
         true,
+        true,
         true
     );
 
@@ -56,7 +57,8 @@ public class ChatAdminRights
         bool editStories,
         bool deleteStories,
         bool manageDirectMessages,
-        bool manageRanks
+        bool manageRanks,
+        bool manageWelcomeMessages = false
     )
     {
         ChangeInfo = changeInfo;
@@ -76,6 +78,7 @@ public class ChatAdminRights
         DeleteStories = deleteStories;
         ManageDirectMessages = manageDirectMessages;
         ManageRanks = manageRanks;
+        ManageWelcomeMessages = manageWelcomeMessages;
 
         ComputeFlag();
     }
@@ -103,6 +106,7 @@ public class ChatAdminRights
     ///     See https://corefork.telegram.org/constructor/chatAdminRights
     /// </summary>
     public bool ManageRanks { get; set; }
+    public bool ManageWelcomeMessages { get; set; }
 
     public bool HasNoRights()
     {
@@ -122,7 +126,8 @@ public class ChatAdminRights
                !EditStories &&
                !DeleteStories &&
                !ManageDirectMessages &&
-               !ManageRanks
+               !ManageRanks &&
+               !ManageWelcomeMessages
             ;
     }
 
@@ -145,6 +150,7 @@ public class ChatAdminRights
         _flags[16] = DeleteStories;
         _flags[17] = ManageDirectMessages;
         _flags[18] = ManageRanks;
+        _flags[20] = ManageWelcomeMessages;
     }
 
     public BitArray GetFlags()
@@ -173,5 +179,6 @@ public class ChatAdminRights
         DeleteStories = _flags[16];
         ManageDirectMessages = _flags[17];
         ManageRanks = _flags[18];
+        ManageWelcomeMessages = _flags[20];
     }
 }

@@ -80,7 +80,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper peerHelper, IChannelAppService channelAppService, IMessageAppService messageAppService, IQueryProcessor queryProcessor, IMongoDatabase mongoDatabase, IObjectMessageSender objectMessageSender, IMessageEncryptionHelper messageEncryptionHelper, IBlockCacheAppService blockCacheAppService, IPrivacyAppService privacyAppService, IUserAppService userAppService, IMessageEffectAppService messageEffectAppService, ITopPeerUsageRecorder topPeerUsageRecorder, MyTelegram.Messenger.Services.Bots.IBotBroadcastLimiter botBroadcastLimiter, IPrivateChatNoForwardsService privateChatNoForwardsService, IBoostService boostService, ISlowModeTracker? slowModeTracker = null, IChannelAccessGuard? channelAccessGuard = null, IAppConfigHelper? appConfigHelper = null,
     IForwardedReplyMarkupProvider? forwardedReplyMarkupProvider = null,
-    IPaidMessagesPolicyService? paidMessagesPolicyService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
+    IPaidMessagesPolicyService? paidMessagesPolicyService = null,
+    Services.Bots.IEphemeralForwardSource? ephemeral = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestForwardMessages, MyTelegram.Schema.IUpdates>
 {
     private const int MaxForwardCount = 100;
 
@@ -283,7 +284,10 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
         // can reject the whole request, and doing that after stars have been deducted would
         // leave the sender paying for a forward that never happened.
         var ownerPeerId = fromPeer.PeerType is PeerType.User or PeerType.Self ? input.UserId : fromPeer.PeerId;
-        var messagesToCheck = await queryProcessor.ProcessAsync(new GetMessagesQuery(
+        if (obj.FromEphemeral && ephemeral == null) RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
+        var messagesToCheck = obj.FromEphemeral
+            ? await ephemeral!.GetAsync(input, obj.FromPeer, obj.Id.ToList())
+            : await queryProcessor.ProcessAsync(new GetMessagesQuery(
             ownerPeerId,
             MessageType.Unknown,
             null,
@@ -340,7 +344,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             .GroupBy(p => p.GroupedId!.Value)
             .Where(g => g.Count() > 1)
             .ToDictionary(g => g.Key, _ => Random.Shared.NextInt64(1, long.MaxValue));
-        var useSendPipeline = isMonoforum || obj.ScheduleDate.HasValue || obj.QuickReplyShortcut != null ||
+        var useSendPipeline = obj.FromEphemeral || isMonoforum || obj.ScheduleDate.HasValue || obj.QuickReplyShortcut != null ||
             (topMsgId.HasValue && toPeer.PeerType != PeerType.Channel);
         if (useSendPipeline && messagesToCheck.Any(m => m.MessageType == MessageType.Poll || m.Media2 is TMessageMediaPoll))
             RpcErrors.RpcErrors403.ChatSendPollForbidden.ThrowRpcError();
@@ -454,7 +458,9 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 selfUserId: input.UserId,
                 fromPeer: fromPeer,
                 toPeer: toPeer,
-                originalToPeer: new Peer(sourceMessage.ToPeerType, sourceMessage.ToPeerId),
+                // The ephemeral id is not a post id in the source channel.
+                originalToPeer: obj.FromEphemeral && sourceMessage.SenderUserId > 0 ? sourceMessage.SenderUserId.ToUserPeer() :
+                    new Peer(sourceMessage.ToPeerType, sourceMessage.ToPeerId),
                 originalSenderPeer: peerHelper.GetPeer(sourceMessage.SenderPeerId),
                 originalSenderUserId: sourceMessage.SenderUserId,
                 originalMessageId: sourceMessageId,
@@ -464,7 +470,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 originalSendAs: sourceMessage.SendAs,
                 originalFwdHeader: sourceMessage.FwdHeader,
                 forwardFromLinkedChannel: false,
-                dropAuthor: obj.DropAuthor,
+                dropAuthor: obj.DropAuthor || (obj.FromEphemeral && sourceMessage.SenderUserId == 0),
                 requestedSendAs: isMonoforum ? null : sendAs,
                 hiddenAuthorNames: fromNames);
 

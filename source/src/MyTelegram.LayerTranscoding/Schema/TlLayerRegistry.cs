@@ -96,6 +96,13 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
         map[228] = [.. map[228].Where(i => _allDefs[i].ConstructorId != 0x5b1ccb28),
             .. Enumerable.Range(first, release228.Length)];
 
+        // Android 12.10.4 (7099) removed the preview passkey credential and
+        // shipped a numeric webview-result RPC omitted by the archived snapshot.
+        var webViewResult = TlSchemaParser.ParseTaggedLine(
+            "F|messages.setWebViewResult#e41cd11d query_id:long result:InputBotInlineResult = Bool;");
+        map[229] = [.. map[229].Where(i => _allDefs[i].ConstructorId != 0x5b1ccb28), _allDefs.Length];
+        _allDefs = [.. _allDefs, webViewResult];
+
         _layerDefIndices = map.ToFrozenDictionary();
         _sortedLayers = map.Keys.OrderBy(k => k).ToArray();
         _canonicalExtras = bundle.CanonicalExtras ?? [];

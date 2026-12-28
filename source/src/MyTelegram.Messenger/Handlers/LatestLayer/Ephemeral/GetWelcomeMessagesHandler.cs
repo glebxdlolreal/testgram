@@ -1,22 +1,12 @@
-
+using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Schema.Ephemeral;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetWelcomeMessagesHandler : RpcResultObjectHandler<MyTelegram.Schema.Ephemeral.RequestGetWelcomeMessages, MyTelegram.Schema.Ephemeral.IWelcomeMessages>
+/// <summary>See https://core.telegram.org/method/ephemeral.getWelcomeMessages</summary>
+internal sealed class GetWelcomeMessagesHandler(EphemeralService service)
+    : RpcResultObjectHandler<RequestGetWelcomeMessages, IWelcomeMessages>
 {
-    protected override Task<MyTelegram.Schema.Ephemeral.IWelcomeMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Ephemeral.RequestGetWelcomeMessages obj)
-    {
-        return Task.FromResult<IWelcomeMessages>(new TWelcomeMessages
-        {
-            Messages = []
-        });
-    }
+    protected override Task<IWelcomeMessages> HandleCoreAsync(IRequestInput input, RequestGetWelcomeMessages obj) =>
+        service.GetWelcomeAsync(input, obj);
 }
-

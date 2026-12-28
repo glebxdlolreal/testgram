@@ -119,6 +119,13 @@ public class GroupBotCommandsTests
                 values[key] = value;
                 return true;
             });
+        var transaction = new Mock<ITransaction>();
+        cache.Setup(d => d.CreateTransaction(It.IsAny<object?>())).Returns(transaction.Object);
+        transaction.Setup(t => t.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(),
+            It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()))
+            .Returns((RedisKey key, RedisValue value, TimeSpan? ttl, bool keep, When when, CommandFlags flags) =>
+                cache.Object.StringSetAsync(key, value, ttl, keep, when, flags));
+        transaction.Setup(t => t.ExecuteAsync(It.IsAny<CommandFlags>())).ReturnsAsync(true);
         long sequence = 0;
         cache.Setup(d => d.StringIncrementAsync(It.IsAny<RedisKey>(), It.IsAny<long>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync(() => ++sequence);
@@ -235,6 +242,7 @@ public class GroupBotCommandsTests
         var stale = await store.ReadAsync(new Peer(PeerType.Channel, chat), message.Id, bot, user);
         var edit = new Schema.Ephemeral.RequestEditMessage { Peer = peer, ReceiverId = receiver, Id = message.Id, Message = "edited" };
         await Assert.ThrowsAsync<RpcException>(() => service.EditAsync(stranger, edit));
+        edit.Peer = null;
         await service.EditAsync(writer, edit);
         Assert.InRange((await redis.GetDatabase().KeyTimeToLiveAsync(stale.Key))!.Value.TotalSeconds, 1, 900);
         await Assert.ThrowsAsync<RpcException>(() => store.ChangeAsync(chat, stale, true));
@@ -250,6 +258,7 @@ public class GroupBotCommandsTests
         Assert.Equal(bot, saved["author_id"].ToInt64());
         var delete = new Schema.Ephemeral.RequestDeleteMessage { Peer = peer, ReceiverId = receiver, Id = message.Id };
         await Assert.ThrowsAsync<RpcException>(() => service.DeleteAsync(reader, delete));
+        delete.Peer = null;
         await service.DeleteAsync(writer, delete);
         await Assert.ThrowsAsync<RpcException>(() => service.EditAsync(writer, edit));
         Assert.Equal(4, sender.Pushed.Count);
@@ -283,6 +292,13 @@ public class GroupBotCommandsTests
         cache.Setup(d => d.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(),
                 It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()))
             .Callback<RedisKey, RedisValue, TimeSpan?, bool, When, CommandFlags>((key, value, _, _, _, _) => values[key] = value).ReturnsAsync(true);
+        var transaction = new Mock<ITransaction>();
+        cache.Setup(d => d.CreateTransaction(It.IsAny<object?>())).Returns(transaction.Object);
+        transaction.Setup(t => t.StringSetAsync(It.IsAny<RedisKey>(), It.IsAny<RedisValue>(), It.IsAny<TimeSpan?>(),
+            It.IsAny<bool>(), It.IsAny<When>(), It.IsAny<CommandFlags>()))
+            .Returns((RedisKey key, RedisValue value, TimeSpan? ttl, bool keep, When when, CommandFlags flags) =>
+                cache.Object.StringSetAsync(key, value, ttl, keep, when, flags));
+        transaction.Setup(t => t.ExecuteAsync(It.IsAny<CommandFlags>())).ReturnsAsync(true);
         long sequence = 0;
         cache.Setup(d => d.StringIncrementAsync(It.IsAny<RedisKey>(), It.IsAny<long>(), It.IsAny<CommandFlags>()))
             .ReturnsAsync(() => ++sequence);

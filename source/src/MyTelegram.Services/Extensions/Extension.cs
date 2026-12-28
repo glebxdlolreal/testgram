@@ -59,6 +59,7 @@ public static class Extension
             EditStories = source.EditStories,
             DeleteStories = source.DeleteStories,
             ManageDirectMessages = source.ManageDirectMessages,
+            ManageWelcomeMessages = source.ManageWelcomeMessages,
             ManageRanks = source.ManageRanks
         };
     }

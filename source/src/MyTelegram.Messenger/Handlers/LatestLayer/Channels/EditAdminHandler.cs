@@ -136,7 +136,8 @@ internal sealed class EditAdminHandler(
                     return false;
                 }
 
-                if (obj.AdminRights.ManageRanks && !p.ManageRanks)
+                if (obj.AdminRights.ManageRanks && !p.ManageRanks ||
+                    obj.AdminRights is TChatAdminRights { ManageWelcomeMessages: true } && !p.ManageWelcomeMessages)
                 {
                     return false;
                 }

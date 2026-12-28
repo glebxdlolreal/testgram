@@ -26,7 +26,7 @@ internal sealed class GetFullChatHandler(
     IPeerTranslationSettingsStore peerTranslationSettings,
     IPinnedMessageResolver pinnedMessageResolver,
     IChatThemeService chatThemeService,
-    GroupBotCommands groupBotCommands)
+    GroupBotCommands groupBotCommands, EphemeralService ephemeral)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetFullChat, MyTelegram.Schema.Messages.IChatFull>
 {
     protected override async Task<MyTelegram.Schema.Messages.IChatFull> HandleCoreAsync(IRequestInput input, RequestGetFullChat obj)
@@ -103,6 +103,10 @@ internal sealed class GetFullChatHandler(
                 }
             }
 
+            if (chatFull.FullChat is TChannelFull channelInfo)
+                channelInfo.HasWelcomeMessages = await ephemeral.HasWelcomeAsync(obj.ChatId);
+            else if (chatFull.FullChat is MyTelegram.Schema.TChatFull chatInfo)
+                chatInfo.HasWelcomeMessages = await ephemeral.HasWelcomeAsync(obj.ChatId);
             return chatFull;
         }
 

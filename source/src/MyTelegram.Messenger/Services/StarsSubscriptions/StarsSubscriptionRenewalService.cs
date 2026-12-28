@@ -148,8 +148,8 @@ public class StarsSubscriptionRenewalService(
             return;
         }
 
-        var renewed = await botInvoicePaymentService.RenewSubscriptionAsync(subscription);
-        if (renewed == null)
+        var result = await botInvoicePaymentService.RenewSubscriptionAsync(subscription);
+        if (result == BotRenewalResult.InsufficientBalance)
         {
             // Retried on every pass of the retry window; logged once per period.
             if (subscription.RenewalFailedUntilDate != subscription.UntilDate)

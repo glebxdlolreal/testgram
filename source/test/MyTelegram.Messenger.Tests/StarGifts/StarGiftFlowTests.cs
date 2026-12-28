@@ -477,7 +477,13 @@ public class StarGiftFlowTests
         await StarsBalanceHelper.AddBalanceAsync(db, Buyer, 500);
         var checkout = new StarGiftCheckout(db, null!, Service(db), null!);
         var invoice = new TInputInvoiceStarGiftResale { Slug = "Lake-1", ToId = new TInputPeerSelf() };
-        var buyer = Mock.Of<IRequestInput>(i => i.UserId == Buyer);
+        var buyer = Mock.Of<IRequestInput>(i => i.UserId == Buyer && i.Layer == 229);
+        invoice.Message = new TTextWithEntities { Text = new string('x', 129), Entities = [] };
+        var tooLong = await StarGiftPaymentForms.IssueAsync(db, Buyer, invoice, 250);
+        (await Should.ThrowAsync<RpcException>(() => checkout.PayAsync(buyer, tooLong, invoice)))
+            .RpcError.Message.ShouldBe("MESSAGE_TOO_LONG");
+        (await StarsBalanceHelper.GetBalanceAsync(db, Buyer)).ShouldBe(500);
+        invoice.Message = new TTextWithEntities { Text = "Gift", Entities = [new TMessageEntityBold { Length = 4 }] };
         var wrongCurrency = await StarGiftPaymentForms.IssueAsync(db, Buyer, invoice, 250, "TON");
         await Should.ThrowAsync<RpcException>(() => checkout.PayAsync(buyer, wrongCurrency, invoice));
         var id = await StarGiftPaymentForms.IssueAsync(db, Buyer, invoice, 250);
@@ -489,6 +495,10 @@ public class StarGiftFlowTests
         tx.Count.ShouldBe(2);
         tx[0]["TransactionId"].ShouldBe(tx[1]["TransactionId"]);
         (await Uniques(db).Find(_ => true).SingleAsync()).OwnerUserId.ShouldBe(Buyer);
+        var delivery = await Saved(db).Find(_ => true).SingleAsync();
+        delivery.NameHidden.ShouldBeTrue();
+        delivery.MessageText.ShouldBe("Gift");
+        delivery.MessageEntities!.ShouldHaveSingleItem().ShouldBeOfType<TMessageEntityBold>().Length.ShouldBe(4);
     }
 
     [RequiresMongoDbTheory]

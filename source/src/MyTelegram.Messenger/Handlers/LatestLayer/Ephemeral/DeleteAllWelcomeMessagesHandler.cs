@@ -1,17 +1,12 @@
+using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Schema.Ephemeral;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class DeleteAllWelcomeMessagesHandler : RpcResultObjectHandler<MyTelegram.Schema.Ephemeral.RequestDeleteAllWelcomeMessages, IBool>, IObjectHandler
+/// <summary>See https://core.telegram.org/method/ephemeral.deleteAllWelcomeMessages</summary>
+internal sealed class DeleteAllWelcomeMessagesHandler(EphemeralService service)
+    : RpcResultObjectHandler<RequestDeleteAllWelcomeMessages, IBool>
 {
-    protected override Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Ephemeral.RequestDeleteAllWelcomeMessages obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<IBool> HandleCoreAsync(IRequestInput input, RequestDeleteAllWelcomeMessages obj) =>
+        service.DeleteWelcomeAsync(input, obj.Peer, null);
 }
-
