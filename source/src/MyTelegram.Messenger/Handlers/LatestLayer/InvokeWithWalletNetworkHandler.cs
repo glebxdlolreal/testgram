@@ -1,6 +1,4 @@
 using MyTelegram.Messenger.Services.Wallets;
-using Toncenter = MyTelegram.Schema.Toncenter;
-using Wallet = MyTelegram.Schema.Wallet;
 
 namespace MyTelegram.Messenger.Handlers;
 
@@ -9,9 +7,7 @@ internal sealed class InvokeWithWalletNetworkHandler(IHandlerHelper handlers, IA
 {
     protected override Task<IObject> HandleCoreAsync(IRequestInput input, RequestInvokeWithWalletNetwork request)
     {
-        var ns = request.Query.GetType().Namespace;
-        if (request.Network is not (-239 or -3) || request.Query is IHasSubQuery ||
-            (ns != typeof(Wallet.RequestGetState).Namespace && ns != typeof(Toncenter.RequestGetStreamingUrl).Namespace))
+        if (request.Network is not (-239 or -3) || !WalletNetwork.AllowsRequest(request.Query.GetType()))
             RpcErrors.RpcErrors400.InputConstructorInvalid.ThrowRpcError();
         if (request.Network == -3)
             return SubQueryExecutor.ExecuteInnerAsync(handlers, input, request.Query);

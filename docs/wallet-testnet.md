@@ -102,9 +102,13 @@ existing endpoint, vaults and data. Mainnet uses the WalletTg subwallet ID
 the testnet migration.
 
 Keep `TESTGRAM_WALLET_MAINNET_ENABLED=false` until both messenger services run
-the same code, the session server forwards `testgram.invokeWithWalletNetwork`
-(`0x6edfb126`), and an authenticated client can read wallet state separately
-in each network. After those checks, set the variable on both messengers and
+the same code. The installed session server rejects private TL constructors,
+so Android carries mainnet wallet requests through `toncenter.performApiRequest`
+with POST and the reserved endpoint `/testgram/wallet/mainnet/v1`. The payload
+and returned `dataJSON.data` carry base64 TL; messenger handles the endpoint
+locally, using the original authenticated input and wallet policies. Ordinary
+TON Center calls still use the configured chain proxy. Enable the flag on
+both messengers, check authenticated state requests in each network, and
 verify `wallet_mainnet_available=true` with `help.getAppConfig(hash=0)`. Existing
 clients without the network wrapper continue to call testnet. Mainnet and
 testnet deposits, balances, history, backups and transfer confirmations are
