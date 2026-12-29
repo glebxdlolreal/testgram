@@ -23,6 +23,7 @@ public static class MyTelegramMessengerServerExtensions
 {
     public static IServiceCollection AddMyTelegramMessengerServices(this IServiceCollection services)
     {
+        SerializerObjectMappings.CreateConstructIdToTypeMappingsFromAssembly(typeof(MyTelegram.Messenger.Services.Wallets.RequestInvokeWithWalletNetwork).Assembly);
         services.RegisterMongoDbSerializer();
         services.RegisterServices();
         services.AddMyTelegramHandlerServices();

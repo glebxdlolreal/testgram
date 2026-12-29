@@ -152,6 +152,8 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<MessageAutoDeleteService>();
     services.AddHostedService<EmojiStatusExpirationService>();
     services.AddHostedService<FragmentCollectibleAssignmentService>();
+    services.AddHostedService<MyTelegram.Messenger.Services.Wallets.WalletMigration>();
+    services.AddHostedService<MyTelegram.Messenger.Services.Wallets.WalletConfirmations>();
     services.AddHostedService<MyTelegram.Messenger.Services.PeerBadges.PeerBadgeAssignmentService>();
     services.AddHostedService<MessageQueueDataProcessorBackgroundService<IDomainEvent>>();
     services.AddHostedService<QueuedCommandExecutorBackgroundService<DeviceAggregate, DeviceId>>();

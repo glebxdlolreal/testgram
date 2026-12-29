@@ -16,7 +16,7 @@ public partial class AppConfigHelper
         foreach (var key in new[] { "premium_purchase_blocked", "stars_purchase_blocked", "stargifts_blocked",
                      "widgets_disabled", "web_widgets_disabled", "stars_spend_topup_invoice_disabled" })
             defaults[key] = new TJsonBool { Value = true };
-        foreach (var key in new[] { "wallet_available", "wallet_staking", "upload_markup_video", "bot_invites_enabled", "summarize_enabled",
+        foreach (var key in new[] { "wallet_available", "wallet_mainnet_available", "wallet_staking", "upload_markup_video", "bot_invites_enabled", "summarize_enabled",
                      "channel_revenue_withdrawal_enabled", "giveaway_gifts_purchase_available", "stars_gifts_enabled",
                      "stars_paid_messages_available", "stars_paid_reactions_available", "starref_program_allowed",
                      "starref_connect_allowed", "stargifts_fragment_resale_enabled", "stargifts_fixed_sale_enabled",

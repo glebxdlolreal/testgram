@@ -130,7 +130,7 @@ public class DefaultDataProcessor<TData>(
                 sw.Elapsed.TotalMilliseconds
             );
 
-            if (logger.IsEnabled(LogLevel.Debug))
+            if (logger.IsEnabled(LogLevel.Debug) && !SensitiveRpc.ContainsSecrets(data))
             {
                 logger.LogDebug(
                     "User {UserId} {Handler} {DeviceType}[{Layer}] {ElapsedMs}ms. [{@Input}] Request data: {@Request}, Response: {@Response}",

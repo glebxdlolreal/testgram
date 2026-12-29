@@ -28,19 +28,21 @@ internal sealed class UpdatePasswordSettingsHandler(
         await freshnessChecker.EnsureMatureAsync(input);
         var currentPassword = await twoFactorService.GetPasswordAsync(input.UserId);
 
-        // Verify current password if set
-        if (obj.Password is TInputCheckPasswordSRP srp)
+        if (currentPassword != null || obj.Password is TInputCheckPasswordSRP)
+            await twoFactorService.RequireValidSrpAsync(input.UserId, obj.Password);
+
+        if (obj.NewSettings is not TPasswordInputSettings settings)
         {
-            var ok = await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
-            if (!ok) RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
-        else if (currentPassword != null)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
+            RpcErrors.RpcErrors400.NewSettingsInvalid.ThrowRpcError();
+            return null!;
         }
 
-        var settings = obj.NewSettings as TPasswordInputSettings;
-        if (settings == null) return new TBoolTrue();
+        // Reject inconsistent settings before changing the password or deleting Passport data.
+        if ((settings.Flags & 2) != 0 && settings.Email is { Length: > 0 } email && !IsValidEmail(email))
+            RpcErrors.RpcErrors400.EmailInvalid.ThrowRpcError();
+        if (settings.NewSecureSettings is TSecureSecretSettings { SecureSecret.Length: > 0 } secure &&
+            secure.SecureAlgo is not TSecurePasswordKdfAlgoPBKDF2HMACSHA512iter100000)
+            RpcErrors.RpcErrors400.NewSaltInvalid.ThrowRpcError();
 
         // new_algo / new_password_hash / hint all sit behind flag 0. Without this guard a call that only
         // carries new_secure_settings - which is exactly what Telegram Passport setup sends, see
@@ -49,7 +51,9 @@ internal sealed class UpdatePasswordSettingsHandler(
         if ((settings.Flags & 1) != 0)
         {
             if (settings.NewAlgo is TPasswordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo
-                && settings.NewPasswordHash is { Length: > 0 })
+                && algo.G == SrpConstants.G && algo.P.Span.SequenceEqual(SrpConstants.P2048)
+                && algo.Salt1.Length > 0 && algo.Salt2.Length > 0
+                && settings.NewPasswordHash is { Length: 256 } && settings.Hint != null)
             {
                 // Set new password
                 await twoFactorService.SetPasswordAsync(
@@ -59,7 +63,7 @@ internal sealed class UpdatePasswordSettingsHandler(
                     settings.NewPasswordHash,
                     settings.Hint);
             }
-            else
+            else if (settings.NewPasswordHash is { Length: 0 })
             {
                 if (currentPassword == null)
                 {
@@ -76,6 +80,10 @@ internal sealed class UpdatePasswordSettingsHandler(
                 await passportErrorStore.ClearAllAsync(input.UserId);
                 await passportVerificationStore.ClearAsync(input.UserId);
             }
+            else
+            {
+                RpcErrors.RpcErrors400.NewSettingsInvalid.ThrowRpcError();
+            }
         }
 
         if (settings.NewSecureSettings is TSecureSecretSettings secureSettings)
@@ -89,15 +97,7 @@ internal sealed class UpdatePasswordSettingsHandler(
             }
             else
             {
-                if (secureSettings.SecureAlgo is not TSecurePasswordKdfAlgoPBKDF2HMACSHA512iter100000 secureAlgo)
-                {
-                    // Only the current algorithm is accepted: storing a secret under a legacy KDF would
-                    // hand it back to clients that must then re-encrypt it, which is what this call was
-                    // supposed to do in the first place.
-                    RpcErrors.RpcErrors400.NewSaltInvalid.ThrowRpcError();
-                    return null!;
-                }
-
+                var secureAlgo = (TSecurePasswordKdfAlgoPBKDF2HMACSHA512iter100000)secureSettings.SecureAlgo;
                 await twoFactorService.SetSecureSettingsAsync(input.UserId,
                     secureAlgo.Salt.ToArray(),
                     secureSettings.SecureSecret.ToArray(),
@@ -112,11 +112,6 @@ internal sealed class UpdatePasswordSettingsHandler(
                 // Passing an empty string with flag bit 1 explicitly clears the recovery email.
                 await twoFactorService.ClearRecoveryEmailAsync(input.UserId);
                 return new TBoolTrue();
-            }
-
-            if (!IsValidEmail(settings.Email))
-            {
-                RpcErrors.RpcErrors400.EmailInvalid.ThrowRpcError();
             }
 
             var codeString = twoFactorService.GenerateNumericCode();

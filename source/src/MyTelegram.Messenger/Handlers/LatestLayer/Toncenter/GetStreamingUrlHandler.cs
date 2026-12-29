@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Toncenter;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-internal sealed class GetStreamingUrlHandler : RpcResultObjectHandler<MyTelegram.Schema.Toncenter.RequestGetStreamingUrl, MyTelegram.Schema.Toncenter.IStreamingUrl>
+/// <summary>See https://core.telegram.org/method/toncenter.getStreamingUrl</summary>
+internal sealed class GetStreamingUrlHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Toncenter.RequestGetStreamingUrl, Schema.Toncenter.IStreamingUrl>
 {
-    protected override Task<MyTelegram.Schema.Toncenter.IStreamingUrl> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Toncenter.RequestGetStreamingUrl obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Toncenter.IStreamingUrl> HandleCoreAsync(IRequestInput input, Schema.Toncenter.RequestGetStreamingUrl obj) =>
+        wallets.GetStreamingUrl(input, obj);
 }
-

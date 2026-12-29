@@ -21,7 +21,7 @@ public interface IUrlAuthService
         string? inAppOrigin = null);
 
     Task<IUrlAuthResult> AcceptAsync(IRequestInput input, IInputPeer? peer, int? msgId, int? buttonId, string? url,
-        bool writeAllowed, bool sharePhoneNumber = false, string? matchCode = null);
+        bool writeAllowed, bool sharePhoneNumber = false, string? matchCode = null, IInputTonConnectOauthSession? grant = null);
 
     Task<bool> CheckMatchCodeAsync(IRequestInput input, string url, string matchCode);
 
@@ -37,7 +37,8 @@ public class UrlAuthService(
     IUserConverterService userConverterService,
     IBotWriteAccessService botWriteAccessService,
     IEventBus eventBus,
-    IWebAuthorizationStore? webAuthorizationStore = null) : IUrlAuthService, ITransientDependency
+    IWebAuthorizationStore? webAuthorizationStore = null,
+    Wallets.WalletService? wallets = null) : IUrlAuthService, ITransientDependency
 {
     public const string OAuthSessionCollection = "oauth_url_auth_sessions";
     private const string ButtonCollection = "bot-url-auth-buttons";
@@ -158,7 +159,7 @@ public class UrlAuthService(
     }
 
     public async Task<IUrlAuthResult> AcceptAsync(IRequestInput input, IInputPeer? peer, int? msgId, int? buttonId,
-        string? url, bool writeAllowed, bool sharePhoneNumber = false, string? matchCode = null)
+        string? url, bool writeAllowed, bool sharePhoneNumber = false, string? matchCode = null, IInputTonConnectOauthSession? grant = null)
     {
         if (peer == null && !string.IsNullOrEmpty(url))
         {
@@ -170,12 +171,14 @@ public class UrlAuthService(
 
             if (oauthKind == OAuthLinkKind.Valid)
             {
-                return await AcceptOAuthAsync(input, token, writeAllowed, sharePhoneNumber, matchCode);
+                return await AcceptOAuthAsync(input, token, writeAllowed, sharePhoneNumber, matchCode, grant);
             }
 
+            if (grant != null) RpcErrors.RpcErrors400.UrlInvalid.ThrowRpcError();
             return new TUrlAuthResultDefault();
         }
 
+        if (grant != null) RpcErrors.RpcErrors400.UrlInvalid.ThrowRpcError();
         var target = await ResolveButtonAsync(input, peer, msgId, buttonId);
         if (target == null)
         {
@@ -322,6 +325,19 @@ public class UrlAuthService(
         var region = TryGetString(session!, "region");
         var hasDeviceInfo = browser != null || platform != null || ip != null || region != null;
 
+        var requestWallet = TryGetBool(session!, "request_wallet");
+        var clientId = TryGetString(session!, "tc_client_id");
+        long? sessionId = null;
+        if (requestWallet)
+        {
+            if (wallets == null || clientId == null) RpcErrors.RpcErrors400.UrlInvalid.ThrowRpcError();
+            sessionId = await wallets!.BeginOAuth(input, clientId!, domain);
+            var saved = await mongoDatabase.GetCollection<BsonDocument>(OAuthSessionCollection).UpdateOneAsync(
+                TokenFilter(token) & PendingStatusFilter(),
+                Builders<BsonDocument>.Update.Set("tc_session_id", sessionId.Value));
+            if (saved.MatchedCount == 0) WebEventsExtraRpcErrors.UrlExpired.ThrowRpcError();
+        }
+
         var matchCodesList = TryGetStringList(session!, "match_codes");
         TVector<string>? matchCodes = matchCodesList is { Count: > 0 }
             ? new TVector<string>(matchCodesList)
@@ -333,6 +349,9 @@ public class UrlAuthService(
             Domain = domain,
             RequestWriteAccess = requestWriteAccess,
             RequestPhoneNumber = requestPhoneNumber,
+            RequestWallet = requestWallet,
+            TcSessionId = sessionId,
+            TcClientId = requestWallet ? clientId : null,
             MatchCodesFirst = matchCodesFirst && matchCodes != null,
             IsApp = isApp,
             Browser = hasDeviceInfo ? (browser ?? string.Empty) : null,
@@ -346,7 +365,7 @@ public class UrlAuthService(
     }
 
     private async Task<IUrlAuthResult> AcceptOAuthAsync(IRequestInput input, string token, bool writeAllowed,
-        bool sharePhoneNumber, string? matchCode)
+        bool sharePhoneNumber, string? matchCode, IInputTonConnectOauthSession? grant)
     {
         var session = await LoadPendingOAuthSessionAsync(token);
         if (session == null)
@@ -392,6 +411,10 @@ public class UrlAuthService(
         var domain = TryGetString(session!, "domain") ?? string.Empty;
         var redirectUrl = TryGetString(session!, "redirect_url");
 
+        var requestWallet = TryGetBool(session!, "request_wallet");
+        if (requestWallet != (grant != null) || (requestWallet && wallets == null))
+            RpcErrors.RpcErrors400.UrlInvalid.ThrowRpcError();
+
         var grantedWrite = writeAllowed && requestWriteAccess;
         var sharedPhone = sharePhoneNumber && requestPhoneNumber;
 
@@ -407,7 +430,33 @@ public class UrlAuthService(
             TokenFilter(token),
             PendingStatusFilter());
 
+        if (requestWallet)
+        {
+            // Reserve this login before releasing the encrypted connect event to the dApp.
+            var sessionId = TryGetInt64(session!, "tc_session_id");
+            var clientId = TryGetString(session!, "tc_client_id");
+            if (sessionId == null || clientId == null) RpcErrors.RpcErrors400.UrlInvalid.ThrowRpcError();
+            var filter = Builders<BsonDocument>.Filter;
+            var reservation = Guid.NewGuid().ToString("N");
+            var reserved = await collection.UpdateOneAsync(atomicFilter & filter.Eq("tc_session_id", sessionId) &
+                filter.Eq("tc_client_id", clientId), Builders<BsonDocument>.Update
+                .Set("status", "connecting").Set("tc_reservation", reservation));
+            if (reserved.ModifiedCount != 1) WebEventsExtraRpcErrors.UrlExpired.ThrowRpcError();
+            atomicFilter = TokenFilter(token) & filter.Eq("status", "connecting") & filter.Eq("tc_reservation", reservation);
+            try
+            {
+                await wallets!.AcceptOAuth(input, botId.Value, domain, clientId!, sessionId, grant);
+            }
+            catch
+            {
+                await collection.UpdateOneAsync(atomicFilter, Builders<BsonDocument>.Update
+                    .Set("status", "pending").Unset("tc_reservation"));
+                throw;
+            }
+        }
+
         var update = Builders<BsonDocument>.Update
+            .Unset("tc_reservation")
             .Set("status", "accepted")
             .Set("accepted_by_user_id", input.UserId)
             .Set("accepted_at", DateTime.UtcNow)

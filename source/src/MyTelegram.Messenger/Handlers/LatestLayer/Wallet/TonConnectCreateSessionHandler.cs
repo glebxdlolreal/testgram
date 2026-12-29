@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class TonConnectCreateSessionHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestTonConnectCreateSession, MyTelegram.Schema.ITonConnectSession>
+/// <summary>See https://core.telegram.org/method/wallet.tonConnectCreateSession</summary>
+internal sealed class TonConnectCreateSessionHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestTonConnectCreateSession, Schema.ITonConnectSession>
 {
-    protected override Task<MyTelegram.Schema.ITonConnectSession> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestTonConnectCreateSession obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.ITonConnectSession> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestTonConnectCreateSession obj) =>
+        wallets.TonConnectCreateSession(input, obj);
 }
-

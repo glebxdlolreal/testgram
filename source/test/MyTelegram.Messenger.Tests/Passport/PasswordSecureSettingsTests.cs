@@ -78,12 +78,36 @@ public class PasswordSecureSettingsTests
     }
 
     [Fact]
+    public async Task Invalid_replacement_neither_disables_two_factor_nor_deletes_passport()
+    {
+        var service = CreateTwoFactorService();
+        service.Setup(p => p.GetPasswordAsync(UserId)).ReturnsAsync(new UserPasswordDocument { Id = UserId });
+        service.Setup(p => p.GetUserIdBySrpIdAsync(7)).ReturnsAsync(UserId);
+        service.Setup(p => p.VerifySrpAsync(UserId, 7, It.IsAny<byte[]>(), It.IsAny<byte[]>())).ReturnsAsync(true);
+        var store = new Mock<IPassportValueStore>();
+        var request = new RequestUpdatePasswordSettings
+        {
+            Password = new TInputCheckPasswordSRP { SrpId = 7, A = new byte[256], M1 = new byte[32] },
+            NewSettings = new TPasswordInputSettings
+            {
+                Flags = 1, NewAlgo = new TPasswordKdfAlgoUnknown(), NewPasswordHash = new byte[256], Hint = ""
+            }
+        };
+        var error = await Should.ThrowAsync<RpcException>(() =>
+            HandlerInvoker.InvokeAsync(CreateHandler(service, store), request, UserId));
+        error.RpcError.Message.ShouldBe("NEW_SETTINGS_INVALID");
+        service.Verify(p => p.RemovePasswordAsync(It.IsAny<long>()), Times.Never);
+        store.Verify(p => p.DeleteAllAsync(It.IsAny<long>()), Times.Never);
+    }
+
+    [Fact]
     public async Task Disabling_the_password_destroys_the_passport_data()
     {
         // "If the password is disabled, all Telegram Passport data is lost."
         var twoFactor = CreateTwoFactorService();
         twoFactor.Setup(p => p.GetPasswordAsync(It.IsAny<long>()))
             .ReturnsAsync(new UserPasswordDocument { Id = UserId });
+        twoFactor.Setup(p => p.GetUserIdBySrpIdAsync(1)).ReturnsAsync(UserId);
         twoFactor.Setup(p => p.VerifySrpAsync(It.IsAny<long>(), It.IsAny<long>(), It.IsAny<byte[]>(),
             It.IsAny<byte[]>())).ReturnsAsync(true);
 

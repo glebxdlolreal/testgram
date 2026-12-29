@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class TonConnectGetPendingHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestTonConnectGetPending, MyTelegram.Schema.Wallet.ITonConnectPending>
+/// <summary>See https://core.telegram.org/method/wallet.tonConnectGetPending</summary>
+internal sealed class TonConnectGetPendingHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestTonConnectGetPending, Schema.Wallet.ITonConnectPending>
 {
-    protected override Task<MyTelegram.Schema.Wallet.ITonConnectPending> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestTonConnectGetPending obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Wallet.ITonConnectPending> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestTonConnectGetPending obj) =>
+        wallets.TonConnectGetPending(input, obj);
 }
-

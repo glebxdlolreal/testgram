@@ -25,7 +25,8 @@ internal sealed class GetAppConfigHandler(
     IDismissedSuggestionAppService dismissedSuggestionAppService,
     IFactCheckService factCheckService,
     IQueryProcessor? queryProcessor = null,
-    IAiTextService? aiTextService = null)
+    IAiTextService? aiTextService = null,
+    Services.Wallets.IWalletAvailability? wallets = null)
     : RpcResultObjectHandler<Schema.Help.RequestGetAppConfig, Schema.Help.IAppConfig>
 {
     private const string PremiumPurchaseBlockedKey = "premium_purchase_blocked";
@@ -292,6 +293,18 @@ internal sealed class GetAppConfigHandler(
 
                 hash = unchecked(hash * 31 + SummarizeEnabledHashSalt);
             }
+        }
+
+        if (config is TJsonObject walletConfig && appConfigHelper.GetBoolValue("wallet_available", false))
+        {
+            var available = input.UserId > 0 && wallets != null && await wallets.HasWalletAsync(input.UserId);
+            config = new TJsonObject
+            {
+                Value = new TVector<IJSONObjectValue>(walletConfig.Value
+                    .Where(p => p is not TJsonObjectValue { Key: "wallet_available" })
+                    .Append(new TJsonObjectValue { Key = "wallet_available", Value = new TJsonBool { Value = available } }))
+            };
+            hash = unchecked(hash * 31 + (available ? 1 : 0));
         }
 
         if (hash == 0) hash = 1;

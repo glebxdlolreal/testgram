@@ -218,7 +218,7 @@ public class PremiumPricingAndLimitTests
             Mock.Of<MyTelegram.Messenger.Services.Interfaces.IDismissedSuggestionAppService>(),
             Mock.Of<MyTelegram.Messenger.Services.Interfaces.IFactCheckService>(),
             Mock.Of<IQueryProcessor>(),
-            Mock.Of<MyTelegram.Messenger.Services.Ai.IAiTextService>());
+            Mock.Of<MyTelegram.Messenger.Services.Ai.IAiTextService>(), null);
 
         var result = (MyTelegram.Schema.Help.TAppConfig)(await InvokeAsync(handler, new MyTelegram.Schema.Help.RequestGetAppConfig { Hash = 0 }))!;
         var values = ((TJsonObject)result.Config).Value.OfType<TJsonObjectValue>().ToList();

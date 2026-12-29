@@ -1,21 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class GetExistingWaltBalanceHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestGetExistingWaltBalance, MyTelegram.Schema.Wallet.IExistingBalance>
+/// <summary>See https://core.telegram.org/method/wallet.getExistingWaltBalance</summary>
+internal sealed class GetExistingWaltBalanceHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestGetExistingWaltBalance, Schema.Wallet.IExistingBalance>
 {
-    protected override Task<MyTelegram.Schema.Wallet.IExistingBalance> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestGetExistingWaltBalance obj)
-    {
-        return Task.FromResult<MyTelegram.Schema.Wallet.IExistingBalance>(new MyTelegram.Schema.Wallet.TExistingBalance
-        {
-            HasBalance = false,
-            Url = string.Empty
-        });
-    }
+    protected override Task<Schema.Wallet.IExistingBalance> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestGetExistingWaltBalance obj) =>
+        wallets.GetExistingWaltBalance(input, obj);
 }
-

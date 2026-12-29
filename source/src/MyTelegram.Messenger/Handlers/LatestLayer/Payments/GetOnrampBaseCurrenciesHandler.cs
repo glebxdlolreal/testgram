@@ -2,7 +2,7 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <para><c>See <a href="https://core.telegram.org/method/payments.getOnrampBaseCurrencies" /> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ] [Bot ] [Anonymous ]
@@ -11,7 +11,8 @@ internal sealed class GetOnrampBaseCurrenciesHandler : RpcResultObjectHandler<My
 {
     protected override Task<MyTelegram.Schema.TVector<string>> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetOnrampBaseCurrencies obj)
     {
-        throw new NotImplementedException();
+        new RpcError(400, "ONRAMP_PROVIDER_INVALID").ThrowRpcError();
+        throw new System.Diagnostics.UnreachableException();
     }
 }
 

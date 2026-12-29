@@ -62,7 +62,7 @@ internal sealed class DeleteAccountHandler(
 
         if (obj.Password != null)
         {
-            await CheckPasswordAsync(userId, obj.Password);
+            await twoFactorService.RequireValidSrpAsync(userId, obj.Password);
             await accountDeletionService.DeleteAccountAsync(userId, reason, input.ToRequestInfo());
             return new TBoolTrue();
         }
@@ -107,27 +107,6 @@ internal sealed class DeleteAccountHandler(
         ThrowConfirmWait(deleteAt, now);
 
         return new TBoolTrue();
-    }
-
-    private async Task CheckPasswordAsync(long userId, IInputCheckPasswordSRP password)
-    {
-        if (password is not TInputCheckPasswordSRP srp)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-            return;
-        }
-
-        var srpUserId = await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId);
-        if (srpUserId != userId)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
-
-        var passwordValid = await twoFactorService.VerifySrpAsync(userId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
-        if (!passwordValid)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
     }
 
     private static void ThrowConfirmWait(DateTime deleteAt, DateTime now)

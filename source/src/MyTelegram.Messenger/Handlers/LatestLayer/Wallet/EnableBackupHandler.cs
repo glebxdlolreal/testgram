@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class EnableBackupHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestEnableBackup, MyTelegram.Schema.IWalletState>
+/// <summary>See https://core.telegram.org/method/wallet.enableBackup</summary>
+internal sealed class EnableBackupHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestEnableBackup, Schema.IWalletState>
 {
-    protected override Task<MyTelegram.Schema.IWalletState> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestEnableBackup obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.IWalletState> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestEnableBackup obj) =>
+        wallets.EnableBackup(input, obj);
 }
-

@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class GetTransactionsByIDsHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestGetTransactionsByIDs, MyTelegram.Schema.Wallet.ITransactions>
+/// <summary>See https://core.telegram.org/method/wallet.getTransactionsByIDs</summary>
+internal sealed class GetTransactionsByIDsHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestGetTransactionsByIDs, Schema.Wallet.ITransactions>
 {
-    protected override Task<MyTelegram.Schema.Wallet.ITransactions> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestGetTransactionsByIDs obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Wallet.ITransactions> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestGetTransactionsByIDs obj) =>
+        wallets.GetTransactionsByIDs(input, obj);
 }
-

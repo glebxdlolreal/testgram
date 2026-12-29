@@ -191,6 +191,7 @@ public record SendMessageInput
     public MessageType MessageType { get; }
 
     public IMessageAction? MessageAction { get; }
+    public IMessageAction? InboxAction { get; init; }
 
     //public Peer? Peer { get; }
     public long RandomId { get; }

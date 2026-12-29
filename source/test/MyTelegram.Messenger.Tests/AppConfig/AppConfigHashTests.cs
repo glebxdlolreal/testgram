@@ -157,7 +157,7 @@ public class AppConfigHashTests
         ((TJsonBool)map["wallet_staking"]).Value.ShouldBeFalse();
         ((TJsonNumber)map["wallet_transfer_min_nanos"]).Value.ShouldBe(100000000);
         ((TJsonNumber)map["wallet_gasless_min_nanos"]).Value.ShouldBe(100000000);
-        ((TJsonNumber)map["wallet_gasless_daily_transfers"]).Value.ShouldBe(5);
+        ((TJsonNumber)map["wallet_gasless_daily_transfers"]).Value.ShouldBe(0);
         ((TJsonNumber)map["ton_stakedice_stake_amount_min"]).Value.ShouldBe(100000000);
         ((TJsonNumber)map["ton_stakedice_stake_amount_max"]).Value.ShouldBe(50000000000);
         ((TJsonArray)map["ton_stakedice_stake_suggested_amounts"]).Value.Count.ShouldBe(6);
@@ -175,6 +175,32 @@ public class AppConfigHashTests
         // Dynamic per-account/per-session keys must not be baked into the shared static config
         map.ShouldNotContainKey("phone_country_iso2");
         map.ShouldNotContainKey("call_requests_disabled");
+    }
+
+    [Fact]
+    public async Task Wallet_visibility_is_account_specific_and_invalidates_the_cached_hash()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["App:AppConfig:wallet_available"] = "true"
+        }).Build();
+        using var helper = new AppConfigHelper(configuration: configuration);
+        var registry = new Mock<MyTelegram.Messenger.Services.Wallets.IWalletAvailability>();
+        registry.Setup(x => x.HasWalletAsync(1)).ReturnsAsync(true);
+        var handler = new GetAppConfigHandler(helper, Mock.Of<IEmojiSoundAppConfigBuilder>(),
+            Mock.Of<ITranscriptionAppConfigBuilder>(), Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IStarsPurchaseGate>(),
+            Mock.Of<IStarsSubscriptionSuggestionService>(), Mock.Of<IUserAppService>(),
+            Mock.Of<IDismissedSuggestionAppService>(), Mock.Of<IFactCheckService>(), wallets: registry.Object);
+        static bool Visible(TAppConfig response) => ((TJsonObject)response.Config).Value.OfType<TJsonObjectValue>()
+            .Single(x => x.Key == "wallet_available").Value.ShouldBeOfType<TJsonBool>().Value;
+        var before = (await InvokeHandlerAsync(handler, 2, 22, 0)).ShouldBeOfType<TAppConfig>();
+        Visible(before).ShouldBeFalse();
+        var other = (await InvokeHandlerAsync(handler, 1, 11, before.Hash)).ShouldBeOfType<TAppConfig>();
+        Visible(other).ShouldBeTrue();
+        registry.Setup(x => x.HasWalletAsync(2)).ReturnsAsync(true);
+        var after = (await InvokeHandlerAsync(handler, 2, 22, before.Hash)).ShouldBeOfType<TAppConfig>();
+        Visible(after).ShouldBeTrue();
+        (await InvokeHandlerAsync(handler, 2, 22, after.Hash)).ShouldBeOfType<TAppConfigNotModified>();
     }
 
     [Fact]

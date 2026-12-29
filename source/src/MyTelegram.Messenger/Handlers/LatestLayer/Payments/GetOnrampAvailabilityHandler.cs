@@ -2,7 +2,7 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <para><c>See <a href="https://core.telegram.org/method/payments.getOnrampAvailability" /> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ] [Bot ] [Anonymous ]
@@ -11,7 +11,8 @@ internal sealed class GetOnrampAvailabilityHandler : RpcResultObjectHandler<MyTe
 {
     protected override Task<MyTelegram.Schema.IOnrampAvailability> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetOnrampAvailability obj)
     {
-        throw new NotImplementedException();
+        new RpcError(400, "ONRAMP_PROVIDER_INVALID").ThrowRpcError();
+        throw new System.Diagnostics.UnreachableException();
     }
 }
 

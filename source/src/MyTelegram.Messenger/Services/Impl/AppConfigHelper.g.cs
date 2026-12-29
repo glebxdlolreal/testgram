@@ -1187,7 +1187,7 @@ public partial class AppConfigHelper
                 new TJsonObjectValue { Key = "todo_title_length_max", Value = new TJsonNumber { Value = 255 } },
 
                 //  
-                new TJsonObjectValue { Key = "ton_blockchain_explorer_url", Value = new TJsonString { Value = "https://tonviewer.com/" } },
+                new TJsonObjectValue { Key = "ton_blockchain_explorer_url", Value = new TJsonString { Value = "https://testnet.tonscan.org/" } },
 
                 // Specifies the domain name to be used to securely open TON sites ». (string)
                 new TJsonObjectValue { Key = "ton_proxy_address", Value = new TJsonString { Value = "magic.org" } },

@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class TonConnectRegisterKeyHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestTonConnectRegisterKey, MyTelegram.Schema.Wallet.ITonConnectChallenge>
+/// <summary>See https://core.telegram.org/method/wallet.tonConnectRegisterKey</summary>
+internal sealed class TonConnectRegisterKeyHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestTonConnectRegisterKey, Schema.Wallet.ITonConnectChallenge>
 {
-    protected override Task<MyTelegram.Schema.Wallet.ITonConnectChallenge> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestTonConnectRegisterKey obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Wallet.ITonConnectChallenge> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestTonConnectRegisterKey obj) =>
+        wallets.TonConnectRegisterKey(input, obj);
 }
-

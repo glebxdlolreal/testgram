@@ -1,0 +1,85 @@
+# Opt-in overlay; always use with docker-compose.yml and -p mytelegram.
+x-ton: &ton
+  build: ../../wallet-engine
+  image: testgram-wallet-engine:testnet
+  restart: unless-stopped
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  ulimits:
+    core: 0
+
+x-holder: &holder
+  <<: *ton
+  network_mode: none
+  command: ["node", "holder.mjs"]
+
+x-messenger: &messenger
+  environment:
+    App__AppConfig__wallet_available: "true"
+    App__AppConfig__wallet_gasless_daily_transfers: "0"
+    App__AppConfig__wallet_staking: "false"
+    App__AppConfig__ton_blockchain_explorer_url: https://testnet.tonscan.org/
+    App__WaltBalanceEndpoint: ${App__WaltBalanceEndpoint:-}
+    App__WaltBalanceToken: ${App__WaltBalanceToken:-}
+    App__Push__Apns__VerifyWalletOperations: ${App__Push__Apns__VerifyWalletOperations:-false}
+    App__Push__Apns__AuthKeyP8: ${App__Push__Apns__AuthKeyP8:-}
+    App__Push__Apns__TeamId: ${App__Push__Apns__TeamId:-}
+    App__Push__Apns__KeyId: ${App__Push__Apns__KeyId:-}
+    App__Push__Apns__BundleId: ${App__Push__Apns__BundleId:-}
+  volumes: [wallet-rpc:/run/testgram:ro]
+  depends_on:
+    wallet-engine:
+      condition: service_healthy
+
+services:
+  gateway-server:
+    environment:
+      # Android starts on DC 2 via 20443 and can keep that connection after
+      # help.getConfig advertises 20644. Keep it distinct from DC 1 (20543).
+      App__Servers__0__Id: "2"
+      App__Servers__1__Id: "1"
+      App__Servers__2__Id: "3"
+      App__Servers__3__Id: "2"
+  messenger-command-server: *messenger
+  messenger-query-server: *messenger
+  wallet-dc1:
+    <<: *holder
+    environment: {DC: "1"}
+    volumes: [wallet-vault1:/vault, wallet-sock1:/run/testgram]
+  wallet-dc2:
+    <<: *holder
+    environment: {DC: "2"}
+    volumes: [wallet-vault2:/vault, wallet-sock2:/run/testgram]
+  wallet-dc3:
+    <<: *holder
+    environment: {DC: "3"}
+    volumes: [wallet-vault3:/vault, wallet-sock3:/run/testgram]
+  wallet-engine:
+    <<: *ton
+    depends_on: [wallet-dc1, wallet-dc2, wallet-dc3]
+    ports: ["127.0.0.1:18931:8080"]
+    environment:
+      HOST: 0.0.0.0
+      WALLET_DOMAIN: testgramton.xie.su
+      TONCENTER_API_KEY: ${TONCENTER_TESTNET_API_KEY:-}
+    volumes:
+      - wallet-state:/state
+      - wallet-rpc:/run/testgram
+      - wallet-sock1:/run/dc1:ro
+      - wallet-sock2:/run/dc2:ro
+      - wallet-sock3:/run/dc3:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').request({socketPath:'/run/testgram/engine.sock',path:'/health',method:'POST'},r=>process.exit(r.statusCode===200?0:1)).end('{}')"]
+      interval: 10s
+      timeout: 15s
+      retries: 5
+volumes:
+  wallet-rpc:
+  wallet-state:
+  wallet-vault1:
+  wallet-vault2:
+  wallet-vault3:
+  wallet-sock1:
+  wallet-sock2:
+  wallet-sock3:

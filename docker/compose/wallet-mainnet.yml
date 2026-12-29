@@ -1,0 +1,68 @@
+# Load after wallet-testnet.yml. Enable the client flag only after verifying the engine and RPCs.
+x-mainnet-engine: &mainnet-engine
+  build: ../../wallet-engine
+  image: testgram-wallet-engine:mainnet
+  restart: unless-stopped
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  ulimits:
+    core: 0
+
+x-mainnet-holder: &mainnet-holder
+  <<: *mainnet-engine
+  network_mode: none
+  command: ["node", "holder.mjs"]
+
+x-mainnet-messenger: &mainnet-messenger
+  environment:
+    App__AppConfig__wallet_mainnet_available: ${TESTGRAM_WALLET_MAINNET_ENABLED:-false}
+  volumes: [wallet-mainnet-rpc:/run/testgram-mainnet:ro]
+  depends_on:
+    wallet-mainnet-engine:
+      condition: service_healthy
+
+services:
+  messenger-command-server: *mainnet-messenger
+  messenger-query-server: *mainnet-messenger
+  wallet-mainnet-dc1:
+    <<: *mainnet-holder
+    environment: {DC: "1"}
+    volumes: [wallet-mainnet-vault1:/vault, wallet-mainnet-sock1:/run/testgram]
+  wallet-mainnet-dc2:
+    <<: *mainnet-holder
+    environment: {DC: "2"}
+    volumes: [wallet-mainnet-vault2:/vault, wallet-mainnet-sock2:/run/testgram]
+  wallet-mainnet-dc3:
+    <<: *mainnet-holder
+    environment: {DC: "3"}
+    volumes: [wallet-mainnet-vault3:/vault, wallet-mainnet-sock3:/run/testgram]
+  wallet-mainnet-engine:
+    <<: *mainnet-engine
+    depends_on: [wallet-mainnet-dc1, wallet-mainnet-dc2, wallet-mainnet-dc3]
+    ports: ["127.0.0.1:18932:8080"]
+    environment:
+      HOST: 0.0.0.0
+      WALLET_NETWORK: mainnet
+      WALLET_DOMAIN: testgramton.xie.su
+      TONCENTER_API_KEY: ${TONCENTER_MAINNET_API_KEY:-}
+    volumes:
+      - wallet-mainnet-state:/state
+      - wallet-mainnet-rpc:/run/testgram
+      - wallet-mainnet-sock1:/run/dc1:ro
+      - wallet-mainnet-sock2:/run/dc2:ro
+      - wallet-mainnet-sock3:/run/dc3:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').request({socketPath:'/run/testgram/engine.sock',path:'/health',method:'POST'},r=>process.exit(r.statusCode===200?0:1)).end('{}')"]
+      interval: 10s
+      timeout: 15s
+      retries: 5
+volumes:
+  wallet-mainnet-rpc:
+  wallet-mainnet-state:
+  wallet-mainnet-vault1:
+  wallet-mainnet-vault2:
+  wallet-mainnet-vault3:
+  wallet-mainnet-sock1:
+  wallet-mainnet-sock2:
+  wallet-mainnet-sock3:

@@ -134,6 +134,7 @@ public sealed class OwnershipTransferTests
         var twoFactor = new Mock<ITwoFactorService>(MockBehavior.Loose);
         twoFactor.Setup(x => x.GetPasswordAsync(OwnerId))
             .ReturnsAsync(has2Fa ? new UserPasswordDocument { PasswordHash = [1, 2, 3] } : null);
+        twoFactor.Setup(x => x.GetUserIdBySrpIdAsync(1)).ReturnsAsync(OwnerId);
         twoFactor.Setup(x => x.VerifySrpAsync(OwnerId, It.IsAny<long>(), It.IsAny<byte[]>(), It.IsAny<byte[]>()))
             .ReturnsAsync(srpValid);
 

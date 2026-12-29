@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.Push;
+
 namespace MyTelegram.Messenger.Handlers;
 /// <summary>
 /// Official clients only, invoke with Apple push verification.
@@ -6,19 +8,9 @@ namespace MyTelegram.Messenger.Handlers;
 /// <remarks>
 /// Access: [User ✔] [Bot ✔] [Anonymous ✖]
 /// </remarks>
-internal sealed class InvokeWithApnsSecretHandler : BaseObjectHandler<MyTelegram.Schema.RequestInvokeWithApnsSecret, IObject>
+internal sealed class InvokeWithApnsSecretHandler(IHandlerHelper handlers, ApnsVerification verification)
+    : BaseObjectHandler<RequestInvokeWithApnsSecret, IObject>
 {
-    private readonly IHandlerHelper _handlerHelper;
-    public InvokeWithApnsSecretHandler(IHandlerHelper handlerHelper)
-    {
-        _handlerHelper = handlerHelper;
-    }
-
-    protected override Task<IObject> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.RequestInvokeWithApnsSecret obj)
-    {
-        // Transparent pass-through: this self-hosted server cannot perform Apple APNs
-        // device attestation, so the attestation fields (nonce/secret) are accepted and
-        // ignored, and the wrapped inner query is executed and its result returned.
-        return SubQueryExecutor.ExecuteInnerAsync(_handlerHelper, input, obj.Query);
-    }
+    protected override Task<IObject> HandleCoreAsync(IRequestInput input, RequestInvokeWithApnsSecret obj) =>
+        verification.ExecuteAsync(input, obj, () => SubQueryExecutor.ExecuteInnerAsync(handlers, input, obj.Query));
 }

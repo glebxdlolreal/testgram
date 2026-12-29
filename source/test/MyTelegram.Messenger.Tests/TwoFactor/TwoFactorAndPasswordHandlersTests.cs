@@ -194,6 +194,8 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
         var twoFactor = new Mock<ITwoFactorService>();
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument { Id = TestUserId });
         twoFactor.Setup(x => x.GetRecoveryEmailAsync(TestUserId)).ReturnsAsync("secret@example.com");
+        twoFactor.Setup(x => x.GetUserIdBySrpIdAsync(1L)).ReturnsAsync(TestUserId);
+        twoFactor.Setup(x => x.GetUserIdBySrpIdAsync(99L)).ReturnsAsync(TestUserId);
         twoFactor.Setup(x => x.VerifySrpAsync(TestUserId, 99L, It.IsAny<byte[]>(), It.IsAny<byte[]>()))
             .ReturnsAsync(true);
 
@@ -229,6 +231,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
     {
         var twoFactor = new Mock<ITwoFactorService>();
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument { Id = TestUserId, RecoveryEmail = "old@example.com" });
+        twoFactor.Setup(x => x.GetUserIdBySrpIdAsync(55L)).ReturnsAsync(TestUserId);
         twoFactor.Setup(x => x.VerifySrpAsync(TestUserId, 55L, It.IsAny<byte[]>(), It.IsAny<byte[]>())).ReturnsAsync(true);
 
         var emailSender = new Mock<IEmailSender>();
@@ -545,6 +548,7 @@ public class TwoFactorAndPasswordHandlersTests(MongoFixture fixture) : IClassFix
     {
         var twoFactor = new Mock<ITwoFactorService>();
         twoFactor.Setup(x => x.GetPasswordAsync(TestUserId)).ReturnsAsync(new UserPasswordDocument { Id = TestUserId });
+        twoFactor.Setup(x => x.GetUserIdBySrpIdAsync(12L)).ReturnsAsync(TestUserId);
         twoFactor.Setup(x => x.VerifySrpAsync(TestUserId, 12L, It.IsAny<byte[]>(), It.IsAny<byte[]>())).ReturnsAsync(true);
         var expectedBytes = RandomNumberGenerator.GetBytes(32);
         twoFactor.Setup(x => x.CreateTmpPasswordAsync(TestUserId, 1800)).ReturnsAsync((expectedBytes, 1900001800));

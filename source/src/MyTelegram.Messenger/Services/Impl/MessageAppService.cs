@@ -1317,6 +1317,7 @@ public class MessageAppService(
             ViaBotId: input.ViaBotId,
             GuestInlineId: input.GuestInlineId,
             BotInlineId: input.BotInlineId,
+            InboxAction: input.InboxAction,
             ViaBusinessBotId: input.ViaBusinessBotId ?? input.RequestInfo.BusinessBotId,
             FromScheduled: input.FromScheduled,
             FromBoostsApplied: fromBoostsApplied,

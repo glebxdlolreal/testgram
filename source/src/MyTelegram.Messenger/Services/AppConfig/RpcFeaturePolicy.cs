@@ -23,9 +23,11 @@ public sealed partial class RpcFeaturePolicy(IAppConfigHelper config, IUserAppSe
         if (ns == typeof(Feed.RequestGetFeed).Namespace || request is RequestEditChannelNews or RequestReportFeedEvents)
             await RequireModeAsync(input, "news_feed", Disabled);
 
-        if (ns == typeof(Wallet.RequestGetState).Namespace || request is PaymentsApi.RequestWithdrawStarsRevenueToWallet)
+        if (ns == typeof(Wallet.RequestGetState).Namespace || ns == typeof(Schema.Toncenter.RequestGetStreamingUrl).Namespace || request is PaymentsApi.RequestWithdrawStarsRevenueToWallet)
         {
-            Require("wallet_available");
+            Require(Services.Wallets.WalletNetwork.IsMainnet ? Services.Wallets.WalletNetwork.Feature : "wallet_available");
+            if (input.UserId <= 0 || input.UserId is >= MyTelegramConsts.BotUserInitId and <= MyTelegramConsts.ChatIdInitId)
+                Disabled.ThrowRpcError();
             if (request is Wallet.RequestGetStakingInfo or Wallet.RequestStake or Wallet.RequestUnstake)
                 Require("wallet_staking");
             if (request is Wallet.RequestGetGaslessInfo or Wallet.RequestSendTransfer { DataGasless: not null })

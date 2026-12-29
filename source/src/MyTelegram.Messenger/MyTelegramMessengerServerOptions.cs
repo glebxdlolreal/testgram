@@ -67,6 +67,8 @@ public class MyTelegramMessengerServerOptions
 
     public EncryptionConfig EncryptionConfig { get; set; }
     public StripeConfig Stripe { get; set; } = new();
+    public string WaltBalanceEndpoint { get; set; } = "";
+    public string WaltBalanceToken { get; set; } = "";
     public PushConfig Push { get; set; } = new();
     public StatsConfig Stats { get; set; } = new();
     public RatesConfig Rates { get; set; } = new();
@@ -757,6 +759,7 @@ public class PushConfig
     /// </summary>
     public class ApnsConfig
     {
+        public bool VerifyWalletOperations { get; set; }
         /// <summary>Contents of the .p8 APNs Auth Key (Apple Developer "Keys").</summary>
         public string AuthKeyP8 { get; set; } = string.Empty;
         public string KeyId { get; set; } = string.Empty;

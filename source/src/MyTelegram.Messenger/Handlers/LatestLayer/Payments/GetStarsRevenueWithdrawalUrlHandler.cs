@@ -237,20 +237,6 @@ internal sealed class GetStarsRevenueWithdrawalUrlHandler(
             }
         }
 
-        if (password is not TInputCheckPasswordSRP srp)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-            return;
-        }
-
-        if (await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId) != input.UserId)
-        {
-            RpcErrors.RpcErrors400.SrpIdInvalid.ThrowRpcError();
-        }
-
-        if (!await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray()))
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
+        await twoFactorService.RequireValidSrpAsync(input.UserId, password);
     }
 }

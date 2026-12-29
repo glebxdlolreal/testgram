@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class FetchEncryptedSecretPhrasePartHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestFetchEncryptedSecretPhrasePart, MyTelegram.Schema.Wallet.IEncryptedSecretPhrasePart>
+/// <summary>See https://core.telegram.org/method/wallet.fetchEncryptedSecretPhrasePart</summary>
+internal sealed class FetchEncryptedSecretPhrasePartHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestFetchEncryptedSecretPhrasePart, Schema.Wallet.IEncryptedSecretPhrasePart>
 {
-    protected override Task<MyTelegram.Schema.Wallet.IEncryptedSecretPhrasePart> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestFetchEncryptedSecretPhrasePart obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Wallet.IEncryptedSecretPhrasePart> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestFetchEncryptedSecretPhrasePart obj) =>
+        wallets.FetchEncryptedSecretPhrasePart(input, obj);
 }
-

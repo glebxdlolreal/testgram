@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class SendTransferHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestSendTransfer, MyTelegram.Schema.IUpdates>
+/// <summary>See https://core.telegram.org/method/wallet.sendTransfer</summary>
+internal sealed class SendTransferHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestSendTransfer, Schema.IUpdates>
 {
-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestSendTransfer obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.IUpdates> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestSendTransfer obj) =>
+        wallets.SendTransfer(input, obj);
 }
-

@@ -100,7 +100,8 @@ public record MessageItem
     StoredRichMessage? RichMessage = null,
     int? PrivateTopicPeerRoot = null,
     int? GuestInlineId = null,
-    int? BotInlineId = null
+    int? BotInlineId = null,
+    IMessageAction? InboxAction = null
 //int? DefaultHistoryTtl = null,
 //int? Ttl = null
 );

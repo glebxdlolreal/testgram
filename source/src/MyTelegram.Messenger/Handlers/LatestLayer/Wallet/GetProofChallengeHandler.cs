@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class GetProofChallengeHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestGetProofChallenge, MyTelegram.Schema.Wallet.IProofChallenge>
+/// <summary>See https://core.telegram.org/method/wallet.getProofChallenge</summary>
+internal sealed class GetProofChallengeHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestGetProofChallenge, Schema.Wallet.IProofChallenge>
 {
-    protected override Task<MyTelegram.Schema.Wallet.IProofChallenge> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestGetProofChallenge obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.Wallet.IProofChallenge> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestGetProofChallenge obj) =>
+        wallets.GetProofChallenge(input, obj);
 }
-

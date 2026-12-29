@@ -1,25 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class GetStateHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestGetState, MyTelegram.Schema.IWalletState>
+/// <summary>See https://core.telegram.org/method/wallet.getState</summary>
+internal sealed class GetStateHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestGetState, Schema.IWalletState>
 {
-    protected override Task<MyTelegram.Schema.IWalletState> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestGetState obj)
-    {
-        return Task.FromResult<MyTelegram.Schema.IWalletState>(new MyTelegram.Schema.TWalletState
-        {
-            Address = string.Empty,
-            BackupEnabled = false,
-            Balance = 0,
-            CanEnableBackup = false,
-            CanExportPhrase = false,
-            PublicKey = Array.Empty<byte>()
-        });
-    }
+    protected override Task<Schema.IWalletState> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestGetState obj) =>
+        wallets.GetState(input, obj);
 }
-

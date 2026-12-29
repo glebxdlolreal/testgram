@@ -1,6 +1,5 @@
-﻿using System.Collections.Concurrent;
+﻿using MyTelegram.Messenger.Services.Push;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,9 +25,6 @@ public class ApnsPushSender : IPushApnsSender, ITransientDependency
         DefaultRequestVersion = new Version(2, 0),
         DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrHigher
     };
-
-    private static readonly ConcurrentDictionary<string, (string Token, DateTime ExpiresAt)> CachedProviderJwts = new();
-    private static readonly SemaphoreSlim JwtGate = new(1, 1);
 
     private readonly IOptions<MyTelegramMessengerServerOptions> _options;
     private readonly ILogger<ApnsPushSender> _logger;
@@ -58,7 +54,7 @@ public class ApnsPushSender : IPushApnsSender, ITransientDependency
             return PushSendOutcome.MissingConfiguration;
         }
 
-        var providerJwt = await GetProviderJwtAsync(cfg);
+        var providerJwt = await ApnsProvider.GetProviderJwtAsync(cfg);
         using var req = BuildRequest(device, base64Payload, cfg, providerJwt, isSilent);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(5, cfg.PushTimeoutSec)));
@@ -157,72 +153,6 @@ public class ApnsPushSender : IPushApnsSender, ITransientDependency
         req.Headers.TryAddWithoutValidation("apns-push-type", pushType);
         req.Headers.TryAddWithoutValidation("apns-priority", priority);
         return req;
-    }
-
-    /// <summary>Provider JWT valid up to 1h; cache and refresh ~5min before expiry.</summary>
-    private async Task<string> GetProviderJwtAsync(PushConfig.ApnsConfig cfg)
-    {
-        var cacheKey = $"{cfg.TeamId}:{cfg.KeyId}";
-        if (CachedProviderJwts.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTime.UtcNow.AddMinutes(5))
-        {
-            return cached.Token;
-        }
-
-        await JwtGate.WaitAsync();
-        try
-        {
-            if (CachedProviderJwts.TryGetValue(cacheKey, out cached) && cached.ExpiresAt > DateTime.UtcNow.AddMinutes(5))
-            {
-                return cached.Token;
-            }
-
-            var jwt = BuildProviderJwt(cfg);
-            CachedProviderJwts[cacheKey] = (jwt, DateTime.UtcNow.AddMinutes(50));
-            return jwt;
-        }
-        finally
-        {
-            JwtGate.Release();
-        }
-    }
-
-    internal static string BuildProviderJwt(PushConfig.ApnsConfig cfg)
-    {
-        var header = JsonSerializer.Serialize(new { alg = "ES256", typ = "JWT", kid = cfg.KeyId });
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var payload = JsonSerializer.Serialize(new
-        {
-            iss = cfg.TeamId,
-            iat = now
-        });
-
-        var headerB64 = PushPayloadEncryptor.Base64UrlEncode(Encoding.UTF8.GetBytes(header));
-        var payloadB64 = PushPayloadEncryptor.Base64UrlEncode(Encoding.UTF8.GetBytes(payload));
-        var signingInput = Encoding.UTF8.GetBytes($"{headerB64}.{payloadB64}");
-
-        using var ecdsa = ECDsa.Create();
-        var keyPem = cfg.AuthKeyP8.Replace("\\n", "\n");
-        // APNs Auth Keys are P-256. Accept both raw base64 and PEM-wrapped forms.
-        if (keyPem.Contains("BEGIN PRIVATE KEY", StringComparison.Ordinal) ||
-            keyPem.Contains("BEGIN EC PRIVATE KEY", StringComparison.Ordinal))
-        {
-            ecdsa.ImportFromPem(keyPem);
-        }
-        else
-        {
-            var keyBytes = Convert.FromBase64String(cfg.AuthKeyP8.Trim());
-            try
-            {
-                ecdsa.ImportPkcs8PrivateKey(keyBytes, out _);
-            }
-            catch (CryptographicException)
-            {
-                ecdsa.ImportECPrivateKey(keyBytes, out _);
-            }
-        }
-        var joseSig = ecdsa.SignData(signingInput, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        var sigB64 = PushPayloadEncryptor.Base64UrlEncode(joseSig);
-        return $"{headerB64}.{payloadB64}.{sigB64}";
     }
 
     private static string Mask(string token) =>

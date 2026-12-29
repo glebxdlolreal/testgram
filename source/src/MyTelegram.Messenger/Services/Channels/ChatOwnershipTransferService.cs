@@ -155,17 +155,7 @@ public sealed class ChatOwnershipTransferService(
             RpcErrors.RpcErrors400.PasswordMissing.ThrowRpcError();
         }
 
-        if (password is not TInputCheckPasswordSRP srp)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-            return null!;
-        }
-
-        var srpValid = await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
-        if (!srpValid)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
+        await twoFactorService.RequireValidSrpAsync(input.UserId, password);
 
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var existingTargetAdmin = channel.AdminList.FirstOrDefault(p => p.UserId == targetUserId);

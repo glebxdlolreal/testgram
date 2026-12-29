@@ -1,17 +1,11 @@
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class GetGaslessInfoHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestGetGaslessInfo, MyTelegram.Schema.IUpdates>
+/// <summary>See https://core.telegram.org/method/wallet.getGaslessInfo</summary>
+internal sealed class GetGaslessInfoHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestGetGaslessInfo, Schema.IUpdates>
 {
-    protected override Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestGetGaslessInfo obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<Schema.IUpdates> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestGetGaslessInfo obj) =>
+        wallets.GetGaslessInfo(input, obj);
 }
-

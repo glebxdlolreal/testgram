@@ -22,19 +22,7 @@ internal sealed class GetPasswordSettingsHandler(ITwoFactorService twoFactorServ
         var passwordDoc = await twoFactorService.GetPasswordAsync(input.UserId);
         if (passwordDoc != null)
         {
-            // When 2FA is enabled, a valid SRP proof is mandatory; TInputCheckPasswordEmpty must NEVER bypass verification.
-            if (obj.Password is not TInputCheckPasswordSRP srp)
-            {
-                RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-                return null!;
-            }
-
-            var ok = await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
-            if (!ok)
-            {
-                RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-                return null!;
-            }
+            await twoFactorService.RequireValidSrpAsync(input.UserId, obj.Password);
         }
         else if (obj.Password is TInputCheckPasswordSRP)
         {

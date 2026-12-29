@@ -1,19 +1,11 @@
-
-using MyTelegram.Schema.Wallet;
+using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class GetBackupHolderDcsHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestGetBackupHolderDcs, TVector<MyTelegram.Schema.Wallet.IHolderDc>>
+/// <summary>See https://core.telegram.org/method/wallet.getBackupHolderDcs</summary>
+internal sealed class GetBackupHolderDcsHandler(WalletService wallets)
+    : RpcResultObjectHandler<Schema.Wallet.RequestGetBackupHolderDcs, TVector<Schema.Wallet.IHolderDc>>
 {
-    protected override Task<TVector<IHolderDc>> HandleCoreAsync(IRequestInput request, RequestGetBackupHolderDcs obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<TVector<Schema.Wallet.IHolderDc>> HandleCoreAsync(IRequestInput input, Schema.Wallet.RequestGetBackupHolderDcs obj) =>
+        wallets.GetBackupHolderDcs(input, obj);
 }
-

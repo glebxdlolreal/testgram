@@ -91,9 +91,8 @@ public class InvokeWrapperHandlerTests
         result.ShouldBe(handler.Result);
     }
 
-    // 3.1 / 3.3: APNs secret wrapper executes the inner query; Nonce/Secret ignored.
     [Fact]
-    public void InvokeWithApnsSecret_ExecutesInnerQuery_AndIgnoresAttestation()
+    public void InvokeWithApnsSecret_UnsolicitedSecretCannotExecuteInnerQuery()
     {
         var handler = new RecordingHandler();
         var query = new FakeQuery();
@@ -105,10 +104,11 @@ public class InvokeWrapperHandlerTests
             Query = query
         };
 
-        var result = Invoke("InvokeWithApnsSecretHandler", [handlerHelper], new FakeRequestInput(), request);
-
-        handler.CallCount.ShouldBe(1);
-        result.ShouldBe(handler.Result);
+        var verification = new MyTelegram.Messenger.Services.Push.ApnsVerification(null!, null!, null!);
+        var error = Should.Throw<RpcException>(() => Invoke("InvokeWithApnsSecretHandler",
+            [handlerHelper, verification], new FakeRequestInput(), request));
+        error.RpcError.Message.ShouldBe("APNS_SECRET_INVALID");
+        handler.CallCount.ShouldBe(0);
     }
 
     // 3.1 / 3.3: reCAPTCHA wrapper executes the inner query; the Token (action/token) is ignored.
@@ -133,7 +133,6 @@ public class InvokeWrapperHandlerTests
     // 3.2: unknown inner constructor -> INPUT_CONSTRUCTOR_INVALID for each attestation wrapper.
     [Theory]
     [InlineData("InvokeWithGooglePlayIntegrityHandler")]
-    [InlineData("InvokeWithApnsSecretHandler")]
     [InlineData("InvokeWithReCaptchaHandler")]
     public void AttestationWrappers_UnknownInnerConstructor_ThrowInputConstructorInvalid(string handlerTypeName)
     {
@@ -144,8 +143,6 @@ public class InvokeWrapperHandlerTests
         {
             "InvokeWithGooglePlayIntegrityHandler" =>
                 new RequestInvokeWithGooglePlayIntegrity { Nonce = "n", Token = "t", Query = query },
-            "InvokeWithApnsSecretHandler" =>
-                new RequestInvokeWithApnsSecret { Nonce = "n", Secret = "s", Query = query },
             _ => new RequestInvokeWithReCaptcha { Token = "t", Query = query }
         };
 

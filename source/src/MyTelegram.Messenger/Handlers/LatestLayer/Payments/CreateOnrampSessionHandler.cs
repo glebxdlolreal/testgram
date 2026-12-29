@@ -2,7 +2,7 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="" /> </c></para>
+/// <para><c>See <a href="https://core.telegram.org/method/payments.createOnrampSession" /> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ] [Bot ] [Anonymous ]
@@ -11,7 +11,8 @@ internal sealed class CreateOnrampSessionHandler : RpcResultObjectHandler<MyTele
 {
     protected override Task<MyTelegram.Schema.IOnrampSession> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestCreateOnrampSession obj)
     {
-        throw new NotImplementedException();
+        new RpcError(400, "ONRAMP_PROVIDER_INVALID").ThrowRpcError();
+        throw new System.Diagnostics.UnreachableException();
     }
 }
 

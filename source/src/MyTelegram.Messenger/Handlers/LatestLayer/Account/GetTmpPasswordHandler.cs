@@ -35,22 +35,12 @@ internal sealed class GetTmpPasswordHandler(ITwoFactorService twoFactorService)
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
         }
 
-        if (obj.Password is not TInputCheckPasswordSRP srp)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-            return null!;
-        }
-
-        if (srp.A.Length == 0 || srp.A.Length > 256)
+        if (obj.Password is TInputCheckPasswordSRP srp && srp.A.Length is 0 or > 256)
         {
             RpcErrors.RpcErrors400.SrpAInvalid.ThrowRpcError();
         }
 
-        var ok = await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray());
-        if (!ok)
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
+        await twoFactorService.RequireValidSrpAsync(input.UserId, obj.Password);
 
         var (tmpPassword, validUntil) = await twoFactorService.CreateTmpPasswordAsync(input.UserId, obj.Period);
 

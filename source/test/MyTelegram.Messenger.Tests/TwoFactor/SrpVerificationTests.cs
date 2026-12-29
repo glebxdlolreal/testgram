@@ -3,8 +3,13 @@ using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Driver;
 using MyTelegram.Core;
+using MyTelegram.Messenger.Handlers.LatestLayer.Account;
 using MyTelegram.Messenger.Services.TwoFactor;
+using MyTelegram.Messenger.Services.Wallets;
+using MyTelegram.Messenger.Tests.AccountDeletion;
 using MyTelegram.Messenger.Tests.Stats;
+using MyTelegram.Schema;
+using MyTelegram.Schema.Account;
 
 namespace MyTelegram.Messenger.Tests.TwoFactor;
 
@@ -65,6 +70,36 @@ public sealed class SrpVerificationTests(MongoFixture fixture) : IClassFixture<M
         var accepted = await service.VerifySrpAsync(UserId, srpId, aBytes, forgedM1);
 
         accepted.ShouldBeFalse($"A = {which} is 0 mod p and must be refused");
+    }
+
+    [RequiresMongoDbFact]
+    public async Task WalletPasswordEntry_CanCorrectAMistakeAndRefreshAgainAfterReadingSettings()
+    {
+        var (service, client) = await CreateAsync();
+        var settings = new GetPasswordSettingsHandler(service);
+        var (b, id) = await service.GenerateSrpParamsAsync(UserId);
+        TInputCheckPasswordSRP Proof(string password)
+        {
+            var (a, m1) = client.Login(password, b);
+            return new TInputCheckPasswordSRP { SrpId = id, A = a, M1 = m1 };
+        }
+
+        Task<object?> ReadSettings(string password) => HandlerInvoker.InvokeAsync(settings,
+            new RequestGetPasswordSettings { Password = Proof(password) }, UserId);
+
+        var wrong = await Should.ThrowAsync<RpcException>(() => ReadSettings("typo"));
+        wrong.RpcError.Message.ShouldBe("PASSWORD_HASH_INVALID");
+        var retry = await Should.ThrowAsync<RpcException>(() => ReadSettings(Password));
+        retry.RpcError.Message.ShouldBe("SRP_ID_INVALID");
+
+        (b, id) = await service.GenerateSrpParamsAsync(UserId);
+        (await ReadSettings(Password)).ShouldBeOfType<TPasswordSettings>();
+        var refresh = await Should.ThrowAsync<RpcException>(() =>
+            WalletService.CheckPasswordAsync(service, UserId, Proof(Password)));
+        refresh.RpcError.Message.ShouldBe("SRP_ID_INVALID");
+
+        (b, id) = await service.GenerateSrpParamsAsync(UserId);
+        await WalletService.CheckPasswordAsync(service, UserId, Proof(Password));
     }
 
     [RequiresMongoDbFact]

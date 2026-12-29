@@ -470,6 +470,8 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
         var inboxMessageItem = outMessageItem with
         {
             OwnerPeer = new Peer(PeerType.User, inboxOwnerUserId),
+            MessageAction = outMessageItem.InboxAction ?? outMessageItem.MessageAction,
+            InboxAction = null,
             ToPeer = toPeer,
             MessageId = inboxMessageId,
             TopMsgId = outMessageItem.PrivateTopicPeerRoot ?? outMessageItem.TopMsgId,

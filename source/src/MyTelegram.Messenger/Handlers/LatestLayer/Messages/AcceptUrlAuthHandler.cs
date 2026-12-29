@@ -19,6 +19,7 @@ internal sealed class AcceptUrlAuthHandler(MyTelegram.Messenger.Services.Bots.IU
             obj.Url,
             obj.WriteAllowed,
             obj.SharePhoneNumber,
-            obj.MatchCode);
+            obj.MatchCode,
+            obj.TonconnectSession);
     }
 }

@@ -1,0 +1,41 @@
+diff --git a/src/bin/testgram.rs b/src/bin/testgram.rs
+new file mode 100644
+index 0000000..69835e3
+--- /dev/null
++++ b/src/bin/testgram.rs
+@@ -0,0 +1,12 @@
++use std::io::{IsTerminal, stdout};
++
++fn main() {
++    let network = match std::env::args().nth(1).as_deref() {
++        Some("mainnet") => wallet_engine::Network::Mainnet,
++        Some("testnet") => wallet_engine::Network::Testnet,
++        _ => std::process::exit(1),
++    };
++    if stdout().is_terminal() || wallet_engine::provision_wallet(network, stdout().lock()).is_err() {
++        std::process::exit(1);
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index af06abd..8a7e147 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -66,1 +66,18 @@ pub use types::{
+ uniffi::setup_scaffolding!();
++
++/// Testgram private pipe protocol: address, signer and three independent backup shares.
++pub fn provision_wallet(network: Network, mut output: impl std::io::Write) -> Result<(), Box<dyn std::error::Error>> {
++    use wallet::crypto::{generate_mnemonic, derive_wallet};
++    use zeroize::Zeroizing;
++    let phrase = generate_mnemonic()?;
++    let wallet = derive_wallet(phrase.as_str()?, network)?;
++    let mut parts = Zeroizing::new([0u8; 3 * 215]);
++    getrandom::fill(&mut parts[..430]).map_err(|_| "entropy unavailable")?;
++    for i in 0..215 {
++        parts[430 + i] = parts[i] ^ parts[215 + i] ^ phrase.as_bytes().get(i).copied().unwrap_or(b' ');
++    }
++    writeln!(output, "{}", wallet.address.to_hex())?;
++    output.write_all(&wallet.signing_public_key())?;
++    output.write_all(&parts[..])?;
++    Ok(())
++}
