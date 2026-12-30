@@ -8,7 +8,7 @@ public static class UsernameInfoExtensions
 {
     public static List<UsernameItem>? ToUsernameItems(this IEnumerable<UsernameInfo>? usernames)
     {
-        return usernames?.Select(p => new UsernameItem(p.Username, p.Editable, p.Active)).ToList();
+        return usernames?.Select(p => new UsernameItem(p.Username, p.Editable, p.Active, p.Deletable, p.Expired)).ToList();
     }
 
     public static List<UsernameInfo>? ToUsernameInfos(this IEnumerable<UsernameItem>? usernames)
@@ -17,7 +17,9 @@ public static class UsernameInfoExtensions
         {
             Username = p.Username,
             Editable = p.Editable,
-            Active = p.Active
+            Active = p.Active,
+            Deletable = p.Deletable,
+            Expired = p.Expired
         }).ToList();
     }
 

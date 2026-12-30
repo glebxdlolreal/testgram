@@ -9,11 +9,11 @@ public class UserNameAggregate : SnapshotAggregateRoot<UserNameAggregate, UserNa
         Register(_state);
     }
 
-    public void CreateUserName(Peer peer, string userName, int date)
+    public void CreateUserName(Peer peer, string userName, int date, bool exclusive = false)
     {
         if (IsActive)
         {
-            if (_state.Peer == peer)
+            if (!exclusive && _state.Peer == peer)
             {
                 // Already registered for this peer (e.g. migration or seeder ran twice)
                 return;

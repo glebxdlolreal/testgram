@@ -140,7 +140,7 @@ public class AppConfigHashTests
         ((TJsonString)map["stargifts_ton_resale"]).Value.ShouldBe("default");
 
         // Bots, passkeys, stories, channels, wallet, misc
-        ((TJsonNumber)map["bot_additional_usernames_limit"]).Value.ShouldBe(0);
+        ((TJsonNumber)map["bot_additional_usernames_limit"]).Value.ShouldBe(2);
         ((TJsonArray)map["bot_allowed_suffixes"]).Value.OfType<TJsonString>().Select(s => s.Value).ShouldContain("bot");
         ((TJsonBool)map["ios_display_passkeys"]).Value.ShouldBeTrue();
         ((TJsonNumber)map["ios_disable_parallel_channel_reset"]).Value.ShouldBe(1);

@@ -19,4 +19,6 @@ public class UsernameInfo
     /// Whether the username is active (visible to others)
     /// </summary>
     public bool Active { get; set; }
+    public bool Deletable { get; set; }
+    public bool Expired { get; set; }
 }

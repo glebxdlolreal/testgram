@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Services.Bots;
 
@@ -392,12 +393,7 @@ public partial class BotFatherBotService
             RpcErrors.RpcErrors400.PasswordTooFreshX.ThrowRpcError(secondsLeft);
         }
 
-        if (password is not TInputCheckPasswordSRP srp ||
-            await twoFactorService.GetUserIdBySrpIdAsync(srp.SrpId) != input.UserId ||
-            !await twoFactorService.VerifySrpAsync(input.UserId, srp.SrpId, srp.A.ToArray(), srp.M1.ToArray()))
-        {
-            RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
-        }
+        await twoFactorService.RequireValidSrpAsync(input.UserId, password);
     }
 
     private async Task DoTransferAsync(IRequestInput input, long fromUserId, int msgId, BsonDocument bot, long recipientId)

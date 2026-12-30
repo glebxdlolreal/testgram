@@ -10,4 +10,4 @@ namespace MyTelegram;
 /// <c>channels.updateUsername</c>; unset for a collectible bought on Fragment.
 /// </param>
 /// <param name="Active">Whether others can see and resolve it.</param>
-public sealed record UsernameItem(string Username, bool Editable, bool Active);
+public sealed record UsernameItem(string Username, bool Editable, bool Active, bool Deletable = false, bool Expired = false);

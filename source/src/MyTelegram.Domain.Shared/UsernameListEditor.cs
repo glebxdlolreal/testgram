@@ -42,6 +42,7 @@ public static class UsernameListEditor
         }
 
         var target = list[index];
+        if (active && target.Expired) RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
         if (target.Active == active)
         {
             return null;
@@ -218,6 +219,28 @@ public static class UsernameListEditor
         }
 
         return string.IsNullOrEmpty(legacyUsername) ? [] : [new UsernameItem(legacyUsername, true, true)];
+    }
+
+    public static List<UsernameItem> AddBotAlias(List<UsernameItem> current, string name, int limit)
+    {
+        if (IndexOf(current, name) >= 0) RpcErrors.RpcErrors400.UsernameOccupied.ThrowRpcError();
+        if (current.Count(x => x.Deletable) >= limit)
+            new RpcError(400, "USERNAMES_TOO_MUCH").ThrowRpcError();
+        var active = current.Count(x => x.Active);
+        if (active >= MaxActiveUsernames) RpcErrors.RpcErrors400.UsernamesActiveTooMuch.ThrowRpcError();
+        var result = current.ToList();
+        result.Insert(active, new UsernameItem(name, false, true, Deletable: true));
+        return result;
+    }
+
+    public static List<UsernameItem> RemoveBotAlias(List<UsernameItem> current, string name)
+    {
+        var index = IndexOf(current, name);
+        if (index < 0 || !current[index].Deletable || current[index].Editable)
+            RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();
+        var result = current[index].Active ? Toggle(current, name, false, forBot: true)!.ToList() : current.ToList();
+        result.RemoveAt(IndexOf(result, name));
+        return result;
     }
 
     private static int IndexOf(IReadOnlyList<UsernameItem> usernames, string username)

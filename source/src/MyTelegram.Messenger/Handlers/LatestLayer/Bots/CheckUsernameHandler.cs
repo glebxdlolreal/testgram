@@ -38,7 +38,7 @@ internal sealed partial class CheckUsernameHandler(
     internal static async Task<string> EnsureAvailableAsync(string? value, IMongoDatabase database,
         IFragmentCollectibleCatalog catalog, IAppConfigHelper? config)
     {
-        var username = (value ?? string.Empty).Trim();
+        var username = value ?? string.Empty;
         if (username.Length is < 5 or > 32 || !ValidUsernameSyntaxRegex().IsMatch(username))
         {
             RpcErrors.RpcErrors400.UsernameInvalid.ThrowRpcError();

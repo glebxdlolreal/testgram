@@ -106,16 +106,17 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         }
     }
 
-    /// <summary>
-    /// The usernames vector lives in the read model only; the aggregate keeps no copy of it.
-    /// </summary>
+    public List<UsernameItem>? Usernames { get; private set; }
+
     public void Apply(UserUsernamesChangedEvent aggregateEvent)
     {
+        Usernames = aggregateEvent.Usernames.ToList();
     }
 
     public void Apply(UserNameUpdatedEvent aggregateEvent)
     {
         UserName = aggregateEvent.UserItem.UserName;
+        Usernames = UsernameListEditor.ChangeEditable(Usernames, UserName);
         UserNameUpdateDate = aggregateEvent.Date;
     }
    
@@ -170,6 +171,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
         PhoneNumber = snapshot.PhoneNumber;
         HasPassword = snapshot.HasPassword;
         UserName = snapshot.UserName;
+        Usernames = snapshot.Usernames;
         Photo = snapshot.Photo;
         IsBot = snapshot.IsBot;
         IsDeleted = snapshot.IsDeleted;

@@ -86,7 +86,9 @@ public sealed class UsernameUpdateNotifier(
             {
                 Username = p.Username,
                 Editable = p.Editable,
-                Active = p.Active
+                Active = p.Active,
+                Deletable = p.Deletable,
+                Expired = p.Expired
             }))
         };
 

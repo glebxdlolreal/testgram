@@ -195,6 +195,10 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
     public void SetUsernames(RequestInfo requestInfo, List<UsernameItem> usernames, List<UsernameItem>? oldUsernames)
     {
         Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        // Reject concurrent edits made against a lagging read model, including alias limit races.
+        if (_state.IsBot && _state.Usernames != null && oldUsernames != null &&
+            !_state.Usernames.SequenceEqual(oldUsernames))
+            RpcErrors.RpcErrors400.UsernameNotModified.ThrowRpcError();
         Emit(new UserUsernamesChangedEvent(requestInfo, _state.UserId, usernames, oldUsernames));
     }
 
@@ -437,7 +441,8 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
             _state.Email,
             _state.Support,
             _state.HistoryAttached,
-            _state.PendingProfile
+            _state.PendingProfile,
+            _state.Usernames
         ));
     }
 

@@ -38,7 +38,9 @@ public static class UsernameVectorBuilder
         {
             Username = p.Username,
             Editable = p.Editable,
-            Active = p.Active
+            Active = p.Active,
+            Deletable = includeDisabled && p.Deletable,
+            Expired = p.Expired
         })));
     }
 }

@@ -33,10 +33,12 @@ public class UserSnapshot(
     string? email = null,
     bool support = false,
     bool historyAttached = false,
-    DeletedProfileHistory? pendingProfile = null
+    DeletedProfileHistory? pendingProfile = null,
+    List<UsernameItem>? usernames = null
     )
     : ISnapshot
 {
+    public List<UsernameItem>? Usernames { get; } = usernames;
     public string? About { get; } = about;
     public string? Email { get; } = email;
     public bool HistoryAttached { get; } = historyAttached;

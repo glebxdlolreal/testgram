@@ -255,7 +255,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         // - StarGiftCollectibleService rejects minted/blockchain gifts as craft sources.
         SetConfig(target, "stargifts_craft_minted_first_source", new TJsonBool { Value = false });
         SetConfig(target, "wallet_gasless_daily_transfers", new TJsonNumber { Value = 0 });
-        SetConfig(target, "bot_additional_usernames_limit", new TJsonNumber { Value = 0 });
+        SetConfig(target, "bot_additional_usernames_limit", new TJsonNumber { Value = 2 });
         SetConfig(target, "ephemeral_welcome_messages_max", new TJsonNumber { Value = 3 });
         SetConfig(target, "community_peers_limit", new TJsonNumber { Value = 100 });
         SetConfig(target, "community_bot_peers_limit", new TJsonNumber { Value = 100 });
