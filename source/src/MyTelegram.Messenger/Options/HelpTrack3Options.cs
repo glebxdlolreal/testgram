@@ -32,6 +32,8 @@ public sealed class HelpBrandingOptions
     public string? InviteUrl { get; set; }
     public string DefaultCountry { get; set; } = "ZZ";
     public string UpdateJsonPath { get; set; } = "/app/update.json";
+    /// <summary>Local APK path mounted into the command server for MTProto document delivery.</summary>
+    public string? UpdateFilePath { get; set; }
     public Dictionary<string, string>? InviteTextByLanguage { get; set; }
     public Dictionary<string, string>? SupportNameByLanguage { get; set; }
 }

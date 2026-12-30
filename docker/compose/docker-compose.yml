@@ -698,6 +698,7 @@ services:
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
       App__AccessHashSecretKey: ${App__AccessHashSecretKey}
       App__FileServerGrpcServiceUrl: ${App__FileServerGrpcServiceUrl}
+      App__Help__UpdateFilePath: ${App__Help__UpdateFilePath:-/app/testgram-update.apk}
       # file_reference lifetime and enforcement, see https://corefork.telegram.org/api/file-references
       App__FileReferences__Mode: ${App__FileReferences__Mode:-LogOnly}
       App__FileReferences__TtlHours: ${App__FileReferences__TtlHours:-48}
@@ -899,6 +900,7 @@ services:
       Redis__Configuration: ${Redis__Configuration}
     volumes:
       - ./data/mytelegram/command-server/logs:/app/Logs
+      - /var/www/testgram.xie.su/testgram.apk:/app/testgram-update.apk:ro
 
   ### 6.Messenger query server
   messenger-query-server:

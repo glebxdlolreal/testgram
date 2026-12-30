@@ -502,6 +502,33 @@ public class Track3HelpUsersUpdatesTests
         appUpdate.Version.ShouldBe("11.0.0");
         appUpdate.CanNotSkip.ShouldBeTrue();
 
+        await mongo.Database.GetCollection<AppUpdateDocument>(GetAppUpdateHandler.CollectionName)
+            .InsertOneAsync(new AppUpdateDocument
+            {
+                Id = "desktop-12",
+                Source = "desktop",
+                VersionCode = 1201,
+                Version = "12.0.1",
+                Text = "Update via Telegram file delivery",
+                Url = "https://updates.example/app.apk",
+                DocumentId = 9001,
+                DocumentAccessHash = 9002,
+                DocumentDcId = 1,
+                DocumentSize = 1024,
+                DocumentMimeType = "application/vnd.android.package-archive",
+                DocumentFileName = "testgram.apk",
+                Enabled = true
+            });
+        var updateFileReference = new Mock<IFileReferenceHelper>();
+        updateFileReference.Setup(f => f.Create(AccessHashType.Document, 9001)).Returns(new byte[20]);
+        var documentUpdateHandler = new GetAppUpdateHandler(mongo.Database,
+            fileReferenceHelper: updateFileReference.Object);
+        var documentUpdate = await InvokeAsync<RequestGetAppUpdate, TAppUpdate>(
+            documentUpdateHandler, CreateInput(), new RequestGetAppUpdate { Source = "desktop" });
+        documentUpdate.Document.ShouldNotBeNull();
+        documentUpdate.Url.ShouldBeNull();
+        ((TDocument)documentUpdate.Document!).Size.ShouldBe(1024);
+
         // DismissSuggestion checks access hash
         var accessHash = new Mock<IAccessHashHelper2>();
         accessHash.Setup(a => a.CheckAccessHashAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<IInputPeer>()))

@@ -1,8 +1,12 @@
 using System.Text.Json;
+using Google.Protobuf;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
+using MyTelegram.GrpcService;
 using MyTelegram.Messenger.Options;
+using MyTelegram.Messenger.Services.VideoProcessing;
+using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Help;
 
@@ -21,6 +25,12 @@ internal sealed class AppUpdateDocument
     public bool Popup { get; set; }
     public byte[]? EntitiesBytes { get; set; }
     public bool Enabled { get; set; } = true;
+    public long? DocumentId { get; set; }
+    public long? DocumentAccessHash { get; set; }
+    public int? DocumentDcId { get; set; }
+    public long? DocumentSize { get; set; }
+    public string? DocumentMimeType { get; set; }
+    public string? DocumentFileName { get; set; }
 }
 
 /// <summary>
@@ -32,12 +42,17 @@ internal sealed class AppUpdateDocument
 /// </remarks>
 internal sealed class GetAppUpdateHandler(
     IMongoDatabase? mongoDatabase = null,
-    IOptionsMonitor<HelpBrandingOptions>? brandingOptions = null)
+    IOptionsMonitor<HelpBrandingOptions>? brandingOptions = null,
+    IStoredFileStorage? storedFileStorage = null,
+    IFileReferenceHelper? fileReferenceHelper = null,
+    IOptionsMonitor<MyTelegramMessengerServerOptions>? serverOptions = null,
+    ILogger<GetAppUpdateHandler>? logger = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Help.RequestGetAppUpdate, MyTelegram.Schema.Help.IAppUpdate>
 {
     public const string CollectionName = "app_updates";
     private const string DeviceReadModelCollection = "eventflow-devicereadmodel";
     private const string DefaultUpdateJsonPath = "/app/update.json";
+    private static readonly SemaphoreSlim PublishLock = new(1, 1);
 
     protected override async Task<MyTelegram.Schema.Help.IAppUpdate> HandleCoreAsync(
         IRequestInput input,
@@ -60,6 +75,8 @@ internal sealed class GetAppUpdateHandler(
             return new TNoAppUpdate();
         }
 
+        candidate = await EnsureDocumentPublishedAsync(candidate);
+
         TVector<IMessageEntity> entities = [];
         if (candidate.EntitiesBytes is { Length: > 0 })
         {
@@ -79,9 +96,137 @@ internal sealed class GetAppUpdateHandler(
             Version = candidate.Version,
             Text = candidate.Text,
             Entities = entities,
-            Url = string.IsNullOrWhiteSpace(candidate.Url) ? null : candidate.Url,
+            Document = CreateDocument(candidate),
+            Url = candidate.DocumentId.HasValue || string.IsNullOrWhiteSpace(candidate.Url) ? null : candidate.Url,
             CanNotSkip = candidate.CanNotSkip || candidate.Popup
         };
+    }
+
+    private async Task<AppUpdateDocument> EnsureDocumentPublishedAsync(AppUpdateDocument candidate)
+    {
+        var path = brandingOptions?.CurrentValue.UpdateFilePath;
+        if (candidate.DocumentId.HasValue || string.IsNullOrWhiteSpace(path) ||
+            mongoDatabase == null || storedFileStorage == null || fileReferenceHelper == null ||
+            serverOptions == null || !File.Exists(path))
+        {
+            return candidate;
+        }
+
+        await PublishLock.WaitAsync();
+        try
+        {
+            var collection = mongoDatabase.GetCollection<AppUpdateDocument>(CollectionName);
+            var fresh = await collection.Find(x => x.Id == candidate.Id).FirstOrDefaultAsync();
+            if (fresh?.DocumentId is > 0)
+            {
+                return fresh;
+            }
+
+            var fileInfo = new FileInfo(path);
+            if (fileInfo.Length is <= 0 or > int.MaxValue)
+            {
+                logger?.LogWarning("The app update file at {Path} has an unsupported size", path);
+                return candidate;
+            }
+
+            var documentId = GenerateId();
+            var accessHash = GenerateId();
+            var fileReference = fileReferenceHelper.Create(AccessHashType.Document, documentId);
+            var fileName = "testgram.apk";
+            const string mimeType = "application/vnd.android.package-archive";
+
+            try
+            {
+                await storedFileStorage.UploadFileAsync(documentId, path);
+                var grpc = GrpcClientFactory.CreateMediaServiceClient(serverOptions.CurrentValue.FileServerGrpcServiceUrl);
+                var response = await grpc.CreateDocumentAsync(new CreateDocumentRequest
+                {
+                    StickerId = documentId,
+                    AccessHash = accessHash,
+                    MimeType = mimeType,
+                    Size = checked((int)fileInfo.Length),
+                    ThumbSize = string.Empty,
+                    Emoji = string.Empty,
+                    IsAnimated = false,
+                    Thumb = string.Empty,
+                    VideoThumb = string.Empty,
+                    FileReference = ByteString.CopyFrom(fileReference),
+                    AttributeFileName = fileName,
+                    StickerType = 0
+                }).ResponseAsync;
+
+                if (!response.Success)
+                {
+                    await storedFileStorage.DeleteObjectAsync(documentId);
+                    logger?.LogWarning("The file server refused to register app update document {DocumentId}", documentId);
+                    return candidate;
+                }
+            }
+            catch
+            {
+                await storedFileStorage.DeleteObjectAsync(documentId);
+                throw;
+            }
+
+            await collection.UpdateOneAsync(
+                x => x.Id == candidate.Id,
+                Builders<AppUpdateDocument>.Update
+                    .Set(x => x.DocumentId, documentId)
+                    .Set(x => x.DocumentAccessHash, accessHash)
+                    .Set(x => x.DocumentDcId, serverOptions.CurrentValue.ThisDcId)
+                    .Set(x => x.DocumentSize, fileInfo.Length)
+                    .Set(x => x.DocumentMimeType, mimeType)
+                    .Set(x => x.DocumentFileName, fileName));
+
+            candidate.DocumentId = documentId;
+            candidate.DocumentAccessHash = accessHash;
+            candidate.DocumentDcId = serverOptions.CurrentValue.ThisDcId;
+            candidate.DocumentSize = fileInfo.Length;
+            candidate.DocumentMimeType = mimeType;
+            candidate.DocumentFileName = fileName;
+            return candidate;
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Could not publish the app update as a Telegram document; the configured URL remains available");
+            return candidate;
+        }
+        finally
+        {
+            PublishLock.Release();
+        }
+    }
+
+    private MyTelegram.Schema.IDocument? CreateDocument(AppUpdateDocument candidate)
+    {
+        if (candidate.DocumentId is not > 0 || candidate.DocumentAccessHash is not > 0 ||
+            candidate.DocumentSize is not > 0 || fileReferenceHelper == null)
+        {
+            return null;
+        }
+
+        return new MyTelegram.Schema.TDocument
+        {
+            Id = candidate.DocumentId.Value,
+            AccessHash = candidate.DocumentAccessHash.Value,
+            FileReference = fileReferenceHelper.Create(AccessHashType.Document, candidate.DocumentId.Value),
+            Date = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            MimeType = candidate.DocumentMimeType ?? "application/vnd.android.package-archive",
+            Size = candidate.DocumentSize.Value,
+            DcId = candidate.DocumentDcId.GetValueOrDefault(1),
+            Attributes = [new MyTelegram.Schema.TDocumentAttributeFilename
+            {
+                FileName = candidate.DocumentFileName ?? "testgram.apk"
+            }]
+        };
+    }
+
+    private static long GenerateId()
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+        var value = BitConverter.ToInt64(bytes) & long.MaxValue;
+        return value == 0 ? 1 : value;
     }
 
     private async Task<AppUpdateDocument?> TryLoadFromMongoAsync(string source)
