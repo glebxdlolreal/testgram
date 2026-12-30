@@ -64,6 +64,40 @@ test('TON Center proxy only accepts known testnet paths', async () => {
   await assert.rejects(proxy({ endpoint: '/api/v3/transactions', query: 'api_key=invalid' }));
 });
 
+test('Android transfer previews can read seqno and the recipient key through JSON-RPC', async t => {
+  const address = new Address(0, randomBytes(32)).toRawString();
+  const result = { stack: [['num', '0x2a']] };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) =>
+    Response.json({ jsonrpc: '2.0', id: JSON.parse(options.body).id, result }));
+  for (const method of ['seqno', 'get_public_key']) {
+    const request = { jsonrpc: '2.0', id: '42', method: 'runGetMethod', params: { address, method, stack: [] } };
+    const reply = await proxy({ endpoint: '/api/v2/jsonRPC', post: true, payload: JSON.stringify(request) });
+    assert.deepEqual(reply, { jsonrpc: '2.0', id: '42', result });
+    const [url, options] = fetch.mock.calls.at(-1).arguments;
+    assert.equal(url.href, 'https://testnet.toncenter.com/api/v2/jsonRPC');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), request);
+  }
+});
+
+test('wallet JSON-RPC rejects broadcasts, batches and unsupported calls before contacting TON Center', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const params = { address: new Address(0, randomBytes(32)).toRawString(), method: 'seqno', stack: [] };
+  const read = { jsonrpc: '2.0', id: '1', method: 'runGetMethod', params };
+  const send = { ...read, method: 'sendBoc', params: { boc: 'invalid' } };
+  const request = { endpoint: '/api/v2/jsonRPC', post: true, payload: JSON.stringify(read) };
+  const invalid = { rpc: 'TONCENTER_REQUEST_INVALID' };
+  for (const body of [send, [read, send], null, { ...read, params: { ...params, method: 'other' } },
+    { ...read, params: { ...params, stack: [1] } }, { ...read, params: { ...params, address: 'invalid' } }]) {
+    await assert.rejects(proxy({ ...request, payload: JSON.stringify(body) }), invalid);
+  }
+  await assert.rejects(proxy({ ...request, payload: '{' }), invalid);
+  await assert.rejects(proxy({ ...request, post: false }), invalid);
+  await assert.rejects(proxy({ ...request, query: 'method=sendBoc' }), invalid);
+  await assert.rejects(proxy(request, true), invalid);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test('provision, recover from three independent holders, erase and refuse re-export',
   { skip: !existsSync('bin/testgram') }, async t => {
     const dir = mkdtempSync(tmpdir() + '/testgram-engine-');

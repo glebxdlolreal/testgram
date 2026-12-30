@@ -30,7 +30,27 @@ const endpoints = new Set([
   '/api/v3/estimateFee', '/api/v3/runGetMethod', '/api/v3/decode', '/api/emulate/v1/emulateTrace'
 ]);
 
+// Android uses JSON-RPC before emulateTrace. Rebuild only the two wallet reads:
+// the same endpoint also accepts sendBoc, which must go through wallet.sendTransfer.
+function walletRead(payload) {
+  let request;
+  try { request = JSON.parse(payload); } catch { fail('TONCENTER_REQUEST_INVALID'); }
+  const { jsonrpc, id, method, params } = request ?? {};
+  if (jsonrpc !== '2.0' || typeof id !== 'string' || method !== 'runGetMethod' ||
+      !['seqno', 'get_public_key'].includes(params?.method) ||
+      !Array.isArray(params.stack) || params.stack.length !== 0 ||
+      typeof params.address !== 'string')
+    fail('TONCENTER_REQUEST_INVALID');
+  let address;
+  try { address = parseAddress(params.address).toRawString(); } catch { fail('TONCENTER_REQUEST_INVALID'); }
+  return { jsonrpc, id, method, params: { address, method: params.method, stack: [] } };
+}
+
 export async function proxy({ endpoint, query, post, payload }, anonymous = false) {
+  if (endpoint === '/api/v2/jsonRPC') {
+    if (anonymous || !post || query) fail('TONCENTER_REQUEST_INVALID');
+    return center(endpoint, {}, walletRead(payload));
+  }
   if (!endpoints.has(endpoint) || query?.length > 8192 || (!post && payload)) fail('TONCENTER_REQUEST_INVALID');
   const params = new URLSearchParams(query || '');
   for (const k of params.keys()) if (/api[-_]?key/i.test(k)) fail();
