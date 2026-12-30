@@ -53,6 +53,7 @@ internal sealed class GetAppUpdateHandler(
     private const string DeviceReadModelCollection = "eventflow-devicereadmodel";
     private const string DefaultUpdateJsonPath = "/app/update.json";
     private static readonly SemaphoreSlim PublishLock = new(1, 1);
+    private const int MediaDcId = 2;
 
     protected override async Task<MyTelegram.Schema.Help.IAppUpdate> HandleCoreAsync(
         IRequestInput input,
@@ -71,6 +72,12 @@ internal sealed class GetAppUpdateHandler(
         var currentVersion = await TryGetClientAppVersionAsync(input);
         if (!string.IsNullOrWhiteSpace(currentVersion)
             && CompareVersions(currentVersion, candidate.Version) >= 0)
+        {
+            return new TNoAppUpdate();
+        }
+
+        var currentVersionCode = await TryGetClientAppVersionCodeAsync(input);
+        if (candidate.VersionCode > 0 && currentVersionCode >= candidate.VersionCode)
         {
             return new TNoAppUpdate();
         }
@@ -168,19 +175,23 @@ internal sealed class GetAppUpdateHandler(
                 throw;
             }
 
+            var mediaDcId = serverOptions.CurrentValue.DcOptions?
+                                .FirstOrDefault(p => p.Id == MediaDcId && p.Enabled)?.Id
+                            ?? serverOptions.CurrentValue.ThisDcId;
+
             await collection.UpdateOneAsync(
                 x => x.Id == candidate.Id,
                 Builders<AppUpdateDocument>.Update
                     .Set(x => x.DocumentId, documentId)
                     .Set(x => x.DocumentAccessHash, accessHash)
-                    .Set(x => x.DocumentDcId, serverOptions.CurrentValue.ThisDcId)
+                    .Set(x => x.DocumentDcId, mediaDcId)
                     .Set(x => x.DocumentSize, fileInfo.Length)
                     .Set(x => x.DocumentMimeType, mimeType)
                     .Set(x => x.DocumentFileName, fileName));
 
             candidate.DocumentId = documentId;
             candidate.DocumentAccessHash = accessHash;
-            candidate.DocumentDcId = serverOptions.CurrentValue.ThisDcId;
+            candidate.DocumentDcId = mediaDcId;
             candidate.DocumentSize = fileInfo.Length;
             candidate.DocumentMimeType = mimeType;
             candidate.DocumentFileName = fileName;
@@ -407,10 +418,35 @@ internal sealed class GetAppUpdateHandler(
         var doc = await collection.Find(filter).FirstOrDefaultAsync();
         if (doc != null && doc.Contains("AppVersion") && doc["AppVersion"].IsString)
         {
-            return doc["AppVersion"].AsString;
+            var appVersion = doc["AppVersion"].AsString;
+            return appVersion;
         }
 
         return null;
+    }
+
+    private async Task<int> TryGetClientAppVersionCodeAsync(IRequestInput input)
+    {
+        if (mongoDatabase == null || input.PermAuthKeyId == 0)
+        {
+            return 0;
+        }
+
+        var collection = mongoDatabase.GetCollection<BsonDocument>(DeviceReadModelCollection);
+        var filter = Builders<BsonDocument>.Filter.Eq("PermAuthKeyId", input.PermAuthKeyId);
+        var doc = await collection.Find(filter).FirstOrDefaultAsync();
+        if (doc == null || !doc.TryGetValue("AppVersion", out var value) || !value.IsString)
+        {
+            return 0;
+        }
+
+        var appVersion = value.AsString;
+        var versionCodeStart = appVersion.LastIndexOf('(');
+        var versionCodeEnd = appVersion.LastIndexOf(')');
+        return versionCodeStart >= 0 && versionCodeEnd > versionCodeStart + 1 &&
+               int.TryParse(appVersion.AsSpan(versionCodeStart + 1, versionCodeEnd - versionCodeStart - 1), out var versionCode)
+            ? versionCode
+            : 0;
     }
 
     internal static int CompareVersions(string left, string right)
