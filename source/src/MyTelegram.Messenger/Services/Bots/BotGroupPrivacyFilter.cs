@@ -3,7 +3,7 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// <summary>
 /// Group privacy mode (@BotFather's /setprivacy): a bot that has it on is left out of the delivery of
 /// group messages that are not meant for it.
-/// See https://core.telegram.org/bots/features#privacy-mode
+/// See https://corefork.telegram.org/bots/features#privacy-mode
 /// </summary>
 public interface IBotGroupPrivacyFilter
 {

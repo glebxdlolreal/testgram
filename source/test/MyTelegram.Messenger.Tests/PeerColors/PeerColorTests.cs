@@ -7,7 +7,7 @@ using MyTelegram.Services.Extensions;
 namespace MyTelegram.Messenger.Tests.PeerColors;
 
 /// <summary>
-/// Unit tests for the server side of <a href="https://core.telegram.org/api/colors">peer colors</a>.
+/// Unit tests for the server side of <a href="https://corefork.telegram.org/api/colors">peer colors</a>.
 ///
 /// These pin down the pieces that were previously missing or wrong: the palettes were duplicated as
 /// private statics inside the two help.get*Colors handlers with no boost levels and no hash, so clients

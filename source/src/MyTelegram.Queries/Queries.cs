@@ -112,7 +112,7 @@ public record GetContactUserIdListQuery(long SelfUserId) : IQuery<IReadOnlyColle
 /// <summary>
 /// The users who have the given user in their contact list, i.e. the audience that must be told
 /// about their profile changes such as a new
-/// <a href="https://core.telegram.org/api/emoji-status">emoji status</a>.
+/// <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>.
 /// </summary>
 public record GetContactSelfUserIdListByTargetUserIdQuery(long TargetUserId) : IQuery<IReadOnlyCollection<long>>;
 

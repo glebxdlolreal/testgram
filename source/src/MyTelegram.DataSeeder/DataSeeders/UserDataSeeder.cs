@@ -330,8 +330,8 @@ public class UserDataSeeder(
                 .Set("BotId", userId)
                 .Set("LangCode", "")
                 .Set("Description", "BotFather is the one bot to rule them all. Use it to create new bot accounts " +
-                                    "and manage your existing bots.\n\nAbout Telegram bots:\nhttps://core.telegram.org/bots\n" +
-                                    "Bot API manual:\nhttps://core.telegram.org/bots/api")
+                                    "and manage your existing bots.\n\nAbout Telegram bots:\nhttps://corefork.telegram.org/bots\n" +
+                                    "Bot API manual:\nhttps://corefork.telegram.org/bots/api")
                 .Set("UpdatedAt", DateTime.UtcNow),
             new UpdateOptions { IsUpsert = true });
     }

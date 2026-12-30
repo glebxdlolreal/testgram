@@ -2,7 +2,7 @@
 
 /// <summary>
 /// Pagination window computed from offset_id/offset_date/add_offset/limit.
-/// See https://core.telegram.org/api/offsets: the result is the window
+/// See https://corefork.telegram.org/api/offsets: the result is the window
 /// [offsetFromID(offset_id) + add_offset, +limit) over the list sorted by descending id.
 /// The window is split into two slices around the anchor:
 /// the newer slice (id &gt;= offset_id, read in ascending order) and

@@ -6,7 +6,7 @@
 /// as a sequence of int(L/4)+1 32-bit numbers.
 /// If L &gt;= 254, the serialization contains byte 254, followed by 3 bytes with the string length L, followed by L bytes of
 /// the string, further followed by 0 to 3 null padding bytes.
-/// <seealso href="https://core.telegram.org/mtproto/serialize">https://core.telegram.org/mtproto/serialize</seealso>
+/// <seealso href="https://corefork.telegram.org/mtproto/serialize">https://corefork.telegram.org/mtproto/serialize</seealso>
 /// </summary>
 public class BytesSerializer : ISerializer<byte[]>
 {

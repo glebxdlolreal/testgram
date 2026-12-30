@@ -10,7 +10,7 @@ namespace MyTelegram.Messenger.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
 /// Returns content of a whole file or its part.
-/// See https://core.telegram.org/method/upload.getFile
+/// See https://corefork.telegram.org/method/upload.getFile
 /// </summary>
 internal sealed class GetFileHandler : RpcResultObjectHandler<MyTelegram.Schema.Upload.RequestGetFile, MyTelegram.Schema.Upload.IFile>
 {

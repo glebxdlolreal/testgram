@@ -3,7 +3,7 @@ using MyTelegram.Messenger.Services.AntiSpam;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 /// <summary>
-/// Enable or disable native antispam. See https://core.telegram.org/method/channels.toggleAntiSpam
+/// Enable or disable native antispam. See https://corefork.telegram.org/method/channels.toggleAntiSpam
 /// </summary>
 internal sealed class ToggleAntiSpamHandler(
     IAntiSpamAccessService accessService,

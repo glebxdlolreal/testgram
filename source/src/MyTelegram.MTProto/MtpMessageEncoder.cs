@@ -4,7 +4,7 @@
 /// Wraps MTProto payloads in the transport envelope of the connection and applies obfuscation.
 /// Encoding changes per-connection state (obfuscation counter, full transport seqno), so calls for one
 /// connection must be serialized and the encoded bytes must be written in the same order.
-/// https://core.telegram.org/mtproto/mtproto-transports
+/// https://corefork.telegram.org/mtproto/mtproto-transports
 /// </summary>
 public class MtpMessageEncoder(
     IAesHelper aesHelper,

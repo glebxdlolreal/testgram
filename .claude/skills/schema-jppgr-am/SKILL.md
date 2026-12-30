@@ -127,7 +127,7 @@ curl -s 'https://schema.jppgr.am/api/layer?layer=latest&format=json' | python3 -
 When implementing Telegram API methods in Testgram:
 
 1. **Search for the method**: `schema-jppgr-am search messages.getStickerSet`
-2. **Check official docs**: https://core.telegram.org/method/messages.getStickerSet
+2. **Check official docs**: https://corefork.telegram.org/method/messages.getStickerSet
 3. **Verify constructor IDs match**: Compare with official clients
 4. **Implement handler**: Use the TL definition to build request/response types
 

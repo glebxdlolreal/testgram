@@ -7,7 +7,7 @@ using MyTelegram.Messenger.Services.Stickers;
 
 /// <summary>
 /// Get available message reactions
-/// See https://core.telegram.org/method/messages.getAvailableReactions
+/// See https://corefork.telegram.org/method/messages.getAvailableReactions
 /// </summary>
 internal sealed class GetAvailableReactionsHandler : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetAvailableReactions, MyTelegram.Schema.Messages.IAvailableReactions>
 {

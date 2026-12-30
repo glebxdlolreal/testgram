@@ -7,7 +7,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Phone;
 
 /// <summary>
 /// Returns the tgcalls runtime configuration blob.
-/// See https://core.telegram.org/method/phone.getCallConfig
+/// See https://corefork.telegram.org/method/phone.getCallConfig
 /// </summary>
 /// <remarks>
 /// The payload is consumed by tgcalls' server config (the Android client parses it in

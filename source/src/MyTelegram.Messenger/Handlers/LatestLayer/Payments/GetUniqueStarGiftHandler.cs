@@ -4,7 +4,7 @@ using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-/// <summary>Looks up a collectible by slug. See https://core.telegram.org/method/payments.getUniqueStarGift</summary>
+/// <summary>Looks up a collectible by slug. See https://corefork.telegram.org/method/payments.getUniqueStarGift</summary>
 internal sealed class GetUniqueStarGiftHandler(
     IMongoDatabase mongoDatabase,
     IUserConverterService userConverterService,

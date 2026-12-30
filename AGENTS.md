@@ -45,7 +45,7 @@ Under `source/src/`:
 
 ## Implementation workflow
 
-1. **Research is mandatory:** `/schema-jppgr-am search <method>` for constructor/signature; `https://core.telegram.org/method/<method>` for semantics/errors; TDLib and official clients for complex behavior. Prefer Google Custom Search API/Yandex XML API to the limited built-in web search.
+1. **Research is mandatory:** `/schema-jppgr-am search <method>` for constructor/signature; `https://corefork.telegram.org/method/<method>` for semantics/errors; TDLib and official clients for complex behavior. Prefer Google Custom Search API/Yandex XML API to the limited built-in web search.
 2. Read the relevant section of `docs/development-reference.md`, then inspect existing handlers/services and affected call paths.
 3. Implement through constructor-injected services (`IUserAppService`, `IMessageAppService`, `IPeerHelper`, `IQueryProcessor`, `IMongoDatabase`, `ILogger<T>` as appropriate).
 4. Run `dotnet test`, rebuild the image when deployment is authorized, test with the **official client**, inspect logs and MongoDB. Report skipped or blocked verification honestly.
@@ -137,7 +137,7 @@ Check disk space before builds/tests. Unused Docker build cache and dangling ima
 
 ## Resources
 
-- API: https://core.telegram.org/api and https://core.telegram.org/methods
+- API: https://corefork.telegram.org/api and https://corefork.telegram.org/methods
 - Schema: https://schema.jppgr.am (`/schema-jppgr-am search`, `diff`, `layer`, `hex2object`)
 - TDLib: https://github.com/tdlib/td
 - Android: https://github.com/DrKLO/Telegram

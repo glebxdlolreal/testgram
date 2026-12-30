@@ -37,7 +37,7 @@ public class Step1Helper(
     }
 
     /// <summary>
-    /// https://core.telegram.org/mtproto/auth_key: pq is the product of two different odd primes, normally
+    /// https://corefork.telegram.org/mtproto/auth_key: pq is the product of two different odd primes, normally
     /// less than or equal to 2^63-1. Both primes are taken from [2^30, 2^31), so pq is in [2^60, 2^62) and the
     /// big-endian encodings have no leading zero (p and q: 4 bytes, pq: 8 bytes), as the client sends them back.
     /// </summary>

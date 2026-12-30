@@ -5,7 +5,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
 /// Get bots that the current user owns (can edit)
-/// See https://core.telegram.org/method/bots.getAdminedBots
+/// See https://corefork.telegram.org/method/bots.getAdminedBots
 /// </summary>
 internal sealed class GetAdminedBotsHandler(
     IMongoDatabase database,

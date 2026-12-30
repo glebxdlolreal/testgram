@@ -3,7 +3,7 @@ using MyTelegram.Messenger.Services.Themes;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>Returns the collectible backdrop palette. See https://core.telegram.org/method/messages.getShareThemeBackdrops</summary>
+/// <summary>Returns the collectible backdrop palette. See https://corefork.telegram.org/method/messages.getShareThemeBackdrops</summary>
 internal sealed class GetShareThemeBackdropsHandler(IMongoDatabase database)
     : RpcResultObjectHandler<RequestGetShareThemeBackdrops, IShareThemeBackdrops>
 {

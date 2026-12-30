@@ -5,7 +5,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
 /// Saves a part of a large file (over 10 MB in size) to be later passed to one of the methods.
-/// See https://core.telegram.org/method/upload.saveBigFilePart
+/// See https://corefork.telegram.org/method/upload.saveBigFilePart
 /// </summary>
 internal sealed class SaveBigFilePartHandler : RpcResultObjectHandler<MyTelegram.Schema.Upload.RequestSaveBigFilePart, IBool>
 {

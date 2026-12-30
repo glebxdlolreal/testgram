@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>Cancel a pending reset. See https://core.telegram.org/method/account.declinePasswordReset</summary>
+/// <summary>Cancel a pending reset. See https://corefork.telegram.org/method/account.declinePasswordReset</summary>
 internal sealed class DeclinePasswordResetHandler(ITwoFactorService twoFactorService)
     : RpcResultObjectHandler<MyTelegram.Schema.Account.RequestDeclinePasswordReset, IBool>
 {

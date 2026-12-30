@@ -3,7 +3,7 @@ using MyTelegram.Schema.AiCompose;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.AiCompose;
 
-/// <summary>Synchronize a dialog's AI editor settings. See https://core.telegram.org/method/aicompose.setChatStyle</summary>
+/// <summary>Synchronize a dialog's AI editor settings. See https://corefork.telegram.org/method/aicompose.setChatStyle</summary>
 internal sealed class SetChatStyleHandler(IPeerHelper peers, IAccessHashHelper2 hashes, IAiComposeTones tones,
     ICommandBus commands, IChannelAppService channels, IFromMessagePeerResolver contexts)
     : RpcResultObjectHandler<RequestSetChatStyle, IBool>

@@ -1,7 +1,7 @@
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>See https://core.telegram.org/method/account.toggleWebBrowserSettingsException</summary>
+/// <summary>See https://corefork.telegram.org/method/account.toggleWebBrowserSettingsException</summary>
 internal sealed class ToggleWebBrowserSettingsExceptionHandler(Services.WebBrowserSettingsService browser)
     : RpcResultObjectHandler<RequestToggleWebBrowserSettingsException, IUpdates>
 {

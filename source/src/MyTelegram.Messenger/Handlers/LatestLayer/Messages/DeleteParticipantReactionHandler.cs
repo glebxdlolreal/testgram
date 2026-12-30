@@ -2,7 +2,7 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
-/// <see href="https://core.telegram.org/method/messages.deleteParticipantReaction"/>
+/// <see href="https://corefork.telegram.org/method/messages.deleteParticipantReaction"/>
 /// </summary>
 internal sealed class DeleteParticipantReactionHandler(ReactionModerationService moderation)
     : RpcResultObjectHandler<RequestDeleteParticipantReaction, IUpdates>

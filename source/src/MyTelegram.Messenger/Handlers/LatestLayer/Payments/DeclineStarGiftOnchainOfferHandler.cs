@@ -4,7 +4,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
 /// This deployment has no Fragment or TON transaction provider.
-/// See https://core.telegram.org/method/payments.declineStarGiftOnchainOffer
+/// See https://corefork.telegram.org/method/payments.declineStarGiftOnchainOffer
 /// </summary>
 internal sealed class DeclineStarGiftOnchainOfferHandler
     : RpcResultObjectHandler<RequestDeclineStarGiftOnchainOffer, IUpdates>

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace MyTelegram.Core;
 
-/// <summary>Telegram vector thumbnails omit the first M and final z. See core.telegram.org/api/files#vector-thumbnails.</summary>
+/// <summary>Telegram vector thumbnails omit the first M and final z. See corefork.telegram.org/api/files#vector-thumbnails.</summary>
 public static partial class BotLaunchIcon
 {
     private const string Alphabet = "AACAAAAHAAALMAAAQASTAVAAAZaacaaaahaaalmaaaqastava.az0123456789-,";

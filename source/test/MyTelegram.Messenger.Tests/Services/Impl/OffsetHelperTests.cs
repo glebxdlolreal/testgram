@@ -5,7 +5,7 @@ namespace MyTelegram.Messenger.Tests.Services.Impl;
 
 /// <summary>
 /// Verifies how offset_id/add_offset/limit are converted to the newer (id &gt;= offset_id) and older (id &lt; offset_id) slices.
-/// See https://core.telegram.org/api/offsets
+/// See https://corefork.telegram.org/api/offsets
 /// </summary>
 public class OffsetHelperTests
 {

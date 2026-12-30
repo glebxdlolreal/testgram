@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>Generate or edit a rich message. See https://core.telegram.org/method/messages.composeRichMessageWithAI</summary>
+/// <summary>Generate or edit a rich message. See https://corefork.telegram.org/method/messages.composeRichMessageWithAI</summary>
 internal sealed class ComposeRichMessageWithAIHandler(IAiTextService ai, IAiComposeTones tones, IAppConfigHelper config,
     IRichMessageService rich, IAiEditorQuota quota) : RpcResultObjectHandler<RequestComposeRichMessageWithAI, IComposedRichMessageWithAI>
 {

@@ -3227,7 +3227,7 @@
       throw Error('WebAppMethodUnsupported');
     }
     if (!initParams.tgWebAppBotInline) {
-      console.error('[Telegram.WebApp] Inline mode is disabled for this bot. Read more about inline mode: https://core.telegram.org/bots/inline');
+      console.error('[Telegram.WebApp] Inline mode is disabled for this bot. Read more about inline mode: https://corefork.telegram.org/bots/inline');
       throw Error('WebAppInlineModeDisabled');
     }
     query = query || '';

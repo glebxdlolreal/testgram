@@ -2,7 +2,7 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// <para><c>See <a href="https://core.telegram.org/method/payments.getOnrampAvailability" /> </c></para>
+/// <para><c>See <a href="https://corefork.telegram.org/method/payments.getOnrampAvailability" /> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ] [Bot ] [Anonymous ]

@@ -9,7 +9,7 @@ namespace MyTelegram.Services.Phone;
 /// The server never learns the shared key; it only checks the structural/range correctness of the values it relays.
 /// </summary>
 /// <remarks>
-/// Range rules (per https://core.telegram.org/mtproto/auth_key#dh-key-exchange-complete):
+/// Range rules (per https://corefork.telegram.org/mtproto/auth_key#dh-key-exchange-complete):
 /// both sides must verify that <c>g</c>, <c>g_a</c> and <c>g_b</c> are greater than 1 and less than <c>p - 1</c>,
 /// and additionally that they lie within <c>[2^{2048-64}, p - 2^{2048-64}]</c>.
 /// </remarks>

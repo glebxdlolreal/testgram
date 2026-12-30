@@ -6,7 +6,7 @@ namespace MyTelegram.MTProto;
 /// Detects the MTProto transport from the first bytes of a TCP/WebSocket connection.
 /// Supports Abridged, Intermediate, Padded Intermediate, Full (both plain and obfuscated2),
 /// MTProxy secret-derived obfuscation, and FakeTLS ClientHello detection (<c>0x160301</c>).
-/// https://core.telegram.org/mtproto/mtproto-transports
+/// https://corefork.telegram.org/mtproto/mtproto-transports
 /// </summary>
 public class FirstPacketParser(
     ILogger<FirstPacketParser> logger,

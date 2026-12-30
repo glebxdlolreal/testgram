@@ -13,7 +13,7 @@ namespace MyTelegram.Messenger.Tests.EmojiStatuses;
 
 /// <summary>
 /// Tests for <see cref="EmojiStatusResolver"/> and <see cref="ChannelEmojiStatusValidator"/>: the pieces
-/// that decide what an <a href="https://core.telegram.org/api/emoji-status">emoji status</a> actually
+/// that decide what an <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a> actually
 /// looks like to a client, and which custom emoji a channel may use as one.
 ///
 /// <para>Both read MongoDB collections directly, so they run against

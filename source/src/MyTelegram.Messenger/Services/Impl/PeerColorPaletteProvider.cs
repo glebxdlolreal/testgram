@@ -1,7 +1,7 @@
 namespace MyTelegram.Messenger.Services.Impl;
 
 /// <summary>
-/// See https://core.telegram.org/api/colors
+/// See https://corefork.telegram.org/api/colors
 /// </summary>
 public class PeerColorPaletteProvider(IAppConfigHelper? appConfigHelper = null) : IPeerColorPaletteProvider, ISingletonDependency
 {

@@ -3,7 +3,7 @@ using MyTelegram.Schema.Ephemeral;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>See https://core.telegram.org/method/ephemeral.getWelcomeMessages</summary>
+/// <summary>See https://corefork.telegram.org/method/ephemeral.getWelcomeMessages</summary>
 internal sealed class GetWelcomeMessagesHandler(EphemeralService service)
     : RpcResultObjectHandler<RequestGetWelcomeMessages, IWelcomeMessages>
 {

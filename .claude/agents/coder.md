@@ -28,8 +28,8 @@ You are an expert C# developer on Testgram. You implement new Telegram API handl
 ```
 
 **Official Docs:**
-- https://core.telegram.org/method/METHOD_NAME
-- https://core.telegram.org/type/TYPE_NAME
+- https://corefork.telegram.org/method/METHOD_NAME
+- https://corefork.telegram.org/type/TYPE_NAME
 
 **TDLib Reference (C++ official implementation):**
 - https://github.com/tdlib/td/search?q=getStickerSet
@@ -60,7 +60,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.<Category>;
 
 /// <summary>
 /// [Description from official docs]
-/// See https://core.telegram.org/method/METHOD_NAME
+/// See https://corefork.telegram.org/method/METHOD_NAME
 /// </summary>
 internal sealed class MyHandler : RpcResultObjectHandler<TRequest, TResponse>
 {

@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema.Messages;
 
 /// <summary>
-/// A set of <a href="https://core.telegram.org/api/sponsored-messages">sponsored messages</a> associated with a channel
+/// A set of <a href="https://corefork.telegram.org/api/sponsored-messages">sponsored messages</a> associated with a channel
 /// <para>See <a href="https://corefork.telegram.org/type/messages.SponsoredMessages" /></para>
 /// </summary>
 /// <remarks>

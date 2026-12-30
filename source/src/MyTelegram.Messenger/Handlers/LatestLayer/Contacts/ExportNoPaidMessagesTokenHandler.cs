@@ -3,7 +3,7 @@ using MyTelegram.Messenger.Services.PaidMessages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 
-/// <summary>Exports a QR exemption for paid messages. See https://core.telegram.org/method/contacts.exportNoPaidMessagesToken</summary>
+/// <summary>Exports a QR exemption for paid messages. See https://corefork.telegram.org/method/contacts.exportNoPaidMessagesToken</summary>
 internal sealed class ExportNoPaidMessagesTokenHandler(IMongoDatabase database, IUserAppService users,
     IOptions<MyTelegramMessengerServerOptions> options)
     : RpcResultObjectHandler<RequestExportNoPaidMessagesToken, IExportedNoPaidMessagesToken>

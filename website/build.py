@@ -171,7 +171,7 @@ document.querySelector('#language').href += location.hash;
                   link('https://mytestgram.xie.su/',t('Портал разработчика Testgram','Testgram developer portal')))
         + section(source, sources)
         + section(t('Справка Telegram','Telegram reference'),
-                  link('https://core.telegram.org/mtproto','MTProto')+' · '+link('https://core.telegram.org/schema','TL schema')))
+                  link('https://corefork.telegram.org/mtproto','MTProto')+' · '+link('https://corefork.telegram.org/schema','TL schema')))
 
 
 build(False)

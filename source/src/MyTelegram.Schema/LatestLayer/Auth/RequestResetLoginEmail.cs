@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema.Auth;
 
 /// <summary>
-/// Reset the <a href="https://core.telegram.org/api/auth#email-verification">login email »</a>.
+/// Reset the <a href="https://corefork.telegram.org/api/auth#email-verification">login email »</a>.
 /// <para><c>Possible errors</c></para>
 /// <para><c>Code Type Description</c></para>
 /// <para><c>400 EMAIL_INSTALL_MISSING Attempting to send a code to the recovery email, but no email is configured.</c></para>

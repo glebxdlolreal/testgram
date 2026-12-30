@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>Translate rich messages in request order. See https://core.telegram.org/method/messages.translateRichMessage</summary>
+/// <summary>Translate rich messages in request order. See https://corefork.telegram.org/method/messages.translateRichMessage</summary>
 internal sealed class TranslateRichMessageHandler(IAiMessageAccess access, IMessageConverterService converter,
     IRichMessageService rich, IAiTextService ai) : RpcResultObjectHandler<RequestTranslateRichMessage, ITranslatedRichMessage>
 {

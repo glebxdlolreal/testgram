@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// New message in a private chat or in a <a href="https://core.telegram.org/api/channel#basic-groups">basic group</a>.
+/// New message in a private chat or in a <a href="https://corefork.telegram.org/api/channel#basic-groups">basic group</a>.
 /// <para>See <a href="https://corefork.telegram.org/constructor/updateNewMessage" /></para>
 /// </summary>
 [TlObject(0x1f2b0afd)]

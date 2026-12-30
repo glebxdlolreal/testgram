@@ -13,7 +13,7 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// they enable paid broadcasts to increase the limit. Enabling paid broadcasts in @BotFather allows a bot to
 /// broadcast up to 1000 messages per second. Each message broadcasted over the free amount of 30 per second
 /// incurs a cost of 0.1 Stars per message, paid with Telegram Stars from the bot's balance."
-/// (https://core.telegram.org/bots/faq). A send opts in with <c>allow_paid_floodskip</c>.
+/// (https://corefork.telegram.org/bots/faq). A send opts in with <c>allow_paid_floodskip</c>.
 /// </para>
 /// </summary>
 public interface IBotBroadcastLimiter

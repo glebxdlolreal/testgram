@@ -5,7 +5,7 @@ using MyTelegram.Messenger.Services.PaidMessages;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 
-/// <summary>Redeems a paid-message exemption from its issuer. See https://core.telegram.org/method/contacts.importNoPaidMessagesToken</summary>
+/// <summary>Redeems a paid-message exemption from its issuer. See https://corefork.telegram.org/method/contacts.importNoPaidMessagesToken</summary>
 internal sealed class ImportNoPaidMessagesTokenHandler(IMongoDatabase database, IPeerHelper peers,
     IAccessHashHelper2 hashes, IFromMessagePeerResolver fromMessage, IUserConverterService users,
     IPeerSettingsService settings)

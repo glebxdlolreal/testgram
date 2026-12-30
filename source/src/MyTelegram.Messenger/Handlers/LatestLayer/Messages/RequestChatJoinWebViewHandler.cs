@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Bots;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>See https://core.telegram.org/method/messages.requestChatJoinWebView</summary>
+/// <summary>See https://corefork.telegram.org/method/messages.requestChatJoinWebView</summary>
 internal sealed class RequestChatJoinWebViewHandler(BotGuardService guard)
     : RpcResultObjectHandler<RequestRequestChatJoinWebView, IWebViewResult>
 {

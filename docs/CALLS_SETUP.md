@@ -302,4 +302,4 @@ docker compose logs -f rtmp-server
 - [WebRTC Documentation](https://webrtc.org/)
 - [Coturn Documentation](https://github.com/coturn/coturn)
 - [MediaMTX (RTMP/HLS server)](https://github.com/bluenviron/mediamtx)
-- [Telegram MTProto Calls](https://core.telegram.org/api/calls)
+- [Telegram MTProto Calls](https://corefork.telegram.org/api/calls)

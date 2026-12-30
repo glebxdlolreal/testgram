@@ -55,7 +55,7 @@ public class OffsetPaginationTests
     }
 
     /// <summary>
-    /// Reference implementation of https://core.telegram.org/api/offsets:
+    /// Reference implementation of https://corefork.telegram.org/api/offsets:
     /// the window [offsetFromID(offset_id) + add_offset, +limit) of the list sorted by descending id.
     /// </summary>
     private static int[] GetExpectedPage(int offsetId, int addOffset, int limit, int offsetDate, int minId, int maxId)

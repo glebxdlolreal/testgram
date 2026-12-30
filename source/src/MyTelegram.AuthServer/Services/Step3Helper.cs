@@ -249,7 +249,7 @@ public class Step3Helper(
 
     private byte[] CreateNewNonceHash(byte[] newNonce, byte[] authKey, byte n)
     {
-        // https://core.telegram.org/mtproto/auth_key#9-server-responds-in-one-of-three-ways
+        // https://corefork.telegram.org/mtproto/auth_key#9-server-responds-in-one-of-three-ways
         // new_nonce_hash1, new_nonce_hash2, and new_nonce_hash3 are obtained as the 128 lower - order bits of SHA1 of
         // the byte string derived from the new_nonce string by adding a single byte with the value of 1, 2, or 3, and followed
         // by another 8 bytes with auth_key_aux_hash.Different values are required to prevent an intruder from changing server

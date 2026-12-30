@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
-/// <summary>See https://core.telegram.org/method/auth.cancelWebTokenAuthorization</summary>
+/// <summary>See https://corefork.telegram.org/method/auth.cancelWebTokenAuthorization</summary>
 internal sealed class CancelWebTokenAuthorizationHandler(IWebTokenAuthStore tokens)
     : RpcResultObjectHandler<RequestCancelWebTokenAuthorization, IBool>
 {

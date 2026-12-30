@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Toncenter;
 
-/// <summary>See https://core.telegram.org/method/toncenter.getStreamingUrl</summary>
+/// <summary>See https://corefork.telegram.org/method/toncenter.getStreamingUrl</summary>
 internal sealed class GetStreamingUrlHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Toncenter.RequestGetStreamingUrl, Schema.Toncenter.IStreamingUrl>
 {

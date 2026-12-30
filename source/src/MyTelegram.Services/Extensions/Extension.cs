@@ -289,7 +289,7 @@ public static class Extension
         }
 
         // Collectible peer color, taken from a unique star gift.
-        // See https://core.telegram.org/api/colors
+        // See https://corefork.telegram.org/api/colors
         if (peerColor.CollectibleId.HasValue)
         {
             return new TPeerColorCollectible

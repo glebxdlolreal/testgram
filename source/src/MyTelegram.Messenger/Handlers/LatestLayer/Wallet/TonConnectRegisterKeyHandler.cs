@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.tonConnectRegisterKey</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.tonConnectRegisterKey</summary>
 internal sealed class TonConnectRegisterKeyHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestTonConnectRegisterKey, Schema.Wallet.ITonConnectChallenge>
 {

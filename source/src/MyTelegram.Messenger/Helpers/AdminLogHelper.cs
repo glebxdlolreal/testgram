@@ -53,7 +53,7 @@ public static class AdminLogHelper
 
     /// <summary>
     /// Logs a change of the channel's message accent
-    /// <a href="https://core.telegram.org/api/colors">peer color</a>.
+    /// <a href="https://corefork.telegram.org/api/colors">peer color</a>.
     /// </summary>
     public static async Task LogChangePeerColor(
         IMongoDatabase database,
@@ -74,7 +74,7 @@ public static class AdminLogHelper
 
     /// <summary>
     /// Logs a change of the channel's profile page
-    /// <a href="https://core.telegram.org/api/colors">peer color</a>.
+    /// <a href="https://corefork.telegram.org/api/colors">peer color</a>.
     /// </summary>
     public static async Task LogChangeProfilePeerColor(
         IMongoDatabase database,
@@ -93,7 +93,7 @@ public static class AdminLogHelper
 
     /// <summary>
     /// Logs a change of the channel's
-    /// <a href="https://core.telegram.org/api/emoji-status">emoji status</a>.
+    /// <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>.
     /// </summary>
     public static async Task LogChangeEmojiStatus(
         IMongoDatabase database,

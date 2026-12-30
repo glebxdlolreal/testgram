@@ -41,7 +41,7 @@ internal sealed class GroupBotCommands(IQueryProcessor queries, IUserConverterSe
         bool admin, List<string> languages)
     {
         // Scope takes priority over language. Never concatenate a fallback list with a more specific one.
-        // https://core.telegram.org/bots/api#determining-list-of-commands
+        // https://corefork.telegram.org/bots/api#determining-list-of-commands
         var f = Builders<BsonDocument>.Filter;
         var scopes = new Dictionary<string, FilterDefinition<BsonDocument>>();
         void Add(string scope, long? peerId = null, long? userId = null) =>

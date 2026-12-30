@@ -4,7 +4,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 /// <summary>
 /// Report a native antispam false positive without restoring the message.
-/// See https://core.telegram.org/method/channels.reportAntiSpamFalsePositive
+/// See https://corefork.telegram.org/method/channels.reportAntiSpamFalsePositive
 /// </summary>
 internal sealed class ReportAntiSpamFalsePositiveHandler(
     IAntiSpamAccessService accessService,

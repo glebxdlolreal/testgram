@@ -105,7 +105,7 @@ public class ChannelDomainEventHandler(
 
     /// <summary>
     /// Tells the invoker and every channel member about the new
-    /// <a href="https://core.telegram.org/api/emoji-status">emoji status</a>.
+    /// <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>.
     /// </summary>
     public async Task HandleAsync(IDomainEvent<ChannelAggregate, ChannelId, ChannelEmojiStatusUpdatedEvent> domainEvent,
         CancellationToken cancellationToken)

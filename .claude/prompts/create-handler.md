@@ -10,7 +10,7 @@ Create a new handler for Telegram API method: {method_name}
 Requirements:
 1. Research phase:
    - Check TL schema: /schema.jppgr.am search {method_name}
-   - Read official docs: https://core.telegram.org/method/{method_name}
+   - Read official docs: https://corefork.telegram.org/method/{method_name}
    - Check Android client implementation
 
 2. Handler structure:
@@ -45,7 +45,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.{Category};
 
 /// <summary>
 /// {Description from official docs}
-/// See https://core.telegram.org/method/{method_name}
+/// See https://corefork.telegram.org/method/{method_name}
 /// </summary>
 internal sealed class {MethodName}Handler : RpcResultObjectHandler<Request{MethodName}, {ResponseType}>
 {

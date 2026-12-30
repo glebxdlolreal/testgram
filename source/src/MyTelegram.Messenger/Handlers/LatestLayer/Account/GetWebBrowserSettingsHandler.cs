@@ -1,7 +1,7 @@
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>See https://core.telegram.org/method/account.getWebBrowserSettings</summary>
+/// <summary>See https://corefork.telegram.org/method/account.getWebBrowserSettings</summary>
 internal sealed class GetWebBrowserSettingsHandler(Services.WebBrowserSettingsService browser)
     : RpcResultObjectHandler<RequestGetWebBrowserSettings, IWebBrowserSettings>
 {

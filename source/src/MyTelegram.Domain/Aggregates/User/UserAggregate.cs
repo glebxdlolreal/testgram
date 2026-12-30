@@ -167,7 +167,7 @@ public class UserAggregate : MyInMemorySnapshotAggregateRoot<UserAggregate, User
     }
 
     /// <summary>
-    /// Sets the user's <a href="https://core.telegram.org/api/emoji-status">emoji status</a>, via
+    /// Sets the user's <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>, via
     /// <c>account.updateEmojiStatus</c> or <c>bots.updateUserEmojiStatus</c>. A null
     /// <paramref name="emojiStatus"/> clears it (<c>emojiStatusEmpty</c>).
     /// </summary>

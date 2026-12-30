@@ -6,7 +6,7 @@ using MongoDB.Driver;
 namespace MyTelegram.Messenger.Services.Impl;
 
 /// <summary>
-/// Clears <a href="https://core.telegram.org/api/emoji-status">emoji statuses</a> whose <c>until</c>
+/// Clears <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses</a> whose <c>until</c>
 /// has passed. Converters already hide an expired status, but going through the aggregate is what
 /// actually drops it from the stored state and pushes <c>updateUserEmojiStatus</c> to the clients.
 /// </summary>

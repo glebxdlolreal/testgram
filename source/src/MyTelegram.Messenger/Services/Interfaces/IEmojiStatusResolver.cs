@@ -2,7 +2,7 @@ namespace MyTelegram.Messenger.Services.Interfaces;
 
 /// <summary>
 /// Turns the stored <see cref="EmojiStatus"/> of a user or channel into the TL
-/// <a href="https://core.telegram.org/api/emoji-status">emoji status</a> clients expect: plain
+/// <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a> clients expect: plain
 /// <c>emojiStatus</c>, the richer <c>emojiStatusCollectible</c> when it comes from a collectible
 /// gift, or nothing at all once it has expired.
 /// </summary>

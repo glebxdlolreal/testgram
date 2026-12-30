@@ -62,7 +62,7 @@ public class WebEventsUnitTests
         userDoc.RootElement.GetProperty("allows_write_to_pm").GetBoolean().ShouldBeTrue();
         userDoc.RootElement.GetProperty("language_code").GetString().ShouldBe("ru");
 
-        // Independent HMAC-SHA256 verification per https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+        // Independent HMAC-SHA256 verification per https://corefork.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
         var checkString = string.Join("\n", parsed
             .Where(kv => kv.Key != "hash")
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)

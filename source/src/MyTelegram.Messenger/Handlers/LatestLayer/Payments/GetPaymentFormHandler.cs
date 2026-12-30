@@ -13,7 +13,7 @@ using MyTelegram.Messenger.Services.TwoFactor;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-/// <summary>Builds the invoice form for <see href="https://core.telegram.org/method/payments.getPaymentForm"/>.</summary>
+/// <summary>Builds the invoice form for <see href="https://corefork.telegram.org/method/payments.getPaymentForm"/>.</summary>
 internal sealed class GetPaymentFormHandler(
     IMongoDatabase mongoDatabase,
     IOptions<MyTelegramMessengerServerOptions> options,

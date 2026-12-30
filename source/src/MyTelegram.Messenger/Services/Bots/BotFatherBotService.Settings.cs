@@ -99,7 +99,7 @@ public partial class BotFatherBotService
         var username = BotUsername(bot);
         var enabled = await IsPrivacyModeAsync(bot);
         await EditMessageAsync(input, fromUserId, msgId,
-            new BotText().Link("Privacy mode", "https://core.telegram.org/bots/features#privacy-mode")
+            new BotText().Link("Privacy mode", "https://corefork.telegram.org/bots/features#privacy-mode")
                 .Append(" is ").Bold(enabled ? "enabled" : "disabled").Append($" for {BotName(bot)} @{username}."),
             BackToSettings(username, enabled
                 ? Btn("Turn off", $"privacy_off:{username}")
@@ -251,7 +251,7 @@ public partial class BotFatherBotService
     // --- Paid broadcast ---
 
     private const string PaidBroadcastFaqUrl =
-        "https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once";
+        "https://corefork.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once";
 
     /// <summary>The text explaining why paid broadcasts cannot be turned on, or null when they can.</summary>
     private async Task<string?> GetPaidBroadcastProblemAsync(BsonDocument bot, bool refreshProfile = true)
@@ -309,7 +309,7 @@ public partial class BotFatherBotService
     /// <summary>
     /// Checks a recipient picked by username or shared contact, then asks for the confirmation that
     /// requires the owner's 2FA password. "You can only transfer a bot to users who have interacted with
-    /// it at least once." (https://core.telegram.org/bots/features#transfer-ownership)
+    /// it at least once." (https://corefork.telegram.org/bots/features#transfer-ownership)
     /// </summary>
     private async Task HandleTransferRecipientAsync(IRequestInput input, long fromUserId, BsonDocument bot, string text,
         long? contactUserId)

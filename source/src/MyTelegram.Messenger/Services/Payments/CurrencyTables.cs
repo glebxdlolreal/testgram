@@ -1,6 +1,6 @@
 namespace MyTelegram.Messenger.Services.Payments;
 
-/// <summary>How real Telegram writes an amount of one currency (core.telegram.org/bots/payments/currencies.json).</summary>
+/// <summary>How real Telegram writes an amount of one currency (corefork.telegram.org/bots/payments/currencies.json).</summary>
 public sealed record CurrencyFormat(string Code, string Symbol, string ThousandsSeparator, string DecimalSeparator, bool SymbolLeft, bool SpaceBetween, int Exponent);
 
 /// <summary>

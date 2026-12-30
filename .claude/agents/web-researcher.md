@@ -64,9 +64,9 @@ curl "https://yandex.com/search/xml?user=YOUR_USER&key=YOUR_KEY&query=telegram+a
 
 **Telegram API:**
 ```
-site:core.telegram.org messages.getStickerSet
-site:core.telegram.org/method/ getStickerSet
-site:core.telegram.org/type/ StickerSet
+site:corefork.telegram.org messages.getStickerSet
+site:corefork.telegram.org/method/ getStickerSet
+site:corefork.telegram.org/type/ StickerSet
 ```
 
 **C# / .NET:**
@@ -131,7 +131,7 @@ site:reddit.com/r/csharp MongoDB best practices
 **Method documentation:**
 ```
 telegram api messages.getStickerSet
-core.telegram.org method getStickerSet
+corefork.telegram.org method getStickerSet
 telegram api layer 223 changes
 ```
 
@@ -206,7 +206,7 @@ docker compose check service status
 ### Step 1: Identify Search Type
 
 **Documentation search:**
-- Official docs (core.telegram.org, docs.microsoft.com)
+- Official docs (corefork.telegram.org, docs.microsoft.com)
 - API reference
 - Type definitions
 
@@ -240,7 +240,7 @@ site:github.com/DrKLO/Telegram "TL_messages_getStickerSet"
 ### Step 3: Filter Results
 
 **By domain:**
-- `site:core.telegram.org` - Official docs
+- `site:corefork.telegram.org` - Official docs
 - `site:github.com` - Code examples
 - `site:stackoverflow.com` - Q&A
 - `site:docs.microsoft.com` - .NET docs
@@ -277,11 +277,11 @@ site:github.com/DrKLO/Telegram "TL_messages_getStickerSet"
 ### Fetch Official Docs
 ```bash
 # Telegram API method
-WebFetch: https://core.telegram.org/method/messages.getStickerSet
+WebFetch: https://corefork.telegram.org/method/messages.getStickerSet
 Prompt: "Extract method signature, parameters, return type, and possible errors"
 
 # Telegram API type
-WebFetch: https://core.telegram.org/type/StickerSet
+WebFetch: https://corefork.telegram.org/type/StickerSet
 Prompt: "Extract type fields and their descriptions"
 ```
 
@@ -333,7 +333,7 @@ Prompt: "Extract the accepted answer and code example"
 ### 1. Telegram API Method
 ```
 Query: "telegram api messages.getStickerSet"
-Sites: core.telegram.org, github.com/DrKLO/Telegram
+Sites: corefork.telegram.org, github.com/DrKLO/Telegram
 Extract: Method signature, parameters, return type, errors
 ```
 

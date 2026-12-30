@@ -593,7 +593,7 @@ public sealed class LegacyLayer237CompatTests
         markupWriter.Write(0xd80c25ecu);
         writerWriteInt(markupWriter, 0);
         markupWriter.Write("Docs");
-        markupWriter.Write("https://core.telegram.org");
+        markupWriter.Write("https://corefork.telegram.org");
 
         // Build raw legacy TMessage bytes directly on wire
         var writer = new ArrayBufferWriter<byte>();
@@ -632,7 +632,7 @@ public sealed class LegacyLayer237CompatTests
 
         var inline = msg.ReplyMarkup.ShouldBeOfType<TReplyInlineMarkup>();
         inline.Rows.Count.ShouldBe(1);
-        inline.Rows[0].Buttons[0].Type.ShouldBeOfType<TInlineButtonTypeUrl>().Url.ShouldBe("https://core.telegram.org");
+        inline.Rows[0].Buttons[0].Type.ShouldBeOfType<TInlineButtonTypeUrl>().Url.ShouldBe("https://corefork.telegram.org");
     }
 
     [Fact]

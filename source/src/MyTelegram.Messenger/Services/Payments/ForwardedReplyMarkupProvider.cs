@@ -8,7 +8,7 @@ namespace MyTelegram.Messenger.Services.Payments;
 /// with that parameter, keeping the button's text (<c>https://t.me/PremiumBot?start=1</c> under a
 /// forwarded @PremiumBot invoice, measured on real Telegram 2026-10-31). Every other forwarded message
 /// is sent without a keyboard, as before.
-/// See https://core.telegram.org/bots/api#sendinvoice (start_parameter)
+/// See https://corefork.telegram.org/bots/api#sendinvoice (start_parameter)
 /// </summary>
 public sealed class ForwardedReplyMarkupProvider(
     IUserAppService userAppService,

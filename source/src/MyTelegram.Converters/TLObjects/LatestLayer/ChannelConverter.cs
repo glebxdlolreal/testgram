@@ -38,7 +38,7 @@ internal sealed class ChannelConverter : IChannelConverter, ITransientDependency
         channel.Gigagroup = channelReadModel.Gigagroup;
 
         // NOTE: channelReadModel.BackgroundEmojiId is the peer color's pattern emoji
-        // (https://core.telegram.org/api/colors) and is already exposed to clients
+        // (https://corefork.telegram.org/api/colors) and is already exposed to clients
         // inside channel.Color / channel.ProfileColor. It must NOT be mapped
         // onto channel.EmojiStatus, which is the channel's status emoji badge.
 

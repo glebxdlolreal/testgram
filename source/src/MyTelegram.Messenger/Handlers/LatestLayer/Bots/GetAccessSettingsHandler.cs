@@ -5,7 +5,7 @@ using MyTelegram.Schema.Bots;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
 
 /// <summary>
-/// <see href="https://core.telegram.org/method/bots.getAccessSettings"/>
+/// <see href="https://corefork.telegram.org/method/bots.getAccessSettings"/>
 /// </summary>
 internal sealed class GetAccessSettingsHandler(ManagedBotAccess access) : RpcResultObjectHandler<RequestGetAccessSettings, IAccessSettings>
 {

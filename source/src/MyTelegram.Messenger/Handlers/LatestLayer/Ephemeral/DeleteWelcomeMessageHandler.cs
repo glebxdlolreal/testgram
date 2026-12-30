@@ -3,7 +3,7 @@ using MyTelegram.Schema.Ephemeral;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Ephemeral;
 
-/// <summary>See https://core.telegram.org/method/ephemeral.deleteWelcomeMessage</summary>
+/// <summary>See https://corefork.telegram.org/method/ephemeral.deleteWelcomeMessage</summary>
 internal sealed class DeleteWelcomeMessageHandler(EphemeralService service)
     : RpcResultObjectHandler<RequestDeleteWelcomeMessage, IBool>
 {

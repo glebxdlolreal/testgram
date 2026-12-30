@@ -2,7 +2,7 @@ namespace MyTelegram.Messenger.Services.Interfaces;
 
 /// <summary>
 /// Validates the custom emoji a channel or supergroup may use as its
-/// <a href="https://core.telegram.org/api/emoji-status">emoji status</a>, and serves the
+/// <a href="https://corefork.telegram.org/api/emoji-status">emoji status</a>, and serves the
 /// restricted list returned by <c>account.getChannelRestrictedStatusEmojis</c>.
 /// </summary>
 public interface IChannelEmojiStatusValidator

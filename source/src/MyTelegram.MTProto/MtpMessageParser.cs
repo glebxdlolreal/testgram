@@ -4,7 +4,7 @@
 /// Splits the client byte stream into MTProto payloads.
 /// Supported transports: abridged, intermediate, padded intermediate and full, with or without obfuscation
 /// (full is only accepted without obfuscation, see <see cref="FirstPacketParser"/>).
-/// https://core.telegram.org/mtproto/mtproto-transports
+/// https://corefork.telegram.org/mtproto/mtproto-transports
 /// </summary>
 public class MtpMessageParser(
     ILogger<MtpMessageParser> logger,

@@ -5,7 +5,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
 /// Saves a part of file for further sending to one of the methods.
-/// See https://core.telegram.org/method/upload.saveFilePart
+/// See https://corefork.telegram.org/method/upload.saveFilePart
 /// </summary>
 internal sealed class SaveFilePartHandler : RpcResultObjectHandler<MyTelegram.Schema.Upload.RequestSaveFilePart, IBool>
 {

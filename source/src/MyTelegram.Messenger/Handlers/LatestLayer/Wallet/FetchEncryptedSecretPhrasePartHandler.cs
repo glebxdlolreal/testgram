@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.fetchEncryptedSecretPhrasePart</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.fetchEncryptedSecretPhrasePart</summary>
 internal sealed class FetchEncryptedSecretPhrasePartHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestFetchEncryptedSecretPhrasePart, Schema.Wallet.IEncryptedSecretPhrasePart>
 {

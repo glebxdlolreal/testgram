@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.getTransactionsByMsgHash</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.getTransactionsByMsgHash</summary>
 internal sealed class GetTransactionsByMsgHashHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestGetTransactionsByMsgHash, Schema.Wallet.ITransactions>
 {

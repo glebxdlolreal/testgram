@@ -2,7 +2,7 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 
 /// <summary>
 /// Builds a <see cref="PeerColor"/> from a unique star gift, for
-/// <a href="https://core.telegram.org/api/colors">collectible peer colors</a>
+/// <a href="https://corefork.telegram.org/api/colors">collectible peer colors</a>
 /// (peerColorCollectible / inputPeerColorCollectible).
 /// </summary>
 public static class CollectiblePeerColorHelper

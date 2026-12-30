@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.getBackupHolderDcs</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.getBackupHolderDcs</summary>
 internal sealed class GetBackupHolderDcsHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestGetBackupHolderDcs, TVector<Schema.Wallet.IHolderDc>>
 {

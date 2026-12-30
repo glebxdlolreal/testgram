@@ -3,7 +3,7 @@ using MyTelegram.Messenger.Services.Business;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>See https://core.telegram.org/method/account.confirmBotConnection</summary>
+/// <summary>See https://corefork.telegram.org/method/account.confirmBotConnection</summary>
 internal sealed class ConfirmBotConnectionHandler(IBusinessConnectionStore store, IAccessHashHelper2 hashes,
     IFromMessagePeerResolver contexts)
     : RpcResultObjectHandler<RequestConfirmBotConnection, IBool>

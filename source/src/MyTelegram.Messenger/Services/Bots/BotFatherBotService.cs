@@ -74,11 +74,11 @@ public partial class BotFatherBotService(
     private const int MaxInlinePlaceholderLength = 64;
     private const int MaxMenuButtonTextLength = 64;
 
-    private const string BotsManualUrl = "https://core.telegram.org/bots";
-    private const string BotApiUrl = "https://core.telegram.org/bots/api";
+    private const string BotsManualUrl = "https://corefork.telegram.org/bots";
+    private const string BotApiUrl = "https://corefork.telegram.org/bots/api";
     private const string DeleteConfirmation = "Yes, I am totally sure.";
     private const string InvalidBotText = "Invalid bot selected.";
-    private const string LoginWidgetUrl = "https://core.telegram.org/widgets/login";
+    private const string LoginWidgetUrl = "https://corefork.telegram.org/widgets/login";
     private const string TransferConfirmation = "Yes, I am sure, proceed.";
 
     /// <summary>Prod refuses a transfer for a week after the 2FA password was set.</summary>
@@ -800,7 +800,7 @@ public partial class BotFatherBotService(
             case "inline":
                 await SetStateAsync(fromUserId, $"setinline:input:{username}");
                 await SendAsync(input, fromUserId,
-                    "This will enable inline queries for your bot. https://core.telegram.org/bots/inline. " +
+                    "This will enable inline queries for your bot. https://corefork.telegram.org/bots/inline. " +
                     "Use /empty to disable.\n\n" +
                     "To enable inline mode, please send me the placeholder message for queries to your bot. " +
                     $"People will see this placeholder whenever they type @{username} in the message field – in " +
@@ -1290,7 +1290,7 @@ public partial class BotFatherBotService(
         var username = BotUsername(bot);
         var enabled = await IsInlineEnabledAsync(bot);
         await EditMessageAsync(input, fromUserId, msgId,
-            new BotText().Link("Inline mode", "https://core.telegram.org/bots/inline").Append(" is currently ")
+            new BotText().Link("Inline mode", "https://corefork.telegram.org/bots/inline").Append(" is currently ")
                 .Bold(enabled ? "enabled" : "disabled").Append($" for {BotName(bot)} @{username}."),
             BackToSettings(username, enabled
                 ? Btn("Turn off", $"inline_disable:{username}")
@@ -1303,7 +1303,7 @@ public partial class BotFatherBotService(
         var user = await GetBotUserAsync(BotUserIdOf(bot));
         var enabled = user != null && user.TryGetValue("BotBusiness", out var value) && value.IsBoolean && value.AsBoolean;
         await EditMessageAsync(input, fromUserId, msgId,
-            new BotText().Link("Secretary mode", "https://core.telegram.org/bots/features#secretary-bots")
+            new BotText().Link("Secretary mode", "https://corefork.telegram.org/bots/features#secretary-bots")
                 .Append(" is currently ").Bold(enabled ? "enabled" : "disabled")
                 .Append($" for {BotName(bot)} @{username}."),
             BackToSettings(username, enabled
@@ -1507,7 +1507,7 @@ public partial class BotFatherBotService(
             { "_id", $"user-{newUserId}" },
             { "UserId", newUserId },
             { "AccessHash", accessHash },
-            // Bots have no phone number (user.phone stays unset), see https://core.telegram.org/bots/features
+            // Bots have no phone number (user.phone stays unset), see https://corefork.telegram.org/bots/features
             { "PhoneNumber", "" },
             { "FirstName", name },
             { "LastName", "" },
@@ -1920,15 +1920,15 @@ public partial class BotFatherBotService(
                     "/deletebot - delete a bot\n\n")
             .Bold("Bot Settings").Append("\n")
             .Append("/token - get authorization token\n/revoke - revoke bot access token\n/setinline - toggle ")
-            .Link("inline mode", "https://core.telegram.org/bots/inline")
+            .Link("inline mode", "https://corefork.telegram.org/bots/inline")
             .Append("\n/setjoingroups - can your bot be added to groups?\n/setprivacy - toggle ")
-            .Link("privacy mode", "https://core.telegram.org/bots/features#privacy-mode")
+            .Link("privacy mode", "https://corefork.telegram.org/bots/features#privacy-mode")
             .Append(" in groups\n/setdomain - link website's domain to the bot\n" +
                     "/setmenubutton - change the menu button\n" +
                     "/setpublickey - set the public key for Telegram Passport\n\n")
             .Bold("Web Apps").Append("\n")
-            .Append("/myapps - edit your ").Link("web apps", "https://core.telegram.org/bots/webapps")
-            .Append("\n/newapp - create a new ").Link("web app", "https://core.telegram.org/bots/webapps")
+            .Append("/myapps - edit your ").Link("web apps", "https://corefork.telegram.org/bots/webapps")
+            .Append("\n/newapp - create a new ").Link("web app", "https://corefork.telegram.org/bots/webapps")
             .Append("\n/listapps - get a list of your web apps\n" +
                     "/editapp - edit a web app\n" +
                     "/deleteapp - delete an existing web app");

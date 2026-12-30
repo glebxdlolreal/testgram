@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>Summarize a message visible to the caller. See https://core.telegram.org/method/messages.summarizeText</summary>
+/// <summary>Summarize a message visible to the caller. See https://corefork.telegram.org/method/messages.summarizeText</summary>
 internal sealed class SummarizeTextHandler(IAiMessageAccess access, IAiTextService ai,
     IMessageConverterService converter, IAppConfigHelper config, ITranslationCache cache)
     : RpcResultObjectHandler<RequestSummarizeText, ITextWithEntities>

@@ -7,7 +7,7 @@ namespace MyTelegram.GatewayServer.Middlewares;
 /// <summary>
 /// HTTP / HTTPS MTProto transport middleware supporting <c>POST /api</c>, <c>POST /apiw1</c>,
 /// and <c>POST /api_test</c> (plus <c>http_wait</c> long-poll response queuing).
-/// <para>See https://core.telegram.org/mtproto/mtproto-transports#http</para>
+/// <para>See https://corefork.telegram.org/mtproto/mtproto-transports#http</para>
 /// </summary>
 public sealed class MtProtoHttpMiddleware(
     IUnencryptedMessageParser unencryptedMessageParser,

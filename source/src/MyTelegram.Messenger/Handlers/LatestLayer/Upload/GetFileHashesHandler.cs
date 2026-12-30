@@ -10,7 +10,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 /// Get SHA256 hashes for verifying downloaded files.
 /// Reads from staged <c>file_parts</c> or falls back to <see cref="IStoredFileStorage"/> (MinIO),
 /// honors <c>obj.Offset</c>, and computes standard 128 KB SHA-256 <see cref="TFileHash"/> chunks.
-/// See https://core.telegram.org/method/upload.getFileHashes
+/// See https://corefork.telegram.org/method/upload.getFileHashes
 /// </summary>
 internal sealed class GetFileHashesHandler(
     IMongoDatabase database,

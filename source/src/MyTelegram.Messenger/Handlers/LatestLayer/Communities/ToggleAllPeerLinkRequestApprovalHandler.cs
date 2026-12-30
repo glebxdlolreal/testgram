@@ -3,7 +3,7 @@ using Request = MyTelegram.Schema.Communities.RequestToggleAllPeerLinkRequestApp
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>See https://core.telegram.org/method/communities.toggleAllPeerLinkRequestApproval</summary>
+/// <summary>See https://corefork.telegram.org/method/communities.toggleAllPeerLinkRequestApproval</summary>
 internal sealed class ToggleAllPeerLinkRequestApprovalHandler(CommunityService communities) : RpcResultObjectHandler<Request, IBool>
 {
     protected override Task<IBool> HandleCoreAsync(IRequestInput input, Request obj) =>

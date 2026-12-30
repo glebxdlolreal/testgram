@@ -4,7 +4,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
 /// Get SHA256 hashes for verifying downloaded CDN files.
-/// See https://core.telegram.org/method/upload.getCdnFileHashes
+/// See https://corefork.telegram.org/method/upload.getCdnFileHashes
 /// </summary>
 internal sealed class GetCdnFileHashesHandler(
     ICdnFileService cdnFileService)

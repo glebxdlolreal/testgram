@@ -231,7 +231,7 @@ public partial class AppConfigHelper : IAppConfigHelper, ISingletonDependency, I
         // Telegram advertises 200 here, which no group on this instance reaches, so the toggle could
         // never be enabled. Lowered like hidden_members_group_size_min above: both the client UI and
         // ToggleAntiSpamHandler read this same advertised value.
-        // See https://core.telegram.org/api/antispam
+        // See https://corefork.telegram.org/api/antispam
         SetConfig(target, "telegram_antispam_group_size_min", new TJsonNumber { Value = 10 });
 
         // Affiliate Programs configuration

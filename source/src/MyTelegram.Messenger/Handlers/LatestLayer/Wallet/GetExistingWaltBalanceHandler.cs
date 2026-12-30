@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.getExistingWaltBalance</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.getExistingWaltBalance</summary>
 internal sealed class GetExistingWaltBalanceHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestGetExistingWaltBalance, Schema.Wallet.IExistingBalance>
 {

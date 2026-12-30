@@ -3,7 +3,7 @@ using Request = MyTelegram.Schema.Communities.RequestToggleCommunityCollapsedInD
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Communities;
 
-/// <summary>See https://core.telegram.org/method/communities.toggleCommunityCollapsedInDialogs</summary>
+/// <summary>See https://corefork.telegram.org/method/communities.toggleCommunityCollapsedInDialogs</summary>
 internal sealed class ToggleCommunityCollapsedInDialogsHandler(CommunityService communities) : RpcResultObjectHandler<Request, IUpdates>
 {
     protected override Task<IUpdates> HandleCoreAsync(IRequestInput input, Request obj) =>

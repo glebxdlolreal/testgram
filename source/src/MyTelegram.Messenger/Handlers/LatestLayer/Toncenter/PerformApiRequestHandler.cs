@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Toncenter;
 
-/// <summary>See https://core.telegram.org/method/toncenter.performApiRequest</summary>
+/// <summary>See https://corefork.telegram.org/method/toncenter.performApiRequest</summary>
 internal sealed class PerformApiRequestHandler(WalletService wallets, IHandlerHelper handlers,
     IAppConfigHelper config, IEnumerable<IFromMessageContextValidator> contextValidators)
     : RpcResultObjectHandler<Schema.Toncenter.RequestPerformApiRequest, Schema.Toncenter.IApiResponse>,

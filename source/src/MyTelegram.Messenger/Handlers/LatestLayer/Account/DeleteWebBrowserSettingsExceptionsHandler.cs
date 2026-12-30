@@ -1,7 +1,7 @@
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Account;
 
-/// <summary>See https://core.telegram.org/method/account.deleteWebBrowserSettingsExceptions</summary>
+/// <summary>See https://corefork.telegram.org/method/account.deleteWebBrowserSettingsExceptions</summary>
 internal sealed class DeleteWebBrowserSettingsExceptionsHandler(Services.WebBrowserSettingsService browser)
     : RpcResultObjectHandler<RequestDeleteWebBrowserSettingsExceptions, IWebBrowserSettings>
 {

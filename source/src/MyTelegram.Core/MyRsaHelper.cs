@@ -27,7 +27,7 @@ public class MyRsaHelper : IMyRsaHelper, ISingletonDependency
         }
 
         var c = new BigInteger(encryptedSpan, true, true);
-        // https://core.telegram.org/mtproto/auth_key: the value must be smaller than the RSA modulus
+        // https://corefork.telegram.org/mtproto/auth_key: the value must be smaller than the RSA modulus
         if (c >= parameter.Modulus)
         {
             throw new ArgumentException("RSA encrypted data is not smaller than the modulus");

@@ -38,7 +38,7 @@ public sealed partial class TUrlAuthResultRequest : IUrlAuthResult
     public bool RequestWallet { get; set; }
 
     /// <summary>
-    /// Username of a bot, which will be used for user authorization. If not specified, the current bot's username will be assumed. The url's domain must be the same as the domain linked with the bot. See <a href="https://core.telegram.org/widgets/login#linking-your-domain-to-the-bot">Linking your domain to the bot</a> for more details.
+    /// Username of a bot, which will be used for user authorization. If not specified, the current bot's username will be assumed. The url's domain must be the same as the domain linked with the bot. See <a href="https://corefork.telegram.org/widgets/login#linking-your-domain-to-the-bot">Linking your domain to the bot</a> for more details.
     /// See <a href="https://corefork.telegram.org/type/User" />
     /// </summary>
     public MyTelegram.Schema.IUser Bot { get; set; }

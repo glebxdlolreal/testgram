@@ -7,7 +7,7 @@ using MyTelegram.Schema.Stats;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Stats;
 
 /// <summary>
-/// <see href="https://core.telegram.org/method/stats.getPollStats"/>
+/// <see href="https://corefork.telegram.org/method/stats.getPollStats"/>
 /// </summary>
 internal sealed class GetPollStatsHandler(IAiMessageAccess access, IQueryProcessor queries, IGraphBuilder graphs)
     : RpcResultObjectHandler<RequestGetPollStats, IPollStats>

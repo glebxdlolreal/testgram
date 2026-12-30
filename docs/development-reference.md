@@ -68,7 +68,7 @@ build/docker/    # build scripts      docker/compose/  # compose stack      docs
 
 ### 1. Research (mandatory, do not skip)
 - `/schema-jppgr-am search <method>` — constructor ID and signature
-- https://core.telegram.org/method/<method> — official documentation
+- https://corefork.telegram.org/method/<method> — official documentation
 - https://github.com/tdlib/td — reference implementation for complex features
 - https://github.com/DrKLO/Telegram — client behaviour/UX
 - Web search: Google Custom Search API or Yandex XML API (the built-in WebSearch is limited)
@@ -99,7 +99,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
 /// Get sticker set by ID or short name.
-/// See https://core.telegram.org/method/messages.getStickerSet
+/// See https://corefork.telegram.org/method/messages.getStickerSet
 /// </summary>
 internal sealed class GetStickerSetHandler(
     IMongoDatabase database,
@@ -1824,7 +1824,7 @@ offered; Payments has no button (no "soon" stubs).
 
 ## Telegram Business
 
-Spec: https://core.telegram.org/api/business, https://core.telegram.org/api/bots/connected-business-bots. Client
+Spec: https://corefork.telegram.org/api/business, https://corefork.telegram.org/api/bots/connected-business-bots. Client
 reference: tdlib `QuickReplyManager.cpp`, `BusinessConnectionManager.cpp`, `BusinessWorkHours.cpp`.
 
 ### Quick reply shortcuts
@@ -2361,6 +2361,6 @@ See https://corefork.telegram.org/api/contacts.
 
 ## Resources
 
-- API: https://core.telegram.org/api · Methods: https://core.telegram.org/methods · Schema: https://core.telegram.org/schema
+- API: https://corefork.telegram.org/api · Methods: https://corefork.telegram.org/methods · Schema: https://corefork.telegram.org/schema
 - TDLib: https://github.com/tdlib/td · Android: https://github.com/DrKLO/Telegram · TDesktop: https://github.com/telegramdesktop/tdesktop
 - Schema API: https://schema.jppgr.am

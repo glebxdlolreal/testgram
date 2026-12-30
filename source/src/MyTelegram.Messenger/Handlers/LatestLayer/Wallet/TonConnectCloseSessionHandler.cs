@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.tonConnectCloseSession</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.tonConnectCloseSession</summary>
 internal sealed class TonConnectCloseSessionHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestTonConnectCloseSession, IBool>
 {

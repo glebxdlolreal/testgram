@@ -9,7 +9,7 @@ using MyTelegram.Schema;
 namespace MyTelegram.Messenger.Tests.WebFiles;
 
 /// <summary>
-/// Feature: <a href="https://core.telegram.org/method/upload.getWebFile">upload.getWebFile</a>, the read
+/// Feature: <a href="https://corefork.telegram.org/method/upload.getWebFile">upload.getWebFile</a>, the read
 /// side of a proxied <c>webDocument</c>.
 ///
 /// <para>

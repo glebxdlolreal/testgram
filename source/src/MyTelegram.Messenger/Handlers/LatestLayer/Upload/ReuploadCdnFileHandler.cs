@@ -4,7 +4,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
 /// Request a reupload of a certain file to a CDN DC.
-/// See https://core.telegram.org/method/upload.reuploadCdnFile
+/// See https://corefork.telegram.org/method/upload.reuploadCdnFile
 /// </summary>
 internal sealed class ReuploadCdnFileHandler(
     ICdnFileService cdnFileService)

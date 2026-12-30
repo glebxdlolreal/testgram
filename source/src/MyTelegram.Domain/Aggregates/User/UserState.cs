@@ -57,7 +57,7 @@ public class UserState : AggregateState<UserAggregate, UserId, UserState>,
     public int? EmojiStatusValidUntil { get; private set; }
     /// <summary>
     /// Set when the current emoji status comes from a collectible gift, see
-    /// <a href="https://core.telegram.org/api/emoji-status">emoji statuses</a>.
+    /// <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses</a>.
     /// </summary>
     public long? EmojiStatusCollectibleId { get; private set; }
     public long? PhotoId { get; private set; }

@@ -6,10 +6,10 @@ namespace MyTelegram.Messenger.Tests.EmojiStatuses;
 
 /// <summary>
 /// Unit tests for the server side of
-/// <a href="https://core.telegram.org/api/emoji-status">emoji statuses</a>.
+/// <a href="https://corefork.telegram.org/api/emoji-status">emoji statuses</a>.
 ///
 /// These pin down the parts that were previously wrong: the recent list grew duplicate copies of the
-/// same emoji, the <a href="https://core.telegram.org/api/offsets#hash-generation">hash</a> used a
+/// same emoji, the <a href="https://corefork.telegram.org/api/offsets#hash-generation">hash</a> used a
 /// homegrown formula so <c>emojiStatusesNotModified</c> could never fire, and an expired
 /// <c>until</c> was ignored so a status kept being advertised forever.
 /// </summary>

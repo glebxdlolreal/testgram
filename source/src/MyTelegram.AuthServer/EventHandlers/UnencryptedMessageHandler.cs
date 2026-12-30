@@ -7,7 +7,7 @@ public class UnencryptedMessageHandler(
     IOptionsMonitor<MyTelegramAuthServerOptions> options,
     IHandshakeRateLimiter handshakeRateLimiter) : IEventHandler<UnencryptedMessage>, ITransientDependency
 {
-    // https://core.telegram.org/mtproto/auth_key: an incorrect query is answered with a -404 transport error
+    // https://corefork.telegram.org/mtproto/auth_key: an incorrect query is answered with a -404 transport error
     private const int InvalidRequestTransportErrorCode = -404;
 
     private const uint ReqPqMultiConstructorId = 0xbe7e8ef1;

@@ -3,7 +3,7 @@ using MyTelegram.Schema.AiCompose;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.AiCompose;
 
-/// <summary>See https://core.telegram.org/method/aicompose.getTone</summary>
+/// <summary>See https://corefork.telegram.org/method/aicompose.getTone</summary>
 internal sealed class GetToneHandler(IAiComposeTones tones) : RpcResultObjectHandler<RequestGetTone, ITones>
 {
     protected override Task<ITones> HandleCoreAsync(IRequestInput input, RequestGetTone obj) =>

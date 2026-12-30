@@ -3,7 +3,7 @@ using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-/// <summary>Returns the caller's <see href="https://core.telegram.org/method/payments.getSavedInfo">saved payment information</see>.</summary>
+/// <summary>Returns the caller's <see href="https://corefork.telegram.org/method/payments.getSavedInfo">saved payment information</see>.</summary>
 internal sealed class GetSavedInfoHandler(IMongoDatabase mongoDatabase)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetSavedInfo, MyTelegram.Schema.Payments.ISavedInfo>
 {

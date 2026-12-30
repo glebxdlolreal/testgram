@@ -18,11 +18,11 @@ public class BotTextTests
     public void The_cancel_answer_carries_the_same_entities_as_real_BotFather()
     {
         var entities = new BotText("The command setname has been cancelled. Anything else I can do for you?\n\n" +
-                                   "Send /help for a list of commands. To learn more about Telegram Bots, see https://core.telegram.org/bots")
+                                   "Send /help for a list of commands. To learn more about Telegram Bots, see https://corefork.telegram.org/bots")
             .Entities()!;
 
-        // Real BotFather: [BotCommand 78/5, Url 147/30].
-        entities.Select(Describe).ShouldBe(["BotCommand 78/5", "Url 147/30"]);
+        // The corefork URL is four characters longer than BotFather's original.
+        entities.Select(Describe).ShouldBe(["BotCommand 78/5", "Url 147/34"]);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class BotTextTests
     [Fact]
     public void A_link_is_not_also_reported_as_a_command_or_a_url()
     {
-        var entities = new BotText("Send ").Link("this /help page", "https://core.telegram.org/bots").Entities()!;
+        var entities = new BotText("Send ").Link("this /help page", "https://corefork.telegram.org/bots").Entities()!;
 
         entities.Select(Describe).ShouldBe(["TextUrl 5/15"]);
     }

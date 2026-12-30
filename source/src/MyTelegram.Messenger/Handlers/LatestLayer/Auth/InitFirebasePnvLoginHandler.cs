@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 
-/// <summary>See https://core.telegram.org/method/auth.initFirebasePnvLogin</summary>
+/// <summary>See https://corefork.telegram.org/method/auth.initFirebasePnvLogin</summary>
 internal sealed class InitFirebasePnvLoginHandler(FirebasePnvLogin login)
     : RpcResultObjectHandler<RequestInitFirebasePnvLogin, IFirebasePnvIntent>
 {

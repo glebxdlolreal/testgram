@@ -7,7 +7,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
 /// This deployment has no Fragment or TON transaction provider.
-/// See https://core.telegram.org/method/payments.withdrawStarGift
+/// See https://corefork.telegram.org/method/payments.withdrawStarGift
 /// </summary>
 internal sealed class WithdrawStarGiftHandler(IStarGiftAccessService access, ITwoFactorService twoFactorService)
     : RpcResultObjectHandler<RequestWithdrawStarGift, IBool>

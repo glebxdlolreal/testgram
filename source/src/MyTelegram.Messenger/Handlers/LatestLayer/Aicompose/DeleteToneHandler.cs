@@ -3,7 +3,7 @@ using MyTelegram.Schema.AiCompose;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.AiCompose;
 
-/// <summary>See https://core.telegram.org/method/aicompose.deleteTone</summary>
+/// <summary>See https://corefork.telegram.org/method/aicompose.deleteTone</summary>
 internal sealed class DeleteToneHandler(IAiComposeTones tones) : RpcResultObjectHandler<RequestDeleteTone, IBool>
 {
     protected override Task<IBool> HandleCoreAsync(IRequestInput input, RequestDeleteTone obj) =>

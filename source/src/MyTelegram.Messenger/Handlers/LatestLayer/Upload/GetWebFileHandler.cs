@@ -5,7 +5,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 /// <summary>
 /// Returns the content of a web file — a signed proxied <c>webDocument</c>, a static map tile
 /// (<c>inputWebFileGeoPointLocation</c>), or a music album cover (<c>inputWebFileAudioAlbumThumbLocation</c>).
-/// See https://core.telegram.org/method/upload.getWebFile
+/// See https://corefork.telegram.org/method/upload.getWebFile
 /// </summary>
 internal sealed class GetWebFileHandler(
     IWebDocumentUrlSigner urlSigner,

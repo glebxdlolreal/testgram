@@ -237,7 +237,7 @@ public class RpcErrors
        public static readonly RpcError AuthTokenInvalidx = new(ErrorCode, "AUTH_TOKEN_INVALIDX");
  
        /// <summary>
-       /// The autoarchive setting is not available at this time: please check the value of the [autoarchive_setting_available field in client config ](https://core.telegram.org/api/config#client-configuration) before calling this method.
+       /// The autoarchive setting is not available at this time: please check the value of the [autoarchive_setting_available field in client config ](https://corefork.telegram.org/api/config#client-configuration) before calling this method.
        /// <code>
        /// account.setGlobalPrivacySettings
        /// </code>
@@ -245,7 +245,7 @@ public class RpcErrors
        public static readonly RpcError AutoarchiveNotAvailable = new(ErrorCode, "AUTOARCHIVE_NOT_AVAILABLE");
  
        /// <summary>
-       /// The transaction cannot be completed because the current [Telegram Stars balance](https://core.telegram.org/api/stars) is too low.
+       /// The transaction cannot be completed because the current [Telegram Stars balance](https://corefork.telegram.org/api/stars) is too low.
        /// <code>
        /// messages.sendMessage
        /// messages.sendPaidReaction
@@ -279,7 +279,7 @@ public class RpcErrors
        public static readonly RpcError BirthdayInvalid = new(ErrorCode, "BIRTHDAY_INVALID");
  
        /// <summary>
-       /// You're already [boosting](https://core.telegram.org/api/boost) the specified channel.
+       /// You're already [boosting](https://corefork.telegram.org/api/boost) the specified channel.
        /// <code>
        /// stories.applyBoost
        /// stories.canApplyBoost
@@ -304,7 +304,7 @@ public class RpcErrors
        public static readonly RpcError BoostsEmpty = new(ErrorCode, "BOOSTS_EMPTY");
  
        /// <summary>
-       /// The specified channel must first be [boosted by its users](https://core.telegram.org/api/boost) in order to perform this action.
+       /// The specified channel must first be [boosted by its users](https://corefork.telegram.org/api/boost) in order to perform this action.
        /// <code>
        /// channels.updateColor
        /// stories.canSendStory
@@ -349,7 +349,7 @@ public class RpcErrors
        public static readonly RpcError BotAppShortnameInvalid = new(ErrorCode, "BOT_APP_SHORTNAME_INVALID");
  
        /// <summary>
-       /// The specified bot is not a business bot (the [user](https://core.telegram.org/constructor/user).`bot_business` flag is not set).
+       /// The specified bot is not a business bot (the [user](https://corefork.telegram.org/constructor/user).`bot_business` flag is not set).
        /// <code>
        /// account.updateConnectedBot
        /// </code>
@@ -472,7 +472,7 @@ public class RpcErrors
        public static readonly RpcError BotInvoiceInvalid = new(ErrorCode, "BOT_INVOICE_INVALID");
  
        /// <summary>
-       /// No [business bot](https://core.telegram.org/api/business#connected-bots) is connected to the currently logged in user.
+       /// No [business bot](https://corefork.telegram.org/api/business#connected-bots) is connected to the currently logged in user.
        /// <code>
        /// account.disablePeerConnectedBot
        /// </code>
@@ -579,7 +579,7 @@ public class RpcErrors
        public static readonly RpcError BroadcastRequired = new(ErrorCode, "BROADCAST_REQUIRED");
  
        /// <summary>
-       /// The `connection_id` passed to the wrapping [invokeWithBusinessConnection](https://core.telegram.org/api/business) call is invalid.
+       /// The `connection_id` passed to the wrapping [invokeWithBusinessConnection](https://corefork.telegram.org/api/business) call is invalid.
        /// <code>
        /// account.setGlobalPrivacySettings
        /// account.updateProfile
@@ -605,7 +605,7 @@ public class RpcErrors
        public static readonly RpcError BusinessConnectionInvalid = new(ErrorCode, "BUSINESS_CONNECTION_INVALID");
  
        /// <summary>
-       /// This method was invoked over a business connection using [invokeWithBusinessConnection](https://core.telegram.org/api/business#connected-bots), but either (1) we're a user, and users cannot invoke methods over a business connection; (2) we're a bot, but business mode was disabled in @botfather or (3); we're a bot, but this method cannot be invoked over a business connection.
+       /// This method was invoked over a business connection using [invokeWithBusinessConnection](https://corefork.telegram.org/api/business#connected-bots), but either (1) we're a user, and users cannot invoke methods over a business connection; (2) we're a bot, but business mode was disabled in @botfather or (3); we're a bot, but this method cannot be invoked over a business connection.
        /// <code>
        /// account.acceptAuthorization
        /// account.cancelPasswordEmail
@@ -1319,7 +1319,7 @@ public class RpcErrors
        public static readonly RpcError BusinessConnectionNotAllowed = new(ErrorCode, "BUSINESS_CONNECTION_NOT_ALLOWED");
  
        /// <summary>
-       /// Messages can't be set to the specified peer through the current [business connection](https://core.telegram.org/api/business#connected-bots).
+       /// Messages can't be set to the specified peer through the current [business connection](https://corefork.telegram.org/api/business#connected-bots).
        /// <code>
        /// messages.editMessage
        /// messages.sendMedia
@@ -1332,7 +1332,7 @@ public class RpcErrors
        public static readonly RpcError BusinessPeerInvalid = new(ErrorCode, "BUSINESS_PEER_INVALID");
  
        /// <summary>
-       /// You cannot send a message to a user through a [business connection](https://core.telegram.org/api/business#connected-bots) if the user hasn't recently contacted us.
+       /// You cannot send a message to a user through a [business connection](https://corefork.telegram.org/api/business#connected-bots) if the user hasn't recently contacted us.
        /// <code>
        /// messages.sendMessage
        /// messages.setTyping
@@ -1357,7 +1357,7 @@ public class RpcErrors
        public static readonly RpcError BusinessWorkHoursEmpty = new(ErrorCode, "BUSINESS_WORK_HOURS_EMPTY");
  
        /// <summary>
-       /// The specified work hours are invalid, see [here ](https://core.telegram.org/api/business#opening-hours) for the exact requirements.
+       /// The specified work hours are invalid, see [here ](https://corefork.telegram.org/api/business#opening-hours) for the exact requirements.
        /// <code>
        /// account.updateBusinessWorkHours
        /// </code>
@@ -1365,7 +1365,7 @@ public class RpcErrors
        public static readonly RpcError BusinessWorkHoursPeriodInvalid = new(ErrorCode, "BUSINESS_WORK_HOURS_PERIOD_INVALID");
  
        /// <summary>
-       /// The specified [keyboardButtonCopy](https://core.telegram.org/constructor/keyboardButtonCopy).`copy_text` is invalid.
+       /// The specified [keyboardButtonCopy](https://corefork.telegram.org/constructor/keyboardButtonCopy).`copy_text` is invalid.
        /// <code>
        /// messages.editMessage
        /// messages.sendMedia
@@ -1450,7 +1450,7 @@ public class RpcErrors
        public static readonly RpcError ButtonUserInvalid = new(ErrorCode, "BUTTON_USER_INVALID");
  
        /// <summary>
-       /// The privacy setting of the user specified in a [inputKeyboardButtonUserProfile](https://core.telegram.org/constructor/inputKeyboardButtonUserProfile) button do not allow creating such a button.
+       /// The privacy setting of the user specified in a [inputKeyboardButtonUserProfile](https://corefork.telegram.org/constructor/inputKeyboardButtonUserProfile) button do not allow creating such a button.
        /// <code>
        /// messages.sendMedia
        /// messages.sendMessage
@@ -1685,7 +1685,7 @@ public class RpcErrors
        public static readonly RpcError ChannelInvalid = new(ErrorCode, "CHANNEL_INVALID");
  
        /// <summary>
-       /// [Monoforums](https://core.telegram.org/api/channel#monoforums) do not support this feature.
+       /// [Monoforums](https://corefork.telegram.org/api/channel#monoforums) do not support this feature.
        /// <code>
        /// channels.editAdmin
        /// channels.editCreator
@@ -2203,7 +2203,7 @@ public class RpcErrors
        public static readonly RpcError ChatTitleEmpty = new(ErrorCode, "CHAT_TITLE_EMPTY");
  
        /// <summary>
-       /// This method is not available for groups with more than `chat_read_mark_size_threshold` members, [see client configuration ](https://core.telegram.org/api/config#client-configuration).
+       /// This method is not available for groups with more than `chat_read_mark_size_threshold` members, [see client configuration ](https://corefork.telegram.org/api/config#client-configuration).
        /// <code>
        /// messages.getMessageReadParticipants
        /// messages.getMessagesReadParticipants
@@ -2222,7 +2222,7 @@ public class RpcErrors
        public static readonly RpcError ChatlinkSlugEmpty = new(ErrorCode, "CHATLINK_SLUG_EMPTY");
  
        /// <summary>
-       /// The specified [business chat link](https://core.telegram.org/api/business#business-chat-links) has expired.
+       /// The specified [business chat link](https://corefork.telegram.org/api/business#business-chat-links) has expired.
        /// <code>
        /// account.deleteBusinessChatLink
        /// account.resolveBusinessChatLink
@@ -2231,7 +2231,7 @@ public class RpcErrors
        public static readonly RpcError ChatlinkSlugExpired = new(ErrorCode, "CHATLINK_SLUG_EXPIRED");
  
        /// <summary>
-       /// Too many [business chat links](https://core.telegram.org/api/business#business-chat-links) were created, please delete some older links.
+       /// Too many [business chat links](https://corefork.telegram.org/api/business#business-chat-links) were created, please delete some older links.
        /// <code>
        /// account.createBusinessChatLink
        /// </code>
@@ -2247,7 +2247,7 @@ public class RpcErrors
        public static readonly RpcError ChatlistExcludeInvalid = new(ErrorCode, "CHATLIST_EXCLUDE_INVALID");
  
        /// <summary>
-       /// You have created too many folder links, hitting the `chatlist_invites_limit_default`/`chatlist_invites_limit_premium` [limits ](https://core.telegram.org/api/config#chatlist-invites-limit-default).
+       /// You have created too many folder links, hitting the `chatlist_invites_limit_default`/`chatlist_invites_limit_premium` [limits ](https://corefork.telegram.org/api/config#chatlist-invites-limit-default).
        /// <code>
        /// chatlists.exportChatlistInvite
        /// chatlists.joinChatlistInvite
@@ -2548,7 +2548,7 @@ public class RpcErrors
        public static readonly RpcError EmailUnconfirmed = new(ErrorCode, "EMAIL_UNCONFIRMED");
  
        /// <summary>
-       /// The provided email isn't confirmed, <c>{0}</c> is the length of the verification code that was just sent to the email: use [account.verifyEmail](https://core.telegram.org/method/account.verifyEmail) to enter the received verification code and enable the recovery email.
+       /// The provided email isn't confirmed, <c>{0}</c> is the length of the verification code that was just sent to the email: use [account.verifyEmail](https://corefork.telegram.org/method/account.verifyEmail) to enter the received verification code and enable the recovery email.
        /// <code>
        /// account.updatePasswordSettings
        /// </code>
@@ -2668,7 +2668,7 @@ public class RpcErrors
        public static readonly RpcError EntitiesTooLong = new(ErrorCode, "ENTITIES_TOO_LONG");
  
        /// <summary>
-       /// A specified [entity offset or length](https://core.telegram.org/api/entities#entity-length) is invalid, see [here ](https://core.telegram.org/api/entities#entity-length) for info on how to properly compute the entity offset/length.
+       /// A specified [entity offset or length](https://corefork.telegram.org/api/entities#entity-length) is invalid, see [here ](https://corefork.telegram.org/api/entities#entity-length) for info on how to properly compute the entity offset/length.
        /// <code>
        /// help.editUserInfo
        /// messages.editInlineBotMessage
@@ -2724,7 +2724,7 @@ public class RpcErrors
        public static readonly RpcError ExportCardInvalid = new(ErrorCode, "EXPORT_CARD_INVALID");
  
        /// <summary>
-       /// The specified `stars_amount` of the passed [inputMediaPaidMedia](https://core.telegram.org/constructor/inputMediaPaidMedia) is invalid.
+       /// The specified `stars_amount` of the passed [inputMediaPaidMedia](https://corefork.telegram.org/constructor/inputMediaPaidMedia) is invalid.
        /// <code>
        /// messages.sendMedia
        /// </code>
@@ -2845,7 +2845,7 @@ public class RpcErrors
        public static readonly RpcError FilePartsInvalid = new(ErrorCode, "FILE_PARTS_INVALID");
  
        /// <summary>
-       /// The file reference of the media file at index <c>{0}</c> in the passed media array expired, it [must be refreshed as specified in the documentation](https://core.telegram.org/api/file-references). .
+       /// The file reference of the media file at index <c>{0}</c> in the passed media array expired, it [must be refreshed as specified in the documentation](https://corefork.telegram.org/api/file-references). .
        /// <code>
        /// messages.sendMultiMedia
        /// </code>
@@ -2853,7 +2853,7 @@ public class RpcErrors
        public static readonly RpcError FileReferenceXExpired = new(ErrorCode, "FILE_REFERENCE_{0}_EXPIRED");
  
        /// <summary>
-       /// The [file reference](https://core.telegram.org/api/file-references) of the media file at index <c>{0}</c> in the passed media array is invalid.
+       /// The [file reference](https://corefork.telegram.org/api/file-references) of the media file at index <c>{0}</c> in the passed media array is invalid.
        /// <code>
        /// messages.sendMultiMedia
        /// </code>
@@ -2861,7 +2861,7 @@ public class RpcErrors
        public static readonly RpcError FileReferenceXInvalid = new(ErrorCode, "FILE_REFERENCE_{0}_INVALID");
  
        /// <summary>
-       /// An empty [file reference](https://core.telegram.org/api/file-references) was specified.
+       /// An empty [file reference](https://corefork.telegram.org/api/file-references) was specified.
        /// <code>
        /// messages.sendMedia
        /// upload.getFile
@@ -2870,7 +2870,7 @@ public class RpcErrors
        public static readonly RpcError FileReferenceEmpty = new(ErrorCode, "FILE_REFERENCE_EMPTY");
  
        /// <summary>
-       /// File reference expired, it must be refetched as described in [the documentation](https://core.telegram.org/api/file-references).
+       /// File reference expired, it must be refetched as described in [the documentation](https://corefork.telegram.org/api/file-references).
        /// <code>
        /// messages.sendMedia
        /// upload.getFile
@@ -2879,7 +2879,7 @@ public class RpcErrors
        public static readonly RpcError FileReferenceExpired = new(ErrorCode, "FILE_REFERENCE_EXPIRED");
  
        /// <summary>
-       /// The specified [file reference](https://core.telegram.org/api/file-references) is invalid.
+       /// The specified [file reference](https://corefork.telegram.org/api/file-references) is invalid.
        /// <code>
        /// channels.editPhoto
        /// upload.getFile
@@ -2985,7 +2985,7 @@ public class RpcErrors
        public static readonly RpcError FolderIdInvalid = new(ErrorCode, "FOLDER_ID_INVALID");
  
        /// <summary>
-       /// The form was generated more than 10 minutes ago and has expired, please re-generate it using [payments.getPaymentForm](https://core.telegram.org/method/payments.getPaymentForm) and pass the new `form_id`.
+       /// The form was generated more than 10 minutes ago and has expired, please re-generate it using [payments.getPaymentForm](https://corefork.telegram.org/method/payments.getPaymentForm) and pass the new `form_id`.
        /// <code>
        /// payments.sendStarsForm
        /// </code>
@@ -3018,7 +3018,7 @@ public class RpcErrors
        public static readonly RpcError FormUnsupported = new(ErrorCode, "FORM_UNSUPPORTED");
  
        /// <summary>
-       /// You can't execute the specified action because the group is a [forum](https://core.telegram.org/api/forum), disable forum functionality to continue.
+       /// You can't execute the specified action because the group is a [forum](https://corefork.telegram.org/api/forum), disable forum functionality to continue.
        /// <code>
        /// channels.convertToGigagroup
        /// channels.togglePreHistoryHidden
@@ -3053,7 +3053,7 @@ public class RpcErrors
        public static readonly RpcError FromPeerInvalid = new(ErrorCode, "FROM_PEER_INVALID");
  
        /// <summary>
-       /// The current account is [frozen](https://core.telegram.org/api/auth#frozen-accounts), and cannot access the specified peer.
+       /// The current account is [frozen](https://corefork.telegram.org/api/auth#frozen-accounts), and cannot access the specified peer.
        /// <code>
        /// channels.getMessages
        /// messages.getHistory
@@ -3367,7 +3367,7 @@ public class RpcErrors
        public static readonly RpcError InputChatlistInvalid = new(ErrorCode, "INPUT_CHATLIST_INVALID");
  
        /// <summary>
-       /// The specified [InputFile](https://core.telegram.org/type/InputFile) is invalid.
+       /// The specified [InputFile](https://corefork.telegram.org/type/InputFile) is invalid.
        /// <code>
        /// messages.sendMedia
        /// </code>
@@ -3542,7 +3542,7 @@ public class RpcErrors
        public static readonly RpcError InviteSlugInvalid = new(ErrorCode, "INVITE_SLUG_INVALID");
  
        /// <summary>
-       /// The maximum number of per-folder invites specified by the `chatlist_invites_limit_default`/`chatlist_invites_limit_premium` [client configuration parameters ](https://core.telegram.org/api/config#chatlist-invites-limit-default) was reached.
+       /// The maximum number of per-folder invites specified by the `chatlist_invites_limit_default`/`chatlist_invites_limit_premium` [client configuration parameters ](https://corefork.telegram.org/api/config#chatlist-invites-limit-default) was reached.
        /// <code>
        /// chatlists.exportChatlistInvite
        /// </code>
@@ -4050,7 +4050,7 @@ public class RpcErrors
        public static readonly RpcError MsgIdInvalid = new(ErrorCode, "MSG_ID_INVALID");
  
        /// <summary>
-       /// [`chat_read_mark_expire_period` seconds](https://core.telegram.org/api/config#chat-read-mark-expire-period) have passed since the message was sent, read receipts were deleted.
+       /// [`chat_read_mark_expire_period` seconds](https://corefork.telegram.org/api/config#chat-read-mark-expire-period) have passed since the message was sent, read receipts were deleted.
        /// <code>
        /// messages.getMessageReadParticipants
        /// </code>
@@ -4246,7 +4246,7 @@ public class RpcErrors
        public static readonly RpcError ParticipantIdInvalid = new(ErrorCode, "PARTICIPANT_ID_INVALID");
  
        /// <summary>
-       /// Trying to enable a presentation, when the user hasn't joined the Video Chat with [phone.joinGroupCall](https://core.telegram.org/method/phone.joinGroupCall).
+       /// Trying to enable a presentation, when the user hasn't joined the Video Chat with [phone.joinGroupCall](https://corefork.telegram.org/method/phone.joinGroupCall).
        /// <code>
        /// phone.editGroupCallParticipant
        /// phone.joinGroupCallPresentation
@@ -4298,7 +4298,7 @@ public class RpcErrors
        public static readonly RpcError PasswordHashInvalid = new(ErrorCode, "PASSWORD_HASH_INVALID");
  
        /// <summary>
-       /// You must [enable 2FA](https://core.telegram.org/api/srp) before executing this operation.
+       /// You must [enable 2FA](https://corefork.telegram.org/api/srp) before executing this operation.
        /// <code>
        /// channels.editCreator
        /// messages.getBotCallbackAnswer
@@ -4325,7 +4325,7 @@ public class RpcErrors
        public static readonly RpcError PasswordRecoveryNa = new(ErrorCode, "PASSWORD_RECOVERY_NA");
  
        /// <summary>
-       /// A [2FA password](https://core.telegram.org/api/srp) must be configured to use Telegram Passport.
+       /// A [2FA password](https://corefork.telegram.org/api/srp) must be configured to use Telegram Passport.
        /// <code>
        /// account.saveSecureValue
        /// </code>
@@ -4361,7 +4361,7 @@ public class RpcErrors
        public static readonly RpcError PaymentProviderInvalid = new(ErrorCode, "PAYMENT_PROVIDER_INVALID");
  
        /// <summary>
-       /// Payment is required for this action, see [here ](https://core.telegram.org/api/gifts) for more info.
+       /// Payment is required for this action, see [here ](https://corefork.telegram.org/api/gifts) for more info.
        /// <code>
        /// payments.transferStarGift
        /// payments.upgradeStarGift
@@ -4584,7 +4584,7 @@ public class RpcErrors
        public static readonly RpcError PeerIdNotSupported = new(ErrorCode, "PEER_ID_NOT_SUPPORTED");
  
        /// <summary>
-       /// The passed [keyboardButtonSwitchInline](https://core.telegram.org/constructor/keyboardButtonSwitchInline).`peer_types` field is invalid.
+       /// The passed [keyboardButtonSwitchInline](https://corefork.telegram.org/constructor/keyboardButtonSwitchInline).`peer_types` field is invalid.
        /// <code>
        /// messages.editMessage
        /// messages.sendMessage
@@ -4941,7 +4941,7 @@ public class RpcErrors
        public static readonly RpcError PremiumAccountRequired = new(ErrorCode, "PREMIUM_ACCOUNT_REQUIRED");
  
        /// <summary>
-       /// The pricing for the [subscription](https://core.telegram.org/api/subscriptions) is invalid, the maximum price is specified in the [`stars_subscription_amount_max` config key ](https://core.telegram.org/api/config#stars-subscription-amount-max).
+       /// The pricing for the [subscription](https://corefork.telegram.org/api/subscriptions) is invalid, the maximum price is specified in the [`stars_subscription_amount_max` config key ](https://corefork.telegram.org/api/config#stars-subscription-amount-max).
        /// <code>
        /// messages.exportChatInvite
        /// </code>
@@ -5019,7 +5019,7 @@ public class RpcErrors
        public static readonly RpcError QueryTooShort = new(ErrorCode, "QUERY_TOO_SHORT");
  
        /// <summary>
-       /// [Quick replies](https://core.telegram.org/api/business#quick-reply-shortcuts) cannot be used by bots.
+       /// [Quick replies](https://corefork.telegram.org/api/business#quick-reply-shortcuts) cannot be used by bots.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendMedia
@@ -5030,7 +5030,7 @@ public class RpcErrors
        public static readonly RpcError QuickRepliesBotNotAllowed = new(ErrorCode, "QUICK_REPLIES_BOT_NOT_ALLOWED");
  
        /// <summary>
-       /// A maximum of [appConfig.`quick_replies_limit`](https://core.telegram.org/api/config#quick-replies-limit) shortcuts may be created, the limit was reached.
+       /// A maximum of [appConfig.`quick_replies_limit`](https://corefork.telegram.org/api/config#quick-replies-limit) shortcuts may be created, the limit was reached.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendInlineBotResult
@@ -5168,7 +5168,7 @@ public class RpcErrors
        public static readonly RpcError ReactionsCountInvalid = new(ErrorCode, "REACTIONS_COUNT_INVALID");
  
        /// <summary>
-       /// The message already has exactly `reactions_uniq_max` reaction emojis, you can't react with a new emoji, see [the docs for more info ](https://core.telegram.org/api/config#client-configuration).
+       /// The message already has exactly `reactions_uniq_max` reaction emojis, you can't react with a new emoji, see [the docs for more info ](https://corefork.telegram.org/api/config#client-configuration).
        /// <code>
        /// messages.sendReaction
        /// </code>
@@ -5231,7 +5231,7 @@ public class RpcErrors
        public static readonly RpcError ReplyMessageIdInvalid = new(ErrorCode, "REPLY_MESSAGE_ID_INVALID");
  
        /// <summary>
-       /// Each shortcut can contain a maximum of [appConfig.`quick_reply_messages_limit`](https://core.telegram.org/api/config#quick-reply-messages-limit) messages, the limit was reached.
+       /// Each shortcut can contain a maximum of [appConfig.`quick_reply_messages_limit`](https://corefork.telegram.org/api/config#quick-reply-messages-limit) messages, the limit was reached.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendInlineBotResult
@@ -5744,7 +5744,7 @@ public class RpcErrors
        public static readonly RpcError StargiftTransferTooEarlyX = new(ErrorCode, "STARGIFT_TRANSFER_TOO_EARLY_{0}");
  
        /// <summary>
-       /// A received gift can only be upgraded to a collectible gift if the [messageActionStarGift](https://core.telegram.org/constructor/messageActionStarGift)/[savedStarGift](https://core.telegram.org/constructor/savedStarGift).`can_upgrade` flag is set.
+       /// A received gift can only be upgraded to a collectible gift if the [messageActionStarGift](https://corefork.telegram.org/constructor/messageActionStarGift)/[savedStarGift](https://corefork.telegram.org/constructor/savedStarGift).`can_upgrade` flag is set.
        /// <code>
        /// payments.getPaymentForm
        /// payments.upgradeStarGift
@@ -5793,7 +5793,7 @@ public class RpcErrors
        public static readonly RpcError StarrefHashRevoked = new(ErrorCode, "STARREF_HASH_REVOKED");
  
        /// <summary>
-       /// The specified commission_permille is invalid: the minimum and maximum values for this parameter are contained in the [starref_min_commission_permille](https://core.telegram.org/api/config#starref-min-commission-permille) and [starref_max_commission_permille](https://core.telegram.org/api/config#starref-max-commission-permille) client configuration parameters.
+       /// The specified commission_permille is invalid: the minimum and maximum values for this parameter are contained in the [starref_min_commission_permille](https://corefork.telegram.org/api/config#starref-min-commission-permille) and [starref_max_commission_permille](https://corefork.telegram.org/api/config#starref-max-commission-permille) client configuration parameters.
        /// <code>
        /// bots.updateStarRefProgram
        /// </code>
@@ -5801,7 +5801,7 @@ public class RpcErrors
        public static readonly RpcError StarrefPermilleInvalid = new(ErrorCode, "STARREF_PERMILLE_INVALID");
  
        /// <summary>
-       /// The specified commission_permille is too low: the minimum and maximum values for this parameter are contained in the [starref_min_commission_permille](https://core.telegram.org/api/config#starref-min-commission-permille) and [starref_max_commission_permille](https://core.telegram.org/api/config#starref-max-commission-permille) client configuration parameters.
+       /// The specified commission_permille is too low: the minimum and maximum values for this parameter are contained in the [starref_min_commission_permille](https://corefork.telegram.org/api/config#starref-min-commission-permille) and [starref_max_commission_permille](https://corefork.telegram.org/api/config#starref-max-commission-permille) client configuration parameters.
        /// <code>
        /// bots.updateStarRefProgram
        /// </code>
@@ -5826,7 +5826,7 @@ public class RpcErrors
        public static readonly RpcError StarsInvoiceInvalid = new(ErrorCode, "STARS_INVOICE_INVALID");
  
        /// <summary>
-       /// To import this chat invite link, you must first [pay for the associated Telegram Star subscription ](https://core.telegram.org/api/subscriptions#channel-subscriptions).
+       /// To import this chat invite link, you must first [pay for the associated Telegram Star subscription ](https://corefork.telegram.org/api/subscriptions#channel-subscriptions).
        /// <code>
        /// messages.importChatInvite
        /// </code>
@@ -6046,7 +6046,7 @@ public class RpcErrors
        public static readonly RpcError StoriesNeverCreated = new(ErrorCode, "STORIES_NEVER_CREATED");
  
        /// <summary>
-       /// You have hit the maximum active stories limit as specified by the [`story_expiring_limit_*` client configuration parameters](https://core.telegram.org/api/config#story-expiring-limit-default): you should buy a [Premium](https://core.telegram.org/api/premium) subscription, delete an active story, or wait for the oldest story to expire.
+       /// You have hit the maximum active stories limit as specified by the [`story_expiring_limit_*` client configuration parameters](https://corefork.telegram.org/api/config#story-expiring-limit-default): you should buy a [Premium](https://corefork.telegram.org/api/premium) subscription, delete an active story, or wait for the oldest story to expire.
        /// <code>
        /// stories.canSendStory
        /// stories.sendStory
@@ -6097,7 +6097,7 @@ public class RpcErrors
        public static readonly RpcError StoryPeriodInvalid = new(ErrorCode, "STORY_PERIOD_INVALID");
  
        /// <summary>
-       /// You've hit the monthly story limit as specified by the [`stories_sent_monthly_limit_*` client configuration parameters](https://core.telegram.org/api/config#stories-sent-monthly-limit-default): wait <c>{0}</c> seconds before posting a new story.
+       /// You've hit the monthly story limit as specified by the [`stories_sent_monthly_limit_*` client configuration parameters](https://corefork.telegram.org/api/config#stories-sent-monthly-limit-default): wait <c>{0}</c> seconds before posting a new story.
        /// <code>
        /// stories.canSendStory
        /// </code>
@@ -6105,7 +6105,7 @@ public class RpcErrors
        public static readonly RpcError StorySendFloodMonthlyX = new(ErrorCode, "STORY_SEND_FLOOD_MONTHLY_{0}");
  
        /// <summary>
-       /// You've hit the weekly story limit as specified by the [`stories_sent_weekly_limit_*` client configuration parameters](https://core.telegram.org/api/config#stories-sent-weekly-limit-default): wait for <c>{0}</c> seconds before posting a new story.
+       /// You've hit the weekly story limit as specified by the [`stories_sent_weekly_limit_*` client configuration parameters](https://corefork.telegram.org/api/config#stories-sent-weekly-limit-default): wait for <c>{0}</c> seconds before posting a new story.
        /// <code>
        /// stories.canSendStory
        /// </code>
@@ -6113,7 +6113,7 @@ public class RpcErrors
        public static readonly RpcError StorySendFloodWeeklyX = new(ErrorCode, "STORY_SEND_FLOOD_WEEKLY_{0}");
  
        /// <summary>
-       /// You cannot send a [bot subscription invoice](https://core.telegram.org/api/subscriptions#bot-subscriptions) directly, you may only create invoice links using [payments.exportInvoice](https://core.telegram.org/method/payments.exportInvoice).
+       /// You cannot send a [bot subscription invoice](https://corefork.telegram.org/api/subscriptions#bot-subscriptions) directly, you may only create invoice links using [payments.exportInvoice](https://corefork.telegram.org/method/payments.exportInvoice).
        /// <code>
        /// messages.sendMedia
        /// </code>
@@ -6145,7 +6145,7 @@ public class RpcErrors
        public static readonly RpcError SuggestedPostAmountInvalid = new(ErrorCode, "SUGGESTED_POST_AMOUNT_INVALID");
  
        /// <summary>
-       /// You cannot send suggested posts to non-[monoforum](https://core.telegram.org/api/monoforum) peers.
+       /// You cannot send suggested posts to non-[monoforum](https://corefork.telegram.org/api/monoforum) peers.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendMedia
@@ -6183,7 +6183,7 @@ public class RpcErrors
        public static readonly RpcError TakeoutInvalid = new(ErrorCode, "TAKEOUT_INVALID");
  
        /// <summary>
-       /// A [takeout](https://core.telegram.org/api/takeout) session needs to be initialized first, [see here  for more info](https://core.telegram.org/api/takeout).
+       /// A [takeout](https://corefork.telegram.org/api/takeout) session needs to be initialized first, [see here  for more info](https://corefork.telegram.org/api/takeout).
        /// <code>
        /// contacts.getSaved
        /// </code>
@@ -6215,7 +6215,7 @@ public class RpcErrors
        public static readonly RpcError TempAuthKeyEmpty = new(ErrorCode, "TEMP_AUTH_KEY_EMPTY");
  
        /// <summary>
-       /// The specified [invoice](https://core.telegram.org/constructor/invoice).`terms_url` is invalid.
+       /// The specified [invoice](https://corefork.telegram.org/constructor/invoice).`terms_url` is invalid.
        /// <code>
        /// messages.sendMedia
        /// </code>
@@ -6332,7 +6332,7 @@ public class RpcErrors
        public static readonly RpcError ToLangInvalid = new(ErrorCode, "TO_LANG_INVALID");
  
        /// <summary>
-       /// Duplicate [checklist items](https://core.telegram.org/api/todo) detected.
+       /// Duplicate [checklist items](https://corefork.telegram.org/api/todo) detected.
        /// <code>
        /// messages.appendTodoList
        /// messages.editMessage
@@ -6342,7 +6342,7 @@ public class RpcErrors
        public static readonly RpcError TodoItemDuplicate = new(ErrorCode, "TODO_ITEM_DUPLICATE");
  
        /// <summary>
-       /// A checklist was specified, but no [checklist items](https://core.telegram.org/api/todo) were passed.
+       /// A checklist was specified, but no [checklist items](https://corefork.telegram.org/api/todo) were passed.
        /// <code>
        /// messages.editMessage
        /// messages.sendMedia
@@ -6519,7 +6519,7 @@ public class RpcErrors
        public static readonly RpcError TypesEmpty = new(ErrorCode, "TYPES_EMPTY");
  
        /// <summary>
-       /// `require_payment` cannot be *set* by users, only by monoforums: users must instead use the [inputPrivacyKeyNoPaidMessages](https://core.telegram.org/constructor/inputPrivacyKeyNoPaidMessages) privacy setting to remove a previously added exemption.
+       /// `require_payment` cannot be *set* by users, only by monoforums: users must instead use the [inputPrivacyKeyNoPaidMessages](https://corefork.telegram.org/constructor/inputPrivacyKeyNoPaidMessages) privacy setting to remove a previously added exemption.
        /// <code>
        /// account.toggleNoPaidMessagesException
        /// </code>
@@ -6684,7 +6684,7 @@ public class RpcErrors
        public static readonly RpcError UserCreator = new(ErrorCode, "USER_CREATOR");
  
        /// <summary>
-       /// Gifts are not available in the current region ([stars_gifts_enabled](https://core.telegram.org/api/config#stars-gifts-enabled) is equal to false).
+       /// Gifts are not available in the current region ([stars_gifts_enabled](https://corefork.telegram.org/api/config#stars-gifts-enabled) is equal to false).
        /// <code>
        /// payments.canPurchasePremium
        /// payments.getStarsGiftOptions
@@ -7332,7 +7332,7 @@ public class RpcErrors
     {
        public const int ErrorCode = 403;
        /// <summary>
-       /// This peer charges <c>{0}</c> [Telegram Stars](https://core.telegram.org/api/stars) per message, but the `allow_paid_stars` was not set or its value is smaller than <c>{0}</c>.
+       /// This peer charges <c>{0}</c> [Telegram Stars](https://corefork.telegram.org/api/stars) per message, but the `allow_paid_stars` was not set or its value is smaller than <c>{0}</c>.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendInlineBotResult
@@ -7352,7 +7352,7 @@ public class RpcErrors
        public static readonly RpcError AnonymousReactionsDisabled = new(ErrorCode, "ANONYMOUS_REACTIONS_DISABLED");
  
        /// <summary>
-       /// The specified method *can* be used over a [business connection](https://core.telegram.org/api/bots/connected-business-bots) for some operations, but the specified query attempted an operation that is not allowed over a business connection.
+       /// The specified method *can* be used over a [business connection](https://corefork.telegram.org/api/bots/connected-business-bots) for some operations, but the specified query attempted an operation that is not allowed over a business connection.
        /// <code>
        /// account.setGlobalPrivacySettings
        /// messages.deleteMessages
@@ -7366,7 +7366,7 @@ public class RpcErrors
        public static readonly RpcError BotAccessForbidden = new(ErrorCode, "BOT_ACCESS_FORBIDDEN");
  
        /// <summary>
-       /// This bot cannot assign [verification icons](https://core.telegram.org/api/bots/verification).
+       /// This bot cannot assign [verification icons](https://corefork.telegram.org/api/bots/verification).
        /// <code>
        /// bots.setCustomVerification
        /// </code>
@@ -7437,7 +7437,7 @@ public class RpcErrors
        public static readonly RpcError ChatAdminRequired = new(ErrorCode, "CHAT_ADMIN_REQUIRED");
  
        /// <summary>
-       /// You join the discussion group before commenting, see [here ](https://core.telegram.org/api/discussion#requiring-users-to-join-the-group) for more info.
+       /// You join the discussion group before commenting, see [here ](https://corefork.telegram.org/api/discussion#requiring-users-to-join-the-group) for more info.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendInlineBotResult
@@ -7652,7 +7652,7 @@ public class RpcErrors
        public static readonly RpcError EditBotInviteForbidden = new(ErrorCode, "EDIT_BOT_INVITE_FORBIDDEN");
  
        /// <summary>
-       /// The groupcall has already started, you can join directly using [phone.joinGroupCall](https://core.telegram.org/method/phone.joinGroupCall).
+       /// The groupcall has already started, you can join directly using [phone.joinGroupCall](https://corefork.telegram.org/method/phone.joinGroupCall).
        /// <code>
        /// phone.startScheduledGroupCall
        /// phone.toggleGroupCallStartSubscription
@@ -7711,7 +7711,7 @@ public class RpcErrors
        public static readonly RpcError NotEligible = new(ErrorCode, "NOT_ELIGIBLE");
  
        /// <summary>
-       /// Trying to enable a presentation, when the user hasn't joined the Video Chat with [phone.joinGroupCall](https://core.telegram.org/method/phone.joinGroupCall).
+       /// Trying to enable a presentation, when the user hasn't joined the Video Chat with [phone.joinGroupCall](https://corefork.telegram.org/method/phone.joinGroupCall).
        /// <code>
        /// phone.joinGroupCallPresentation
        /// </code>
@@ -7759,7 +7759,7 @@ public class RpcErrors
        public static readonly RpcError PremiumAccountRequired = new(ErrorCode, "PREMIUM_ACCOUNT_REQUIRED");
  
        /// <summary>
-       /// You need a [Telegram Premium subscription](https://core.telegram.org/api/premium) to send a message to this user.
+       /// You need a [Telegram Premium subscription](https://corefork.telegram.org/api/premium) to send a message to this user.
        /// <code>
        /// messages.forwardMessages
        /// messages.requestWebView
@@ -7795,7 +7795,7 @@ public class RpcErrors
        public static readonly RpcError SensitiveChangeForbidden = new(ErrorCode, "SENSITIVE_CHANGE_FORBIDDEN");
  
        /// <summary>
-       /// A [takeout](https://core.telegram.org/api/takeout) session needs to be initialized first, [see here  for more info](https://core.telegram.org/api/takeout).
+       /// A [takeout](https://corefork.telegram.org/api/takeout) session needs to be initialized first, [see here  for more info](https://corefork.telegram.org/api/takeout).
        /// <code>
        /// account.finishTakeoutSession
        /// channels.getLeftChannels
@@ -7866,7 +7866,7 @@ public class RpcErrors
        public static readonly RpcError UserNotParticipant = new(ErrorCode, "USER_NOT_PARTICIPANT");
  
        /// <summary>
-       /// The user hasn't granted or has revoked the bot's access to change their emoji status using [bots.toggleUserEmojiStatusPermission](https://core.telegram.org/method/bots.toggleUserEmojiStatusPermission).
+       /// The user hasn't granted or has revoked the bot's access to change their emoji status using [bots.toggleUserEmojiStatusPermission](https://corefork.telegram.org/method/bots.toggleUserEmojiStatusPermission).
        /// <code>
        /// bots.updateUserEmojiStatus
        /// </code>
@@ -7906,7 +7906,7 @@ public class RpcErrors
        public static readonly RpcError VoiceMessagesForbidden = new(ErrorCode, "VOICE_MESSAGES_FORBIDDEN");
  
        /// <summary>
-       /// You cannot fetch the read date of this message because you have disallowed other users to do so for *your* messages; to fix, allow other users to see *your* exact last online date OR purchase a [Telegram Premium](https://core.telegram.org/api/premium) subscription.
+       /// You cannot fetch the read date of this message because you have disallowed other users to do so for *your* messages; to fix, allow other users to see *your* exact last online date OR purchase a [Telegram Premium](https://corefork.telegram.org/api/premium) subscription.
        /// <code>
        /// messages.getOutboxReadDate
        /// </code>
@@ -7952,7 +7952,7 @@ public class RpcErrors
     {
        public const int ErrorCode = 406;
        /// <summary>
-       /// This peer only accepts [paid messages ](https://core.telegram.org/api/paid-messages): this error is only emitted for older layers without paid messages support, so the client must be updated in order to use paid messages.  .
+       /// This peer only accepts [paid messages ](https://corefork.telegram.org/api/paid-messages): this error is only emitted for older layers without paid messages support, so the client must be updated in order to use paid messages.  .
        /// <code>
        /// messages.forwardMessages
        /// messages.sendMedia
@@ -7979,7 +7979,7 @@ public class RpcErrors
        public static readonly RpcError BannedRightsInvalid = new(ErrorCode, "BANNED_RIGHTS_INVALID");
  
        /// <summary>
-       /// The user is currently advertising a [Business Location](https://core.telegram.org/api/business#location), the location may only be changed (or removed) using [account.updateBusinessLocation ](https://core.telegram.org/method/account.updateBusinessLocation).  .
+       /// The user is currently advertising a [Business Location](https://corefork.telegram.org/api/business#location), the location may only be changed (or removed) using [account.updateBusinessLocation ](https://corefork.telegram.org/method/account.updateBusinessLocation).  .
        /// <code>
        /// contacts.getLocated
        /// </code>
@@ -8043,7 +8043,7 @@ public class RpcErrors
        public static readonly RpcError ChatForwardsRestricted = new(ErrorCode, "CHAT_FORWARDS_RESTRICTED");
  
        /// <summary>
-       /// The client has to be updated in order to support [file references](https://core.telegram.org/api/file-references).
+       /// The client has to be updated in order to support [file references](https://corefork.telegram.org/api/file-references).
        /// <code>
        /// upload.getFile
        /// </code>
@@ -8088,7 +8088,7 @@ public class RpcErrors
        public static readonly RpcError InviteHashExpired = new(ErrorCode, "INVITE_HASH_EXPIRED");
  
        /// <summary>
-       /// A detailed description of the error will be received separately as described [here ](https://core.telegram.org/api/errors#406-not-acceptable).
+       /// A detailed description of the error will be received separately as described [here ](https://corefork.telegram.org/api/errors#406-not-acceptable).
        /// <code>
        /// messages.forwardMessages
        /// messages.sendMessage
@@ -8131,7 +8131,7 @@ public class RpcErrors
        public static readonly RpcError PhonePasswordFlood = new(ErrorCode, "PHONE_PASSWORD_FLOOD");
  
        /// <summary>
-       /// Precheckout failed, a detailed and localized description for the error will be emitted via an [updateServiceNotification as specified here ](https://core.telegram.org/api/errors#406-not-acceptable).
+       /// Precheckout failed, a detailed and localized description for the error will be emitted via an [updateServiceNotification as specified here ](https://corefork.telegram.org/api/errors#406-not-acceptable).
        /// <code>
        /// payments.sendStarsForm
        /// </code>
@@ -8156,7 +8156,7 @@ public class RpcErrors
        public static readonly RpcError PreviousChatImportActiveWaitXmin = new(ErrorCode, "PREVIOUS_CHAT_IMPORT_ACTIVE_WAIT_{0}MIN");
  
        /// <summary>
-       /// You need a [Telegram Premium subscription](https://core.telegram.org/api/premium) to send a message to this user.
+       /// You need a [Telegram Premium subscription](https://corefork.telegram.org/api/premium) to send a message to this user.
        /// <code>
        /// messages.forwardMessages
        /// messages.sendMessage
@@ -8173,7 +8173,7 @@ public class RpcErrors
        public static readonly RpcError SendCodeUnavailable = new(ErrorCode, "SEND_CODE_UNAVAILABLE");
  
        /// <summary>
-       /// A gift export is in progress, a detailed and localized description for the error will be emitted via an [updateServiceNotification as specified here ](https://core.telegram.org/api/errors#406-not-acceptable).
+       /// A gift export is in progress, a detailed and localized description for the error will be emitted via an [updateServiceNotification as specified here ](https://corefork.telegram.org/api/errors#406-not-acceptable).
        /// <code>
        /// payments.getPaymentForm
        /// </code>
@@ -8181,7 +8181,7 @@ public class RpcErrors
        public static readonly RpcError StargiftExportInProgress = new(ErrorCode, "STARGIFT_EXPORT_IN_PROGRESS");
  
        /// <summary>
-       /// The form amount has changed, please fetch the new form using [payments.getPaymentForm](https://core.telegram.org/method/payments.getPaymentForm) and restart the process.
+       /// The form amount has changed, please fetch the new form using [payments.getPaymentForm](https://corefork.telegram.org/method/payments.getPaymentForm) and restart the process.
        /// <code>
        /// payments.getPaymentForm
        /// payments.sendStarsForm
@@ -8229,7 +8229,7 @@ public class RpcErrors
        public static readonly RpcError TopicDeleted = new(ErrorCode, "TOPIC_DELETED");
  
        /// <summary>
-       /// Translations are unavailable, a detailed and localized description for the error will be emitted via an [updateServiceNotification as specified here ](https://core.telegram.org/api/errors#406-not-acceptable).
+       /// Translations are unavailable, a detailed and localized description for the error will be emitted via an [updateServiceNotification as specified here ](https://corefork.telegram.org/api/errors#406-not-acceptable).
        /// <code>
        /// messages.translateText
        /// </code>
@@ -8302,7 +8302,7 @@ public class RpcErrors
        public static readonly RpcError AddressInvalid = new(ErrorCode, "ADDRESS_INVALID");
  
        /// <summary>
-       /// Please wait <c>{0}</c> seconds before repeating the action, or purchase a [Telegram Premium subscription](https://core.telegram.org/api/premium) to remove this rate limit.
+       /// Please wait <c>{0}</c> seconds before repeating the action, or purchase a [Telegram Premium subscription](https://corefork.telegram.org/api/premium) to remove this rate limit.
        /// <code>
        /// upload.getFile
        /// </code>
@@ -8310,7 +8310,7 @@ public class RpcErrors
        public static readonly RpcError FloodPremiumWaitX = new(ErrorCode, "FLOOD_PREMIUM_WAIT_{0}");
  
        /// <summary>
-       /// The current account is [frozen](https://core.telegram.org/api/auth#frozen-accounts), and thus cannot execute the specified action.
+       /// The current account is [frozen](https://corefork.telegram.org/api/auth#frozen-accounts), and thus cannot execute the specified action.
        /// <code>
        /// channels.deleteMessages
        /// channels.joinChannel

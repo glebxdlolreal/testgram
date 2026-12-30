@@ -3,7 +3,7 @@
 namespace MyTelegram.Schema;
 
 /// <summary>
-/// Contains information about an inline message sent by a <a href="https://core.telegram.org/bots/webapps">Web App</a> on behalf of a user.
+/// Contains information about an inline message sent by a <a href="https://corefork.telegram.org/bots/webapps">Web App</a> on behalf of a user.
 /// <para>See <a href="https://corefork.telegram.org/type/WebViewMessageSent" /></para>
 /// </summary>
 /// <remarks>

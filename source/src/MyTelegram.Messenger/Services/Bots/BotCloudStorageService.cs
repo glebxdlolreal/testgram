@@ -8,7 +8,7 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// Server-side Telegram Mini App CloudStorage backing <c>bots.invokeWebViewCustomMethod</c>
 /// (<c>saveStorageValue</c>, <c>getStorageValues</c>, <c>deleteStorageValues</c>,
 /// <c>getStorageKeys</c>).
-/// See https://core.telegram.org/bots/webapps#cloudstorage
+/// See https://corefork.telegram.org/bots/webapps#cloudstorage
 /// </summary>
 public interface IBotCloudStorageService
 {

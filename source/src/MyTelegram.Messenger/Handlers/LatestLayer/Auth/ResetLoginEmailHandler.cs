@@ -1,6 +1,6 @@
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Auth;
 /// <summary>
-/// Reset the <a href="https://core.telegram.org/api/auth#email-verification">login email »</a>.
+/// Reset the <a href="https://corefork.telegram.org/api/auth#email-verification">login email »</a>.
 /// Possible errors
 /// Code Type Description
 /// 400 EMAIL_INSTALL_MISSING  

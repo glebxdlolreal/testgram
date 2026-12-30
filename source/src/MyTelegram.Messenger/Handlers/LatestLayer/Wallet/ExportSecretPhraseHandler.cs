@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Wallets;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>See https://core.telegram.org/method/wallet.exportSecretPhrase</summary>
+/// <summary>See https://corefork.telegram.org/method/wallet.exportSecretPhrase</summary>
 internal sealed class ExportSecretPhraseHandler(WalletService wallets)
     : RpcResultObjectHandler<Schema.Wallet.RequestExportSecretPhrase, Schema.Wallet.ISecretPhraseParts>
 {

@@ -3,7 +3,7 @@ using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-/// <summary>See <a href="https://core.telegram.org/method/payments.getResaleStarGiftsMerged"/></summary>
+/// <summary>See <a href="https://corefork.telegram.org/method/payments.getResaleStarGiftsMerged"/></summary>
 internal sealed class GetResaleStarGiftsMergedHandler(IStarGiftResaleService service)
     : RpcResultObjectHandler<RequestGetResaleStarGiftsMerged, IResaleStarGifts>
 {

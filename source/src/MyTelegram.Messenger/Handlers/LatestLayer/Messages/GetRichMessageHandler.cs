@@ -2,7 +2,7 @@ using MyTelegram.Messenger.Services.Ai;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>Fetch the full rich message. See https://core.telegram.org/method/messages.getRichMessage</summary>
+/// <summary>Fetch the full rich message. See https://corefork.telegram.org/method/messages.getRichMessage</summary>
 internal sealed class GetRichMessageHandler(IAiMessageAccess access, IMessageAppService messages, IGetHistoryConverterService converter)
     : RpcResultObjectHandler<RequestGetRichMessage, IMessages>
 {

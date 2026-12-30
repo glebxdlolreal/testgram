@@ -4,7 +4,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Channels;
 
 /// <summary>
 /// Records spam reports from a supergroup administrator; does not delete or ban.
-/// See https://core.telegram.org/method/channels.reportSpam
+/// See https://corefork.telegram.org/method/channels.reportSpam
 /// </summary>
 internal sealed class ReportSpamHandler(
     IAntiSpamAccessService accessService,

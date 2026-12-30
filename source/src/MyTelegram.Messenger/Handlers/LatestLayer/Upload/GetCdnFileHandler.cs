@@ -4,7 +4,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Upload;
 
 /// <summary>
 /// Download a CDN file.
-/// See https://core.telegram.org/method/upload.getCdnFile
+/// See https://corefork.telegram.org/method/upload.getCdnFile
 /// </summary>
 internal sealed class GetCdnFileHandler(
     ICdnFileService cdnFileService)

@@ -9,7 +9,7 @@ namespace MyTelegram.Messenger.Services.Bots;
 /// Builds and signs Telegram Mini App <c>tgWebAppData</c> fragments and
 /// <c>getRequestedContact</c> payloads using the documented HMAC-SHA256(<c>"WebAppData"</c>, token)
 /// scheme, and validates <c>theme_params</c> JSON payloads.
-/// See https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+/// See https://corefork.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
 /// </summary>
 public static class WebAppInitDataBuilder
 {

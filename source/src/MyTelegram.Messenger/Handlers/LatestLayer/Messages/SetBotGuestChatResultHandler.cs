@@ -6,7 +6,7 @@ using MyTelegram.Messenger.Services.Gifs;
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
 /// <summary>
-/// <para><c>See <a href="https://core.telegram.org/method/messages.setBotGuestChatResult" /> </c></para>
+/// <para><c>See <a href="https://corefork.telegram.org/method/messages.setBotGuestChatResult" /> </c></para>
 /// </summary>
 /// <remarks>
 /// Access: [User ✖] [Bot ✔] [Anonymous ✖]

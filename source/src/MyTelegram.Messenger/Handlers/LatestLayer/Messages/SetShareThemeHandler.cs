@@ -4,7 +4,7 @@ using MyTelegram.Messenger.Services.Themes;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 
-/// <summary>Sets a profile or channel's QR theme. See https://core.telegram.org/method/messages.setShareTheme</summary>
+/// <summary>Sets a profile or channel's QR theme. See https://corefork.telegram.org/method/messages.setShareTheme</summary>
 internal sealed class SetShareThemeHandler(IMongoDatabase database, IPeerHelper peers, IAccessHashHelper2 hashes,
     IChannelAdminRightsChecker rights, IStarGiftAccessService gifts)
     : RpcResultObjectHandler<RequestSetShareTheme, IBool>

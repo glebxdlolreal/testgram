@@ -6,7 +6,7 @@ using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
-/// <summary>See https://core.telegram.org/method/payments.getCurrencyRates</summary>
+/// <summary>See https://corefork.telegram.org/method/payments.getCurrencyRates</summary>
 internal sealed class GetCurrencyRatesHandler
     : RpcResultObjectHandler<RequestGetCurrencyRates, ICurrencyRates>
 {

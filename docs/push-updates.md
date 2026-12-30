@@ -20,7 +20,7 @@ APNs (1 and 9), FCM (2), WNS (8), Web Push (10) and HMS (13) need their provider
 
 ## Template inventory
 
-The [Telegram configuration](https://core.telegram.org/api/config.json) lists 190 push argument layouts. 186 have a constant in `PushNotificationTypes.g.cs` and 115 have a matching builder branch, including computed group and album keys. The table records expected argument order. A branch alone gives no guarantee that the specific event is routed to an active client.
+The [Telegram configuration](https://corefork.telegram.org/api/config.json) lists 190 push argument layouts. 186 have a constant in `PushNotificationTypes.g.cs` and 115 have a matching builder branch, including computed group and album keys. The table records expected argument order. A branch alone gives no guarantee that the specific event is routed to an active client.
 
 Message and React refer to `MessagePushDataBuilder`. The reaction event currently routes personal reactions. Story, Secret, Call and Privacy refer to `StoryUpdatesSender`, `SecretChatAppService`, `RequestCallHandler` and `PushNotificationEventHandler`. A dash in the last column means no dedicated branch was found. Service events outside this catalogue include `MESSAGE_DELETED`, `READ_HISTORY`, `STORY_DELETED` and `READ_STORIES`. Authorization cleanup removes registrations. A client-side `SESSION_REVOKE` signal is still outstanding.
 

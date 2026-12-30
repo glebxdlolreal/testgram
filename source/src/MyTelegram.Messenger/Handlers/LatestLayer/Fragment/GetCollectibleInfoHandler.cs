@@ -11,7 +11,7 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Fragment;
 /// Code Type Description
 /// 400 COLLECTIBLE_INVALID The specified collectible is invalid.
 /// 400 COLLECTIBLE_NOT_FOUND The specified collectible could not be found.
-/// See https://core.telegram.org/method/fragment.getCollectibleInfo and
+/// See https://corefork.telegram.org/method/fragment.getCollectibleInfo and
 /// https://corefork.telegram.org/api/fragment
 /// </summary>
 internal sealed class GetCollectibleInfoHandler(
