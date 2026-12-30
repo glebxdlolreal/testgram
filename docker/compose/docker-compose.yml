@@ -18,6 +18,7 @@ x-app-config-env: &app-config-env
   App__RpcFlood__Search__PeriodSeconds: ${App__RpcFlood__Search__PeriodSeconds:-30}
   App__AppConfig__BroadcastOnChange: ${App__AppConfig__BroadcastOnChange:-true}
   App__AppConfig__BroadcastDelaySeconds: ${App__AppConfig__BroadcastDelaySeconds:-2}
+  App__AppConfig__inapp_update_check_delay: ${App__AppConfig__inapp_update_check_delay:-86400}
   App__AppConfig__OverridesJson: ${App__AppConfig__OverridesJson:-}
   App__AppConfig__summarize_enabled: ${App__AppConfig__summarize_enabled:-}
   App__AppConfig__aicompose_tone_examples_num: ${App__AppConfig__aicompose_tone_examples_num:-}
@@ -918,6 +919,7 @@ services:
       App__ReadModelDatabaseName: ${App__ReadModelDatabaseName}
       App__AccessHashSecretKey: ${App__AccessHashSecretKey}
       App__FileServerGrpcServiceUrl: ${App__FileServerGrpcServiceUrl}
+      App__Help__UpdateFilePath: ${App__Help__UpdateFilePath:-/app/testgram-update.apk}
       # file_reference lifetime and enforcement, see https://corefork.telegram.org/api/file-references
       App__FileReferences__Mode: ${App__FileReferences__Mode:-LogOnly}
       App__FileReferences__TtlHours: ${App__FileReferences__TtlHours:-48}
@@ -1138,6 +1140,7 @@ services:
       MYTELEGRAM_GEOIP_COUNTRY_DB: ${MYTELEGRAM_GEOIP_COUNTRY_DB:-/geoip/GeoLite2-City.mmdb}
     volumes:
       - ./data/mytelegram/query-server/logs:/app/Logs
+      - /var/www/testgram.xie.su/testgram.apk:/app/testgram-update.apk:ro
       - /var/www/html/update.json:/app/update.json:ro
       - ./geoip:/geoip:ro
     depends_on:
