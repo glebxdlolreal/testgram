@@ -17,8 +17,12 @@ internal static class NoPaidMessagesTokens
         var secret = new BsonBinaryData(RandomNumberGenerator.GetBytes(32));
         var contact = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(24));
         var u = Builders<BsonDocument>.Update;
-        var update = revoke ? u.Set("Secret", secret).Set("ContactToken", contact)
-            : u.SetOnInsert("Secret", secret).SetOnInsert("ContactToken", contact);
+        // Old rows have a single key. Fall back to it until the first rotation.
+        var update = revoke && !temporary ? u.Set("Secret", secret)
+            : u.SetOnInsert("Secret", secret);
+        update = update.SetOnInsert("ContactToken", contact);
+        if (revoke)
+            update = update.Set("TemporarySecret", new BsonBinaryData(RandomNumberGenerator.GetBytes(32)));
         var row = await db.GetCollection<BsonDocument>(Collection).FindOneAndUpdateAsync(
             Builders<BsonDocument>.Filter.Eq("_id", owner), update,
             new FindOneAndUpdateOptions<BsonDocument> { IsUpsert = true, ReturnDocument = ReturnDocument.After });
@@ -51,11 +55,38 @@ internal static class NoPaidMessagesTokens
         return row?["_id"].ToInt64();
     }
 
+    internal static async Task SendPendingAsync(IMongoDatabase db, long sender, long owner, Func<long, Task> send)
+    {
+        var exceptions = db.GetCollection<BsonDocument>("paid_messages_exceptions");
+        var f = Builders<BsonDocument>.Filter;
+        var u = Builders<BsonDocument>.Update;
+        var pending = f.Eq("_id", $"exception-{owner}-{sender}") & f.Exists("TokenMessageId");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var lease = Guid.NewGuid().ToString("N");
+        var row = await exceptions.FindOneAndUpdateAsync(pending &
+            (f.Exists("TokenLeaseUntil", false) | f.Lte("TokenLeaseUntil", now)),
+            u.Set("TokenLease", lease).Set("TokenLeaseUntil", now + 60));
+        if (row == null)
+            return;
+
+        var release = u.Unset("TokenLease").Unset("TokenLeaseUntil");
+        try
+        {
+            await send(row["TokenMessageId"].ToInt64());
+            release = release.Unset("TokenMessageId");
+        }
+        finally
+        {
+            await exceptions.UpdateOneAsync(pending & f.Eq("TokenLease", lease), release);
+        }
+    }
+
     private static byte[] Sign(BsonDocument row, int expires)
     {
         var bytes = new byte[36];
         BinaryPrimitives.WriteInt32LittleEndian(bytes, expires);
-        HMACSHA256.HashData(row["Secret"].AsBsonBinaryData.Bytes, bytes.AsSpan(0, 4), bytes.AsSpan(4));
+        var key = expires == 0 ? row["Secret"] : row.GetValue("TemporarySecret", row["Secret"]);
+        HMACSHA256.HashData(key.AsBsonBinaryData.Bytes, bytes.AsSpan(0, 4), bytes.AsSpan(4));
         return bytes;
     }
 }

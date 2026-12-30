@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Вывод подарка · Testgram</title>
+<style>
+body{margin:0;background:#101b2b;color:#edf5ff;font:17px/1.5 system-ui}
+main{max-width:26rem;margin:12vh auto;padding:2rem;background:#192b42;border-radius:24px}
+code{display:block;overflow-wrap:anywhere;color:#89d4ff}
+button{width:100%;padding:1rem;border:0;border-radius:14px;background:#52bfff;color:#071330;font:bold 1rem system-ui}
+</style>
+<main>
+  <small>TESTGRAM · TON TESTNET</small>
+  <h1>Вывод подарка</h1>
+  <p id="info">Проверяем одноразовую ссылку…</p>
+  <code></code>
+  <p id="notice" hidden>После подтверждения подарок перейдёт в кошелёк в виде NFT. Отменить вывод нельзя.</p>
+  <button hidden>Подтвердить вывод</button>
+</main>
+<script>
+const token = location.hash.slice(1);
+history.replaceState(null, '', location.pathname);
+const button = document.querySelector('button');
+const info = document.querySelector('#info');
+async function request(action) {
+  const r = await fetch('/withdraw/' + action, { method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ token }) });
+  if (!r.ok) throw Error();
+  return r.json();
+}
+function failed() {
+  info.textContent = 'Не удалось подтвердить ссылку. Проверьте статус подарка в Testgram.';
+}
+request('preview').then(({wallet}) => {
+  info.textContent = 'Адрес получателя:';
+  document.querySelector('code').textContent = wallet;
+  document.querySelector('#notice').hidden = button.hidden = false;
+}).catch(failed);
+button.onclick = async () => {
+  button.hidden = document.querySelector('#notice').hidden = true;
+  try {
+    await request('confirm');
+    info.textContent = 'Заявка подтверждена. Проверьте результат вывода в Testgram.';
+  } catch { failed(); }
+};
+</script></html>

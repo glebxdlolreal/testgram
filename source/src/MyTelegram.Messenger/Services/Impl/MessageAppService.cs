@@ -42,7 +42,8 @@ public class MessageAppService(
     IAppConfigHelper? appConfigHelper = null,
     MyTelegram.Messenger.Services.Bots.IBotForumMessageRouter? botForums = null,
     BotCommunication? communication = null,
-    InlineMessagePaymentService? inlinePayments = null)
+    InlineMessagePaymentService? inlinePayments = null,
+    MongoDB.Driver.IMongoDatabase? database = null)
     : BaseAppService, IMessageAppService, ITransientDependency
 {
     /// <summary>
@@ -492,6 +493,19 @@ public class MessageAppService(
                 isSendGroupedMessages: firstInput.IsSendGroupedMessage,
                 clearDraft: firstInput.ClearDraft);
 
+            if (database != null)
+            {
+                var recipients = sendMessageItems.Select(s => s.MessageItem)
+                    .Where(m => m.ToPeer.PeerType == PeerType.User && m.SenderUserId == requestInfo.UserId &&
+                                m.SendMessageType != SendMessageType.MessageService)
+                    .Select(m => m.ToPeer.PeerId).Distinct();
+                foreach (var recipient in recipients)
+                    await NoPaidMessagesTokens.SendPendingAsync(database, requestInfo.UserId, recipient,
+                        id => SendMessageAsync([new SendMessageInput(requestInfo with { ReqMsgId = 0 },
+                            requestInfo.UserId, recipient.ToUserPeer(), string.Empty, id,
+                            sendMessageType: SendMessageType.MessageService, messageType: MessageType.Text,
+                            messageAction: new TMessageActionNoPaidMessagesTokenUsed())]));
+            }
             await commandBus.PublishAsync(command);
         }
     }

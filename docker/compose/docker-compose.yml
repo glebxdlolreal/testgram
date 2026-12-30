@@ -121,6 +121,7 @@ x-app-config-env: &app-config-env
   App__AppConfig__weather_search_username: ${App__AppConfig__weather_search_username:-}
   App__AppConfig__stories_venue_search_username: ${App__AppConfig__stories_venue_search_username:-}
   App__AppConfig__wallet_available: ${App__AppConfig__wallet_available:-}
+  App__AppConfig__wallet_card_bg_gifts: ${App__AppConfig__wallet_card_bg_gifts:-[]}
   App__AppConfig__wallet_staking: ${App__AppConfig__wallet_staking:-}
   App__AppConfig__wallet_transfer_min_nanos: ${App__AppConfig__wallet_transfer_min_nanos:-}
   App__AppConfig__wallet_gasless_min_nanos: ${App__AppConfig__wallet_gasless_min_nanos:-}

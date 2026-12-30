@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+  <defs>
+    <radialGradient id="sky" cx=".5" cy=".42" r=".7">
+      <stop stop-color="#245cae"/><stop offset="1" stop-color="#071330"/>
+    </radialGradient>
+    <linearGradient id="ice" x2=".35" y2="1">
+      <stop stop-color="#e4fcff"/><stop offset=".45" stop-color="#52d5ff"/><stop offset="1" stop-color="#2264ff"/>
+    </linearGradient>
+    <path id="glint" d="M0 -24Q2 -2 20 0Q2 2 0 24Q-2 2 -20 0Q-2 -2 0 -24"/>
+  </defs>
+  <rect fill="url(#sky)" width="640" height="640"/>
+  <g fill="#aff4ff">
+    <use href="#glint" x="128" y="151"/><use href="#glint" x="504" y="114"/>
+    <use href="#glint" x="525" y="469"/><use href="#glint" x="94" y="398"/>
+    <circle cx="210" cy="95" r="4"/><circle cx="542" cy="378" r="5"/>
+    <circle cx="300" cy="538" r="5"/><circle cx="97" cy="203" r="4"/>
+  </g>
+  <path d="M320 107L389 241L541 265L431 374L456 523L320 453L184 523L209 374L99 265L251 241Z"
+    fill="url(#ice)" stroke="#a7eeff" stroke-width="23" stroke-linejoin="round"/>
+  <path fill="#115dec" d="M320 336L389 241L320 107ZM320 336L541 265L431 374ZM320 336L456 523L320 453ZM320 336L184 523L209 374ZM320 336L99 265L251 241Z" opacity=".65"/>
+  <path fill="white" opacity=".58" d="M320 107L251 241L320 336ZM99 265L209 374L320 336Z"/>
+</svg>

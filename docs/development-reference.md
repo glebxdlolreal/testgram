@@ -2074,8 +2074,10 @@ Code: `Services/StarGifts/` (services) and thin handlers in `Handlers/LatestLaye
   `getStarGiftAuctionState` subscribes for 60 s and answers `NotModified` for an equal version.
 * **Offers** reserve the amount at send time; `StarGiftOfferExpiryBackgroundService` (command server)
   declines expired ones with `messageActionStarGiftPurchaseOfferDeclined{expired}` and refunds.
-* **Withdrawal** (`getStarGiftWithdrawalUrl`) verifies SRP and then answers `UNSUPPORTED`: there is no
-  Fragment/TON here, and `can_export_at` is never advertised.
+* **Withdrawal and deposit.** The optional [testnet issuer](wallet-highload-testnet.md)
+  automatically deploys a collection per GiftId. Direct withdrawal and single-use links require
+  ownership, a temporary password and mature 2FA/session. A reserved withdrawal is settled by
+  `GiftChainWorker`. A deposit returns a transfer BOC; credit requires a finalized matching transaction.
 * Legacy data was migrated once (2026-12-06): 964 of 2607 saved gifts anchored to their message by
   owner/gift/date; unpaid upgradable gifts got a `prepaid_upgrade_hash`; collectibles got
   `CraftChancePermille = 250`.

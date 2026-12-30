@@ -390,17 +390,17 @@ public class StarGiftFlowTests
     }
 
     [Fact]
-    public async Task DepositStarGift_returns_an_RPC_error()
+    public async Task DepositStarGift_rejects_empty_slug()
     {
-        var error = await Should.ThrowAsync<RpcException>(() => new DepositStarGiftHandler().HandleAsync(input, new RequestDepositStarGift()));
-        error.RpcError.Message.ShouldBe("UNSUPPORTED");
+        var error = await Should.ThrowAsync<RpcException>(() => new DepositStarGiftHandler(Mock.Of<IGiftChainService>()).HandleAsync(input, new RequestDepositStarGift()));
+        error.RpcError.Message.ShouldBe("STARGIFT_NOT_FOUND");
     }
 
     [Fact]
-    public async Task DisplayStarGift_returns_an_RPC_error()
+    public async Task DisplayStarGift_rejects_empty_slug()
     {
-        var error = await Should.ThrowAsync<RpcException>(() => new DisplayStarGiftHandler().HandleAsync(input, new RequestDisplayStarGift()));
-        error.RpcError.Message.ShouldBe("UNSUPPORTED");
+        var error = await Should.ThrowAsync<RpcException>(() => new DisplayStarGiftHandler(Mock.Of<IGiftChainService>()).HandleAsync(input, new RequestDisplayStarGift()));
+        error.RpcError.Message.ShouldBe("STARGIFT_NOT_FOUND");
     }
 
     [Fact]
@@ -417,12 +417,43 @@ public class StarGiftFlowTests
         error.RpcError.Message.ShouldBe("UNSUPPORTED");
     }
     [RequiresMongoDbFact]
-    public async Task Withdrawal_requires_ownership_and_two_factor_before_refusing_the_external_operation()
+    public async Task Reserved_withdrawal_survives_restart_and_only_one_worker_settles_it()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var gift = Gift(40, 1);
+        gift.ResellStars = 0;
+        gift.NftJob = new GiftChainJob { Kind = "withdraw", Wallet = "test-wallet", Caller = Owner };
+        await Seed(mongo.Database, gift);
+        var issuer = new Mock<IGiftIssuer>();
+        issuer.Setup(x => x.Call("withdraw", It.IsAny<object>())).ReturnsAsync(
+            System.Text.Json.JsonSerializer.SerializeToElement(new { item = "item-address", chain = new { tx = "tx" } }));
+        var themes = new Mock<MyTelegram.Messenger.Services.Themes.IChatThemeService>();
+        themes.Setup(t => t.ClearGiftThemeForGiftAsync(gift.Slug)).Returns(Task.CompletedTask);
+        GiftChainService Worker() => new(mongo.Database, null!, issuer.Object, null!, null!, themes.Object, null!);
+        var claimed = await Task.WhenAll(Worker().ProcessNext(), Worker().ProcessNext());
+        claimed.Count(x => x).ShouldBe(1);
+        (await Worker().ProcessNext()).ShouldBeFalse();
+        var settled = await Uniques(mongo.Database).Find(_ => true).SingleAsync();
+        settled.NftJob.ShouldBeNull();
+        settled.NftAddress.ShouldBe("item-address");
+        settled.NftTransaction.ShouldBe("tx");
+        settled.OwnerUserId.ShouldBe(0);
+        (await Saved(mongo.Database).CountDocumentsAsync(_ => true)).ShouldBe(0);
+        issuer.Verify(x => x.Call("withdraw", It.IsAny<object>()), Times.Once);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Withdrawal_requires_ownership_two_factor_and_a_mature_session()
     {
         using var mongo = EmbeddedMongoServer.Start();
         await Seed(mongo.Database, Gift(1));
         var security = new Mock<ITwoFactorService>();
-        var handler = new WithdrawStarGiftHandler(new StarGiftAccessService(mongo.Database, null!), security.Object);
+        var freshness = new Mock<MyTelegram.Messenger.Services.Auth.ISessionFreshnessChecker>();
+        freshness.Setup(f => f.EnsureMatureAsync(It.IsAny<IRequestInput>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.FromException(new RpcException(new RpcError(400, "SESSION_TOO_FRESH_60"))));
+        var chain = new Mock<IGiftChainService>();
+        var handler = new WithdrawStarGiftHandler(new StarGiftAccessService(mongo.Database, null!), security.Object,
+            freshness.Object, chain.Object);
         var request = new RequestWithdrawStarGift { Stargift = Ref(1), TmpPassword = new byte[] { 1 } };
         var missing = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(input, request));
         missing.RpcError.Message.ShouldBe("PASSWORD_MISSING");
@@ -431,7 +462,8 @@ public class StarGiftFlowTests
         invalid.RpcError.Message.ShouldBe("PASSWORD_HASH_INVALID");
         security.Setup(s => s.ValidateTmpPasswordAsync(Owner, request.TmpPassword)).ReturnsAsync(true);
         var unavailable = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(input, request));
-        unavailable.RpcError.Message.ShouldBe("UNSUPPORTED");
+        unavailable.RpcError.Message.ShouldBe("SESSION_TOO_FRESH_60");
+        chain.Verify(x => x.Withdraw(It.IsAny<IRequestInput>(), It.IsAny<SavedStarGiftDocument>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Never);
         (await Uniques(mongo.Database).Find(_ => true).SingleAsync()).OwnerUserId.ShouldBe(Owner);
     }
 

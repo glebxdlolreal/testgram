@@ -73,6 +73,7 @@ internal sealed class UpdateStarGiftPriceHandler(IMongoDatabase mongoDatabase, I
         }
 
         var result = await uniqueCol.UpdateOneAsync(d => d.Id == unique.Id && !d.Burned &&
+            d.NftJob == null && d.NftOwnerAddress == null &&
             d.OwnerUserId == owner.UserId && d.OwnerChannelId == owner.ChannelId, update);
         if (result.MatchedCount == 0) StarGiftErrors.OwnerInvalid();
         return new TUpdates { Chats = new TVector<IChat>(), Updates = new TVector<IUpdate>(), Users = new TVector<IUser>(), Date = now, Seq = 0 };

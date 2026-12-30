@@ -21,14 +21,20 @@ internal sealed class ImportNoPaidMessagesTokenHandler(IMongoDatabase database, 
             await hashes.CheckAccessHashAsync(input, obj.UserId);
             owner = peers.GetPeer(obj.UserId, input.UserId).PeerId;
         }
+        if (owner <= 0 || owner == input.UserId)
+            RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         if (!await NoPaidMessagesTokens.CheckAsync(database, owner, obj.Token, CurrentDate))
-            RpcErrors.RpcErrors400.ImportTokenInvalid.ThrowRpcError();
+            new RpcError(400, "NO_PAID_MESSAGES_TOKEN_INVALID").ThrowRpcError();
 
         var user = await users.GetUserAsync(input, owner, skipSetContactProperties: false);
+        if (user is not TUser { Bot: false, Deleted: false })
+            RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
         var result = await database.GetCollection<BsonDocument>("paid_messages_exceptions").UpdateOneAsync(
             Builders<BsonDocument>.Filter.Eq("_id", $"exception-{owner}-{input.UserId}"),
             Builders<BsonDocument>.Update.SetOnInsert("OwnerUserId", owner).SetOnInsert("TargetUserId", input.UserId)
+                .SetOnInsert("TokenMessageId", Random.Shared.NextInt64(1, long.MaxValue))
                 .SetOnInsert("CreatedAt", (long)CurrentDate), new UpdateOptions { IsUpsert = true });
+        ((TUser)user).SendPaidMessagesStars = null;
         if (result.UpsertedId != null)
             await settings.PushUpdateAsync(owner, input.UserId.ToUserPeer(), layer: input.Layer);
         return user;

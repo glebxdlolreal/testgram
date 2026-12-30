@@ -15,7 +15,7 @@ internal sealed class GetSavedStarGiftsHandler(
     IStarGiftAccessService access,
     IStarGiftCollectionService collections,
     IUserConverterService userConverterService,
-    IChatConverterService chatConverterService) : RpcResultObjectHandler<RequestGetSavedStarGifts, ISavedStarGifts>
+    IChatConverterService chatConverterService, IGiftIssuer issuer) : RpcResultObjectHandler<RequestGetSavedStarGifts, ISavedStarGifts>
 {
     protected override async Task<ISavedStarGifts> HandleCoreAsync(IRequestInput input, RequestGetSavedStarGifts obj)
     {
@@ -87,7 +87,12 @@ internal sealed class GetSavedStarGiftsHandler(
         var gifts = new TVector<ISavedStarGift>();
         foreach (var doc in docs)
         {
-            gifts.Add(await builder.BuildAsync(doc, owner.CanManage));
+            var saved = await builder.BuildAsync(doc, owner.CanManage);
+            if (owner.CanManage && builder.GetUnique(doc) is { Burned: false, NftOwnerAddress: null,
+                    NftJob: null, ResellStars: 0, ResellTon: 0 } unique && issuer.Supports(unique.GiftId))
+                saved.CanExportAt = (int)Math.Min(int.MaxValue, Math.Max(unique.IncidentHoldUntil ?? 0,
+                    Math.Max(doc.CanTransferAt ?? 0, Math.Max(unique.TransferLockedUntil ?? 0, Math.Max(unique.Date, 1)))));
+            gifts.Add(saved);
         }
 
         if (owner.IsChannel) builder.ChannelIds.Add(owner.ChannelId);

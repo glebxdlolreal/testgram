@@ -154,7 +154,8 @@ public sealed class SavedStarGiftTlBuilder
             UpgradeStars = !isUnique && doc.PrepaidUpgrade ? (doc.UpgradeStars ?? meta?.UpgradeStars) : null,
             PrepaidUpgradeHash = !viewerIsOwner && !doc.PrepaidUpgrade && upgradable ? doc.PrepaidUpgradeHash : null,
             // tdlib treats the presence of transfer_stars as "can be transferred"; 0 means free.
-            TransferStars = isUnique && viewerIsOwner && !unique!.Burned ? unique.TransferStars : null,
+            TransferStars = isUnique && viewerIsOwner && !unique!.Burned && unique.NftOwnerAddress == null &&
+                unique.NftJob == null ? unique.TransferStars : null,
             CanCraftAt = viewerIsOwner && unique != null ? UniqueStarGiftHelper.CanCraftAt(unique) : null,
             DropOriginalDetailsStars = isUnique && viewerIsOwner && !unique!.OriginalDetailsDropped
                 ? meta?.DropOriginalDetailsStars ?? StarGiftLimits.DefaultDropOriginalDetailsStars

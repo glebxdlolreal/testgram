@@ -1,5 +1,6 @@
 using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.TwoFactor;
+using MyTelegram.Messenger.Services.Auth;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <summary>
@@ -12,23 +13,22 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 /// <para><c>See <a href="https://corefork.telegram.org/method/payments.getStarGiftWithdrawalUrl"/> </c></para>
 /// </summary>
 /// <remarks>
-/// Exporting needs Fragment and the TON blockchain, which this deployment does not have. The request
-/// is validated exactly like on Telegram (ownership, 2FA password) and then refused honestly; since
-/// <c>can_export_at</c> is never advertised, official clients do not offer the action at all.
 /// Access: [User ✔] [Bot ✖] [Anonymous ✖]
 /// </remarks>
-internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService access, ITwoFactorService twoFactorService)
+internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService access, ITwoFactorService twoFactorService,
+    ISessionFreshnessChecker freshness, IGiftChainService chain)
     : RpcResultObjectHandler<MyTelegram.Schema.Payments.RequestGetStarGiftWithdrawalUrl, MyTelegram.Schema.Payments.IStarGiftWithdrawalUrl>
 {
     protected override async Task<MyTelegram.Schema.Payments.IStarGiftWithdrawalUrl> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Payments.RequestGetStarGiftWithdrawalUrl obj)
     {
-        await ValidateAsync(access, twoFactorService, input, obj.Stargift, obj.TmpPassword);
-        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
-        return null!;
+        var gift = await ValidateAsync(access, twoFactorService, input, obj.Stargift, obj.TmpPassword, freshness);
+        var url = await chain.Withdraw(input, gift, false, true);
+        return new MyTelegram.Schema.Payments.TStarGiftWithdrawalUrl { Url = url! };
     }
 
-    internal static async Task ValidateAsync(IStarGiftAccessService access, ITwoFactorService twoFactorService,
-        IRequestInput input, IInputSavedStarGift giftRef, ReadOnlyMemory<byte> tmpPassword)
+    internal static async Task<SavedStarGiftDocument> ValidateAsync(IStarGiftAccessService access, ITwoFactorService twoFactorService,
+        IRequestInput input, IInputSavedStarGift giftRef, ReadOnlyMemory<byte> tmpPassword,
+        ISessionFreshnessChecker freshness)
     {
         var (gift, _) = await access.ResolveSavedAsync(input, giftRef);
         if (!gift.IsUnique)
@@ -36,7 +36,8 @@ internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService acc
             StarGiftErrors.NotUnique();
         }
 
-        if (await twoFactorService.GetPasswordAsync(input.UserId) == null)
+        var password = await twoFactorService.GetPasswordAsync(input.UserId);
+        if (password == null)
         {
             RpcErrors.RpcErrors400.PasswordMissing.ThrowRpcError();
         }
@@ -46,5 +47,14 @@ internal sealed class GetStarGiftWithdrawalUrlHandler(IStarGiftAccessService acc
         {
             RpcErrors.RpcErrors400.PasswordHashInvalid.ThrowRpcError();
         }
+
+        await freshness.EnsureMatureAsync(input);
+        if (password!.PasswordUpdatedAt is { } changed)
+        {
+            var seconds = (changed.AddDays(1) - DateTime.UtcNow).TotalSeconds;
+            if (seconds > 0)
+                RpcErrors.RpcErrors400.PasswordTooFreshX.ThrowRpcError((int)Math.Ceiling(seconds));
+        }
+        return gift;
     }
 }

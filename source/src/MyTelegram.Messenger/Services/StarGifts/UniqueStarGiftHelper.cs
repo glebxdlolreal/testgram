@@ -108,6 +108,8 @@ public static class UniqueStarGiftHelper
             Title = doc.Title,
             Slug = doc.Slug,
             Num = doc.Num,
+            GiftAddress = doc.NftAddress,
+            OwnerAddress = doc.NftOwnerAddress,
             OwnerId = doc.Burned
                 ? null
                 : doc.OwnerChannelId > 0
@@ -143,7 +145,8 @@ public static class UniqueStarGiftHelper
 
     // Zero means unavailable to Android and TDLib. A past timestamp enables immediate crafting.
     public static int? CanCraftAt(UniqueStarGiftDocument doc) =>
-        !doc.Burned && !doc.Crafted && doc.OwnerUserId > 0 && doc.OwnerChannelId == 0 &&
+        !doc.Burned && !doc.Crafted && doc.NftJob == null && doc.NftOwnerAddress == null &&
+        doc.OwnerUserId > 0 && doc.OwnerChannelId == 0 &&
         CraftChance(doc) is > 0 and <= 1000 ? Math.Max(1, doc.Date) : null;
 
     public static IStarGiftAttributeRarity Rarity(string? tier, int permille) => tier?.ToLowerInvariant() switch

@@ -215,7 +215,10 @@ export async function broadcast(args) {
 
 export async function nfts({ address, offset, limit }) {
   const data = await center('/api/v3/nft/items', { owner_address: address, offset, limit, sort: 'asc' });
-  return data.nft_items.filter(x => x.owner_address && friendly(x.owner_address) === address);
+  return data.nft_items.filter(x => x.owner_address && friendly(x.owner_address) === address)
+    .map(x => ({ ...x, address: parseAddress(x.address).toString({ testOnly: testnet }),
+      owner_address: address, collection_address: x.collection_address
+        ? parseAddress(x.collection_address).toString({ testOnly: testnet }) : null }));
 }
 
 // Telegram carries the encrypted payload as base64 without the TON opcode or cell framing.

@@ -137,6 +137,8 @@ internal sealed class GetFullChannelHandler(
                 await SetBoostsInfoAsync(input, channelReadModel, layeredChannelFull, chatFull);
                 await SetBotVerificationAsync(channelId, layeredChannelFull, chatFull);
                 await SetPinnedMsgIdAsync(channelId, layeredChannelFull);
+                foreach (var channel in chatFull.Chats.OfType<TChannel>().Where(c => c.Id == channelId))
+                    channel.PinnedMsgId = layeredChannelFull.PinnedMsgId;
                 await SetStoriesAsync(input, channelId, layeredChannelFull);
                 await SetWallPaperAsync(channelId, layeredChannelFull);
                 await SetChatThemeAsync(channelId, layeredChannelFull);
@@ -201,6 +203,8 @@ internal sealed class GetFullChannelHandler(
             }
 
             await communities.DecorateFullChannelAsync(input, chatFull);
+            await MyTelegram.Messenger.Converters.ConverterServices.ChatConverterService.ApplyNewsAsync(
+                mongoDatabase, input.UserId, chatFull.Chats);
             return chatFull;
     }
 

@@ -514,6 +514,7 @@ public sealed class StarGiftCollectibleService(
 
         var filter = Builders<UniqueStarGiftDocument>.Filter.Where(d => d.Id == unique.Id &&
             d.OwnerUserId == unique.OwnerUserId && d.OwnerChannelId == unique.OwnerChannelId && !d.Burned &&
+            d.NftJob == null && d.NftOwnerAddress == null &&
             (d.IncidentHoldUntil == null || d.IncidentHoldUntil <= now));
         if (listed)
         {
@@ -844,6 +845,7 @@ public sealed class StarGiftCollectibleService(
             foreach (var (_, unique) in parts.OrderBy(p => p.Unique.Id))
             {
                 var result = await Uniques.UpdateOneAsync(d => d.Id == unique.Id && !d.Burned && !d.Crafted &&
+                    d.NftJob == null && d.NftOwnerAddress == null &&
                     (d.IncidentHoldUntil == null || d.IncidentHoldUntil <= now) &&
                     d.OwnerUserId == input.UserId && d.OwnerChannelId == 0, Builders<UniqueStarGiftDocument>.Update.Set(d => d.Burned, true));
                 if (result.ModifiedCount != 1) StarGiftErrors.Throw("STARGIFT_CRAFT_UNAVAILABLE");

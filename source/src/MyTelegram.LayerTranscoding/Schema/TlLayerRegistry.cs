@@ -103,9 +103,15 @@ public sealed class TlLayerRegistry : ITlLayerRegistry
         map[229] = [.. map[229].Where(i => _allDefs[i].ConstructorId != 0x5b1ccb28), _allDefs.Length];
         _allDefs = [.. _allDefs, webViewResult];
 
+        // Android 13.1.0 (7236) ships this method outside the archived snapshot.
+        var getShareTheme = _allDefs.Length;
+        _allDefs = [.. _allDefs, TlSchemaParser.ParseTaggedLine(
+            "F|messages.getShareTheme#761b1c73 peer:InputPeer = ShareTheme;")];
+        map[232] = [.. map[232], getShareTheme];
+
         _layerDefIndices = map.ToFrozenDictionary();
         _sortedLayers = map.Keys.OrderBy(k => k).ToArray();
-        _canonicalExtras = bundle.CanonicalExtras ?? [];
+        _canonicalExtras = [.. bundle.CanonicalExtras ?? [], getShareTheme];
 
         // Build global cross-layer CID lookup ordered from lowest to highest layer so each CID maps
         // to its most complete definition (identical wire layout across layers, with any extra flag bits).

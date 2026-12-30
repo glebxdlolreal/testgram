@@ -1,17 +1,17 @@
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Schema.Payments;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Payments;
 
 /// <summary>
-/// This deployment has no Fragment or TON transaction provider.
 /// See https://corefork.telegram.org/method/payments.depositStarGift
 /// </summary>
-internal sealed class DepositStarGiftHandler
+internal sealed class DepositStarGiftHandler(IGiftChainService chain)
     : RpcResultObjectHandler<RequestDepositStarGift, IStarGiftDepositPayload>
 {
-    protected override Task<IStarGiftDepositPayload> HandleCoreAsync(IRequestInput input, RequestDepositStarGift obj)
+    protected override async Task<IStarGiftDepositPayload> HandleCoreAsync(IRequestInput input, RequestDepositStarGift obj)
     {
-        RpcErrors.RpcErrors400.Unsupported.ThrowRpcError();
-        return null!;
+        if (string.IsNullOrWhiteSpace(obj.Slug)) StarGiftErrors.NotFound();
+        return await chain.Deposit(input, obj);
     }
 }

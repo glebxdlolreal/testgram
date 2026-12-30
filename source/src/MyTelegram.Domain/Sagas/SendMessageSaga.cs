@@ -446,6 +446,7 @@ public class SendMessageSaga : MyInMemoryAggregateSaga<SendMessageSaga, SendMess
                         TopMsgId = outboxMessageItem.PrivateTopicPeerRoot ?? inputReplyToMessage.TopMsgId,
                         ReplyToPeerId = inputReplyToMessage.ReplyToPeerId,
                         QuoteText = inputReplyToMessage.QuoteText,
+                        QuoteRich = inputReplyToMessage.QuoteRich,
                         QuoteEntities = inputReplyToMessage.QuoteEntities,
                         QuoteOffset = inputReplyToMessage.QuoteOffset,
                         MonoforumPeerId = inputReplyToMessage.MonoforumPeerId,

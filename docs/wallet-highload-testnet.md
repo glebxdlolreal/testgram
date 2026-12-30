@@ -1,0 +1,68 @@
+# NFT Mint Wallet
+
+Testgram's NFT mint issuer must use a TON `wallet_highload_v3r1` contract. The
+WalletTg contract used by the Telegram wallet overlay is not the mint wallet.
+
+The prepared testnet mint wallet is:
+
+`0QC5lr8s7yvXqZXZnt1ntd2sGjugO58Nxj0IPnCaIpe3jAX5`
+
+Its code hash is:
+
+`11acad7955844090f283bf238bc1449871f783e7cc0979408d3f4859483e8525`
+
+This matches both reference mainnet wallets. The testnet wallet is active.
+Its first deployment was [Blue Star, GiftId 1](https://testnet.tonviewer.com/kQAK2FRi2tEYz64kDJCS38niDFZtYBzxAybjeNzcZ1ZIalHi),
+transaction `886b1d1da1a9bf1bc0e19894b28b7a948250036c44cce590010ffc6ec3769188`.
+
+Configuration uses `TESTGRAM_GIFT_ISSUER_WALLET_ADDRESS` and
+`TESTGRAM_GIFT_ISSUER_CONTRACT=wallet_highload_v3r1`. Set
+`TESTGRAM_GIFT_ISSUER_SECRET_FILE` to a private host file outside the repository.
+Compose mounts it only in the issuer. Do not share the signing wallet with
+other processes: the issuer allocates its Highload query IDs in SQLite.
+
+Metadata and images are served from `https://testgramnft.xie.su`; the profile's
+external link is `https://testgramfragment.xie.su`.
+
+Use the testnet overlay in addition to wallet-testnet.yml. From docker/compose:
+
+```sh
+docker compose -p mytelegram run --rm --no-deps wallet-gift-issuer status 1
+docker compose -p mytelegram run --rm --no-deps wallet-gift-issuer address 1 40
+```
+
+The long-running issuer exposes a private Unix socket to Messenger. The website
+has only the separate confirmation socket. An export link expires in ten minutes;
+only a POST consumes it. The URL fragment is removed by the page before confirmation.
+The command server leases pending jobs in `unique-star-gifts.NftJob`. A successful
+withdrawal RPC means the request is reserved; check `NftTransaction` and the
+item owner for settlement. A deposit returns a TEP-62 transfer to the issuer
+with 0.05 test TON attached. Credit requires both the expected NFT owner and a
+finalized transaction with the matching sender and transfer body. An unsigned
+deposit remains pending; reissue the same request for the same payload.
+
+`address GIFT_ID [NUM]` only calculates an address. `status` checks the code
+and data on testnet. `deploy GIFT_ID` and `mint GIFT_ID NUM TESTNET_ADDRESS`
+spend test TON and require explicit enablement. Only mint for an authorized,
+reserved withdrawal. The latter command alone cannot update Telegram ownership.
+Pending sends reuse the signed message across restarts. Reconcile expired
+requests against the chain; never reset or discard the issuer state volume.
+
+TEP-62 uses non-sequential indices (`next_item_index=-1`): index = Num,
+not UniqueId. Supply IDs as decimal strings. Each series has its own TEP-64
+URI `/metadata/testnet-<GiftId>.json` and therefore its own address.
+`TESTGRAM_GIFT_ISSUER_COLLECTION_ADDRESS` pins only
+`TESTGRAM_GIFT_ISSUER_COLLECTION_GIFT_ID`. Every positive GiftId is eligible.
+The first authorized withdrawal deploys the collection if needed and waits for
+the correct code and state before minting. Subsequent withdrawals reuse it.
+The title comes from the stored gift. `TESTGRAM_GIFT_ISSUER_SERIES` is an
+optional JSON map of title overrides, never an allowlist. Before first mint,
+place an optional `<GiftId>.png` in the private art volume. Without it the
+issuer renders a gift-box cover with a stable series palette. Already published
+images and metadata are reused unchanged.
+Changing the metadata base, issuer or compiled code changes collection addresses.
+
+In nft-issuer, use Node 22, `npm ci --omit=peer --ignore-scripts`, `npm run compile`
+and `npm test`. The compiler checks the pinned TON reference sources. Runtime
+uses the checked-in BOCs, without downloading contracts. Mainnet parameters
+use a separate prefix and have no signer.

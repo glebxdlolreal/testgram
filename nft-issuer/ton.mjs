@@ -1,0 +1,73 @@
+import { Address, Cell } from '@ton/core';
+import { setTimeout as delay } from 'node:timers/promises';
+import { testAddress } from './contracts.mjs';
+
+let next = 0;
+export async function rpc(method, params) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await delay(Math.max(0, next - Date.now()));
+    next = Date.now() + 1200;
+    const headers = { 'Content-Type': 'application/json' };
+    if (process.env.TONCENTER_API_KEY) headers['X-API-Key'] = process.env.TONCENTER_API_KEY;
+    const res = await fetch('https://testnet.toncenter.com/api/v2/jsonRPC', {
+      method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'issuer', method, params })
+    });
+    if (res.status === 429) {
+      await delay(2000 * (attempt + 1));
+      continue;
+    }
+    if (!res.ok) throw Error(method + ' HTTP ' + res.status);
+    const json = await res.json();
+    if (!json.ok) throw Error(method + ' rejected by TON Center');
+    return json.result;
+  }
+  throw Error('TON Center rate limit');
+}
+
+export async function account(address, code) {
+  const state = await rpc('getAddressInformation', { address: testAddress(address) });
+  if (!Number.isSafeInteger(state.sync_utime) || Math.abs(state.sync_utime - Date.now() / 1000) > 90)
+    throw Error('Stale chain state');
+  if (state.state === 'uninitialized') return state;
+  if (state.state !== 'active' || !Cell.fromBase64(state.code).equals(code))
+    throw Error('Unexpected contract or frozen account');
+  return state;
+}
+
+export async function verify(series, item, num) {
+  const state = await account(series.address, series.init.code);
+  if (state.state !== 'active') return null;
+  if (!Cell.fromBase64(state.data).equals(series.init.data)) throw Error('Collection data mismatch');
+  if (!item) return { tx: state.last_transaction_id.hash };
+  const nft = await account(item.address, item.code);
+  if (nft.state !== 'active') return null;
+  const data = Cell.fromBase64(nft.data).beginParse();
+  if (data.loadUintBig(64) !== BigInt(num) || !data.loadAddress().equals(series.address))
+    throw Error('Item identity mismatch');
+  const owner = data.loadAddress();
+  const content = data.loadRef().beginParse();
+  if (content.loadUint(8) !== 1 || content.loadStringTail() !== item.uri) throw Error('Item URI mismatch');
+  return { tx: nft.last_transaction_id.hash, owner: testAddress(owner) };
+}
+
+export function matchesDeposit(tx, item, sender, body) {
+  const msg = tx.in_msg;
+  return tx.finality === 'finalized' && !tx.emulated && tx.description.aborted === false &&
+    tx.description.compute_ph?.success === true && !!msg?.source && !msg.bounced &&
+    Address.parse(tx.account).equals(item) && Address.parse(msg.destination).equals(item) &&
+    Address.parse(msg.source).equals(sender) && msg.message_content?.hash === body.hash().toString('base64');
+}
+
+export async function depositReceipt(item, sender, body) {
+  const url = new URL('https://testnet.toncenter.com/api/v3/transactions');
+  url.searchParams.set('account', testAddress(item));
+  url.searchParams.set('limit', '100');
+  const headers = process.env.TONCENTER_API_KEY ? { 'X-API-Key': process.env.TONCENTER_API_KEY } : {};
+  await delay(Math.max(0, next - Date.now()));
+  next = Date.now() + 1200;
+  const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw Error('TON history unavailable');
+  const { transactions } = await res.json();
+  return transactions.find(tx => matchesDeposit(tx, item, sender, body))?.hash;
+}

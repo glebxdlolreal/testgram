@@ -166,6 +166,7 @@ builder.ConfigureServices((ctx,
     services.AddHostedService<SuggestedPostSettlementBackgroundService>();
     services.AddHostedService<StarsSubscriptionRenewalBackgroundService>();
     services.AddHostedService<StarGiftOfferExpiryBackgroundService>();
+    services.AddHostedService<MyTelegram.Messenger.Services.StarGifts.GiftChainWorker>();
     services.AddHostedService<PremiumExpiryBackgroundService>();
     services.AddHostedService<BoostAnnouncementBackgroundService>();
     services.AddHostedService<BoostExpiryBackgroundService>();

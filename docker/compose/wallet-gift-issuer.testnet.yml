@@ -1,0 +1,65 @@
+# Only the read-only site has a published port.
+x-gift-client: &gift-client
+  environment:
+    App__GiftIssuer__Enabled: ${TESTGRAM_GIFT_ISSUER_ENABLED:-false}
+    App__GiftIssuer__Origin: https://${TESTGRAM_GIFT_ISSUER_DOMAIN:-testgramnft.xie.su}
+  volumes: [testgram-nft-rpc:/run/gift-issuer:ro]
+services:
+  messenger-command-server: *gift-client
+  messenger-query-server: *gift-client
+  wallet-gift-issuer:
+    restart: unless-stopped
+    build: ../../nft-issuer
+    image: testgram-gift-issuer:testnet
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ulimits:
+      core: 0
+    environment:
+      TESTGRAM_GIFT_ISSUER_ENABLED: ${TESTGRAM_GIFT_ISSUER_ENABLED:-false}
+      TESTGRAM_GIFT_ISSUER_NETWORK: testnet
+      TESTGRAM_GIFT_ISSUER_CONTRACT: ${TESTGRAM_GIFT_ISSUER_CONTRACT:-wallet_highload_v3r1}
+      TESTGRAM_GIFT_ISSUER_DOMAIN: ${TESTGRAM_GIFT_ISSUER_DOMAIN:-testgramnft.xie.su}
+      TESTGRAM_GIFT_ISSUER_METADATA_BASE_URL: ${TESTGRAM_GIFT_ISSUER_METADATA_BASE_URL:-https://testgramnft.xie.su/metadata}
+      TESTGRAM_GIFT_ISSUER_IMAGE: ${TESTGRAM_GIFT_ISSUER_IMAGE:-https://testgramnft.xie.su/images}
+      TESTGRAM_GIFT_ISSUER_EXTERNAL_LINK: ${TESTGRAM_GIFT_ISSUER_EXTERNAL_LINK:-https://testgramfragment.xie.su}
+      TESTGRAM_GIFT_ISSUER_COLLECTION_ADDRESS: ${TESTGRAM_GIFT_ISSUER_COLLECTION_ADDRESS:-}
+      TESTGRAM_GIFT_ISSUER_COLLECTION_GIFT_ID: ${TESTGRAM_GIFT_ISSUER_COLLECTION_GIFT_ID:-1}
+      TESTGRAM_GIFT_ISSUER_WALLET_ADDRESS: ${TESTGRAM_GIFT_ISSUER_WALLET_ADDRESS:-}
+      TESTGRAM_GIFT_ISSUER_SERIES: ${TESTGRAM_GIFT_ISSUER_SERIES:-}
+      TONCENTER_API_KEY: ${TONCENTER_TESTNET_API_KEY:-}
+    secrets: [issuer]
+    volumes:
+      - testgram-nft-site-data:/data
+      - testgram-nft-issuer-state:/state
+      - testgram-nft-art:/art:ro
+      - testgram-nft-public:/public
+      - testgram-nft-rpc:/rpc
+  testgram-nft-site:
+    build: ../../nft-site
+    image: testgram-nft-site:latest
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ports: ["127.0.0.1:18933:8080"]
+    environment:
+      PORT: "8080"
+      PUBLIC_ORIGIN: https://${TESTGRAM_GIFT_ISSUER_DOMAIN:-testgramnft.xie.su}
+      TESTGRAM_GIFT_ISSUER_NETWORK: testnet
+      TESTGRAM_GIFT_ISSUER_EXTERNAL_LINK: https://testgramfragment.xie.su
+    volumes:
+      - testgram-nft-site-data:/data:ro
+      - testgram-nft-public:/public:ro
+
+volumes:
+  testgram-nft-site-data:
+  testgram-nft-issuer-state:
+  testgram-nft-art:
+  testgram-nft-public:
+  testgram-nft-rpc:
+
+secrets:
+  issuer:
+    file: ${TESTGRAM_GIFT_ISSUER_SECRET_FILE:-/root/.testgram-secrets/gift-issuer-highload-testnet.json}

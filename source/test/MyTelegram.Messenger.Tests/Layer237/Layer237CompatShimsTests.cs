@@ -710,7 +710,7 @@ public class Layer237CompatShimsTests
     }
 
     [Fact]
-    public async Task GetStarGiftWithdrawalUrlHandler_validates_TmpPassword_and_returns_honest_400_UNSUPPORTED_when_valid()
+    public async Task GetStarGiftWithdrawalUrlHandler_validates_TmpPassword_and_session_before_issuing_a_link()
     {
         var uniqueGift = new SavedStarGiftDocument { OwnerUserId = UserId, IsUnique = true, UniqueSlug = "TestGift-1" };
         var regularGift = new SavedStarGiftDocument { OwnerUserId = UserId, IsUnique = false };
@@ -721,7 +721,11 @@ public class Layer237CompatShimsTests
             .ReturnsAsync((uniqueGift, owner));
 
         var twoFactor = new Mock<ITwoFactorService>();
-        var handler = new GetStarGiftWithdrawalUrlHandler(access.Object, twoFactor.Object);
+        var freshness = new Mock<MyTelegram.Messenger.Services.Auth.ISessionFreshnessChecker>();
+        var chain = new Mock<IGiftChainService>();
+        chain.Setup(c => c.Withdraw(It.IsAny<IRequestInput>(), uniqueGift, false, true))
+            .ReturnsAsync("https://testgramnft.xie.su/withdraw#token");
+        var handler = new GetStarGiftWithdrawalUrlHandler(access.Object, twoFactor.Object, freshness.Object, chain.Object);
         var giftRef = new TInputSavedStarGiftUser { MsgId = 10 };
 
         // Non-unique gift -> 400 STARGIFT_NOT_UNIQUE
@@ -780,15 +784,15 @@ public class Layer237CompatShimsTests
         invalidTmpEx.RpcError.ErrorCode.ShouldBe(400);
         invalidTmpEx.RpcError.Message.ShouldBe("PASSWORD_HASH_INVALID");
 
-        // Valid TmpPassword -> honest 400 UNSUPPORTED
-        var unsupportedEx = await Should.ThrowAsync<RpcException>(() =>
-            handler.HandleAsync(CreateInput(UserId), new RequestGetStarGiftWithdrawalUrl
-            {
-                Stargift = giftRef,
-                TmpPassword = goodToken
-            }));
-        unsupportedEx.RpcError.ErrorCode.ShouldBe(400);
-        unsupportedEx.RpcError.Message.ShouldBe("UNSUPPORTED");
+        chain.Verify(x => x.Withdraw(It.IsAny<IRequestInput>(), It.IsAny<SavedStarGiftDocument>(), It.IsAny<bool>(), It.IsAny<bool>()), Times.Never);
+        var result = await handler.HandleAsync(CreateInput(UserId), new RequestGetStarGiftWithdrawalUrl
+        {
+            Stargift = giftRef,
+            TmpPassword = goodToken
+        });
+        result.ShouldBeOfType<TRpcResult>().Result.ShouldBeOfType<TStarGiftWithdrawalUrl>()
+            .Url.ShouldBe("https://testgramnft.xie.su/withdraw#token");
+        freshness.Verify(f => f.EnsureMatureAsync(It.IsAny<IRequestInput>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ------------------------------------------------------------------

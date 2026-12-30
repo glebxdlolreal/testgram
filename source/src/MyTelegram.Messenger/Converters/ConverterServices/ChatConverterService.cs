@@ -67,7 +67,9 @@ public class ChatConverterService(
         await botVerificationCache.EnsureFreshAsync();
         await channelBoostLevelCache.EnsureFreshAsync();
 
-        return ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft);
+        var chat = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft);
+        await ApplyNewsAsync(mongoDatabase, request.UserId, [chat]);
+        return chat;
     }
 
     public async Task<List<IChat>> GetChannelListAsync(IRequestWithAccessHashKeyId request,
@@ -87,7 +89,21 @@ public class ChatConverterService(
         await botVerificationCache.EnsureFreshAsync();
         await channelBoostLevelCache.EnsureFreshAsync();
 
-        return ToChannelList(request, channelReadModels, photoReadModels, channelMemberReadModels);
+        var chats = ToChannelList(request, channelReadModels, photoReadModels, channelMemberReadModels);
+        await ApplyNewsAsync(mongoDatabase, request.UserId, chats);
+        return chats;
+    }
+
+    internal static async Task ApplyNewsAsync(IMongoDatabase db, long userId, IEnumerable<IChat> chats)
+    {
+        var channels = chats.OfType<TChannel>().ToArray();
+        if (channels.Length == 0) return;
+        var rows = await db.GetCollection<BsonDocument>("user_channel_news")
+            .Find(Builders<BsonDocument>.Filter.In("_id", channels.Select(c => $"{userId}:{c.Id}")) &
+                  Builders<BsonDocument>.Filter.Eq("in_news", true))
+            .Project(Builders<BsonDocument>.Projection.Include("channel_id")).ToListAsync();
+        var enabled = rows.Select(r => r["channel_id"].ToInt64()).ToHashSet();
+        foreach (var channel in channels) channel.InNews = enabled.Contains(channel.Id);
     }
 
     public async Task<IChatFull> GetChannelFullAsync(IRequestWithAccessHashKeyId request, long channelId,

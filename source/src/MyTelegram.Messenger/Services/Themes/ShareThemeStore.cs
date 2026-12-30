@@ -3,11 +3,39 @@ using System.Security.Cryptography;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.StarGifts;
+using MyTelegram.Messenger.Helpers;
 
 namespace MyTelegram.Messenger.Services.Themes;
 
 internal static class ShareThemeStore
 {
+    private static readonly RpcError Invalid = new(400, "SHARE_THEME_INVALID");
+
+    internal static async Task RequirePublicChannelAsync(IChannelAppService channels, long id)
+    {
+        var channel = await channels.GetAsync((long?)id);
+        if (channel == null || channel.IsDeleted || (string.IsNullOrEmpty(channel.UserName) &&
+            channel.Usernames?.Any(n => n.Active && !n.Expired && n.Username.Length > 0) != true))
+            RpcErrors.RpcErrors400.ChannelPrivate.ThrowRpcError();
+    }
+
+    internal static void Validate(TShareThemeEmojiBackdrop theme)
+    {
+        if (theme.BackdropId == null && theme.Emojis is not { Count: > 0 })
+            Invalid.ThrowRpcError();
+        if (theme.Emojis?.Count > 6)
+            RpcErrors.RpcErrors400.ReactionsTooMany.ThrowRpcError();
+        foreach (var reaction in theme.Emojis ?? [])
+        {
+            if (reaction is TReactionCustomEmoji { DocumentId: > 0 }) continue;
+            if (reaction is TReactionEmoji { Emoticon: { Length: > 0 and <= 64 } text } &&
+                System.Globalization.StringInfo.ParseCombiningCharacters(text).Length == 1 &&
+                (char.ConvertToUtf32(text, 0) is >= 0x1f000 and <= 0x1faff or >= 0x203c and <= 0x3299
+                    or 0xa9 or 0xae || text.EndsWith('\u20e3'))) continue;
+            RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
+        }
+    }
+
     public static async Task<IShareThemeBackdrops> BackdropsAsync(IMongoDatabase db, int hash)
     {
         var rows = await db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config")
@@ -53,12 +81,14 @@ internal static class ShareThemeStore
                 await collection.DeleteOneAsync(filter);
                 return;
             case TShareThemeEmojiBackdrop emojis:
+                Validate(emojis);
                 if (emojis.BackdropId is { } id &&
                     !await db.GetCollection<UpgradeConfigEntry>("star-gift-upgrade-config")
-                        .Find(b => b.Type == "backdrop" && b.BackdropId == id).AnyAsync())
-                    RpcErrors.RpcErrors400.ThemeInvalid.ThrowRpcError();
-                if (emojis.Emojis?.Count > 6 || emojis.Emojis?.Any(r => r is not
-                    (TReactionEmoji { Emoticon.Length: > 0 } or TReactionCustomEmoji { DocumentId: > 0 })) == true)
+                        .Find(b => b.Type == "backdrop" && b.BackdropId == id && b.CenterColor != null &&
+                            b.EdgeColor != null && b.PatternColor != null && b.TextColor != null).AnyAsync())
+                    Invalid.ThrowRpcError();
+                var ids = emojis.Emojis?.OfType<TReactionCustomEmoji>().Select(r => r.DocumentId).Distinct().ToArray() ?? [];
+                if (ids.Length > 0 && (await CustomEmojiAttributeHelper.LoadAsync(db, ids)).Count != ids.Length)
                     RpcErrors.RpcErrors400.ReactionInvalid.ThrowRpcError();
                 row["Theme"] = new BsonBinaryData(emojis.ToBytes()!);
                 break;
@@ -70,7 +100,7 @@ internal static class ShareThemeStore
                 row["GiftSlug"] = gift.UniqueSlug!;
                 break;
             default:
-                RpcErrors.RpcErrors400.ThemeInvalid.ThrowRpcError();
+                Invalid.ThrowRpcError();
                 return;
         }
         await collection.ReplaceOneAsync(filter, row, new ReplaceOptions { IsUpsert = true });

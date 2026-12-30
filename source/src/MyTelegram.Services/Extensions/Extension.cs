@@ -149,7 +149,10 @@ public static class Extension
             TInputReplyToMessage inputReplyToMessage => new TMessageReplyHeader
             {
                 ForumTopic = forumTopic,
-                Quote = !string.IsNullOrEmpty(inputReplyToMessage.QuoteText),
+                Quote = !string.IsNullOrEmpty(inputReplyToMessage.QuoteText) || inputReplyToMessage.QuoteRich?.Count > 0,
+                QuoteRich = inputReplyToMessage.QuoteRich,
+                QuoteOffset = inputReplyToMessage.QuoteOffset,
+                PollOption = inputReplyToMessage.PollOption,
                 QuoteEntities = inputReplyToMessage.QuoteEntities,
                 QuoteText = inputReplyToMessage.QuoteText,
                 ReplyToMsgId = inputReplyToMessage.ReplyToMsgId,

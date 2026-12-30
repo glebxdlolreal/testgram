@@ -9,7 +9,7 @@ public sealed class WalletEngine : ISingletonDependency, IDisposable
     private readonly HttpClient _testnet = CreateClient("/run/testgram/engine.sock");
     private readonly HttpClient _mainnet = CreateClient("/run/testgram-mainnet/engine.sock");
 
-    private static HttpClient CreateClient(string path) => new(new SocketsHttpHandler
+    internal static HttpClient CreateClient(string path) => new(new SocketsHttpHandler
     {
         ConnectCallback = async (_, ct) =>
         {

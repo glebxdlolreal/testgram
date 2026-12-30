@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
 
@@ -8,6 +9,16 @@ namespace MyTelegram.Messenger.Services.StarGifts;
 /// </summary>
 public class UniqueStarGiftDocument
 {
+    // Older collectibles predate TON resale; a missing price means unlisted.
+    internal static FilterDefinition<UniqueStarGiftDocument> Unlisted =>
+        Builders<UniqueStarGiftDocument>.Filter.Eq(g => g.ResellStars, 0L) &
+        (Builders<UniqueStarGiftDocument>.Filter.Eq(g => g.ResellTon, 0L) |
+         Builders<UniqueStarGiftDocument>.Filter.Exists(g => g.ResellTon, false));
+
+    public string? NftAddress { get; set; }
+    public string? NftOwnerAddress { get; set; }
+    [BsonIgnoreIfNull] public GiftChainJob? NftJob { get; set; }
+    [BsonIgnoreIfNull] public string? NftTransaction { get; set; }
     [BsonId]
     public ObjectId Id { get; set; }
 
@@ -57,6 +68,7 @@ public class UniqueStarGiftDocument
 
     internal void EnsureMovable()
     {
+        if (NftJob != null || NftOwnerAddress != null) StarGiftErrors.OwnerInvalid();
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (IncidentHoldUntil is long until && until > now)
             RpcErrors.RpcErrors400.StargiftTransferTooEarlyX.ThrowRpcError((int)Math.Min(int.MaxValue, until - now));

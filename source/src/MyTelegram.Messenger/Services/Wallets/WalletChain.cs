@@ -2,6 +2,8 @@ using System.Text.Json;
 using JsonSerializer = System.Text.Json.JsonSerializer;
 using MyTelegram.Schema.Toncenter;
 using MyTelegram.Schema.Wallet;
+using MongoDB.Driver;
+using MyTelegram.Messenger.Services.StarGifts;
 
 namespace MyTelegram.Messenger.Services.Wallets;
 
@@ -45,7 +47,13 @@ public sealed partial class WalletService
     {
         var wallet = Owned(await registry.Read(), input.UserId);
         var offset = Offset(obj.Offset, obj.Limit);
-        var result = await engine.Call("nfts", new { wallet.Address, offset, obj.Limit });
+        var items = await LoadNftsAsync(wallet.Address, offset, obj.Limit);
+        return new TNftItems { Items = items, NextOffset = items.Count == obj.Limit ? (offset + obj.Limit).ToString() : null };
+    }
+
+    private async Task<TVector<INftItem>> LoadNftsAsync(string address, int offset, int limit)
+    {
+        var result = await engine.Call("nfts", new { address, offset, limit });
         var items = new TVector<INftItem>();
         foreach (var nft in result.EnumerateArray())
         {
@@ -67,7 +75,17 @@ public sealed partial class WalletService
             }
             items.Add(item);
         }
-        return new TNftItems { Items = items, NextOffset = items.Count == obj.Limit ? (offset + obj.Limit).ToString() : null };
+        if (items.Count > 0 && !WalletNetwork.IsMainnet)
+        {
+            var addresses = items.Cast<TNftItem>().Select(n => n.Address).ToArray();
+            var gifts = await database.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
+                .Find(g => !g.Burned && g.NftAddress != null && addresses.Contains(g.NftAddress)).ToListAsync();
+            var byAddress = gifts.ToDictionary(g => g.NftAddress!);
+            foreach (var nft in items.Cast<TNftItem>())
+                if (byAddress.TryGetValue(nft.Address, out var gift))
+                    nft.Gift = UniqueStarGiftHelper.ToTl(gift);
+        }
+        return items;
     }
 
     public Task<ITransactions> GetTransactions(IRequestInput input, RequestGetTransactions obj) =>

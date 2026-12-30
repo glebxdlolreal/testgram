@@ -1,17 +1,13 @@
 
+using MyTelegram.Messenger.Services.Wallets;
+using MyTelegram.Schema.Wallet;
+
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Wallet;
 
-/// <summary>
-/// <para><c>See <a href="" /> </c></para>
-/// </summary>
-/// <remarks>
-/// Access: [User ] [Bot ] [Anonymous ]
-/// </remarks>
-public sealed class SetCardStickersHandler : RpcResultObjectHandler<MyTelegram.Schema.Wallet.RequestSetCardStickers, MyTelegram.Schema.Wallet.ICard>
+/// <summary>See https://corefork.telegram.org/method/wallet.setCardStickers</summary>
+internal sealed class SetCardStickersHandler(WalletService wallets) : RpcResultObjectHandler<RequestSetCardStickers, ICard>
 {
-    protected override Task<MyTelegram.Schema.Wallet.ICard> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Wallet.RequestSetCardStickers obj)
-    {
-        throw new NotImplementedException();
-    }
+    protected override Task<ICard> HandleCoreAsync(IRequestInput input, RequestSetCardStickers obj) =>
+        wallets.SetCardAsync(input.UserId, obj);
 }
 
