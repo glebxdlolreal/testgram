@@ -736,6 +736,7 @@ services:
       App__WebFiles__AllowedHosts__1: ${App__WebFiles__AllowedHosts__1:-tenorapi.com}
       App__WebFiles__AllowedHosts__2: ${App__WebFiles__AllowedHosts__2:-googleusercontent.com}
       App__WebFiles__AllowedHosts__3: ${App__WebFiles__AllowedHosts__3:-telegram.org}
+      App__WebFiles__AllowedHosts__4: ${App__WebFiles__AllowedHosts__4:-testgramnft.xie.su}
       App__WebFiles__MaxBytes: ${App__WebFiles__MaxBytes:-8388608}
       App__WebFiles__CacheSeconds: ${App__WebFiles__CacheSeconds:-3600}
       App__WebFiles__TimeoutSeconds: ${App__WebFiles__TimeoutSeconds:-15}
@@ -949,6 +950,7 @@ services:
       App__WebFiles__AllowedHosts__1: ${App__WebFiles__AllowedHosts__1:-tenorapi.com}
       App__WebFiles__AllowedHosts__2: ${App__WebFiles__AllowedHosts__2:-googleusercontent.com}
       App__WebFiles__AllowedHosts__3: ${App__WebFiles__AllowedHosts__3:-telegram.org}
+      App__WebFiles__AllowedHosts__4: ${App__WebFiles__AllowedHosts__4:-testgramnft.xie.su}
       App__WebFiles__MaxBytes: ${App__WebFiles__MaxBytes:-8388608}
       App__WebFiles__CacheSeconds: ${App__WebFiles__CacheSeconds:-3600}
       App__WebFiles__TimeoutSeconds: ${App__WebFiles__TimeoutSeconds:-15}

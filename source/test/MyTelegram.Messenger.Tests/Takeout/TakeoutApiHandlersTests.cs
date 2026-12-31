@@ -816,8 +816,8 @@ public class TakeoutApiHandlersTests
         msgService.Setup(m => m.GetMessagesAsync(It.IsAny<GetMessagesInput>())).ReturnsAsync(new GetMessageOutput());
 
         var converter = new Mock<IGetHistoryConverterService>();
-        converter.Setup(c => c.ToMessages(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
-            .Returns(new TChannelMessages { Chats = [], Messages = [], Users = [], Topics = [] });
+        converter.Setup(c => c.ToMessagesResponseAsync(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetMessageOutput>()))
+            .ReturnsAsync(new TChannelMessages { Chats = [], Messages = [], Users = [], Topics = [] });
 
         var handler = new MyTelegram.Messenger.Handlers.LatestLayer.Channels.GetMessagesHandler(
             msgService.Object,

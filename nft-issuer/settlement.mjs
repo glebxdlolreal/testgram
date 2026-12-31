@@ -1,28 +1,28 @@
 import { Address, internal } from '@ton/core';
 import { collection, testAddress, transferBody } from './contracts.mjs';
 
-export async function settle(context, action, giftId, num, destination, operation, title) {
+export async function settle(context, action, giftId, num, destination, operation, title, provenance, attributes, slug, resolved) {
   const { config, issuer, verify, depositReceipt, journal, publishMetadata, broadcast } = context;
   const network = context.network || 'testnet';
-  const series = context.resolveSeries ? await context.resolveSeries(giftId) : collection(issuer, config.base, giftId);
+  const series = resolved ?? (context.resolveSeries ? await context.resolveSeries(giftId, slug)
+    : collection(issuer, config.base, giftId, { itemBase: config.giftBase, slug }));
   const item = num ? series.item(num) : null;
   const target = testAddress((item || series).address, network);
   const result = { giftId, collection: testAddress(series.address, network), ...(item && { num, item: target }) };
   if (action === 'address') return result;
   if (action === 'status') return { ...result, chain: await verify(series, item, num, network) };
   if (!context.enabled || !((action === 'deploy' && !num) ||
-      (['mint', 'withdraw', 'deposit', 'receipt', 'owned'].includes(action) && num && destination)))
+      (['withdraw', 'deposit', 'receipt', 'owned'].includes(action) && num && destination)))
     throw Error('Issuer is disabled or the operation arguments are invalid');
   const recipient = item ? Address.parse(destination) : issuer;
   if (item && Address.parseFriendly(destination).isTestOnly !== (network === 'testnet')) throw Error(network + ' address required');
   if (item && recipient.equals(issuer)) throw Error('Issuer cannot be a withdrawal recipient');
-  if (item && action !== 'mint' && action !== 'owned' && !/^[1-9][0-9]{0,18}$/.test(operation))
+  if (item && action !== 'owned' && !/^[1-9][0-9]{0,18}$/.test(operation))
     throw Error('Invalid operation');
   if (item && recipient.workChain !== 0) throw Error('Recipient outside basechain');
   // Serialized by the private socket queue. The deploy path checks StateInit
   // against the live account first and reuses the journal after a restart.
-  if (action === 'withdraw') await settle(context, 'deploy', giftId, null, null, null, title);
-  if (action === 'mint' && !await verify(series, null, null, network)) throw Error('Deploy collection first');
+  if (action === 'withdraw') await settle(context, 'deploy', giftId, null, null, null, title, undefined, undefined, slug, series);
   if (['deposit', 'receipt', 'owned'].includes(action)) {
     const chain = await verify(series, item, num, network);
     if (!chain) throw Error('Item not minted');
@@ -54,11 +54,13 @@ export async function settle(context, action, giftId, num, destination, operatio
     }
     if (item && chain.owner !== owner) throw Error('Item already belongs to another address');
     journal.confirm(key, chain.tx);
-    return { ...result, chain };
+    // The registry stores non-bounceable wallet addresses. Return the verified
+    // destination in its original encoding so Messenger can compare it exactly.
+    return { ...result, chain: sending ? { ...chain, owner: destination } : chain };
   };
   const existing = await confirmed();
   if (existing) return existing;
-  if (!release) await publishMetadata(config, series, giftId, num, title);
+  if (!release) await publishMetadata(config, series, giftId, num, title, provenance, attributes);
   // Initializing a reference item only stores its owner. Mint to the issuer first;
   // only a TEP-62 transfer with a positive forward amount notifies the wallet.
   // A pre-upgrade signed direct mint must still replay under its original key.

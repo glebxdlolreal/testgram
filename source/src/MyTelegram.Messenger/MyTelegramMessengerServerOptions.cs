@@ -222,7 +222,7 @@ public class BoostConfig
 public class WebFilesConfig
 {
     public static readonly IReadOnlyList<string> DefaultAllowedHosts =
-        ["tenor.com", "tenorapi.com", "googleusercontent.com", "telegram.org"];
+        ["tenor.com", "tenorapi.com", "googleusercontent.com", "telegram.org", "testgramnft.xie.su"];
 
     /// <summary>
     /// Hosts that may be fetched, matched on the host itself or any subdomain of it. A URL still has to

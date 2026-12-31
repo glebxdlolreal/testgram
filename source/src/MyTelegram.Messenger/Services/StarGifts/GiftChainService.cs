@@ -5,6 +5,7 @@ using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Wallets;
 using MyTelegram.Messenger.Services.Themes;
 using MyTelegram.Schema.Payments;
+using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Services.Services;
 
 namespace MyTelegram.Messenger.Services.StarGifts;
@@ -56,9 +57,35 @@ public sealed class GiftChainService(IMongoDatabase database, WalletRegistry wal
         return (await wallets.Provision(registry, [userId], CancellationToken.None)).Single().Address;
     }
 
-    private Task<JsonElement> Call(string action, UniqueStarGiftDocument gift, GiftChainJob job) =>
-        issuer.Call(action, new { giftId = gift.GiftId.ToString(), num = gift.Num.ToString(),
-            operation = job.Operation.ToString(), job.Wallet, gift.Title });
+    private async Task<JsonElement> Call(string action, UniqueStarGiftDocument gift, GiftChainJob job)
+    {
+        object? provenance = null;
+        if (action == "withdraw" && !gift.OriginalDetailsDropped)
+        {
+            var senderId = gift.NameHidden ? 0 : gift.FromUserId;
+            var recipientId = gift.OriginalRecipientUserId;
+            var ids = new[] { senderId, recipientId }.Where(id => id > 0).Distinct().ToList();
+            var users = ids.Count == 0 ? [] : await queries.ProcessAsync(new GetUsersByUserIdListQuery(ids));
+            provenance = new
+            {
+                senderName = DisplayName(users.FirstOrDefault(u => u.UserId == senderId)),
+                senderTelegramId = senderId,
+                recipientName = DisplayName(users.FirstOrDefault(u => u.UserId == recipientId)),
+                recipientTelegramId = recipientId,
+                gift.Date, gift.MessageText, gift.NameHidden
+            };
+        }
+        var attributes = gift.Attributes.Select(a => new { type = a.Type, name = a.Name }).ToArray();
+        return await issuer.Call(action, new { giftId = gift.GiftId.ToString(), num = gift.Num.ToString(),
+            operation = job.Operation.ToString(), job.Wallet, gift.Title, gift.Slug, provenance, attributes });
+    }
+
+    private static string? DisplayName(IUserReadModel? user)
+    {
+        if (user == null) return null;
+        var name = $"{user.FirstName} {user.LastName}".Trim();
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
 
     private async Task Reserve(UniqueStarGiftDocument gift, GiftChainJob job)
     {
@@ -196,6 +223,9 @@ public sealed class GiftChainService(IMongoDatabase database, WalletRegistry wal
         if (job.Kind == "withdraw")
         {
             var proof = await Call("withdraw", gift, job);
+            if (proof.GetProperty("chain").Text("owner") != job.Wallet ||
+                (gift.NftAddress != null && proof.Text("item") != gift.NftAddress))
+                StarGiftErrors.NotFound();
             gift.NftAddress = proof.Text("item");
             gift.NftOwnerAddress = job.Wallet;
             gift.NftTransaction = proof.GetProperty("chain").Text("tx");

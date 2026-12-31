@@ -1,3 +1,5 @@
+using MyTelegram.Messenger.Services.WebFiles;
+using MyTelegram.Messenger.Services.StarGifts;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MyTelegram.Messenger.Services.Auth;
@@ -12,7 +14,8 @@ public sealed partial class WalletService(WalletRegistry registry, WalletEngine 
     IAccessHashHelper2 hashes, IFromMessagePeerResolver resolver, IUserConverterService converter,
     IObjectMessageSender sender, IAppConfigHelper config, IIdGenerator idsGenerator,
     IQueryProcessor queries, ICommandBus commands, ILogger<WalletService> logger, Push.ApnsVerification verification,
-    WaltLedger walt, MongoDB.Driver.IMongoDatabase database, IChatConverterService chatConverter) : ITransientDependency
+    WaltLedger walt, MongoDB.Driver.IMongoDatabase database, IChatConverterService chatConverter,
+    IGiftIssuer giftIssuer, IWebFileFetcher webFiles, IWebFileRegistrar webRegistrar, IWebDocumentUrlSigner webSigner) : ITransientDependency
 {
     private static int Now => (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     private static string Token() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

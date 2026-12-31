@@ -143,7 +143,7 @@ public sealed class StarGiftCollectibleService(
             OwnerUserId = owner.UserId,
             OwnerChannelId = owner.ChannelId,
             FromUserId = gift.FromUserId,
-            Date = now,
+            Date = gift.Date,
             AvailabilityIssued = num,
             AvailabilityTotal = type.AvailabilityTotal ?? Math.Max(num, type.AvailabilityTotal ?? 0),
             NameHidden = gift.NameHidden,
@@ -344,7 +344,7 @@ public sealed class StarGiftCollectibleService(
         }
 
         var unique = await Uniques.Find(d => d.Slug == gift.UniqueSlug).FirstOrDefaultAsync();
-        if (unique == null || unique.Burned || unique.OriginalDetailsDropped)
+        if (unique == null || unique.Burned || unique.OriginalDetailsDropped || unique.NftJob != null)
         {
             RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
         }
@@ -364,10 +364,18 @@ public sealed class StarGiftCollectibleService(
             RpcErrors.RpcErrors400.BalanceTooLow.ThrowRpcError();
         }
 
-        await Uniques.UpdateOneAsync(d => d.Id == unique.Id, Builders<UniqueStarGiftDocument>.Update
+        // Once a withdrawal is reserved its public snapshot may already be in flight.
+        var dropped = await Uniques.UpdateOneAsync(d => d.Id == unique.Id && !d.Burned &&
+            d.OriginalDetailsDropped != true && d.NftJob == null && d.OwnerUserId == unique.OwnerUserId &&
+            d.OwnerChannelId == unique.OwnerChannelId, Builders<UniqueStarGiftDocument>.Update
             .Set(d => d.OriginalDetailsDropped, true)
             .Set(d => d.MessageText, null)
             .Set(d => d.MessageEntities, null));
+        if (dropped.ModifiedCount != 1)
+        {
+            await StarsBalanceHelper.AddBalanceAsync(mongoDatabase, input.UserId, price);
+            RpcErrors.RpcErrors400.StargiftInvalid.ThrowRpcError();
+        }
         await StarsBalanceHelper.AddTransactionAsync(mongoDatabase, input.UserId, -price, gift: true,
             title: unique.Title, stargiftDropOriginalDetails: true, stargiftSlug: unique.Slug);
         await BalancePushHelper.PushStarsBalanceAsync(objectMessageSender, mongoDatabase, input.UserId);

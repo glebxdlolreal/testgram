@@ -1,3 +1,5 @@
+using Moq;
+using MyTelegram.Messenger.Services.WebFiles;
 using System.Text.Json;
 using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Messaging;
@@ -30,6 +32,55 @@ public sealed class Layer232SurfaceValidationTests
         items[1].Gift.ShouldBeNull();
         items[2].Gift.ShouldBeNull();
         items[3].Gift.ShouldBeOfType<TStarGiftUnique>().Num.ShouldBe(550);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Wallet_resolves_only_the_matching_gift_and_signs_its_media()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        const string origin = "https://testgramnft.xie.su";
+        const string path = origin + "/gift/Blue-Star-42";
+        await mongo.Database.GetCollection<UniqueStarGiftDocument>("unique-star-gifts").InsertOneAsync(
+            new() { NftAddress = "item", GiftId = 1, Slug = "Blue-Star-42", Num = 42, Title = "Blue Star" });
+        var files = new Mock<IWebFileFetcher>(MockBehavior.Strict);
+        files.Setup(x => x.IsAllowed(path + ".json")).Returns(true);
+        var registrar = new Mock<IWebFileRegistrar>();
+        registrar.Setup(x => x.EnsureRegisteredAsync(1234, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<TVector<IDocumentAttribute>>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var signer = new Mock<IWebDocumentUrlSigner>();
+        signer.Setup(x => x.Sign(It.IsAny<string>())).Returns(123);
+        TNftItem Item(string url) => WalletNftMapper.ToItem(JsonSerializer.SerializeToElement(new
+        {
+            address = "item", owner_address = "owner", index = "42", content = new { uri = url }
+        }))!;
+        var item = Item(path + ".json");
+        var wrong = Item(origin + "/gift/Blue-Star-43.json");
+        foreach (var address in new[] { "other", "item" })
+        {
+            var json = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                gift_address = address, content_url = path + ".json", image = path + ".webp", image_small = path + ".webp",
+                lottie = path + ".lottie.json", lottie_tgs = path + ".tgs", lottie_tgs_size = 142,
+                attributes = new[] { new { trait_type = "Model", value = "Sky" } }
+            });
+            files.Setup(x => x.GetAsync(path + ".json", "application/json", It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new WebFileBody(json, "application/json"));
+            await WalletService.AttachGiftDataAsync(mongo.Database, [item, wrong],
+                new WalletService.GiftMedia(origin, 1234, files.Object, registrar.Object, signer.Object));
+            wrong.Gift.ShouldBeNull();
+            if (address == "other")
+            {
+                item.Gift.ShouldBeNull();
+                signer.Verify(x => x.Sign(It.IsAny<string>()), Times.Never);
+            }
+        }
+        item.Gift.ShouldBeOfType<TStarGiftUnique>().GiftAddress.ShouldBe("item");
+        item.Attributes!.Single().Value.ShouldBe("Sky");
+        item.Extra!.Data.ShouldContain("gift_address");
+        item.Lottie!.Size.ShouldBe(142);
+        item.Lottie.MimeType.ShouldBe("application/x-tgsticker");
+        foreach (var doc in new[] { item.Image, item.ImageSmall, item.Lottie, item.ContentUrl })
+            doc.ShouldBeOfType<TWebDocument>().AccessHash.ShouldBe(123);
     }
 
     [Fact]

@@ -21,7 +21,7 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
   const notifications = [];
   let sends = 0;
   const ctx = {
-    enabled: true, issuer, journal, config: { base: 'https://testgramnft.xie.su/metadata' },
+    enabled: true, issuer, journal, config: { base: 'https://testgramnft.xie.su/metadata', giftBase: 'https://testgramnft.xie.su/gift' },
     publishMetadata: async (_, series, id, num, title) => published.push([id, num, title]),
     verify: async (series, item) => {
       const address = (item || series).address;
@@ -31,7 +31,11 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
       assert.equal(data.readNumber(), -1);
       data.readBigNumber();
       assert(data.readAddress().equals(series.address));
-      return { owner: testAddress(data.readAddress()), tx: String(sends) };
+      const owner = testAddress(data.readAddress());
+      const uri = data.readCell().beginParse();
+      assert.equal(uri.loadUint(8), 1);
+      assert.equal(uri.loadStringTail(), 'https://testgramnft.xie.su/gift/' + item.name + '.json');
+      return { owner, tx: String(sends) };
     },
     broadcast: async ({ key: target, recipient, message, confirmed }) => {
       const boc = await journal.prepare(target, recipient, Math.floor(Date.now()/1000),
@@ -52,13 +56,15 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
 
   const id = '5936013938331222567';
   const run = (action, operation, to = alice, num = '42') =>
-    settle(ctx, action, id, num, testAddress(to.address), operation, 'Plush Pepe');
+    settle(ctx, action, id, num, testAddress(to.address), operation, 'Plush Pepe', undefined, undefined, 'Plush-Pepe-' + num);
+  await assert.rejects(run('mint', '1'), /invalid/);
   await assert.rejects(run('withdraw', '1'), /Interrupted/);
   assert.equal((await run('status', '1')).chain.owner, testAddress(issuer));
   assert.equal(notifications.length, 0);
   await assert.rejects(run('withdraw', '1', bob), /Recipient conflict/);
-  const first = await run('withdraw', '1');
-  assert.equal(first.chain.owner, testAddress(alice.address));
+  const wallet = alice.address.toString({ testOnly: true, bounceable: false });
+  const first = await settle(ctx, 'withdraw', id, '42', wallet, '1', 'Plush Pepe', undefined, undefined, 'Plush-Pepe-42');
+  assert.equal(first.chain.owner, wallet);
   assert.equal((await run('withdraw', '1')).item, first.item);
   assert.equal(sends, 3);
   assert.deepEqual(notifications, [{ from: first.item, to: testAddress(alice.address),

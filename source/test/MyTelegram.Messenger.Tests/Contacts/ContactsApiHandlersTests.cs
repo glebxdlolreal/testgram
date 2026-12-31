@@ -571,16 +571,16 @@ public class ContactsApiHandlersTests
             ]);
 
         var chatConverter = new Mock<IChatConverterService>();
-        chatConverter.Setup(c => c.ToChannelList(It.IsAny<IRequestWithAccessHashKeyId>(),
+        chatConverter.Setup(c => c.ToChannelListResponseAsync(It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.Is<IReadOnlyCollection<IChannelReadModel>>(l => l.Any(x => x.ChannelId == 100)),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>(),
                 It.IsAny<IReadOnlyCollection<long>?>()))
-            .Returns([new TChannel { Id = 100, Title = "Joined" }]);
-        chatConverter.Setup(c => c.ToChannelList(It.IsAny<IRequestWithAccessHashKeyId>(),
+            .ReturnsAsync([new TChannel { Id = 100, Title = "Joined" }]);
+        chatConverter.Setup(c => c.ToChannelListResponseAsync(It.IsAny<IRequestWithAccessHashKeyId>(),
                 It.Is<IReadOnlyCollection<IChannelReadModel>>(l => l.Any(x => x.ChannelId == 200)),
                 It.IsAny<IReadOnlyCollection<IPhotoReadModel>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>>(),
                 It.IsAny<IReadOnlyCollection<long>?>()))
-            .Returns([new TChannel { Id = 200, Title = "Public" }]);
+            .ReturnsAsync([new TChannel { Id = 200, Title = "Public" }]);
 
         var chJoined = new Mock<IChannelReadModel>();
         chJoined.SetupGet(c => c.ChannelId).Returns(100);

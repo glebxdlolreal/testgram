@@ -421,15 +421,27 @@ public class StarGiftFlowTests
     {
         using var mongo = EmbeddedMongoServer.Start();
         var gift = Gift(40, 1);
+        gift.OriginalRecipientUserId = Buyer;
+        gift.FromUserId = Owner;
+        gift.NameHidden = true;
+        gift.MessageText = "🎁 Спасибо";
         gift.ResellStars = 0;
         gift.NftJob = new GiftChainJob { Kind = "withdraw", Wallet = "test-wallet", Caller = Owner };
         await Seed(mongo.Database, gift);
         var issuer = new Mock<IGiftIssuer>();
+        object? withdrawalBody = null;
         issuer.Setup(x => x.Call("withdraw", It.IsAny<object>())).ReturnsAsync(
-            System.Text.Json.JsonSerializer.SerializeToElement(new { item = "item-address", chain = new { tx = "tx" } }));
+            System.Text.Json.JsonSerializer.SerializeToElement(new { item = "item-address", chain = new { tx = "tx", owner = "test-wallet" } }))
+            .Callback<string, object>((_, body) => withdrawalBody = body);
         var themes = new Mock<MyTelegram.Messenger.Services.Themes.IChatThemeService>();
         themes.Setup(t => t.ClearGiftThemeForGiftAsync(gift.Slug)).Returns(Task.CompletedTask);
-        GiftChainService Worker() => new(mongo.Database, null!, issuer.Object, null!, null!, themes.Object, null!);
+        var queries = new Mock<IQueryProcessor>(MockBehavior.Strict);
+        queries.Setup(q => q.ProcessAsync(It.Is<GetUsersByUserIdListQuery>(x =>
+                x.UserIdList.Count == 1 && x.UserIdList[0] == Buyer), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([Mock.Of<IUserReadModel>(u => u.UserId == Buyer && u.FirstName == "星")]);
+        GiftChainService Worker() => new(mongo.Database, null!, issuer.Object, queries.Object, null!, themes.Object, null!);
+        var blocked = await Should.ThrowAsync<RpcException>(() => Service(mongo.Database).DropOriginalDetailsAsync(input, Ref(40)));
+        blocked.RpcError.Message.ShouldBe("STARGIFT_INVALID");
         var claimed = await Task.WhenAll(Worker().ProcessNext(), Worker().ProcessNext());
         claimed.Count(x => x).ShouldBe(1);
         (await Worker().ProcessNext()).ShouldBeFalse();
@@ -440,6 +452,15 @@ public class StarGiftFlowTests
         settled.OwnerUserId.ShouldBe(0);
         (await Saved(mongo.Database).CountDocumentsAsync(_ => true)).ShouldBe(0);
         issuer.Verify(x => x.Call("withdraw", It.IsAny<object>()), Times.Once);
+        var body = System.Text.Json.JsonSerializer.SerializeToElement(withdrawalBody,
+            System.Text.Json.JsonSerializerOptions.Web);
+        var details = body.GetProperty("provenance");
+        details.GetProperty("senderName").GetString().ShouldBeNull();
+        details.GetProperty("senderTelegramId").GetInt64().ShouldBe(0);
+        details.GetProperty("recipientName").GetString().ShouldBe("星");
+        details.GetProperty("recipientTelegramId").GetInt64().ShouldBe(Buyer);
+        details.GetProperty("messageText").GetString().ShouldBe(gift.MessageText);
+        details.GetProperty("date").GetInt32().ShouldBe(gift.Date);
     }
 
     [RequiresMongoDbFact]

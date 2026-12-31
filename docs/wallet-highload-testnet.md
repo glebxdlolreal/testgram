@@ -41,29 +41,28 @@ with 0.05 test TON attached. Credit requires both the expected NFT owner and a
 finalized transaction with the matching sender and transfer body. An unsigned
 deposit remains pending; reissue the same request for the same payload.
 
-`address GIFT_ID [NUM]` only calculates an address. `status` checks the code
-and data on testnet. `deploy GIFT_ID` and `mint GIFT_ID NUM TESTNET_ADDRESS`
-spend test TON and require explicit enablement. Only mint for an authorized,
-reserved withdrawal. The latter command alone cannot update Telegram ownership.
+`address GIFT_ID [NUM]` calculates an address. `status GIFT_ID [NUM [SLUG]]`
+checks code, state, URI and finality on testnet. Supply the exact gift slug for
+new items. The CLI is read-only. Only the private withdrawal worker can request
+a mint after authorization and reservation.
 Pending sends reuse the signed message across restarts. Reconcile expired
 requests against the chain; never reset or discard the issuer state volume.
 
 TEP-62 uses non-sequential indices (`next_item_index=-1`): index = Num,
 not UniqueId. Supply IDs as decimal strings. Each series has its own TEP-64
-URI `/metadata/testnet-<GiftId>.json` and therefore its own address.
+collection URI and each item points at `/gift/<slug>.json`.
 `TESTGRAM_GIFT_ISSUER_COLLECTION_ADDRESS` pins only
 `TESTGRAM_GIFT_ISSUER_COLLECTION_GIFT_ID`. Every positive GiftId is eligible.
 The first authorized withdrawal deploys the collection if needed and waits for
 the correct code and state before minting. Subsequent withdrawals reuse it.
 The title comes from the stored gift. `TESTGRAM_GIFT_ISSUER_SERIES` is an
-optional JSON map of title overrides, never an allowlist. Before first mint,
-place an optional `<GiftId>.png` in the private art volume. Without it the
-issuer renders a gift-box cover with a stable series palette. Already published
-images and metadata are reused unchanged.
+optional JSON map of title overrides, never an allowlist. Before first mint the
+issuer renders a deterministic WebP gift image and matching Lottie/TGS media from
+`GiftId` and `Num`. Already published files and metadata are reused unchanged.
 Changing the metadata base, issuer or compiled code changes collection addresses.
 The existing pinned GiftId 1 and any already deployed legacy collection retain
 their original `testnet-<GiftId>` code and URI. New series use the distinct v2
-collection code and `testnet-v2-<GiftId>` URI; item images have per-item URLs.
+collection code and `/gift/collection/testnet-v2-<GiftId>.json` URI; item images have per-item URLs.
 
 In nft-issuer, use Node 22, `npm ci --omit=peer --ignore-scripts`, `npm run compile`
 and `npm test`. The compiler checks the pinned TON reference sources. Runtime

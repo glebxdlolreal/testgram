@@ -14,7 +14,7 @@ function unsigned(id) {
   return BigInt(id);
 }
 
-export function collection(issuer, base, giftId, { version = 'legacy', network = 'testnet' } = {}) {
+export function collection(issuer, base, giftId, { version = 'legacy', network = 'testnet', itemBase = base, slug } = {}) {
   unsigned(giftId);
   if (!['legacy', 'v2'].includes(version) || !['testnet', 'mainnet'].includes(network)) throw Error('Invalid collection profile');
   const name = version === 'legacy' ? 'testnet-' + giftId : network + '-v2-' + giftId;
@@ -29,10 +29,12 @@ export function collection(issuer, base, giftId, { version = 'legacy', network =
       const index = unsigned(num);
       const data = beginCell().storeUint(index, 64).storeAddress(address).endCell();
       const item = contractAddress(0, { code: itemCode, data });
-      const itemName = name + '-' + num;
-      const uri = base + '/' + itemName + '.json';
+      const historical = name + '-' + num;
+      const itemName = typeof slug === 'string' && slug.length <= 100 &&
+        /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(slug) && slug.endsWith('-' + num) ? slug : historical;
+      const uri = itemBase + '/' + itemName + '.json';
       return {
-        name: itemName, address: item, uri, code: itemCode,
+        name: itemName, address: item, uri, legacyUri: new URL('/metadata/' + historical + '.json', base).href, code: itemCode,
         mint(recipient, queryId) {
           if (recipient.workChain !== 0) throw Error('Recipient outside basechain');
           const body = beginCell().storeUint(1, 32).storeUint(queryId, 64).storeUint(index, 64)

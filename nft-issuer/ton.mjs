@@ -41,7 +41,7 @@ export async function verify(series, item, num, network = 'testnet') {
     const state = await account(series.address, series.init.code, network);
     if (state.state !== 'active') return null;
     if (!Cell.fromBase64(state.data).equals(series.init.data)) throw Error('Collection data mismatch');
-    return { tx: state.last_transaction_id.hash };
+    return { tx: await finalized(series.address, state, network) };
   }
 
   // The item data contains and authenticates its collection address. Once the
@@ -54,8 +54,10 @@ export async function verify(series, item, num, network = 'testnet') {
     throw Error('Item identity mismatch');
   const owner = data.loadAddress();
   const content = data.loadRef().beginParse();
-  if (content.loadUint(8) !== 1 || content.loadStringTail() !== item.uri) throw Error('Item URI mismatch');
-  return { tx: nft.last_transaction_id.hash, owner: testAddress(owner, network) };
+  if (content.loadUint(8) !== 1) throw Error('Item URI mismatch');
+  const uri = content.loadStringTail();
+  if (uri !== item.uri && uri !== item.legacyUri) throw Error('Item URI mismatch');
+  return { tx: await finalized(item.address, nft, network), owner: testAddress(owner, network), uri };
 }
 
 export function matchesDeposit(tx, item, sender, body) {
@@ -66,15 +68,30 @@ export function matchesDeposit(tx, item, sender, body) {
     Address.parse(msg.source).equals(sender) && msg.message_content?.hash === body.hash().toString('base64');
 }
 
-export async function depositReceipt(item, sender, body, network = 'testnet') {
+async function finalized(address, state, network) {
+  const hash = state.last_transaction_id.hash;
+  const [tx] = await history(address, network, 1, hash);
+  // Non-final does not mean uninitialized: never submit another mint in this state.
+  if (!tx || tx.hash !== hash || tx.finality !== 'finalized' || tx.emulated ||
+      !Address.parse(tx.account).equals(address)) throw Error('Pending finality');
+  return hash;
+}
+
+async function history(item, network, limit, hash) {
   const url = new URL(network === 'mainnet' ? 'https://toncenter.com/api/v3/transactions' : 'https://testnet.toncenter.com/api/v3/transactions');
   url.searchParams.set('account', item.toString({ testOnly: network === 'testnet' }));
-  url.searchParams.set('limit', '100');
+  url.searchParams.set('limit', String(limit));
+  if (hash) url.searchParams.set('hash', hash);
   const headers = process.env.TONCENTER_API_KEY ? { 'X-API-Key': process.env.TONCENTER_API_KEY } : {};
   await delay(Math.max(0, next - Date.now()));
   next = Date.now() + 1200;
   const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw Error('TON history unavailable');
   const { transactions } = await res.json();
+  return transactions;
+}
+
+export async function depositReceipt(item, sender, body, network = 'testnet') {
+  const transactions = await history(item, network, 100);
   return transactions.find(tx => matchesDeposit(tx, item, sender, body))?.hash;
 }

@@ -704,10 +704,10 @@ public class LogFixesRegressionTests
             .ReturnsAsync(false);
 
         var chatConverter = new Mock<IChatConverterService>();
-        chatConverter.Setup(x => x.ToChannel(
+        chatConverter.Setup(x => x.ToChannelResponseAsync(
                 It.IsAny<IRequestWithAccessHashKeyId>(), channel.Object,
                 It.IsAny<IPhotoReadModel?>(), It.IsAny<IChannelMemberReadModel?>(), It.IsAny<bool?>()))
-            .Returns(new TChannel { Id = ChannelId, Title = "News Channel", Photo = new TChatPhotoEmpty(), Date = 100 });
+            .ReturnsAsync(new TChannel { Id = ChannelId, Title = "News Channel", Photo = new TChatPhotoEmpty(), Date = 100 });
 
         BsonDocument? savedDoc = null;
         var col = new Mock<IMongoCollection<BsonDocument>>();

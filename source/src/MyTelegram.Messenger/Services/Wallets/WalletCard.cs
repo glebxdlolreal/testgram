@@ -78,7 +78,7 @@ public sealed partial class WalletService
         var wanted = stickers.Select(s => s.NftAddress).ToHashSet();
         for (int offset = 0; owned.Count < wanted.Count; offset += 100)
         {
-            var page = await LoadNftsAsync(wallet.Address, offset, 100);
+            var page = await LoadNftsAsync(wallet, offset, 100);
             foreach (var nft in page.Cast<TNftItem>())
                 if (wanted.Contains(nft.Address)) owned[nft.Address] = nft;
             if (page.Count < 100) break;

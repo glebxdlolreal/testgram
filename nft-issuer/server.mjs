@@ -16,10 +16,11 @@ function socket(path, handle) {
     res.setHeader('Content-Type', 'application/json');
     try {
       if (req.method !== 'POST') throw Error('POST required');
+      req.setEncoding('utf8');
       let data = '';
       for await (const chunk of req) {
         data += chunk;
-        if (data.length > 4096) throw Error('Request too large');
+        if (data.length > 32768) throw Error('Request too large');
       }
       const result = await handle(req.url.slice(1), JSON.parse(data));
       res.end(JSON.stringify(result));
@@ -44,7 +45,7 @@ socket('/public/confirmation.sock', (action, { token }) => {
 });
 
 let queue = Promise.resolve();
-socket('/rpc/issuer.sock', (action, { giftId, num, wallet, operation, title, hash, expires }) => {
+socket('/rpc/issuer.sock', (action, { giftId, num, wallet, operation, title, hash, expires, provenance, attributes, slug }) => {
   if (action === 'health') return { network: process.env.TESTGRAM_GIFT_ISSUER_NETWORK || 'testnet' };
   if (action === 'link') {
     if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isSafeInteger(expires) ||
@@ -58,7 +59,7 @@ socket('/rpc/issuer.sock', (action, { giftId, num, wallet, operation, title, has
     return { confirmed: row?.confirmed === 1 };
   }
   if (!['owned', 'withdraw', 'deposit', 'receipt'].includes(action)) throw Error('Unknown operation');
-  const call = queue.then(() => execute(action, giftId, num, wallet, operation, title));
+  const call = queue.then(() => execute(action, giftId, num, wallet, operation, title, provenance, attributes, slug));
   queue = call.then(result => {
     console.log(JSON.stringify({ action, giftId, num, collection: result.collection,
       item: result.item, tx: result.chain?.tx || result.tx }));

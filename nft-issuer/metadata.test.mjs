@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { validateMetadata } from './metadata.mjs';
 
 test('new metadata requires HTTPS image and matching per-item URI', () => {
-  const image = 'https://testgramnft.xie.su/images/mainnet-v2-1-40.png';
+  const image = 'https://testgramnft.xie.su/gift/Blue-Star-40.webp';
   const json = value => Buffer.from(JSON.stringify(value));
   assert.equal(validateMetadata(json({ image }), true, image).image, image);
   assert.throws(() => validateMetadata(json({ image: 'http://example.test/i.png' }), true, image), /invalid URI/);
@@ -14,4 +14,59 @@ test('new metadata requires HTTPS image and matching per-item URI', () => {
 test('legacy published image URI remains accepted without rewriting', () => {
   const image = 'https://testgramnft.xie.su/images/testnet-1.png';
   assert.equal(validateMetadata(Buffer.from(JSON.stringify({ image })), false, image).image, image);
+});
+
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { gunzipSync } from 'node:zlib';
+import { once } from 'node:events';
+import { Address } from '@ton/core';
+import { collection, testAddress } from './contracts.mjs';
+import { publishMetadata } from './metadata.mjs';
+
+test('public gift site: immutable media, provenance, published address and strict routes', async t => {
+  const root = mkdtempSync(tmpdir() + '/gift-site-');
+  process.env.NFT_DATA_ROOT = root;
+  process.env.PORT = '0';
+  const { site } = await import('../nft-site/server.mjs');
+  if (!site.listening) await once(site, 'listening');
+  t.after(() => { site.close(); rmSync(root, { recursive: true }); });
+  const get = url => fetch('http://127.0.0.1:' + site.address().port + new URL(url).pathname);
+  const giftBase = 'https://testgramnft.xie.su/gift';
+  const config = { giftBase, root, titles: {}, fetch: get };
+  const series = collection(new Address(0, Buffer.alloc(32)), giftBase + '/collection', '1',
+    { version: 'v2', itemBase: giftBase, slug: 'Blue-Star-42' });
+  const attrs = [{ type: 'pattern', name: 'Dots' }, { type: 'model', name: 'Sky' }, { type: 'backdrop', name: 'Mint' }];
+  const props = { senderName: 'Kim', senderTelegramId: 17, recipientName: '星', recipientTelegramId: 21,
+    date: 1748649600, messageText: '🌟 Привет! 🎁' };
+  const put = (num, p) => publishMetadata(config, series, '1', num, 'Blue Star', p, attrs);
+  const read = async num => (await get(series.item(num).uri)).json();
+  await put(null);
+  await Promise.all([put('42', props), put('42', props)]);
+  const doc = await read('42');
+  assert.equal(doc.gift_address, testAddress(series.item('42').address));
+  assert.equal(doc.image, giftBase + '/Blue-Star-42.webp');
+  assert.deepEqual(doc.original_details, { sender_name: 'Kim', sender_telegram_id: 17, recipient_name: '星',
+    recipient_telegram_id: 21, date: '2025-05-31', message: props.messageText });
+  assert.deepEqual(doc.attributes.map(a => [a.trait_type, a.value]), [['Model','Sky'],['Backdrop','Mint'],['Symbol','Dots']]);
+  const webp = await get(doc.image);
+  assert.match(webp.headers.get('cache-control'), /immutable/);
+  assert.equal(Buffer.from(await webp.arrayBuffer()).toString('ascii', 8, 12), 'WEBP');
+  const animation = Buffer.from(await (await get(doc.lottie)).arrayBuffer());
+  assert.deepEqual(gunzipSync(await (await get(doc.lottie_tgs)).arrayBuffer()), animation);
+  assert.equal(JSON.parse(animation).layers[0].ks.p.a, 1);
+  for (const ext of ['png','jpg','svg','mp4','gif','.json','%2ejson'])
+    assert.equal((await get(giftBase + '/Blue-Star-42.' + ext)).status, 404);
+  await put('42', { originalDetailsDropped: true });
+  assert.deepEqual(await read('42'), doc);
+  await put('43', { ...props, nameHidden: true, messageText: ' ' });
+  assert.deepEqual((await read('43')).original_details, { recipient_name: '星', recipient_telegram_id: 21, date: '2025-05-31' });
+  await put('44', { ...props, originalDetailsDropped: true });
+  assert.equal((await read('44')).original_details, undefined);
+  await put('45');
+  assert.equal((await read('45')).original_details, undefined);
+  const file = root + '/gifts/Blue-Star-42.json';
+  writeFileSync(file, JSON.stringify({ ...doc, gift_address: 'wrong' }));
+  await assert.rejects(put('42', props), /identity mismatch/);
+  assert.equal(JSON.parse(readFileSync(file)).gift_address, 'wrong');
 });

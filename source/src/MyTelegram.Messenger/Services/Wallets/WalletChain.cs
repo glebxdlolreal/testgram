@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.WebFiles;
 using System.Text.Json;
 using JsonSerializer = System.Text.Json.JsonSerializer;
 using MyTelegram.Schema.Toncenter;
@@ -47,23 +48,27 @@ public sealed partial class WalletService
     {
         var wallet = Owned(await registry.Read(), input.UserId);
         var offset = Offset(obj.Offset, obj.Limit);
-        var items = await LoadNftsAsync(wallet.Address, offset, obj.Limit);
+        var items = await LoadNftsAsync(wallet, offset, obj.Limit);
         return new TNftItems { Items = items, NextOffset = items.Count == obj.Limit ? (offset + obj.Limit).ToString() : null };
     }
 
-    private async Task<TVector<INftItem>> LoadNftsAsync(string address, int offset, int limit)
+    private async Task<TVector<INftItem>> LoadNftsAsync(WalletBinding wallet, int offset, int limit)
     {
-        var result = await engine.Call("nfts", new { address, offset, limit });
+        var result = await engine.Call("nfts", new { address = wallet.Address, offset, limit });
         var items = new TVector<INftItem>();
         foreach (var nft in result.EnumerateArray())
         {
             if (WalletNftMapper.ToItem(nft) is { } item) items.Add(item);
         }
-        await AttachGiftDataAsync(database, items.Cast<TNftItem>());
+        await AttachGiftDataAsync(database, items.Cast<TNftItem>(), new GiftMedia(giftIssuer.Origin, wallet.Owner, webFiles, webRegistrar, webSigner));
         return items;
     }
 
-    internal static async Task AttachGiftDataAsync(IMongoDatabase database, IEnumerable<TNftItem> items)
+    internal sealed record GiftMedia(string Origin, long Owner, IWebFileFetcher Files, IWebFileRegistrar Registrar,
+        IWebDocumentUrlSigner Signer);
+
+    internal static async Task AttachGiftDataAsync(IMongoDatabase database, IEnumerable<TNftItem> items,
+        GiftMedia? media = null)
     {
         var nftItems = items.ToArray();
         if (nftItems.Length == 0) return;
@@ -73,9 +78,39 @@ public sealed partial class WalletService
             .Find(f.Eq(g => g.Burned, false) & f.In(g => g.NftAddress, nftItems.Select(n => n.Address)))
             .ToListAsync();
         var byAddress = gifts.ToDictionary(g => g.NftAddress!);
-        foreach (var nft in nftItems)
-            if (byAddress.TryGetValue(nft.Address, out var gift))
-                nft.Gift = UniqueStarGiftHelper.ToTl(gift);
+        await Parallel.ForEachAsync(nftItems, new ParallelOptions { MaxDegreeOfParallelism = 6 }, async (nft, ct) =>
+        {
+            if (!byAddress.TryGetValue(nft.Address, out var gift)) return;
+            if (nft.Extra != null)
+            {
+                using var raw = JsonDocument.Parse(nft.Extra.Data);
+                if (raw.RootElement.ValueKind == JsonValueKind.Object &&
+                    raw.RootElement.TryGetProperty("gift_address", out var declared) &&
+                    (declared.ValueKind != JsonValueKind.String || declared.GetString() != gift.NftAddress)) return;
+            }
+            // TON Center may return just the TEP-64 URI. Never fetch arbitrary NFT content.
+            if (media != null && !string.IsNullOrEmpty(media.Origin) &&
+                nft.ContentUrl?.Url is { } url && url.StartsWith(media.Origin + "/gift/", StringComparison.Ordinal))
+            {
+                var prefix = media.Origin + "/gift/";
+                var series = WalletNetwork.IsMainnet ? "mainnet-v2-" : "testnet-v2-";
+                if (nft.Index != gift.Num.ToString() ||
+                    (url != prefix + gift.Slug + ".json" &&
+                     url != $"{prefix}{series}{gift.GiftId}-{gift.Num}.json" &&
+                     url != $"{prefix}testnet-{gift.GiftId}-{gift.Num}.json") ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(url[prefix.Length..], @"^[a-zA-Z0-9-]{1,100}\.json$") ||
+                    !media.Files.IsAllowed(url)) return;
+                var body = await media.Files.GetAsync(url, "application/json", ct);
+                if (body == null || body.Bytes.Length > 65536) return;
+                try
+                {
+                    using var data = JsonDocument.Parse(body.Bytes);
+                    if (!await WalletNftMapper.MapGiftAsync(nft, data.RootElement, url[..^5], body.Bytes.Length, media, ct)) return;
+                }
+                catch (JsonException) { return; }
+            }
+            nft.Gift = UniqueStarGiftHelper.ToTl(gift);
+        });
     }
 
     public Task<ITransactions> GetTransactions(IRequestInput input, RequestGetTransactions obj) =>
@@ -118,7 +153,7 @@ public sealed partial class WalletService
                 Nft = nft
             });
         }
-        await AttachGiftDataAsync(database, nftItems);
+        await AttachGiftDataAsync(database, nftItems, new GiftMedia(giftIssuer.Origin, wallet.Owner, webFiles, webRegistrar, webSigner));
         var chats = channels.Count == 0 ? [] : await chatConverter.GetChannelListAsync(input, channels.ToList());
         return new TTransactions
         {
