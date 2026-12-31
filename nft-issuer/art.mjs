@@ -25,10 +25,11 @@ function palette(seed, values) {
 
 function modelAsset(id, values) {
   const model = attrsFor(values).get('model');
-  const candidates = [model?.documentId, id].filter(value => value !== undefined && value !== null)
-    .map(value => `/art/${String(value)}.png`);
-  const path = candidates.find(existsSync);
-  return path ? readFileSync(path) : null;
+  // The art volume may contain unrelated legacy previews. Never infer an asset from giftId;
+  // only a file explicitly keyed by the selected model document is trusted.
+  if (!model?.documentId) return null;
+  const path = `/art/${String(model.documentId)}.png`;
+  return existsSync(path) ? readFileSync(path) : null;
 }
 
 function svgFor(seed, values, collection) {
