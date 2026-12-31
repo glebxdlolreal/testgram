@@ -46,8 +46,8 @@ async function broadcast({ key, recipient, message, result, confirmed }) {
   const boc = await sign(key, recipient, message);
   console.log(JSON.stringify({ ...result, messageHash: Cell.fromBase64(boc).hash().toString('hex') }));
   await rpc('sendBoc', { boc });
-  for (let attempt = 0; attempt < 12; attempt++) {
-    await delay(3500);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await delay(2000);
     const done = await confirmed();
     if (done) return done;
   }

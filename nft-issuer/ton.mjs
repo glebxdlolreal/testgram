@@ -36,10 +36,16 @@ export async function account(address, code) {
 }
 
 export async function verify(series, item, num) {
-  const state = await account(series.address, series.init.code);
-  if (state.state !== 'active') return null;
-  if (!Cell.fromBase64(state.data).equals(series.init.data)) throw Error('Collection data mismatch');
-  if (!item) return { tx: state.last_transaction_id.hash };
+  if (!item) {
+    const state = await account(series.address, series.init.code);
+    if (state.state !== 'active') return null;
+    if (!Cell.fromBase64(state.data).equals(series.init.data)) throw Error('Collection data mismatch');
+    return { tx: state.last_transaction_id.hash };
+  }
+
+  // The item data contains and authenticates its collection address. Once the
+  // collection has been deployed, polling it again for every item confirmation
+  // doubles anonymous TON Center traffic and makes withdrawals hit rate limits.
   const nft = await account(item.address, item.code);
   if (nft.state !== 'active') return null;
   const data = Cell.fromBase64(nft.data).beginParse();
