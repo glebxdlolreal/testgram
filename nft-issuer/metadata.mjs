@@ -85,8 +85,8 @@ export async function publishMetadata(config, series, giftId, num, catalogTitle,
   const image = url + '.webp';
   const address = testAddress(target.address, config.network);
   mkdirSync(dir, { recursive: true });
-  const { webp, animation } = await renderGift(giftId, num || 'collection', giftAttributes);
-  const tgs = gzipSync(animation);
+  const { webp, animation } = await renderGift(giftId, num || 'collection', giftAttributes,
+    { artRoot: config.artRoot });
   const json = existsSync(path + '.json') ? readFileSync(path + '.json') : Buffer.from(JSON.stringify({
     name: num ? title + ' #' + num : title,
     description: num ? descriptionFor(title, giftAttributes, provenance) : `${title} collectible gift collection from Testgram.`,
@@ -108,7 +108,7 @@ export async function publishMetadata(config, series, giftId, num, catalogTitle,
         !Buffer.from(await response.arrayBuffer()).equals(data)) throw Error('Publication failed: ' + url + ext);
   }
   await Promise.all([put('.webp', webp, 'image/webp'), ...(num ? [
-    put('.lottie.json', animation, 'application/json'), put('.tgs', tgs, 'application/x-tgsticker')
+    put('.lottie.json', animation, 'application/json'), put('.tgs', gzipSync(animation), 'application/x-tgsticker')
   ] : [])]);
   await put('.json', json, 'application/json');
 }
