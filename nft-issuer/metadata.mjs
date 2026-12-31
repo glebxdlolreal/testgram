@@ -42,6 +42,24 @@ function attributesFor(values) {
     .map(([type, trait_type]) => ({ trait_type, value: names.get(type) }));
 }
 
+function descriptionFor(title, values, provenance) {
+  const attrs = new Map(values.map(a => [a.type, a.name]).filter(([, value]) => value?.trim()));
+  const model = attrs.get('model') || title;
+  const backdrop = attrs.get('backdrop') || 'a custom';
+  const symbol = attrs.get('pattern') || 'matching';
+  let text = `An exclusive ${title} with the appearance ${model} on a ${backdrop} background with ${symbol} icons.`;
+  const details = originalDetails(provenance);
+  if (details) {
+    const sender = details.sender_name || 'a hidden sender';
+    const recipient = details.recipient_name || 'the recipient';
+    const date = details.date || 'an unknown date';
+    text += ` Gifted by ${sender} to ${recipient} on ${date}`;
+    if (details.message) text += ` with the comment “${details.message}”`;
+    text += '.';
+  }
+  return text;
+}
+
 function originalDetails(p) {
   if (!p || p.originalDetailsDropped) return undefined;
   const details = {};
@@ -53,7 +71,7 @@ function originalDetails(p) {
   if (p.recipientTelegramId > 0) details.recipient_telegram_id = p.recipientTelegramId;
   if (p.date > 0) details.date = new Date(p.date * 1000).toISOString().slice(0, 10);
   if (p.messageText?.trim()) details.message = p.messageText;
-  return details;
+  return Object.keys(details).length === 0 ? undefined : details;
 }
 
 export async function publishMetadata(config, series, giftId, num, catalogTitle, provenance, giftAttributes = []) {
@@ -67,22 +85,20 @@ export async function publishMetadata(config, series, giftId, num, catalogTitle,
   const image = url + '.webp';
   const address = testAddress(target.address, config.network);
   mkdirSync(dir, { recursive: true });
-  const { webp, animation } = await renderGift(giftId, num || 'collection');
+  const { webp, animation } = await renderGift(giftId, num || 'collection', giftAttributes);
   const tgs = gzipSync(animation);
   const json = existsSync(path + '.json') ? readFileSync(path + '.json') : Buffer.from(JSON.stringify({
     name: num ? title + ' #' + num : title,
-    description: num ? `An exclusive ${title} collectible from Testgram.` : `${title} collectible gift collection from Testgram.`,
-    image, image_size: webp.length, external_link: config.externalLink,
+    description: num ? descriptionFor(title, giftAttributes, provenance) : `${title} collectible gift collection from Testgram.`,
+    image,
     ...(num ? {
-      gift_address: address, image_small: image, image_small_size: webp.length,
-      content_url: target.uri, lottie: url + '.lottie.json', lottie_tgs: url + '.tgs', lottie_tgs_size: tgs.length,
+      lottie: url + '.lottie.json',
       attributes: attributesFor(giftAttributes), original_details: originalDetails(provenance)
-    } : { collection_address: address })
+    } : {})
   }, null, 2));
   // A retry must reuse the first published snapshot even if a user has changed their display name.
   const doc = validateMetadata(json, true, image);
-  if (num ? doc.gift_address !== address || doc.content_url !== target.uri || doc.image_small !== image ||
-      doc.lottie !== url + '.lottie.json' || doc.lottie_tgs !== url + '.tgs' : doc.collection_address !== address)
+  if (num ? doc.lottie !== url + '.lottie.json' : false)
     throw Error('Metadata conflict: identity mismatch');
 
   async function put(ext, data, mime) {

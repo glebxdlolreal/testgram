@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import { Address } from '@ton/core';
-import { collection, testAddress } from './contracts.mjs';
+import { collection } from './contracts.mjs';
 import { publishMetadata } from './metadata.mjs';
 
 test('public gift site: immutable media, provenance, published address and strict routes', async t => {
@@ -44,8 +44,9 @@ test('public gift site: immutable media, provenance, published address and stric
   await put(null);
   await Promise.all([put('42', props), put('42', props)]);
   const doc = await read('42');
-  assert.equal(doc.gift_address, testAddress(series.item('42').address));
   assert.equal(doc.image, giftBase + '/Blue-Star-42.webp');
+  assert.equal(doc.lottie, giftBase + '/Blue-Star-42.lottie.json');
+  assert.deepEqual(Object.keys(doc).sort(), ['attributes', 'description', 'image', 'lottie', 'name', 'original_details']);
   assert.deepEqual(doc.original_details, { sender_name: 'Kim', sender_telegram_id: 17, recipient_name: '星',
     recipient_telegram_id: 21, date: '2025-05-31', message: props.messageText });
   assert.deepEqual(doc.attributes.map(a => [a.trait_type, a.value]), [['Model','Sky'],['Backdrop','Mint'],['Symbol','Dots']]);
@@ -53,7 +54,10 @@ test('public gift site: immutable media, provenance, published address and stric
   assert.match(webp.headers.get('cache-control'), /immutable/);
   assert.equal(Buffer.from(await webp.arrayBuffer()).toString('ascii', 8, 12), 'WEBP');
   const animation = Buffer.from(await (await get(doc.lottie)).arrayBuffer());
-  assert.deepEqual(gunzipSync(await (await get(doc.lottie_tgs)).arrayBuffer()), animation);
+  assert.deepEqual(gunzipSync(await (await get(giftBase + '/Blue-Star-42.tgs')).arrayBuffer()), animation);
+  assert.equal(JSON.parse(animation).fr, 60);
+  assert.equal(JSON.parse(animation).op, 180);
+  assert.equal(JSON.parse(animation).layers.length, 4);
   assert.equal(JSON.parse(animation).layers[0].ks.p.a, 1);
   for (const ext of ['png','jpg','svg','mp4','gif','.json','%2ejson'])
     assert.equal((await get(giftBase + '/Blue-Star-42.' + ext)).status, 404);
@@ -66,7 +70,7 @@ test('public gift site: immutable media, provenance, published address and stric
   await put('45');
   assert.equal((await read('45')).original_details, undefined);
   const file = root + '/gifts/Blue-Star-42.json';
-  writeFileSync(file, JSON.stringify({ ...doc, gift_address: 'wrong' }));
+  writeFileSync(file, JSON.stringify({ ...doc, lottie: 'https://other.invalid/wrong.json' }));
   await assert.rejects(put('42', props), /identity mismatch/);
-  assert.equal(JSON.parse(readFileSync(file)).gift_address, 'wrong');
+  assert.equal(JSON.parse(readFileSync(file)).lottie, 'https://other.invalid/wrong.json');
 });

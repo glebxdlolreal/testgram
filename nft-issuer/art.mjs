@@ -1,49 +1,81 @@
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 
+const rgba = value => {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n <= 0xffffff ? n.toString(16).padStart(6, '0') : null;
+};
+const colour = (value, fallback) => rgba(value) || fallback;
 const fixed = k => ({ a: 0, k });
-const palettes = [
-  ['23376b', '528aff', 'a4e8ff', 'ffcf60'],
-  ['522e75', 'ac67ed', 'f09cff', 'ffe58c'],
-  ['124858', '17b9b3', '72f8d9', 'ffbd66'],
-  ['722f56', 'f4678b', 'ffb7b0', 'fff39c']
-];
 
-// Both renderers use the same rounded rectangles, in painter's order.
-export async function renderGift(id, num) {
-  const seed = createHash('sha256').update(id + ':' + num).digest();
-  const [bg, box, lid, ribbon] = palettes[seed[0] % palettes.length];
-  const background = [[256, 256, 512, 512, 0, bg]];
-  for (let i = 1; i < 31; i += 3) {
-    const size = 5 + seed[i] % 14;
-    background.push([24 + seed[i+1] * 1.8, 24 + seed[i+2] * 1.8, size, size, size / 2, lid]);
-  }
-  const band = 40 + seed[31] % 28;
-  const gift = [
-    [256, 303, 264, 192, 26, box], [256, 303, band, 192, 0, ribbon],
-    [256, 240, 264, 22, 0, bg], [202, 163, 110, 82, 41, ribbon],
-    [310, 163, 110, 82, 41, ribbon], [202, 163, 64, 38, 19, bg],
-    [310, 163, 64, 38, 19, bg], [256, 175, 54, 62, 22, ribbon],
-    [256, 213, 300, 66, 16, lid], [256, 213, band, 66, 0, ribbon]
-  ];
-  const svg = [...background, ...gift].map(([x,y,w,h,r,c]) =>
-    `<rect x="${x-w/2}" y="${y-h/2}" width="${w}" height="${h}" rx="${r}" fill="#${c}"/>`).join('');
-  const webp = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">${svg}</svg>`))
-    .webp({ quality: 90 }).toBuffer();
-  function layer(ind, nm, rects, position) {
-    return { ind, nm, ty: 4, ip: 0, op: 60, st: 0, sr: 1, ddd: 0, ao: 0,
-      ks: { o: fixed(100), r: fixed(0), p: position, a: fixed([0,0,0]), s: fixed([100,100,100]) },
-      shapes: rects.toReversed().map(([x,y,w,h,r,c]) => ({ ty: 'gr', it: [
-        { ty: 'rc', d: 1, s: fixed([w,h]), p: fixed([x,y]), r: fixed(r) },
-        { ty: 'fl', c: fixed([...Buffer.from(c, 'hex')].map(v => v / 255).concat(1)), o: fixed(100), r: 1 },
-        { ty: 'tr', p: fixed([0,0]), a: fixed([0,0]), s: fixed([100,100]), r: fixed(0), o: fixed(100) }
-      ] })) };
-  }
-  const frame = (t, y) => ({ t, s: [0,y,0], i: { x: [0.6], y: [1] }, o: { x: [0.4], y: [0] } });
-  const animation = Buffer.from(JSON.stringify({
-    v: '5.7.0', fr: 30, ip: 0, op: 60, w: 512, h: 512, ddd: 0, assets: [],
-    layers: [layer(1, 'Gift', gift, { a: 1, k: [frame(0, 0), frame(30, -28), frame(60, 0)] }),
-      layer(2, 'Backdrop', background, fixed([0,0,0]))]
-  }));
-  return { webp, animation };
+function attrsFor(values = []) {
+  return new Map(values.filter(a => a && typeof a.type === 'string').map(a => [a.type, a]));
+}
+
+function palette(seed, values) {
+  const backdrop = attrsFor(values).get('backdrop') || {};
+  return {
+    center: colour(backdrop.centerColor, ['245f9b', '6f4b9a', '238b80', 'b34b72'][seed[0] % 4]),
+    edge: colour(backdrop.edgeColor, ['12335e', '3c245e', '12554d', '6e264e'][seed[1] % 4]),
+    pattern: colour(backdrop.patternColor, 'ffffff'),
+    text: colour(backdrop.textColor, 'ffffff')
+  };
+}
+
+function svgFor(seed, values, collection) {
+  const attrs = attrsFor(values);
+  const colors = palette(seed, values);
+  const model = attrs.get('model')?.name || 'Gift';
+  const symbol = attrs.get('pattern')?.name || 'Symbol';
+  const modelHash = createHash('sha256').update(model).digest();
+  const iconCount = 8 + (modelHash[0] % 5);
+  const icons = Array.from({ length: iconCount }, (_, i) => {
+    const x = 42 + ((seed[(i * 3 + 2) % seed.length] * 1.7) % 428);
+    const y = 42 + ((seed[(i * 3 + 3) % seed.length] * 1.7) % 428);
+    const r = 7 + (seed[(i * 3 + 4) % seed.length] % 12);
+    return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})" opacity=".28"><circle r="${r}" fill="#${colors.pattern}"/><path d="M0 ${-r * .6}L${r * .6} 0L0 ${r * .6}L${-r * .6} 0Z" fill="#${colors.text}"/></g>`;
+  }).join('');
+  const body = collection
+    ? `<path d="M170 300h172v112H170z" fill="#${colors.edge}"/><path d="M153 290h206v34H153z" fill="#${colors.text}" opacity=".85"/><path d="M239 290h34v122h-34z" fill="#${colors.text}" opacity=".72"/><path d="M176 270c0-37 34-61 65-20 31-41 65-17 65 20v20H176z" fill="#${colors.center}"/><path d="M256 250v162" stroke="#${colors.text}" stroke-width="8" opacity=".55"/>`
+    : `<path d="M166 291h180v126H166c-10 0-18-8-18-18V309c0-10 8-18 18-18Z" fill="#${colors.edge}"/><path d="M148 282h216v35H148z" fill="#${colors.text}" opacity=".9"/><path d="M239 282h34v135h-34z" fill="#${colors.text}" opacity=".75"/><path d="M177 261c0-39 35-64 79-19 44-45 79-20 79 19v21H177z" fill="#${colors.center}"/><circle cx="256" cy="247" r="20" fill="#${colors.text}" opacity=".7"/><path d="M256 228v189" stroke="#${colors.text}" stroke-width="7" opacity=".48"/>`;
+  const label = collection ? '' : `<text x="256" y="470" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#${colors.text}" opacity=".8">${String(symbol).replace(/[<&>]/g, '')}</text>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#${colors.center}"/><stop offset="1" stop-color="#${colors.edge}"/></linearGradient></defs><rect width="512" height="512" rx="72" fill="url(#bg)"/>${icons}${body}${label}</svg>`;
+}
+
+function shapeLayer(ind, nm, shapes, position = [0, 0, 0], opacity = 100) {
+  return { ind, nm, ty: 4, ip: 0, op: 180, st: 0, sr: 1, ddd: 0, ao: 0,
+    ks: { o: fixed(opacity), r: fixed(0), p: fixed(position), a: fixed([0, 0, 0]), s: fixed([100, 100, 100]) },
+    shapes };
+}
+
+function fillRect(x, y, w, h, color, radius = 0) {
+  return { ty: 'gr', it: [
+    { ty: 'rc', d: 1, s: fixed([w, h]), p: fixed([x, y]), r: fixed(radius) },
+    { ty: 'fl', c: fixed([...Buffer.from(color, 'hex')].map(v => v / 255).concat(1)), o: fixed(100), r: 1 },
+    { ty: 'tr', p: fixed([0, 0]), a: fixed([0, 0]), s: fixed([100, 100]), r: fixed(0), o: fixed(100) }
+  ] };
+}
+
+function animationFor(seed, values, collection) {
+  const colors = palette(seed, values);
+  const gift = [fillRect(166, 354, 180, 126, colors.edge, 18), fillRect(148, 299, 216, 35, colors.text),
+    fillRect(239, 350, 34, 135, colors.text), fillRect(177, 272, 158, 42, colors.center, 20)];
+  const pattern = Array.from({ length: 7 }, (_, i) => fillRect(
+    48 + seed[(i * 2 + 4) % seed.length] % 416, 48 + seed[(i * 2 + 5) % seed.length] % 300,
+    18 + seed[(i + 8) % seed.length] % 20, 18 + seed[(i + 9) % seed.length] % 20, colors.pattern, 9));
+  const layers = [shapeLayer(1, 'Gift', gift), shapeLayer(2, 'Pattern', pattern, [0, 0, 0], 85),
+    shapeLayer(3, 'Color Icon', [fillRect(236, 227, 40, 40, colors.text, 20)], [0, 0, 0], 75),
+    shapeLayer(4, 'Background', [fillRect(256, 256, 512, 512, colors.center, 72)])];
+  if (!collection) layers[0].ks.p = { a: 1, k: [
+    { t: 0, s: [0, 10, 0], i: { x: [0.6], y: [1] }, o: { x: [0.4], y: [0] } },
+    { t: 90, s: [0, -8, 0] }, { t: 180, s: [0, 10, 0] }
+  ] };
+  return Buffer.from(JSON.stringify({ v: '5.5.2', fr: 60, ip: 0, op: 180, w: 512, h: 512, ddd: 0, assets: [], layers }));
+}
+
+// Both outputs are derived from the selected backdrop and attribute identity. TGS is gzip of this JSON.
+export async function renderGift(id, num, values = []) {
+  const seed = createHash('sha256').update(JSON.stringify([String(id), String(num), values])).digest();
+  const webp = await sharp(Buffer.from(svgFor(seed, values, num === 'collection'))).webp({ quality: 92, effort: 6 }).toBuffer();
+  return { webp, animation: animationFor(seed, values, num === 'collection') };
 }

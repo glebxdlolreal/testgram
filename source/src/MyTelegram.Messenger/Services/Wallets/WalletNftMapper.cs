@@ -36,7 +36,7 @@ internal static class WalletNftMapper
         {
             item.Name = Text(content, "name");
             item.Description = Text(content, "description");
-            item.Image = ToDocument(content, ["image", "image_url"], ["image_mime_type", "mime_type"], "image/png");
+            item.Image = ToDocument(content, ["image", "image_url"], ["image_mime_type", "mime_type"], "image/webp");
             item.ImageSmall = ToDocument(content, ["image_small", "image_small_url", "preview_url"],
                 ["image_small_mime_type", "preview_mime_type"], "image/jpeg");
             item.ContentUrl = ToDocument(content, ["content_url", "uri"], ["content_mime_type"], "application/json");
@@ -58,9 +58,12 @@ internal static class WalletNftMapper
     internal static async Task<bool> MapGiftAsync(TNftItem item, JsonElement content, string path, int size,
         WalletService.GiftMedia media, CancellationToken ct)
     {
-        if (Text(content, "gift_address") != item.Address || Text(content, "content_url") != path + ".json" ||
-            Text(content, "image") != path + ".webp" || Text(content, "image_small") != path + ".webp" ||
-            Text(content, "lottie_tgs") != path + ".tgs" || Text(content, "lottie") != path + ".lottie.json")
+        // Fragment metadata intentionally contains no chain address or proxy-only URLs. The address
+        // and URI are verified by WalletChain against Mongo and the signed TON item before this method.
+        if (Text(content, "gift_address") is { } declaredAddress && declaredAddress != item.Address ||
+            Text(content, "content_url") is { } declaredContent && declaredContent != path + ".json" ||
+            Text(content, "image") != path + ".webp" ||
+            Text(content, "lottie") != path + ".lottie.json")
             return false;
 
         MapContent(item, content);
@@ -73,8 +76,8 @@ internal static class WalletNftMapper
                 MimeType = mime, Attributes = [] };
         }
         item.ContentUrl = await Register(".json", "application/json", size);
-        item.Image = item.ImageSmall = await Register(".webp", "image/webp", item.Image!.Size);
-        item.Lottie = await Register(".tgs", "application/x-tgsticker", item.Lottie!.Size);
+        item.Image = item.ImageSmall = await Register(".webp", "image/webp", item.Image?.Size ?? 0);
+        item.Lottie = await Register(".tgs", "application/x-tgsticker", item.Lottie?.Size ?? 0);
         return true;
     }
 

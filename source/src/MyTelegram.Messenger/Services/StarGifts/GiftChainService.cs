@@ -75,7 +75,16 @@ public sealed class GiftChainService(IMongoDatabase database, WalletRegistry wal
                 gift.Date, gift.MessageText, gift.NameHidden
             };
         }
-        var attributes = gift.Attributes.Select(a => new { type = a.Type, name = a.Name }).ToArray();
+        var attributes = gift.Attributes.Select(a => new {
+            type = a.Type,
+            name = a.Name,
+            documentId = a.DocumentId,
+            backdropId = a.BackdropId,
+            centerColor = a.CenterColor,
+            edgeColor = a.EdgeColor,
+            patternColor = a.PatternColor,
+            textColor = a.TextColor
+        }).ToArray();
         return await issuer.Call(action, new { giftId = gift.GiftId.ToString(), num = gift.Num.ToString(),
             operation = job.Operation.ToString(), job.Wallet, gift.Title, gift.Slug, provenance, attributes });
     }
