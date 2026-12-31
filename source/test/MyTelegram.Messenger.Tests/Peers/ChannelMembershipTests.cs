@@ -53,7 +53,8 @@ public class ChannelMembershipTests
             It.IsAny<CancellationToken>()), Times.Once);
 
         var other = Mock.Of<IChannelMemberReadModel>(m => m.ChannelId == 10 && m.UserId == 8 && m.Left);
-        var result = converter.ToChannelParticipant(viewer, models[0], null, other, joined, new TUser { Id = 8 });
+        var result = await converter.ToChannelParticipantAsync(viewer, models[0], null, other, joined,
+            new TUser { Id = 8 });
         result.Participant.ShouldBeOfType<TChannelParticipantLeft>();
         result.ShouldBeOfType<Schema.Channels.TChannelParticipant>()
             .Chats.Single().ShouldBeOfType<TChannel>().Left.ShouldBeFalse();

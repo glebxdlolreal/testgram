@@ -64,6 +64,7 @@ internal sealed class GetFullChatHandler(
                 CancellationToken.None);
             var photoReadModel = await photoAppService.GetAsync(channel.PhotoId);
             var chatFull = chatConverterService.ToChannelFull(input, channel, photoReadModel, channelFull, channelMember, peerNotifySettings, null);
+            await chatConverterService.ApplyChannelDecorationsAsync(input, chatFull.Chats);
             await groupBotCommands.ApplyAsync(input, channel, channelMember, chatFull);
 
             var activeCall = await GroupCallStateHelper.FindActivePeerCallAsync(

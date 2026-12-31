@@ -149,7 +149,7 @@ internal sealed class GetParticipantsHandler(
 
         var users = await userConverterService.GetUserListAsync(input, userIds, false, false);
         var photoReadModel = await photoAppService.GetAsync(channelReadModel.PhotoId);
-        var result = chatConverterService.ToChannelParticipants(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft);
+        var result = await chatConverterService.ToChannelParticipantsAsync(input, channelReadModel, photoReadModel, participantCount, channelMemberReadModels, users, input.DeviceType, forceNotLeft);
         return WithHash(result, obj.Hash);
     }
 

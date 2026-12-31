@@ -12,7 +12,7 @@ public sealed partial class WalletService(WalletRegistry registry, WalletEngine 
     IAccessHashHelper2 hashes, IFromMessagePeerResolver resolver, IUserConverterService converter,
     IObjectMessageSender sender, IAppConfigHelper config, IIdGenerator idsGenerator,
     IQueryProcessor queries, ICommandBus commands, ILogger<WalletService> logger, Push.ApnsVerification verification,
-    WaltLedger walt, MongoDB.Driver.IMongoDatabase database) : ITransientDependency
+    WaltLedger walt, MongoDB.Driver.IMongoDatabase database, IChatConverterService chatConverter) : ITransientDependency
 {
     private static int Now => (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     private static string Token() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

@@ -14,7 +14,12 @@ internal sealed class SearchConverterService(
             output.ContactList,
             output.PrivacyList);
 
-        return BuildFound(request, output, users);
+        var myChannels = chatConverterService.ToChannelList(request, output.MyChannelList, output.PhotoList,
+            output.ChannelMemberList);
+        var myChannelIdSet = output.MyChannelList.Select(c => c.ChannelId).ToHashSet();
+        var otherChannels = chatConverterService.ToChannelList(request,
+            output.ChannelList.Where(c => !myChannelIdSet.Contains(c.ChannelId)).ToList(), output.PhotoList, [], null);
+        return BuildFound(output, users, myChannels, otherChannels);
     }
 
     public async Task<IFound> ToFoundAsync(IRequestWithAccessHashKeyId request, SearchContactOutput output)
@@ -31,32 +36,21 @@ internal sealed class SearchConverterService(
             await userConverterService.ApplyStatusReciprocityAsync(request.UserId, users, output.ContactList);
         }
 
-        return BuildFound(request, output, users);
+        var myChannels = await chatConverterService.ToChannelListResponseAsync(
+            request, output.MyChannelList, output.PhotoList, output.ChannelMemberList);
+        var myChannelIdSet = output.MyChannelList.Select(c => c.ChannelId).ToHashSet();
+        var otherChannels = await chatConverterService.ToChannelListResponseAsync(
+            request, output.ChannelList.Where(c => !myChannelIdSet.Contains(c.ChannelId)).ToList(),
+            output.PhotoList, [], null);
+        return BuildFound(output, users, myChannels, otherChannels);
     }
 
     private IFound BuildFound(
-        IRequestWithAccessHashKeyId request,
         SearchContactOutput output,
-        List<TUser> users)
+        List<TUser> users,
+        List<IChat> myChannels,
+        List<IChat> otherChannels)
     {
-        var myChannels = chatConverterService.ToChannelList(
-            request,
-            output.MyChannelList,
-            output.PhotoList,
-            output.ChannelMemberList);
-
-        var myChannelIdSet = output.MyChannelList.Select(c => c.ChannelId).ToHashSet();
-        var filteredOtherChannels = output.ChannelList
-            .Where(c => !myChannelIdSet.Contains(c.ChannelId))
-            .ToList();
-
-        var otherChannels = chatConverterService.ToChannelList(
-            request,
-            filteredOtherChannels,
-            output.PhotoList,
-            [],
-            null);
-
         var chatsById = new Dictionary<long, IChat>();
         foreach (var ch in myChannels)
         {
@@ -102,13 +96,13 @@ internal sealed class SearchConverterService(
             }
         }
 
-        foreach (var ch in filteredOtherChannels)
+        foreach (var ch in otherChannels)
         {
-            if (chatsById.ContainsKey(ch.ChannelId) &&
-                !myResultKeys.Contains((PeerType.Channel, ch.ChannelId)) &&
-                globalResultKeys.Add((PeerType.Channel, ch.ChannelId)))
+            if (chatsById.ContainsKey(ch.Id) &&
+                !myResultKeys.Contains((PeerType.Channel, ch.Id)) &&
+                globalResultKeys.Add((PeerType.Channel, ch.Id)))
             {
-                globalResults.Add(new TPeerChannel { ChannelId = ch.ChannelId });
+                globalResults.Add(new TPeerChannel { ChannelId = ch.Id });
             }
         }
 

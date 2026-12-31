@@ -60,8 +60,7 @@ internal sealed class GetFullUserHandler(IPeerHelper peerHelper, IQueryProcessor
         if (userFull is Schema.TUserFull qrProfile)
         {
             qrProfile.ShareTheme = await ShareThemeStore.ReadAsync(mongoDatabase, targetUserId, false);
-            if (targetUserId == input.UserId)
-                qrProfile.WalletCard = await wallets.GetCardAsync(targetUserId);
+            qrProfile.WalletCard = await wallets.GetCardAsync(targetUserId);
         }
         userFull.Settings = peerSettingsResult.Settings;
         userFull.NotifySettings = peerNotifySettings;

@@ -103,7 +103,7 @@ internal sealed class SearchGlobalHandler(
             MaxDate = obj.MaxDate,
             OffsetRate = obj.OffsetRate
         });
-        return getHistoryConverterService.ToMessages(input, getMessageOutput);
+        return await getHistoryConverterService.ToMessagesResponseAsync(input, getMessageOutput);
     }
 
     private static int NormalizeLimit(int limit)

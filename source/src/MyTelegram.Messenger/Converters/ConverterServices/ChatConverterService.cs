@@ -32,7 +32,8 @@ public class ChatConverterService(
     ILayeredService<IChatBannedRightsConverter> chatBannedRightsLayeredService,
     IBotVerificationCache botVerificationCache,
     IChannelBoostLevelCache channelBoostLevelCache,
-    IMongoDatabase mongoDatabase)
+    IMongoDatabase mongoDatabase,
+    ILogger<ChatConverterService> logger)
     : IChatConverterService, ITransientDependency
 {
     private readonly IMongoCollection<StoryDocument> _storyCollection =
@@ -67,9 +68,8 @@ public class ChatConverterService(
         await botVerificationCache.EnsureFreshAsync();
         await channelBoostLevelCache.EnsureFreshAsync();
 
-        var chat = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberIsLeft);
-        await ApplyNewsAsync(mongoDatabase, request.UserId, [chat]);
-        return chat;
+        return await ToChannelResponseAsync(request, channelReadModel, photoReadModel, channelMemberReadModel,
+            channelMemberIsLeft);
     }
 
     public async Task<List<IChat>> GetChannelListAsync(IRequestWithAccessHashKeyId request,
@@ -89,21 +89,72 @@ public class ChatConverterService(
         await botVerificationCache.EnsureFreshAsync();
         await channelBoostLevelCache.EnsureFreshAsync();
 
-        var chats = ToChannelList(request, channelReadModels, photoReadModels, channelMemberReadModels);
-        await ApplyNewsAsync(mongoDatabase, request.UserId, chats);
+        return await ToChannelListResponseAsync(request, channelReadModels, photoReadModels, channelMemberReadModels);
+    }
+
+    public async Task<IChat> ToChannelResponseAsync(IRequestWithAccessHashKeyId request,
+        IChannelReadModel channelReadModel, IPhotoReadModel? photoReadModel,
+        IChannelMemberReadModel? channelMemberReadModel, bool? channelMemberIsLeft)
+    {
+        var chat = ToChannelCore(request, channelReadModel, photoReadModel, channelMemberReadModel,
+            channelMemberIsLeft);
+        await ApplyChannelDecorationsAsync(request, [chat]);
+        return chat;
+    }
+
+    public async Task<List<IChat>> ToChannelListResponseAsync(IRequestWithAccessHashKeyId request,
+        IReadOnlyCollection<IChannelReadModel> channelReadModels, IReadOnlyCollection<IPhotoReadModel> photoReadModels,
+        IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels,
+        IReadOnlyCollection<long>? joinedChannelIds = null)
+    {
+        var chats = ToChannelList(request, channelReadModels, photoReadModels, channelMemberReadModels,
+            joinedChannelIds);
+        await ApplyChannelDecorationsAsync(request, chats);
         return chats;
     }
 
-    internal static async Task ApplyNewsAsync(IMongoDatabase db, long userId, IEnumerable<IChat> chats)
+    public async Task ApplyChannelDecorationsAsync(IRequestWithAccessHashKeyId request, IEnumerable<IChat> chats)
     {
         var channels = chats.OfType<TChannel>().ToArray();
         if (channels.Length == 0) return;
-        var rows = await db.GetCollection<BsonDocument>("user_channel_news")
-            .Find(Builders<BsonDocument>.Filter.In("_id", channels.Select(c => $"{userId}:{c.Id}")) &
+
+        var newsRows = await mongoDatabase.GetCollection<BsonDocument>("user_channel_news")
+            .Find(Builders<BsonDocument>.Filter.In("_id", channels.Select(c => $"{request.UserId}:{c.Id}")) &
                   Builders<BsonDocument>.Filter.Eq("in_news", true))
             .Project(Builders<BsonDocument>.Projection.Include("channel_id")).ToListAsync();
-        var enabled = rows.Select(r => r["channel_id"].ToInt64()).ToHashSet();
-        foreach (var channel in channels) channel.InNews = enabled.Contains(channel.Id);
+        var enabledInNews = newsRows.Select(row => row["channel_id"].ToInt64()).ToHashSet();
+        var pinnedByChannel = new Dictionary<long, int>();
+        try
+        {
+            var pinnedRows = await mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel")
+                .Find(Builders<BsonDocument>.Filter.In("OwnerPeerId", channels.Select(c => c.Id)) &
+                      Builders<BsonDocument>.Filter.Eq("Pinned", true))
+                .SortByDescending(message => message["MessageId"])
+                .Project(Builders<BsonDocument>.Projection.Include("OwnerPeerId").Include("MessageId"))
+                .ToListAsync();
+            foreach (var row in pinnedRows)
+            {
+                pinnedByChannel.TryAdd(row["OwnerPeerId"].ToInt64(), row["MessageId"].ToInt32());
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to load pinned message ids for channel response");
+        }
+
+        ApplyChannelDecorations(channels, enabledInNews, pinnedByChannel);
+    }
+
+    internal static void ApplyChannelDecorations(IEnumerable<TChannel> channels,
+        IReadOnlySet<long> enabledInNews, IReadOnlyDictionary<long, int> pinnedByChannel)
+    {
+        foreach (var channel in channels)
+        {
+            channel.InNews = enabledInNews.Contains(channel.Id);
+            channel.PinnedMsgId = pinnedByChannel.TryGetValue(channel.Id, out var pinnedMessageId)
+                ? pinnedMessageId
+                : null;
+        }
     }
 
     public async Task<IChatFull> GetChannelFullAsync(IRequestWithAccessHashKeyId request, long channelId,
@@ -122,7 +173,7 @@ public class ChatConverterService(
             peerNotifySettingsReadModel, chatInviteReadModel);
     }
 
-    public Schema.Channels.IChannelParticipant ToChannelParticipant(
+    public async Task<Schema.Channels.IChannelParticipant> ToChannelParticipantAsync(
         IRequestWithAccessHashKeyId request,
         IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
@@ -132,7 +183,7 @@ public class ChatConverterService(
     )
     {
         var participant = ToChannelParticipantCore(request, channelReadModel, channelMemberReadModel);
-        var channel = ToChannel(request, channelReadModel, photoReadModel, viewerMembership, null);
+        var channel = await ToChannelResponseAsync(request, channelReadModel, photoReadModel, viewerMembership, null);
         return new TChannelParticipant
         {
             Chats = new TVector<IChat>(channel),
@@ -169,7 +220,7 @@ public class ChatConverterService(
         return channels;
     }
 
-    public IChannelParticipants ToChannelParticipants(IRequestWithAccessHashKeyId request, IChannelReadModel channelReadModel,
+    public async Task<IChannelParticipants> ToChannelParticipantsAsync(IRequestWithAccessHashKeyId request, IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
         //IReadOnlyCollection<IChatAdminReadModel>? chatAdminReadModels,
         int participantCount,
@@ -190,7 +241,7 @@ public class ChatConverterService(
             channelMemberIsLeft = channelMemberReadModel.Left;
         }
 
-        var channel = ToChannel(
+        var channel = await ToChannelResponseAsync(
             request,
             channelReadModel,
             photoReadModel,

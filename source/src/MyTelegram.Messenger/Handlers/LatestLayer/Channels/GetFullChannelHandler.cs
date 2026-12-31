@@ -203,8 +203,7 @@ internal sealed class GetFullChannelHandler(
             }
 
             await communities.DecorateFullChannelAsync(input, chatFull);
-            await MyTelegram.Messenger.Converters.ConverterServices.ChatConverterService.ApplyNewsAsync(
-                mongoDatabase, input.UserId, chatFull.Chats);
+            await chatConverterService.ApplyChannelDecorationsAsync(input, chatFull.Chats);
             return chatFull;
     }
 

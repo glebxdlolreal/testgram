@@ -923,7 +923,8 @@ public class RevenueApiTests
             Mock.Of<ILayeredService<IChatBannedRightsConverter>>(),
             Mock.Of<IBotVerificationCache>(),
             Mock.Of<IChannelBoostLevelCache>(),
-            mongoDb.Object);
+            mongoDb.Object,
+            Mock.Of<Microsoft.Extensions.Logging.ILogger<ChatConverterService>>());
 
         var fullReadModel = new Mock<IChannelFullReadModel>(MockBehavior.Loose).Object;
         var ownerReq = Input(OwnerId);

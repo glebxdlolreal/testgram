@@ -43,7 +43,7 @@ internal sealed class GetSavedHistoryHandler(
                 Peer = monoforumPeer,
                 SavedPeerId = topicPeer
             });
-            return getHistoryConverterService.ToMessages(input, r);
+            return await getHistoryConverterService.ToMessagesResponseAsync(input, r);
         }
 
         if (obj.Peer is TInputPeerEmpty)
@@ -126,7 +126,7 @@ internal sealed class GetSavedHistoryHandler(
             extraChannels,
             hasMoreData: false);
 
-        var converted = getHistoryConverterService.ToMessages(input, output);
+        var converted = await getHistoryConverterService.ToMessagesResponseAsync(input, output);
         var (messageList, chatList, userList) = GetSavedDialogsHandler.ExtractMessages(converted);
 
         if (page.HasMore || page.TotalCount > messageList.Count)

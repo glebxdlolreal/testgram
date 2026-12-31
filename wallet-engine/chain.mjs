@@ -251,6 +251,9 @@ function transaction(tx) {
   const incoming = Boolean(tx.in_msg?.source);
   const msg = incoming ? tx.in_msg : tx.out_msgs[0];
   const peer = incoming ? msg.source : msg?.destination;
+  const typedPeer = tx.wallet_peer && typeof tx.wallet_peer === 'object' && !Array.isArray(tx.wallet_peer)
+    ? tx.wallet_peer
+    : peer ? { type: 'address', address: friendly(peer) } : { type: 'unsupported' };
   // The first non-bounceable credit to an undeployed wallet skips execution.
   // TON records an aborted compute phase even though the funds were credited.
   const firstCredit = incoming && msg.bounce === false && tx.end_status === 'uninit' &&
@@ -260,7 +263,11 @@ function transaction(tx) {
     failed: Boolean(msg?.bounced || tx.out_msgs.some(m => m.bounced) || tx.description.action?.success === false ||
       tx.description.action?.no_funds || (!firstCredit && (tx.description.aborted || tx.description.compute_ph?.success === false))),
     keyChange: tx.out_msgs.some(m => m.opcode === '0xeba19948'),
-    peer: peer ? friendly(peer) : null, deliveryHash: incoming ? undefined : msg?.hash,
+    peer: typedPeer, gasless: tx.wallet_gasless === true,
+    suspectedSpam: tx.wallet_suspected_spam === true,
+    nft: tx.wallet_nft && typeof tx.wallet_nft === 'object' && !Array.isArray(tx.wallet_nft)
+      ? tx.wallet_nft : undefined,
+    deliveryHash: incoming ? undefined : msg?.hash,
     amount: incoming ? msg.value : String(tx.out_msgs.reduce((n, m) => n + BigInt(m.value || 0), 0n)),
     ...comment(msg?.message_content)
   };

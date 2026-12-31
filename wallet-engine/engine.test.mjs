@@ -188,6 +188,15 @@ test('history uses the account-specific lt:hash, keeps delivery hashes and flags
   assert.equal(items[0].id, '123:' + hash);
   assert.equal(items[0].amount, '100000000');
   assert.equal(items[0].failed, false);
+  tx.wallet_peer = { type: 'channel', channel_id: 42, address: 'channel-wallet' };
+  tx.wallet_gasless = true;
+  tx.wallet_suspected_spam = true;
+  tx.wallet_nft = { address: 'nft-address', owner_address: 'owner-address', index: 7 };
+  const [typed] = (await history({ address, ids: ['123:' + hash] })).items;
+  assert.deepEqual(typed.peer, tx.wallet_peer);
+  assert.equal(typed.gasless, true);
+  assert.equal(typed.suspectedSpam, true);
+  assert.deepEqual(typed.nft, tx.wallet_nft);
   assert.deepEqual((await history({ address, ids: ['124:' + hash] })).items, []);
   tx.in_msg = { source: destination, value: '100000000', bounced: true };
   tx.out_msgs = [];

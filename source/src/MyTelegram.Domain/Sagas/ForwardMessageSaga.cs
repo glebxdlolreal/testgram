@@ -215,7 +215,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
         if (item.InputReplyTo is TInputReplyToMessage { ReplyToPeerId: null } origReply &&
             _state.SourceToNewMessageId.TryGetValue(origReply.ReplyToMsgId, out var newReplyToMsgId))
         {
-            mappedReplyTo = new TInputReplyToMessage { ReplyToMsgId = newReplyToMsgId, TopMsgId = _state.TopMsgId };
+            mappedReplyTo = MapReplyToMessage(origReply, newReplyToMsgId, _state.TopMsgId ?? origReply.TopMsgId);
         }
         else if (_state.TopMsgId is int topicId)
         {
@@ -312,6 +312,21 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
 
         return outMessageId;
     }
+
+    internal static TInputReplyToMessage MapReplyToMessage(TInputReplyToMessage replyTo, int replyToMsgId,
+        int? topMsgId) => new()
+    {
+        ReplyToMsgId = replyToMsgId,
+        TopMsgId = topMsgId,
+        ReplyToPeerId = replyTo.ReplyToPeerId,
+        QuoteText = replyTo.QuoteText,
+        QuoteEntities = replyTo.QuoteEntities,
+        QuoteOffset = replyTo.QuoteOffset,
+        MonoforumPeerId = replyTo.MonoforumPeerId,
+        TodoItemId = replyTo.TodoItemId,
+        PollOption = replyTo.PollOption,
+        QuoteRich = replyTo.QuoteRich
+    };
 
     private static TMessageMediaDocument WithVideoTimestamp(TMessageMediaDocument media, int videoTimestamp) =>
         new()

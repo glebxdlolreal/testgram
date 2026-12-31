@@ -29,6 +29,7 @@ internal sealed class GetDialogsHandler(
     IPeerHelper peerHelper,
     IArchiveFolderService archiveFolderService,
     IDialogConverterService dialogConverterService,
+    IChatConverterService chatConverterService,
     ITakeoutSessionResolver? takeoutSessionResolver = null, Services.Communities.CommunityService? communities = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetDialogs, MyTelegram.Schema.Messages.IDialogs>
 {
@@ -73,6 +74,13 @@ internal sealed class GetDialogsHandler(
             AllowChannels = takeout?.MessageChannels ?? false
         });
         var dialogs = dialogConverterService.ToDialogs(input, getDialogOutput);
+        var responseChats = dialogs switch
+        {
+            TDialogs all => all.Chats,
+            TDialogsSlice slice => slice.Chats,
+            _ => new TVector<IChat>()
+        };
+        await chatConverterService.ApplyChannelDecorationsAsync(input, responseChats);
 
         var isFirstPage = obj.OffsetDate == 0 &&
                           obj.OffsetId == 0 &&

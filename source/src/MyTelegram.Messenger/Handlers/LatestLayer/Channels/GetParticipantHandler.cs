@@ -56,7 +56,7 @@ internal sealed class GetParticipantHandler(
             {
                 var monoforumUser = await userConverterService.GetUserAsync(input, input.UserId, false, false);
                 var monoforumPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
-                var monoforumChannel = chatConverterService.ToChannel(input, channelReadModel, monoforumPhoto, null, true);
+                var monoforumChannel = await chatConverterService.ToChannelResponseAsync(input, channelReadModel, monoforumPhoto, null, true);
                 return new MyTelegram.Schema.Channels.TChannelParticipant
                 {
                     Chats = new TVector<IChat>(monoforumChannel),
@@ -76,7 +76,7 @@ internal sealed class GetParticipantHandler(
             {
                 var selfUser = await userConverterService.GetUserAsync(input, input.UserId, false, false);
                 var selfPhoto = await photoAppService.GetAsync(channelReadModel.PhotoId);
-                var selfChannel = chatConverterService.ToChannel(input, channelReadModel, selfPhoto, null, true);
+                var selfChannel = await chatConverterService.ToChannelResponseAsync(input, channelReadModel, selfPhoto, null, true);
                 return new MyTelegram.Schema.Channels.TChannelParticipant
                 {
                     Chats = new TVector<IChat>(selfChannel),
@@ -94,7 +94,7 @@ internal sealed class GetParticipantHandler(
         var viewerMembership = userId == input.UserId
             ? channelMemberReadModel
             : await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
-        return chatConverterService.ToChannelParticipant(input, channelReadModel, photoReadModel,
+        return await chatConverterService.ToChannelParticipantAsync(input, channelReadModel, photoReadModel,
             channelMemberReadModel!, viewerMembership, user);
     }
 }

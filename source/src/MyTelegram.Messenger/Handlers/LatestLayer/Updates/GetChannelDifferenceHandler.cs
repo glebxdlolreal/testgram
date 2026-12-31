@@ -261,6 +261,8 @@ internal sealed class GetChannelDifferenceHandler(
             var r = differenceConverterService.ToChannelDifference(
                 input, dto, isChannelMember, allUpdateList, maxPts, isFinal: isFinal);
             // A channel PTS never acknowledges the device stream.
+            if (chatConverterService != null && r is MyTelegram.Schema.Updates.TChannelDifference channelDifference)
+                await chatConverterService.ApplyChannelDecorationsAsync(input, channelDifference.Chats);
             return r;
         }
 
@@ -343,7 +345,7 @@ internal sealed class GetChannelDifferenceHandler(
             : [];
 
         var chats = history != null && chatConverterService != null
-            ? chatConverterService.ToChannelList(
+            ? await chatConverterService.ToChannelListResponseAsync(
                 input,
                 history.ChannelList,
                 history.PhotoList,

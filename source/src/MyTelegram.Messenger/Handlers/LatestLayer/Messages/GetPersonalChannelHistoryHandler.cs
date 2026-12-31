@@ -82,7 +82,7 @@ internal sealed class GetPersonalChannelHistoryHandler(
             return new TMessagesNotModified { Count = historyOutput.MessageList.Count };
         }
 
-        return getHistoryConverterService.ToMessages(input, historyOutput);
+        return await getHistoryConverterService.ToMessagesResponseAsync(input, historyOutput);
     }
 
     private static TChannelMessages EmptyChannelMessages() => new()

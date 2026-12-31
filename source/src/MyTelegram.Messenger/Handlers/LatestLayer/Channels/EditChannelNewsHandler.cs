@@ -63,7 +63,7 @@ internal sealed class EditChannelNewsHandler(
         var photoReadModel = await photoAppService.GetAsync(channelReadModel!.PhotoId);
         var channelMemberReadModel =
             await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelId, input.UserId));
-        var chat = chatConverterService.ToChannel(
+        var chat = await chatConverterService.ToChannelResponseAsync(
             input,
             channelReadModel,
             photoReadModel,

@@ -860,7 +860,8 @@ public class TakeoutApiHandlersTests
         converter.Setup(c => c.ToDialogs(It.IsAny<IRequestWithAccessHashKeyId>(), It.IsAny<GetDialogOutput>()))
             .Returns(new TDialogsSlice { Count = 5, Chats = [], Dialogs = [], Messages = [], Users = [] });
 
-        var handler = new GetDialogsHandler(dialogApp.Object, peerHelper.Object, archive.Object, converter.Object);
+        var handler = new GetDialogsHandler(dialogApp.Object, peerHelper.Object, archive.Object, converter.Object,
+            Mock.Of<IChatConverterService>());
 
         using (TakeoutContext.Enter(new TakeoutSessionScope(1, MessageUsers: true)))
         using (MessageRangeContext.Enter(new MessageRangeScope(10, 50)))

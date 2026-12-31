@@ -5,6 +5,20 @@ internal sealed class GetHistoryConverterService(IUserConverterService userConve
     IMinConstructorReducer minConstructorReducer
     ) : IGetHistoryConverterService, ITransientDependency
 {
+    public async Task<IMessages> ToMessagesResponseAsync(IRequestWithAccessHashKeyId request, GetMessageOutput output)
+    {
+        var result = ToMessages(request, output);
+        var chats = result switch
+        {
+            MyTelegram.Schema.Messages.TMessages messages => messages.Chats,
+            MyTelegram.Schema.Messages.TMessagesSlice slice => slice.Chats,
+            TChannelMessages channelMessages => channelMessages.Chats,
+            _ => new TVector<IChat>()
+        };
+        await chatConverterService.ApplyChannelDecorationsAsync(request, chats);
+        return result;
+    }
+
     public IMessages ToMessages(IRequestWithAccessHashKeyId request, GetMessageOutput output)
     {
         var messages = messageConverterService.ToMessageList(output.SelfUserId,

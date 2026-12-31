@@ -77,7 +77,7 @@ internal sealed class ResolveUsernameHandler(
                             var channelMemberReadModel = await queryProcessor.ProcessAsync(new GetChannelMemberByUserIdQuery(channelReadModel.ChannelId, input.UserId));
                             return new TResolvedPeer
                             {
-                                Chats = new TVector<IChat>(chatConverterService.ToChannel(input, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberReadModel?.Left ?? true)),
+                                Chats = new TVector<IChat>(await chatConverterService.ToChannelResponseAsync(input, channelReadModel, photoReadModel, channelMemberReadModel, channelMemberReadModel?.Left ?? true)),
                                 Peer = new TPeerChannel
                                 {
                                     ChannelId = userNameReadModel.PeerId

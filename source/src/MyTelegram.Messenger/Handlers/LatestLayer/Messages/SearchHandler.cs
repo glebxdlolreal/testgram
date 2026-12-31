@@ -200,7 +200,7 @@ internal sealed class SearchHandler(
             }
         }
 
-        return getHistoryConverterService.ToMessages(input, getMessageOutput);
+        return await getHistoryConverterService.ToMessagesResponseAsync(input, getMessageOutput);
     }
 
     private async Task<IMessages> SearchSavedMessagesAsync(
@@ -395,7 +395,7 @@ internal sealed class SearchHandler(
             extraChannels,
             hasMoreData: false);
 
-        var converted = getHistoryConverterService.ToMessages(input, output);
+        var converted = await getHistoryConverterService.ToMessagesResponseAsync(input, output);
         var (messageList, chatList, userList) = GetSavedDialogsHandler.ExtractMessages(converted);
 
         if (hasMore || totalCount > messageList.Count)

@@ -57,35 +57,23 @@ public sealed partial class WalletService
         var items = new TVector<INftItem>();
         foreach (var nft in result.EnumerateArray())
         {
-            var content = nft.GetProperty("content");
-            var item = new TNftItem
-            {
-                Address = nft.Text("address"), OwnerAddress = nft.Text("owner_address"),
-                Index = nft.GetProperty("index").ToString(), CollectionAddress = nft.Optional("collection_address"),
-                Extra = new TDataJSON { Data = content.GetRawText() }
-            };
-            if (content.ValueKind == JsonValueKind.Object)
-            {
-                item.Name = content.Optional("name");
-                item.Description = content.Optional("description");
-                if (content.TryGetProperty("attributes", out var attrs) && attrs.ValueKind == JsonValueKind.Array)
-                    item.Attributes = new TVector<INftAttribute>(attrs.EnumerateArray()
-                        .Where(a => a.ValueKind == JsonValueKind.Object && a.Optional("trait_type") != null && a.TryGetProperty("value", out _))
-                        .Select(a => new TNftAttribute { TraitType = a.Text("trait_type"), Value = a.GetProperty("value").ToString() }));
-            }
-            items.Add(item);
+            if (WalletNftMapper.ToItem(nft) is { } item) items.Add(item);
         }
-        if (items.Count > 0 && !WalletNetwork.IsMainnet)
-        {
-            var addresses = items.Cast<TNftItem>().Select(n => n.Address).ToArray();
-            var gifts = await database.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
-                .Find(g => !g.Burned && g.NftAddress != null && addresses.Contains(g.NftAddress)).ToListAsync();
-            var byAddress = gifts.ToDictionary(g => g.NftAddress!);
-            foreach (var nft in items.Cast<TNftItem>())
-                if (byAddress.TryGetValue(nft.Address, out var gift))
-                    nft.Gift = UniqueStarGiftHelper.ToTl(gift);
-        }
+        await AttachGiftDataAsync(items.Cast<TNftItem>());
         return items;
+    }
+
+    private async Task AttachGiftDataAsync(IEnumerable<TNftItem> items)
+    {
+        var nftItems = items.ToArray();
+        if (nftItems.Length == 0) return;
+        var addresses = nftItems.Select(n => n.Address).ToArray();
+        var gifts = await database.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
+            .Find(g => !g.Burned && g.NftAddress != null && addresses.Contains(g.NftAddress)).ToListAsync();
+        var byAddress = gifts.ToDictionary(g => g.NftAddress!);
+        foreach (var nft in nftItems)
+            if (byAddress.TryGetValue(nft.Address, out var gift))
+                nft.Gift = UniqueStarGiftHelper.ToTl(gift);
     }
 
     public Task<ITransactions> GetTransactions(IRequestInput input, RequestGetTransactions obj) =>
@@ -106,31 +94,34 @@ public sealed partial class WalletService
         args["address"] = wallet.Address;
         var data = await engine.Call("history", args);
         var users = new HashSet<long>();
+        var channels = new HashSet<long>();
+        var nftItems = new List<TNftItem>();
         var transactions = new TVector<IWalletTransaction>();
         foreach (var tx in data.GetProperty("items").EnumerateArray())
         {
-            var address = tx.Optional("peer");
-            IWalletTransactionPeer peer = address == null ? new TWalletTransactionPeerUnsupported() :
-                new TWalletTransactionPeerAddress { Address = address };
-            if (address != null && current.Accounts.TryGetValue(address, out var other) && other.Owner > 0)
-            {
-                users.Add(other.Owner);
-                peer = new TWalletTransactionPeerUser { UserId = other.Owner, Address = address };
-            }
+            var nft = tx.TryGetProperty("nft", out var nftJson) ? WalletNftMapper.ToItem(nftJson) : null;
+            if (nft != null) nftItems.Add(nft);
             transactions.Add(new TWalletTransaction
             {
                 Id = tx.Text("id"), TxHash = tx.Text("hash"), Date = (int)tx.Number("date"), Fee = tx.Number("fee"),
                 Amount = tx.GetProperty("incoming").GetBoolean() ? tx.Number("amount") : -tx.Number("amount"),
                 Incoming = tx.GetProperty("incoming").GetBoolean(),
-                CommentEncrypted = tx.TryGetProperty("commentEncrypted", out var encrypted) && encrypted.GetBoolean(),
-                Failed = tx.GetProperty("failed").GetBoolean(), KeyChange = tx.GetProperty("keyChange").GetBoolean(),
-                Peer = peer, Comment = tx.Optional("comment")
+                Gasless = WalletTransactionMapper.Boolean(tx, "gasless"),
+                CommentEncrypted = WalletTransactionMapper.Boolean(tx, "commentEncrypted"),
+                Failed = WalletTransactionMapper.Boolean(tx, "failed"),
+                KeyChange = WalletTransactionMapper.Boolean(tx, "keyChange"),
+                SuspectedSpam = WalletTransactionMapper.Boolean(tx, "suspectedSpam"),
+                Peer = WalletTransactionMapper.ToPeer(tx, current, users, channels),
+                Comment = tx.Optional("comment"),
+                Nft = nft
             });
         }
+        await AttachGiftDataAsync(nftItems);
+        var chats = channels.Count == 0 ? [] : await chatConverter.GetChannelListAsync(input, channels.ToList());
         return new TTransactions
         {
             Transactions = transactions, Balance = ((TWalletState)await State(wallet)).Balance,
-            NextOffset = data.Optional("next"), Chats = [],
+            NextOffset = data.Optional("next"), Chats = new TVector<IChat>(chats),
             Users = new TVector<IUser>(await converter.GetUserListAsync(input, users.ToList(), false, false))
         };
     }

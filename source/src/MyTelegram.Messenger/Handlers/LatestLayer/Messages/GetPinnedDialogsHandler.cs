@@ -20,6 +20,7 @@ internal sealed class GetPinnedDialogsHandler(
     IPtsHelper ptsHelper,
     IArchiveFolderService archiveFolderService,
     IDialogConverterService dialogConverterService,
+    IChatConverterService chatConverterService,
     Services.Communities.CommunityService communities)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetPinnedDialogs, MyTelegram.Schema.Messages.IPeerDialogs>
 {
@@ -31,6 +32,7 @@ internal sealed class GetPinnedDialogsHandler(
         var cachedPts = ptsCacheItem?.Pts ?? ptsHelper.GetCachedPts(input.UserId);
         getDialogOutput.CachedPts = cachedPts;
         var peerDialogs = dialogConverterService.ToPeerDialogs(input, getDialogOutput);
+        await chatConverterService.ApplyChannelDecorationsAsync(input, peerDialogs.Chats);
         if (ptsCacheItem != null)
         {
             peerDialogs.State = new TState

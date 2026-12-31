@@ -116,6 +116,8 @@ internal sealed class GetLocatedHandler(
             }
         }
 
+        await chatConverterService.ApplyChannelDecorationsAsync(input, chats);
+
         var tlUsers = userIds.Count > 0
             ? await userConverterService.GetUserListAsync(input, userIds, skipSetContactProperties: false, skipCheckPrivacy: false)
             : [];

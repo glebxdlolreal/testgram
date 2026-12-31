@@ -111,7 +111,7 @@ internal sealed class GetSavedDialogsByIDHandler(
             topMessages.Count,
             topMessages.Select(m => m.MessageId).ToList()));
         output.MessageList = topMessages;
-        var converted = getHistoryConverterService.ToMessages(input, output);
+        var converted = await getHistoryConverterService.ToMessagesResponseAsync(input, output);
         var (messageList, chatList, userList) = GetSavedDialogsHandler.ExtractMessages(converted);
 
         var stateMap = await MonoForumTopicStateHelper.GetStatesAsync(

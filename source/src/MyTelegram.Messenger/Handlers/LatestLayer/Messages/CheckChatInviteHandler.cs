@@ -92,7 +92,7 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
         {
             if (channelMemberReadModel != null)
             {
-                var channel = chatConverterService.ToChannel(input, channelReadModel, chatPhoto, channelMemberReadModel, null);
+                var channel = await chatConverterService.ToChannelResponseAsync(input, channelReadModel, chatPhoto, channelMemberReadModel, null);
                 return new TChatInviteAlready
                 {
                     Chat = channel
@@ -114,7 +114,7 @@ internal sealed class CheckChatInviteHandler(IQueryProcessor queryProcessor, IPh
 
             return new TChatInvitePeek
             {
-                Chat = chatConverterService.ToChannel(input, channelReadModel, chatPhoto, null, null),
+                Chat = await chatConverterService.ToChannelResponseAsync(input, channelReadModel, chatPhoto, null, null),
                 Expires = peek.Expires
             };
         }

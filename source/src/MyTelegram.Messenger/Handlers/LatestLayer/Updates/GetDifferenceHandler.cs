@@ -35,7 +35,8 @@ internal sealed class GetDifferenceHandler(
     ISecretChatMessageStore secretChatMessageStore,
     IChannelAppService? channelAppService = null,
     ICommandBus? commandBus = null,
-    IMongoDatabase? mongoDatabase = null)
+    IMongoDatabase? mongoDatabase = null,
+    IChatConverterService? chatConverterService = null)
     : RpcResultObjectHandler<RequestGetDifference, IDifference>
 {
     protected override async Task<IDifference> HandleCoreAsync(IRequestInput input, RequestGetDifference obj)
@@ -231,6 +232,16 @@ internal sealed class GetDifferenceHandler(
                     // A parallel request also saved a cursor. The checkpoint remains replayable.
                 }
             }
+        }
+        if (chatConverterService != null)
+        {
+            var responseChats = r switch
+            {
+                TDifference difference => difference.Chats,
+                TDifferenceSlice slice => slice.Chats,
+                _ => new TVector<IChat>()
+            };
+            await chatConverterService.ApplyChannelDecorationsAsync(input, responseChats);
         }
         return r;
     }

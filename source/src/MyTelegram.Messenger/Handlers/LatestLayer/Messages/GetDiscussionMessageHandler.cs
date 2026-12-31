@@ -78,7 +78,7 @@ internal sealed class GetDiscussionMessageHandler(IPeerHelper peerHelper, IQuery
             null);
         var photoReadModels = await photoAppService.GetPhotosAsync(channelReadModels);
         var channelMemberReadModels = await queryProcessor.ProcessAsync(new GetChannelMemberListByChannelIdListQuery(input.UserId, channelIds));
-        var chats = chatConverterService.ToChannelList(input, channelReadModels, photoReadModels, channelMemberReadModels);
+        var chats = await chatConverterService.ToChannelListResponseAsync(input, channelReadModels, photoReadModels, channelMemberReadModels);
 
         // messages.discussionMessage carries the users referenced by the returned messages; without
         // them the client cannot render the sender of the thread starter.

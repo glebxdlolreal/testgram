@@ -88,6 +88,8 @@ internal sealed class GetChannelsHandler(
             }
         }
 
+        await chatConverterService.ApplyChannelDecorationsAsync(input, channels);
+
         if (communities != null)
         {
             await communities.DecorateAsync(input, channels, []);

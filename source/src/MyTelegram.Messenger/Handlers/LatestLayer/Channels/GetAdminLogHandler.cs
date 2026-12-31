@@ -117,6 +117,7 @@ internal sealed class GetAdminLogHandler(
         {
             chats.Add(chatConverterService.ToChannel(input, readModel, null, null, false));
         }
+        await chatConverterService.ApplyChannelDecorationsAsync(input, chats);
 
         return new TAdminLogResults
         {

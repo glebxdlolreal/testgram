@@ -20,7 +20,7 @@ public interface IChatConverterService
         IPeerNotifySettingsReadModel? peerNotifySettingsReadModel = null,
         IChatInviteReadModel? chatInviteReadModel = null);
 
-    Schema.Channels.IChannelParticipant ToChannelParticipant(
+    Task<Schema.Channels.IChannelParticipant> ToChannelParticipantAsync(
         IRequestWithAccessHashKeyId request,
         IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,
@@ -34,12 +34,22 @@ public interface IChatConverterService
         IChannelMemberReadModel? channelMemberReadModel,
         bool? channelMemberIsLeft);
 
+    Task<IChat> ToChannelResponseAsync(IRequestWithAccessHashKeyId request, IChannelReadModel channelReadModel,
+        IPhotoReadModel? photoReadModel, IChannelMemberReadModel? channelMemberReadModel, bool? channelMemberIsLeft);
+
     List<IChat> ToChannelList(IRequestWithAccessHashKeyId request, IReadOnlyCollection<IChannelReadModel> channelReadModels,
         IReadOnlyCollection<IPhotoReadModel> photoReadModels,
         IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels,
         IReadOnlyCollection<long>? joinedChannelIds = null);
 
-    IChannelParticipants ToChannelParticipants(
+    Task<List<IChat>> ToChannelListResponseAsync(IRequestWithAccessHashKeyId request,
+        IReadOnlyCollection<IChannelReadModel> channelReadModels, IReadOnlyCollection<IPhotoReadModel> photoReadModels,
+        IReadOnlyCollection<IChannelMemberReadModel>? channelMemberReadModels,
+        IReadOnlyCollection<long>? joinedChannelIds = null);
+
+    Task ApplyChannelDecorationsAsync(IRequestWithAccessHashKeyId request, IEnumerable<IChat> chats);
+
+    Task<IChannelParticipants> ToChannelParticipantsAsync(
         IRequestWithAccessHashKeyId request,
         IChannelReadModel channelReadModel,
         IPhotoReadModel? photoReadModel,

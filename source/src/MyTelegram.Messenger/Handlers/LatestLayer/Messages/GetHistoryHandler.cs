@@ -105,7 +105,7 @@ internal sealed class GetHistoryHandler(IMessageAppService messageAppService, IQ
             return new TMessagesNotModified { Count = r.TotalCount ?? r.MessageList.Count };
         }
 
-        return getHistoryConverterService.ToMessages(input, r);
+        return await getHistoryConverterService.ToMessagesResponseAsync(input, r);
     }
 
     private static long HistoryStateHash(IEnumerable<IMessageReadModel> messages)

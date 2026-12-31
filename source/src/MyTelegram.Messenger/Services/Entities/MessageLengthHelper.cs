@@ -90,11 +90,96 @@ internal static class MessageLengthHelper
     /// <summary>Throws <c>QUOTE_TEXT_INVALID</c> when a reply quote exceeds <c>quote_length_max</c>.</summary>
     public static void ValidateQuote(IInputReplyTo? replyTo, IAppConfigHelper? appConfigHelper = null)
     {
-        if (replyTo is TInputReplyToMessage { QuoteText: { Length: > 0 } quoteText } &&
-            quoteText.Length > GetQuoteLimit(appConfigHelper))
+        if (replyTo is not TInputReplyToMessage message)
+        {
+            return;
+        }
+
+        var limit = GetQuoteLimit(appConfigHelper);
+        var invalid = message.QuoteText is { Length: > 0 } quoteText && quoteText.Length > limit;
+        if (!invalid && message.QuoteRich is { Count: > 0 } richTexts)
+        {
+            invalid = richTexts.Count > 32 || !TryGetRichQuoteLength(richTexts, limit, out _);
+        }
+
+        if (invalid)
         {
             RpcErrors.RpcErrors400.QuoteTextInvalid.ThrowRpcError();
         }
+    }
+
+    private static bool TryGetRichQuoteLength(TVector<IRichText> richTexts, int limit, out int length)
+    {
+        length = 0;
+        long totalLength = 0;
+        var pending = new Stack<(IRichText Text, int Depth)>();
+        foreach (var richText in richTexts)
+        {
+            if (richText == null) return false;
+            pending.Push((richText, 0));
+        }
+
+        var visited = 0;
+        while (pending.TryPop(out var item))
+        {
+            if (++visited > 4096 || item.Depth > 128) return false;
+
+            switch (item.Text)
+            {
+                case TTextPlain plain:
+                    totalLength += plain.Text?.Length ?? 0;
+                    break;
+                case TTextCustomEmoji emoji:
+                    totalLength += emoji.Alt?.Length ?? 0;
+                    break;
+                case TTextMath math:
+                    totalLength += math.Source?.Length ?? 0;
+                    break;
+                case TTextConcat concat:
+                    if (concat.Texts == null) return false;
+                    foreach (var child in concat.Texts)
+                    {
+                        if (child == null) return false;
+                        pending.Push((child, item.Depth + 1));
+                    }
+                    break;
+                case TTextBold bold: pending.Push((bold.Text, item.Depth + 1)); break;
+                case TTextItalic italic: pending.Push((italic.Text, item.Depth + 1)); break;
+                case TTextUnderline underline: pending.Push((underline.Text, item.Depth + 1)); break;
+                case TTextStrike strike: pending.Push((strike.Text, item.Depth + 1)); break;
+                case TTextSpoiler spoiler: pending.Push((spoiler.Text, item.Depth + 1)); break;
+                case TTextSubscript subscript: pending.Push((subscript.Text, item.Depth + 1)); break;
+                case TTextSuperscript superscript: pending.Push((superscript.Text, item.Depth + 1)); break;
+                case TTextFixed fixedText: pending.Push((fixedText.Text, item.Depth + 1)); break;
+                case TTextUrl url: pending.Push((url.Text, item.Depth + 1)); break;
+                case TTextEmail email: pending.Push((email.Text, item.Depth + 1)); break;
+                case TTextPhone phone: pending.Push((phone.Text, item.Depth + 1)); break;
+                case TTextAutoUrl autoUrl: pending.Push((autoUrl.Text, item.Depth + 1)); break;
+                case TTextAutoEmail autoEmail: pending.Push((autoEmail.Text, item.Depth + 1)); break;
+                case TTextAutoPhone autoPhone: pending.Push((autoPhone.Text, item.Depth + 1)); break;
+                case TTextMentionName mentionName: pending.Push((mentionName.Text, item.Depth + 1)); break;
+                case TTextMention mention: pending.Push((mention.Text, item.Depth + 1)); break;
+                case TTextHashtag hashtag: pending.Push((hashtag.Text, item.Depth + 1)); break;
+                case TTextCashtag cashtag: pending.Push((cashtag.Text, item.Depth + 1)); break;
+                case TTextBotCommand botCommand: pending.Push((botCommand.Text, item.Depth + 1)); break;
+                case TTextBankCard bankCard: pending.Push((bankCard.Text, item.Depth + 1)); break;
+                case TTextTonAddress tonAddress: pending.Push((tonAddress.Text, item.Depth + 1)); break;
+                case TTextMarked marked: pending.Push((marked.Text, item.Depth + 1)); break;
+                case TTextDiff diff: pending.Push((diff.Text, item.Depth + 1)); break;
+                case TTextButton button: pending.Push((button.Text, item.Depth + 1)); break;
+                case TTextAnchor anchor: pending.Push((anchor.Text, item.Depth + 1)); break;
+                case TTextDate date: pending.Push((date.Text, item.Depth + 1)); break;
+                case TTextEmpty:
+                    break;
+                default:
+                    return false;
+            }
+
+            if (totalLength > limit) return false;
+        }
+
+        length = (int)totalLength;
+        return true;
     }
 
     public static void Validate(string? text, int limit)

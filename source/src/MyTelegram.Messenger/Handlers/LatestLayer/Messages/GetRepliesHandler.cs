@@ -99,6 +99,6 @@ internal sealed class GetRepliesHandler(
             }
         }
 
-        return getHistoryConverterService.ToMessages(input, getMessageOutput);
+        return await getHistoryConverterService.ToMessagesResponseAsync(input, getMessageOutput);
     }
 }

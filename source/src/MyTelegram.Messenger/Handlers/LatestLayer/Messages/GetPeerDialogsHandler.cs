@@ -95,6 +95,7 @@ internal sealed class GetPeerDialogsHandler(
                 deletedChannelChats.Add(chatConverterService.ToChannel(input, channel, null, null, null));
             }
         }
+        await chatConverterService.ApplyChannelDecorationsAsync(input, deletedChannelChats);
 
         var activePeerList = deletedChannelIds.Count == 0
             ? peerList
@@ -119,6 +120,7 @@ internal sealed class GetPeerDialogsHandler(
         output.PtsReadModel = pts;
         output.CachedPts = cachedPts;
         var peerDialogs = dialogConverterService.ToPeerDialogs(input, output);
+        await chatConverterService.ApplyChannelDecorationsAsync(input, peerDialogs.Chats);
         foreach (var dialog in peerDialogs.Dialogs)
         {
             switch (dialog)

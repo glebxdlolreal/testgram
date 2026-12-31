@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MyTelegram.Domain.Tests" />
     <PackageReference Include="EventFlow" />
     <!--<ProjectReference Include="..\EventFlow\EventFlow.csproj" />-->
     <ProjectReference Include="..\MyTelegram.Domain.Shared\MyTelegram.Domain.Shared.csproj" />

@@ -41,7 +41,8 @@ public sealed partial class WalletService
 
     public async Task<ICard?> GetCardAsync(long owner)
     {
-        if (!config.GetBoolValue("wallet_available", false)) return null;
+        var feature = WalletNetwork.IsMainnet ? WalletNetwork.Feature : "wallet_available";
+        if (!config.GetBoolValue(feature, false)) return null;
         var f = Builders<BsonDocument>.Filter;
         var id = f.Eq("_id", $"{WalletNetwork.CachePrefix}:{owner}");
         var row = await Cards.Find(id).FirstOrDefaultAsync();
