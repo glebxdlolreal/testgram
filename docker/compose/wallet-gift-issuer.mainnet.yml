@@ -1,0 +1,53 @@
+# Load only alongside wallet-mainnet.yml. The issuer has isolated RPC, journal,
+# and secret mounts; all signing remains disabled unless explicitly enabled.
+x-mainnet-gift-client: &mainnet-gift-client
+  environment:
+    App__GiftIssuer__MainnetEnabled: ${TESTGRAM_MAINNET_GIFT_ISSUER_ENABLED:-false}
+    App__GiftIssuer__MainnetOrigin: https://${TESTGRAM_MAINNET_GIFT_ISSUER_DOMAIN:-testgramnft.xie.su}
+    App__GiftIssuer__MainnetSocketPath: /run/gift-issuer-mainnet/issuer.sock
+  volumes: [wallet-mainnet-gift-issuer-rpc:/run/gift-issuer-mainnet:ro]
+
+services:
+  messenger-command-server: *mainnet-gift-client
+  messenger-query-server: *mainnet-gift-client
+  wallet-mainnet-gift-issuer:
+    restart: unless-stopped
+    build: ../../nft-issuer
+    image: testgram-gift-issuer:mainnet
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ulimits: { core: 0 }
+    environment:
+      TESTGRAM_GIFT_ISSUER_NETWORK: mainnet
+      TESTGRAM_MAINNET_GIFT_ISSUER_ENABLED: ${TESTGRAM_MAINNET_GIFT_ISSUER_ENABLED:-false}
+      TESTGRAM_MAINNET_GIFT_ISSUER_NETWORK: mainnet
+      TESTGRAM_MAINNET_GIFT_ISSUER_CONTRACT: ${TESTGRAM_MAINNET_GIFT_ISSUER_CONTRACT:-wallet_highload_v3r1}
+      TESTGRAM_MAINNET_GIFT_ISSUER_DOMAIN: ${TESTGRAM_MAINNET_GIFT_ISSUER_DOMAIN:-testgramnft.xie.su}
+      TESTGRAM_MAINNET_GIFT_ISSUER_IMAGE: ${TESTGRAM_MAINNET_GIFT_ISSUER_IMAGE:-https://testgramnft.xie.su/images}
+      TESTGRAM_MAINNET_GIFT_ISSUER_METADATA_BASE_URL: ${TESTGRAM_MAINNET_GIFT_ISSUER_METADATA_BASE_URL:-https://testgramnft.xie.su/metadata}
+      TESTGRAM_MAINNET_GIFT_ISSUER_EXTERNAL_LINK: ${TESTGRAM_MAINNET_GIFT_ISSUER_EXTERNAL_LINK:-https://testgramfragment.xie.su}
+      TESTGRAM_MAINNET_GIFT_ISSUER_COLLECTION_ADDRESS: ${TESTGRAM_MAINNET_GIFT_ISSUER_COLLECTION_ADDRESS:-}
+      TESTGRAM_MAINNET_GIFT_ISSUER_COLLECTION_GIFT_ID: ${TESTGRAM_MAINNET_GIFT_ISSUER_COLLECTION_GIFT_ID:-}
+      TESTGRAM_MAINNET_GIFT_ISSUER_WALLET_ADDRESS: ${TESTGRAM_MAINNET_GIFT_ISSUER_WALLET_ADDRESS:-}
+      TESTGRAM_MAINNET_GIFT_ISSUER_SERIES: ${TESTGRAM_MAINNET_GIFT_ISSUER_SERIES:-}
+      TONCENTER_API_KEY: ${TONCENTER_MAINNET_API_KEY:-}
+    secrets:
+      - source: mainnet-issuer
+        target: issuer
+    volumes:
+      - wallet-mainnet-gift-issuer-state:/state
+      - wallet-mainnet-gift-issuer-rpc:/rpc
+      - testgram-nft-site-data:/data
+      - testgram-nft-art:/art:ro
+    networks: [tg-net]
+
+volumes:
+  wallet-mainnet-gift-issuer-state:
+  wallet-mainnet-gift-issuer-rpc:
+  testgram-nft-site-data:
+  testgram-nft-art:
+
+secrets:
+  mainnet-issuer:
+    file: ${TESTGRAM_MAINNET_GIFT_ISSUER_SECRET_FILE:-/root/.testgram-secrets/gift-issuer-highload-mainnet.json}

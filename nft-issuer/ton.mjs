@@ -3,13 +3,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { testAddress } from './contracts.mjs';
 
 let next = 0;
-export async function rpc(method, params) {
+export async function rpc(method, params, network = 'testnet') {
   for (let attempt = 0; attempt < 4; attempt++) {
     await delay(Math.max(0, next - Date.now()));
     next = Date.now() + 1200;
     const headers = { 'Content-Type': 'application/json' };
     if (process.env.TONCENTER_API_KEY) headers['X-API-Key'] = process.env.TONCENTER_API_KEY;
-    const res = await fetch('https://testnet.toncenter.com/api/v2/jsonRPC', {
+    const endpoint = network === 'mainnet' ? 'https://toncenter.com/api/v2/jsonRPC' : 'https://testnet.toncenter.com/api/v2/jsonRPC';
+    const res = await fetch(endpoint, {
       method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(15000),
       body: JSON.stringify({ jsonrpc: '2.0', id: 'issuer', method, params })
     });
@@ -25,8 +26,8 @@ export async function rpc(method, params) {
   throw Error('TON Center rate limit');
 }
 
-export async function account(address, code) {
-  const state = await rpc('getAddressInformation', { address: testAddress(address) });
+export async function account(address, code, network = 'testnet') {
+  const state = await rpc('getAddressInformation', { address: address.toString({ testOnly: network === 'testnet' }) }, network);
   if (!Number.isSafeInteger(state.sync_utime) || Math.abs(state.sync_utime - Date.now() / 1000) > 90)
     throw Error('Stale chain state');
   if (state.state === 'uninitialized') return state;
@@ -35,9 +36,9 @@ export async function account(address, code) {
   return state;
 }
 
-export async function verify(series, item, num) {
+export async function verify(series, item, num, network = 'testnet') {
   if (!item) {
-    const state = await account(series.address, series.init.code);
+    const state = await account(series.address, series.init.code, network);
     if (state.state !== 'active') return null;
     if (!Cell.fromBase64(state.data).equals(series.init.data)) throw Error('Collection data mismatch');
     return { tx: state.last_transaction_id.hash };
@@ -46,7 +47,7 @@ export async function verify(series, item, num) {
   // The item data contains and authenticates its collection address. Once the
   // collection has been deployed, polling it again for every item confirmation
   // doubles anonymous TON Center traffic and makes withdrawals hit rate limits.
-  const nft = await account(item.address, item.code);
+  const nft = await account(item.address, item.code, network);
   if (nft.state !== 'active') return null;
   const data = Cell.fromBase64(nft.data).beginParse();
   if (data.loadUintBig(64) !== BigInt(num) || !data.loadAddress().equals(series.address))
@@ -54,7 +55,7 @@ export async function verify(series, item, num) {
   const owner = data.loadAddress();
   const content = data.loadRef().beginParse();
   if (content.loadUint(8) !== 1 || content.loadStringTail() !== item.uri) throw Error('Item URI mismatch');
-  return { tx: nft.last_transaction_id.hash, owner: testAddress(owner) };
+  return { tx: nft.last_transaction_id.hash, owner: testAddress(owner, network) };
 }
 
 export function matchesDeposit(tx, item, sender, body) {
@@ -65,9 +66,9 @@ export function matchesDeposit(tx, item, sender, body) {
     Address.parse(msg.source).equals(sender) && msg.message_content?.hash === body.hash().toString('base64');
 }
 
-export async function depositReceipt(item, sender, body) {
-  const url = new URL('https://testnet.toncenter.com/api/v3/transactions');
-  url.searchParams.set('account', testAddress(item));
+export async function depositReceipt(item, sender, body, network = 'testnet') {
+  const url = new URL(network === 'mainnet' ? 'https://toncenter.com/api/v3/transactions' : 'https://testnet.toncenter.com/api/v3/transactions');
+  url.searchParams.set('account', item.toString({ testOnly: network === 'testnet' }));
   url.searchParams.set('limit', '100');
   const headers = process.env.TONCENTER_API_KEY ? { 'X-API-Key': process.env.TONCENTER_API_KEY } : {};
   await delay(Math.max(0, next - Date.now()));

@@ -61,6 +61,9 @@ place an optional `<GiftId>.png` in the private art volume. Without it the
 issuer renders a gift-box cover with a stable series palette. Already published
 images and metadata are reused unchanged.
 Changing the metadata base, issuer or compiled code changes collection addresses.
+The existing pinned GiftId 1 and any already deployed legacy collection retain
+their original `testnet-<GiftId>` code and URI. New series use the distinct v2
+collection code and `testnet-v2-<GiftId>` URI; item images have per-item URLs.
 
 In nft-issuer, use Node 22, `npm ci --omit=peer --ignore-scripts`, `npm run compile`
 and `npm test`. The compiler checks the pinned TON reference sources. Runtime

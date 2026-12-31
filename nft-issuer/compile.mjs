@@ -16,6 +16,7 @@ const sources = Object.fromEntries(await Promise.all(Object.entries(hashes).map(
   return [file, source];
 })));
 sources['collection.fc'] = readFileSync('collection.fc', 'utf8');
+sources['collection-v2.fc'] = readFileSync('collection-v2.fc', 'utf8');
 
 async function compile(targets) {
   const result = await compileFunc({ targets, sources });
@@ -24,5 +25,6 @@ async function compile(targets) {
 }
 writeFileSync('contracts.json', JSON.stringify({
   collection: await compile(['stdlib.fc', 'collection.fc']),
+  collectionV2: await compile(['stdlib.fc', 'collection-v2.fc']),
   item: await compile(Object.keys(hashes))
 }, null, 2) + '\n');

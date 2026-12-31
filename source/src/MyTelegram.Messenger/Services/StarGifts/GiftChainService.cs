@@ -13,6 +13,7 @@ public sealed class GiftChainJob
 {
     public long Operation { get; set; } = Random.Shared.NextInt64(1, long.MaxValue);
     public string Kind { get; set; } = "";
+    public string Network { get; set; } = "testnet";
     public string Wallet { get; set; } = "";
     public long Caller { get; set; }
     public long User { get; set; }
@@ -81,7 +82,8 @@ public sealed class GiftChainService(IMongoDatabase database, WalletRegistry wal
             saved.CanTransferAt > Now || gift.TransferLockedUntil > Now) StarGiftErrors.OwnerInvalid();
         gift.EnsureMovable();
         var job = new GiftChainJob {
-            Kind = link ? "link" : "withdraw", Caller = input.UserId, Wallet = await Wallet(input.UserId, true),
+            Kind = link ? "link" : "withdraw", Network = WalletNetwork.IsMainnet ? "mainnet" : "testnet",
+            Caller = input.UserId, Wallet = await Wallet(input.UserId, true),
             User = keep ? saved.OwnerUserId : 0, Channel = keep ? saved.OwnerChannelId : 0,
             SavedId = saved.Id
         };
@@ -100,7 +102,8 @@ public sealed class GiftChainService(IMongoDatabase database, WalletRegistry wal
 
     private async Task<GiftChainJob> Request(IRequestInput input, IInputPeer? peer, string kind)
     {
-        var job = new GiftChainJob { Kind = kind, Caller = input.UserId, Wallet = await Wallet(input.UserId) };
+        var job = new GiftChainJob { Kind = kind, Network = WalletNetwork.IsMainnet ? "mainnet" : "testnet",
+            Caller = input.UserId, Wallet = await Wallet(input.UserId) };
         if (peer == null && kind == "display") return job;
         if (peer is TInputPeerSelf) job.User = input.UserId;
         else if (peer is TInputPeerUser u)
@@ -160,10 +163,15 @@ public sealed class GiftChainService(IMongoDatabase database, WalletRegistry wal
     private static FilterDefinition<UniqueStarGiftDocument> Pending(UniqueStarGiftDocument gift, GiftChainJob job) =>
         Builders<UniqueStarGiftDocument>.Filter.Where(g => g.Id == gift.Id && g.NftJob!.Operation == job.Operation);
 
-    public async Task<bool> ProcessNext()
+    public Task<bool> ProcessNext(bool mainnet = false) => mainnet
+        ? WalletNetwork.RunMainnet(ProcessNextCore)
+        : ProcessNextCore();
+
+    private async Task<bool> ProcessNextCore()
     {
         var now = Now;
-        var gift = await Gifts.FindOneAndUpdateAsync(g => g.NftJob != null && g.NftJob.NextCheck <= now,
+        var network = WalletNetwork.IsMainnet ? "mainnet" : "testnet";
+        var gift = await Gifts.FindOneAndUpdateAsync(g => g.NftJob != null && g.NftJob.Network == network && g.NftJob.NextCheck <= now,
             Builders<UniqueStarGiftDocument>.Update.Set(g => g.NftJob!.NextCheck, now + 120),
             new FindOneAndUpdateOptions<UniqueStarGiftDocument> { Sort = Builders<UniqueStarGiftDocument>.Sort.Ascending(g => g.NftJob!.NextCheck) });
         if (gift == null) return false;

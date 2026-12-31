@@ -18,6 +18,21 @@ test('testnet collection addresses are stable and scoped to a series', () => {
   assert.throws(() => series('01'));
 });
 
+test('v2 collection has separate testnet and mainnet addresses and rejects invalid indices', async () => {
+  const mint = Address.parse('0QC5lr8s7yvXqZXZnt1ntd2sGjugO58Nxj0IPnCaIpe3jAX5');
+  const test = collection(mint, base, '40', { version: 'v2', network: 'testnet' });
+  const main = collection(mint, base, '40', { version: 'v2', network: 'mainnet' });
+  assert.notEqual(testAddress(test.address), testAddress(collection(mint, base, '40').address));
+  assert.notEqual(testAddress(test.address, 'testnet'), testAddress(main.address, 'mainnet'));
+  assert.match(test.uri, /testnet-v2-40\.json$/);
+  assert.match(main.uri, /mainnet-v2-40\.json$/);
+  const chain = await Blockchain.create();
+  const alice = await chain.treasury('v2-owner');
+  const series = collection(alice.address, base, '40', { version: 'v2', network: 'testnet' });
+  await alice.send({ to: series.address, value: 100000000n, init: series.init, bounce: false });
+  await assert.rejects(chain.runGetMethod(series.address, 'get_nft_address_by_index', [{ type: 'int', value: 0n }]), /410/);
+});
+
 function checkUri(cell, uri) {
   const s = cell.beginParse();
   assert.equal(s.loadUint(8), 1);

@@ -4,7 +4,8 @@ import code from './contracts.json' with { type: 'json' };
 
 const itemCode = Cell.fromBase64(code.item);
 const collectionCode = Cell.fromBase64(code.collection);
-export const testAddress = address => address.toString({ testOnly: true });
+const collectionV2Code = Cell.fromBase64(code.collectionV2);
+export const testAddress = (address, network = 'testnet') => address.toString({ testOnly: network === 'testnet' });
 const content = uri => beginCell().storeUint(1, 8).storeStringTail(uri).endCell();
 
 function unsigned(id) {
@@ -13,11 +14,12 @@ function unsigned(id) {
   return BigInt(id);
 }
 
-export function collection(issuer, base, giftId) {
+export function collection(issuer, base, giftId, { version = 'legacy', network = 'testnet' } = {}) {
   unsigned(giftId);
-  const name = 'testnet-' + giftId;
+  if (!['legacy', 'v2'].includes(version) || !['testnet', 'mainnet'].includes(network)) throw Error('Invalid collection profile');
+  const name = version === 'legacy' ? 'testnet-' + giftId : network + '-v2-' + giftId;
   const uri = base + '/' + name + '.json';
-  const init = { code: collectionCode, data: beginCell().storeAddress(issuer)
+  const init = { code: version === 'legacy' ? collectionCode : collectionV2Code, data: beginCell().storeAddress(issuer)
     .storeRef(content(uri)).storeRef(itemCode).endCell() };
   const address = contractAddress(0, init);
   return {

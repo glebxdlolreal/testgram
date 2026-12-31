@@ -7,12 +7,15 @@ public sealed class GiftChainWorker(IGiftIssuer issuer, GiftChainService service
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        if (!issuer.Enabled) return;
+        if (!issuer.EnabledFor(false) && !issuer.EnabledFor(true)) return;
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                if (await service.ProcessNext()) continue;
+                var didWork = false;
+                if (issuer.EnabledFor(false)) didWork |= await service.ProcessNext();
+                if (issuer.EnabledFor(true)) didWork |= await service.ProcessNext(true);
+                if (didWork) continue;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {

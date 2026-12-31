@@ -1,0 +1,57 @@
+;; V2 is deliberately a distinct collection code hash. Legacy collection code and
+;; addresses remain pinned in contracts.json and are used by the legacy profile.
+(slice, cell, cell) collection() inline {
+    slice ds = get_data().begin_parse();
+    return (ds~load_msg_addr(), ds~load_ref(), ds~load_ref());
+}
+
+cell item_init(int index, cell code) inline {
+    throw_unless(410, index > 0);
+    cell data = begin_cell().store_uint(index, 64).store_slice(my_address()).end_cell();
+    return begin_cell().store_uint(0, 2).store_dict(code).store_dict(data).store_uint(0, 1).end_cell();
+}
+
+slice item_address(cell init) inline {
+    return begin_cell().store_uint(4, 3).store_int(0, 8).store_uint(cell_hash(init), 256).end_cell().begin_parse();
+}
+
+() recv_internal(int value, cell message, slice body) impure {
+    if (body.slice_empty?()) { return (); }
+    slice header = message.begin_parse();
+    if (header~load_uint(4) & 1) { return (); }
+    var (issuer, metadata, code) = collection();
+    throw_unless(401, equal_slices(header~load_msg_addr(), issuer));
+    throw_unless(402, value >= 90000000);
+    throw_unless(403, body~load_uint(32) == 1);
+    body~skip_bits(64);
+    int index = body~load_uint(64);
+    slice recipient = body~load_msg_addr();
+    cell content = body~load_ref();
+    body.end_parse();
+    throw_unless(404, recipient.preload_uint(11) == 1024);
+    slice uri = content.begin_parse();
+    throw_unless(405, uri~load_uint(8) == 1);
+    throw_unless(406, slice_bits(uri) > 0);
+
+    cell init = item_init(index, code);
+    cell payload = begin_cell().store_slice(recipient).store_ref(content).end_cell();
+    send_raw_message(begin_cell().store_uint(0x18, 6).store_slice(item_address(init))
+        .store_coins(70000000).store_uint(7, 108)
+        .store_ref(init).store_ref(payload).end_cell(), 1);
+}
+
+(int, cell, slice) get_collection_data() method_id {
+    var (issuer, metadata, _) = collection();
+    return (-1, metadata, issuer);
+}
+
+slice get_nft_address_by_index(int index) method_id {
+    throw_unless(410, index > 0);
+    var (_, _, code) = collection();
+    return item_address(item_init(index, code));
+}
+
+cell get_nft_content(int index, cell individual_content) method_id {
+    throw_unless(410, index > 0);
+    return individual_content;
+}

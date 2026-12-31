@@ -45,7 +45,7 @@ socket('/public/confirmation.sock', (action, { token }) => {
 
 let queue = Promise.resolve();
 socket('/rpc/issuer.sock', (action, { giftId, num, wallet, operation, title, hash, expires }) => {
-  if (action === 'health') return { network: 'testnet' };
+  if (action === 'health') return { network: process.env.TESTGRAM_GIFT_ISSUER_NETWORK || 'testnet' };
   if (action === 'link') {
     if (!/^[a-f0-9]{64}$/.test(hash) || !Number.isSafeInteger(expires) ||
         expires <= now() || expires > now() + 610 || !/^[\w-]{48}$/.test(wallet)) throw Error('Invalid link');
