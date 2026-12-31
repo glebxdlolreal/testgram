@@ -26,6 +26,12 @@ export class Journal {
     return this.db.prepare('SELECT boc FROM sends WHERE target=?').get(target).boc;
   }
 
+  hasSigned(target, recipient) {
+    const row = this.db.prepare('SELECT recipient, boc IS NOT NULL AS signed, confirmed FROM sends WHERE target=?').get(target);
+    if (row && row.recipient !== recipient) throw Error('Recipient conflict');
+    return !!(row?.signed || row?.confirmed);
+  }
+
   confirm(target, tx) {
     this.db.prepare('UPDATE sends SET boc=NULL, confirmed=? WHERE target=? AND confirmed IS NULL').run(tx, target);
   }

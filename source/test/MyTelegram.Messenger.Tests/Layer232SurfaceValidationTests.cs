@@ -1,8 +1,11 @@
 using System.Text.Json;
+using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Messaging;
 using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.Entities;
+using MyTelegram.Messenger.Services.StarGifts;
 using MyTelegram.Messenger.Services.Wallets;
+using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Wallet;
 
@@ -10,6 +13,25 @@ namespace MyTelegram.Messenger.Tests;
 
 public sealed class Layer232SurfaceValidationTests
 {
+    [RequiresMongoDbFact]
+    public async Task Wallet_attaches_live_gifts_to_nonempty_nft_pages_and_history()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await mongo.Database.GetCollection<UniqueStarGiftDocument>("unique-star-gifts").InsertManyAsync([
+            new() { NftAddress = "item", Slug = "blue-star-550", Num = 550, Title = "Blue Star" },
+            new() { NftAddress = "burned", Burned = true }
+        ]);
+        TNftItem[] items = [new() { Address = "item" }, new() { Address = "unrelated" },
+            new() { Address = "burned" }, new() { Address = "item" }];
+
+        await WalletService.AttachGiftDataAsync(mongo.Database, items);
+
+        items[0].Gift.ShouldBeOfType<TStarGiftUnique>().Slug.ShouldBe("blue-star-550");
+        items[1].Gift.ShouldBeNull();
+        items[2].Gift.ShouldBeNull();
+        items[3].Gift.ShouldBeOfType<TStarGiftUnique>().Num.ShouldBe(550);
+    }
+
     [Fact]
     public void Rich_quote_accepts_allowed_recursive_text_and_counts_utf16_units()
     {

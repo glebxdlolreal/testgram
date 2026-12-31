@@ -273,8 +273,37 @@ function transaction(tx) {
   };
 }
 
+// A TEP-62 ownership_assigned opcode alone is not proof of a transfer. Match
+// the wallet transaction to a finalized NFT action in the same trace.
+async function attachReceipts(address, receipts) {
+  if (!receipts.size) return;
+  const query = new URLSearchParams({ action_type: 'nft_transfer', limit: '100' });
+  for (const trace of new Set([...receipts.values()].map(r => r.trace))) query.append('trace_id', trace);
+  const { actions } = await center('/api/v3/actions', query);
+  for (const action of actions) {
+    const d = action.details;
+    if (action.type !== 'nft_transfer' || !action.success || action.finality !== 'finalized' ||
+        !d?.nft_item || d.nft_item_index == null || !d.new_owner || friendly(d.new_owner) !== address) continue;
+    for (const hash of action.transactions) {
+      const receipt = receipts.get(hash);
+      if (!receipt || receipt.trace !== action.trace_id || receipt.source !== friendly(d.nft_item)) continue;
+      receipt.item.nft = {
+        address: parseAddress(d.nft_item).toString({ testOnly: testnet }),
+        owner_address: address, index: d.nft_item_index,
+        collection_address: d.nft_collection ? parseAddress(d.nft_collection).toString({ testOnly: testnet }) : null
+      };
+    }
+  }
+}
+
 export async function history({ address, offset, limit, inbound, outbound, ids, hashes }) {
   const items = [];
+  const receipts = new Map();
+  function add(tx, item) {
+    items.push(item);
+    if (item.incoming && !item.failed && !item.nft && tx.trace_id && tx.in_msg.opcode === '0x05138d91')
+      receipts.set(tx.hash, { item, trace: tx.trace_id, source: friendly(tx.in_msg.source) });
+  }
   let next;
   const only = inbound !== outbound;
   if (ids || hashes) {
@@ -287,7 +316,7 @@ export async function history({ address, offset, limit, inbound, outbound, ids, 
       for (const tx of response.transactions) {
         if (friendly(tx.account) !== address || items.some(i => i.hash === tx.hash)) continue;
         const item = transaction(tx);
-        if (!ids || !value.includes(':') || value === item.id) items.push(item);
+        if (!ids || !value.includes(':') || value === item.id) add(tx, item);
       }
     }
   } else {
@@ -298,12 +327,16 @@ export async function history({ address, offset, limit, inbound, outbound, ids, 
       for (const tx of response.transactions) {
         offset++;
         const item = transaction(tx);
-        if (!only || item.incoming === inbound) items.push(item);
-        if (items.length === limit) return { items, next: String(offset) };
+        if (!only || item.incoming === inbound) add(tx, item);
+        if (items.length === limit) break;
       }
-      if (response.transactions.length < pageSize) return { items };
+      if (items.length === limit || page === 4 && response.transactions.length === pageSize) {
+        next = String(offset);
+        break;
+      }
+      if (response.transactions.length < pageSize) break;
     }
-    next = String(offset);
   }
+  await attachReceipts(address, receipts);
   return { items, next };
 }

@@ -218,6 +218,41 @@ test('history uses the account-specific lt:hash, keeps delivery hashes and flags
   assert.equal((await history({ address, offset: 0, limit: 1 })).items[0].failed, true);
 });
 
+test('history labels only wallet receipts confirmed by the matching finalized NFT transfer', async t => {
+  const { history } = await import('./chain.mjs');
+  const wallet = new Address(0, randomBytes(32));
+  const address = friendly(wallet.toRawString());
+  const nft = new Address(0, randomBytes(32));
+  const source = nft.toRawString();
+  const transactions = ['ok', 'wrong-owner', 'wrong-source', 'pending', 'aborted', 'unrelated'].map((hash, i) => ({
+    hash, trace_id: 'trace-' + i, lt: String(i + 1), account: wallet.toRawString(), description: {},
+    in_msg: { opcode: '0x05138d91', source, value: '1000000' }, out_msgs: []
+  }));
+  const actions = transactions.map(tx => ({
+    type: 'nft_transfer', success: tx.hash !== 'aborted', trace_id: tx.trace_id,
+    finality: tx.hash === 'pending' ? 'pending' : 'finalized',
+    transactions: [tx.hash === 'unrelated' ? 'other' : tx.hash],
+    details: { nft_item: tx.hash === 'wrong-source' ? address : source, nft_item_index: '550',
+      new_owner: tx.hash === 'wrong-owner' ? source : wallet.toRawString() }
+  }));
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url.pathname);
+    if (url.pathname === '/api/v3/transactions') return Response.json({ transactions });
+    assert.deepEqual(url.searchParams.getAll('trace_id'), transactions.map(tx => tx.trace_id));
+    return Response.json({ actions });
+  });
+  const { items, next } = await history({ address, offset: 0, limit: 6 });
+  assert.deepEqual(calls, ['/api/v3/transactions', '/api/v3/actions']);
+  assert.equal(next, '6');
+  assert.equal(items.length, 6);
+  assert.equal(items[0].id, '1:ok');
+  assert.equal(items[0].nft.address, nft.toString({ testOnly: true }));
+  assert.equal(items[0].nft.owner_address, address);
+  assert.equal(items[0].nft.index, '550');
+  assert(items.slice(1).every(item => !item.nft));
+});
+
 test('address lookup pairs unordered testnet account states with their current signing keys', async t => {
   const { accounts, friendly } = await import('./chain.mjs');
   const wallets = [0, 1].map(() => ({

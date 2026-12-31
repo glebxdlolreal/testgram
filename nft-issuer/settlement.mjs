@@ -37,23 +37,43 @@ export async function settle(context, action, giftId, num, destination, operatio
   }
   const sending = action === 'withdraw';
   const key = sending ? target + ':' + operation : target;
+  const mintKey = key + ':mint';
+  const owner = testAddress(recipient);
+  const issuerAddress = testAddress(issuer);
+  // Both phases are bound to the same withdrawal destination across restarts.
+  if (sending) journal.hasSigned(mintKey, owner);
   let release = false;
   const confirmed = async () => {
     const chain = await verify(series, item, num);
     if (!chain) return;
-    if (sending && chain.owner === testAddress(issuer)) {
+    if (sending && chain.owner === issuerAddress) {
+      journal.confirm(mintKey, chain.tx);
       release = true;
       return;
     }
-    if (item && chain.owner !== testAddress(recipient)) throw Error('Item already belongs to another address');
+    if (item && chain.owner !== owner) throw Error('Item already belongs to another address');
     journal.confirm(key, chain.tx);
     return { ...result, chain };
   };
   const existing = await confirmed();
   if (existing) return existing;
   if (!release) await publishMetadata(config, series, giftId, num, title);
+  // Initializing a reference item only stores its owner. Mint to the issuer first;
+  // only a TEP-62 transfer with a positive forward amount notifies the wallet.
+  // A pre-upgrade signed direct mint must still replay under its original key.
+  if (sending && !release && !journal.hasSigned(key, owner)) {
+    await broadcast({ key: mintKey, recipient: owner, message: item.mint(issuer, BigInt(num)), result,
+      confirmed: async () => {
+        const chain = await verify(series, item, num);
+        if (!chain) return;
+        if (chain.owner !== issuerAddress) throw Error('Unexpected mint owner');
+        journal.confirm(mintKey, chain.tx);
+        return chain;
+      } });
+    release = true;
+  }
   const message = release
-    ? internal({ to: item.address, value: 50000000n, body: transferBody(BigInt(operation), issuer, recipient) })
+    ? internal({ to: item.address, value: 50000000n, body: transferBody(BigInt(operation), issuer, recipient, 1000000n) })
     : item ? item.mint(recipient, BigInt(num)) : series.deploy();
-  return broadcast({ key, recipient: testAddress(recipient), message, result, confirmed });
+  return broadcast({ key, recipient: owner, message, result, confirmed });
 }

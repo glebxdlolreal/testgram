@@ -59,17 +59,19 @@ public sealed partial class WalletService
         {
             if (WalletNftMapper.ToItem(nft) is { } item) items.Add(item);
         }
-        await AttachGiftDataAsync(items.Cast<TNftItem>());
+        await AttachGiftDataAsync(database, items.Cast<TNftItem>());
         return items;
     }
 
-    private async Task AttachGiftDataAsync(IEnumerable<TNftItem> items)
+    internal static async Task AttachGiftDataAsync(IMongoDatabase database, IEnumerable<TNftItem> items)
     {
         var nftItems = items.ToArray();
         if (nftItems.Length == 0) return;
-        var addresses = nftItems.Select(n => n.Address).ToArray();
+        // Array.Contains can bind to a span overload that MongoDB's LINQ evaluator cannot invoke.
+        var f = Builders<UniqueStarGiftDocument>.Filter;
         var gifts = await database.GetCollection<UniqueStarGiftDocument>("unique-star-gifts")
-            .Find(g => !g.Burned && g.NftAddress != null && addresses.Contains(g.NftAddress)).ToListAsync();
+            .Find(f.Eq(g => g.Burned, false) & f.In(g => g.NftAddress, nftItems.Select(n => n.Address)))
+            .ToListAsync();
         var byAddress = gifts.ToDictionary(g => g.NftAddress!);
         foreach (var nft in nftItems)
             if (byAddress.TryGetValue(nft.Address, out var gift))
@@ -116,7 +118,7 @@ public sealed partial class WalletService
                 Nft = nft
             });
         }
-        await AttachGiftDataAsync(nftItems);
+        await AttachGiftDataAsync(database, nftItems);
         var chats = channels.Count == 0 ? [] : await chatConverter.GetChannelListAsync(input, channels.ToList());
         return new TTransactions
         {

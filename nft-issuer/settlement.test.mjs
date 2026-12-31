@@ -18,6 +18,7 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
   const journal = new Journal(':memory:');
   t.after(() => journal.db.close());
   const published = [];
+  const notifications = [];
   let sends = 0;
   const ctx = {
     enabled: true, issuer, journal, config: { base: 'https://testgramnft.xie.su/metadata' },
@@ -32,9 +33,19 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
       assert(data.readAddress().equals(series.address));
       return { owner: testAddress(data.readAddress()), tx: String(sends) };
     },
-    broadcast: async ({ message, confirmed }) => {
-      await chain.sendMessage(await signBatch(key, sends, Math.floor(Date.now()/1000) - 60, sends === 0, message));
+    broadcast: async ({ key: target, recipient, message, confirmed }) => {
+      const boc = await journal.prepare(target, recipient, Math.floor(Date.now()/1000),
+        (seq, created) => signBatch(key, seq, created, seq === 0, message));
+      const { transactions } = await chain.sendMessage(Cell.fromBase64(boc));
       sends++;
+      for (const { inMessage: msg } of transactions) {
+        if (msg?.info.type !== 'internal' || msg.body.bits.length < 32) continue;
+        const body = msg.body.beginParse();
+        if (body.loadUint(32) !== 0x05138d91) continue;
+        notifications.push({ from: testAddress(msg.info.src), to: testAddress(msg.info.dest),
+          operation: body.loadUintBig(64), previous: testAddress(body.loadAddress()), value: msg.info.value.coins });
+      }
+      if (sends === 2) throw Error('Interrupted after mint');
       return confirmed();
     }
   };
@@ -42,10 +53,16 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
   const id = '5936013938331222567';
   const run = (action, operation, to = alice, num = '42') =>
     settle(ctx, action, id, num, testAddress(to.address), operation, 'Plush Pepe');
+  await assert.rejects(run('withdraw', '1'), /Interrupted/);
+  assert.equal((await run('status', '1')).chain.owner, testAddress(issuer));
+  assert.equal(notifications.length, 0);
+  await assert.rejects(run('withdraw', '1', bob), /Recipient conflict/);
   const first = await run('withdraw', '1');
   assert.equal(first.chain.owner, testAddress(alice.address));
   assert.equal((await run('withdraw', '1')).item, first.item);
-  assert.equal(sends, 2);
+  assert.equal(sends, 3);
+  assert.deepEqual(notifications, [{ from: first.item, to: testAddress(alice.address),
+    operation: 1n, previous: testAddress(issuer), value: 1000000n }]);
   assert.deepEqual(published, [[id, null, 'Plush Pepe'], [id, '42', 'Plush Pepe']]);
   await assert.rejects(run('deposit', '2', bob), /Not owner/);
   const deposit = await run('deposit', '2');
@@ -56,8 +73,10 @@ test('first withdrawal of a new series, retry, deposit BOC, release and next ite
   const release = await run('withdraw', '3', bob);
   assert.equal(release.item, first.item);
   assert.equal(release.chain.owner, testAddress(bob.address));
+  assert.equal(notifications[1].to, testAddress(bob.address));
   const next = await run('withdraw', '4', alice, '900');
   assert.equal(next.collection, first.collection);
   assert.notEqual(next.item, first.item);
-  assert.equal(sends, 4);
+  assert.equal(sends, 6);
+  assert.equal(notifications[2].from, next.item);
 });
