@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import sharp from 'sharp';
 
 const rgba = value => {
@@ -20,6 +21,14 @@ function palette(seed, values) {
     pattern: colour(backdrop.patternColor, 'ffffff'),
     text: colour(backdrop.textColor, 'ffffff')
   };
+}
+
+function modelAsset(id, values) {
+  const model = attrsFor(values).get('model');
+  const candidates = [model?.documentId, id].filter(value => value !== undefined && value !== null)
+    .map(value => `/art/${String(value)}.png`);
+  const path = candidates.find(existsSync);
+  return path ? readFileSync(path) : null;
 }
 
 function svgFor(seed, values, collection) {
@@ -56,7 +65,7 @@ function fillRect(x, y, w, h, color, radius = 0) {
   ] };
 }
 
-function animationFor(seed, values, collection) {
+function animationFor(seed, values, collection, asset) {
   const colors = palette(seed, values);
   const gift = [fillRect(166, 354, 180, 126, colors.edge, 18), fillRect(148, 299, 216, 35, colors.text),
     fillRect(239, 350, 34, 135, colors.text), fillRect(177, 272, 158, 42, colors.center, 20)];
@@ -66,16 +75,26 @@ function animationFor(seed, values, collection) {
   const layers = [shapeLayer(1, 'Gift', gift), shapeLayer(2, 'Pattern', pattern, [0, 0, 0], 85),
     shapeLayer(3, 'Color Icon', [fillRect(236, 227, 40, 40, colors.text, 20)], [0, 0, 0], 75),
     shapeLayer(4, 'Background', [fillRect(256, 256, 512, 512, colors.center, 72)])];
+  const assets = [];
+  if (asset && !collection) {
+    assets.push({ id: 'gift-art', w: 512, h: 512, p: `data:image/png;base64,${asset.toString('base64')}`, e: 1 });
+    layers.unshift({ ind: 5, nm: 'Model', ty: 2, refId: 'gift-art', ip: 0, op: 180, st: 0, sr: 1,
+      ks: { o: fixed(100), r: fixed(0), p: fixed([256, 256, 0]), a: fixed([256, 256, 0]), s: fixed([100, 100, 100]) } });
+  }
   if (!collection) layers[0].ks.p = { a: 1, k: [
     { t: 0, s: [0, 10, 0], i: { x: [0.6], y: [1] }, o: { x: [0.4], y: [0] } },
     { t: 90, s: [0, -8, 0] }, { t: 180, s: [0, 10, 0] }
   ] };
-  return Buffer.from(JSON.stringify({ v: '5.5.2', fr: 60, ip: 0, op: 180, w: 512, h: 512, ddd: 0, assets: [], layers }));
+  return Buffer.from(JSON.stringify({ v: '5.5.2', fr: 60, ip: 0, op: 180, w: 512, h: 512, ddd: 0, assets, layers }));
 }
 
 // Both outputs are derived from the selected backdrop and attribute identity. TGS is gzip of this JSON.
 export async function renderGift(id, num, values = []) {
   const seed = createHash('sha256').update(JSON.stringify([String(id), String(num), values])).digest();
-  const webp = await sharp(Buffer.from(svgFor(seed, values, num === 'collection'))).webp({ quality: 92, effort: 6 }).toBuffer();
-  return { webp, animation: animationFor(seed, values, num === 'collection') };
+  const collection = num === 'collection';
+  const asset = modelAsset(id, values);
+  let image = sharp(Buffer.from(svgFor(seed, values, collection)));
+  if (asset && !collection) image = image.composite([{ input: asset, blend: 'over' }]);
+  const webp = await image.webp({ quality: 92, effort: 6 }).toBuffer();
+  return { webp, animation: animationFor(seed, values, collection, asset) };
 }
