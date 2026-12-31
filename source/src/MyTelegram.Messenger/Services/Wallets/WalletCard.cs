@@ -43,13 +43,14 @@ public sealed partial class WalletService
     {
         var feature = WalletNetwork.IsMainnet ? WalletNetwork.Feature : "wallet_available";
         if (!config.GetBoolValue(feature, false)) return null;
+        var wallet = (await registry.Read()).Active(owner);
+        if (wallet == null) return null;
         var f = Builders<BsonDocument>.Filter;
         var id = f.Eq("_id", $"{WalletNetwork.CachePrefix}:{owner}");
         var row = await Cards.Find(id).FirstOrDefaultAsync();
-        if (row == null) return null;
-        var wallet = (await registry.Read()).Active(owner);
+        if (row == null) return await BuildCardAsync(wallet, [], null, false);
         var revision = id & f.Eq("Revision", row["Revision"]);
-        if (wallet == null || wallet.Generation != row["Generation"].AsString)
+        if (wallet.Generation != row["Generation"].AsString)
         {
             await Cards.DeleteOneAsync(revision);
             return null;
