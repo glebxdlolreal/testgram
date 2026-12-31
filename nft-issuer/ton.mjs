@@ -27,7 +27,7 @@ export async function rpc(method, params, network = 'testnet') {
 }
 
 export async function account(address, code, network = 'testnet') {
-  const state = await rpc('getAddressInformation', { address: address.toString({ testOnly: network === 'testnet' }) }, network);
+  const state = await rpc('getAddressInformation', { address: address.toRawString() }, network);
   if (!Number.isSafeInteger(state.sync_utime) || Math.abs(state.sync_utime - Date.now() / 1000) > 90)
     throw Error('Stale chain state');
   if (state.state === 'uninitialized') return state;
@@ -79,7 +79,7 @@ async function finalized(address, state, network) {
 
 async function history(item, network, limit, hash) {
   const url = new URL(network === 'mainnet' ? 'https://toncenter.com/api/v3/transactions' : 'https://testnet.toncenter.com/api/v3/transactions');
-  url.searchParams.set('account', item.toString({ testOnly: network === 'testnet' }));
+  url.searchParams.set('account', item.toRawString());
   url.searchParams.set('limit', String(limit));
   if (hash) url.searchParams.set('hash', hash);
   const headers = process.env.TONCENTER_API_KEY ? { 'X-API-Key': process.env.TONCENTER_API_KEY } : {};

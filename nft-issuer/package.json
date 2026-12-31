@@ -10,6 +10,7 @@
     "@ton/core": "0.62.0",
     "@ton/crypto": "3.3.0",
     "@tonkite/highload-wallet-v3": "3.0.2",
+    "rlottie": "0.1.2",
     "sharp": "0.33.5"
   },
   "overrides": {

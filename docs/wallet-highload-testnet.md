@@ -61,9 +61,10 @@ The first authorized withdrawal deploys the collection if needed and waits for
 the correct code and state before minting. Subsequent withdrawals reuse it.
 The title comes from the stored gift. `TESTGRAM_GIFT_ISSUER_SERIES` is an
 optional JSON map of title overrides, never an allowlist. Before first mint the
-issuer reads the model's original `<DocumentId>.tgs` or `<DocumentId>.lottie.json`
-and its matching 512×512 `<DocumentId>.webp` from the `testgram-nft-art` volume.
-Use the exact decimal model ID from `unique-star-gifts.Attributes`, without
+issuer reads both the model and pattern documents as `<DocumentId>.tgs` or
+`<DocumentId>.lottie.json` from the `testgram-nft-art` volume. It combines them
+with the backdrop colors and renders the WebP from the same scene as the TGS.
+Use each exact decimal document ID from `unique-star-gifts.Attributes`, without
 rounding it to a JavaScript number. New collections also require
 `collection-<GiftId>.webp` from the catalogue artwork.
 Changing the metadata base, issuer or compiled code changes collection addresses.

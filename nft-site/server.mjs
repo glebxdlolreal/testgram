@@ -23,7 +23,12 @@ function serveFile(req, res, file, contentType, cache = 'public, max-age=3153600
   stream.on('error', () => res.headersSent ? res.destroy() : sendJson(res, 404, { error: 'metadata_not_found' }));
   res.on('close', () => stream.destroy());
   stream.on('open', () => {
-    res.writeHead(200, { 'content-type': contentType, 'cache-control': cache });
+    // Explorers fetch the public Lottie JSON from their own origin.
+    res.writeHead(200, {
+      'content-type': contentType,
+      'cache-control': cache,
+      'access-control-allow-origin': '*',
+    });
     if (req.method === 'HEAD') res.end();
     else stream.pipe(res);
   });
