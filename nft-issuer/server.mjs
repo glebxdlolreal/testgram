@@ -3,6 +3,7 @@ import { chmodSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { execute } from './issuer.mjs';
+import { preserveDocumentId } from './art.mjs';
 
 const db = new DatabaseSync('/state/testnet.sqlite');
 db.exec(`PRAGMA busy_timeout=5000;
@@ -22,7 +23,7 @@ function socket(path, handle) {
         data += chunk;
         if (data.length > 32768) throw Error('Request too large');
       }
-      const result = await handle(req.url.slice(1), JSON.parse(data));
+      const result = await handle(req.url.slice(1), JSON.parse(data, preserveDocumentId));
       res.end(JSON.stringify(result));
     } catch {
       res.writeHead(400).end('{"error":"GIFT_ISSUER_REQUEST_FAILED"}');

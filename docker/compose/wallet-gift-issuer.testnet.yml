@@ -1,5 +1,9 @@
 # Only the read-only site has a published port.
 x-gift-client: &gift-client
+  # Reject a partial -f list before Compose can drop Messenger's wallet socket.
+  depends_on:
+    wallet-engine:
+      condition: service_healthy
   environment:
     App__GiftIssuer__Enabled: ${TESTGRAM_GIFT_ISSUER_ENABLED:-false}
     App__GiftIssuer__Origin: https://${TESTGRAM_GIFT_ISSUER_DOMAIN:-testgramnft.xie.su}

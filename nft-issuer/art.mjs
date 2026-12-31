@@ -10,11 +10,18 @@ function sourceRoot(root) {
   return root || process.env.NFT_GIFT_ART_ROOT || '/art';
 }
 
+// Messenger sends Int64 document IDs as JSON numbers. Node 22 exposes the
+// original token to the reviver, before conversion to Number loses digits.
+export function preserveDocumentId(key, value, context) {
+  return key === 'documentId' && typeof value === 'number' ? context.source : value;
+}
+
 function requiredDocumentId(values) {
-  const id = attrsFor(values).get('model')?.documentId;
-  if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0)
+  const raw = attrsFor(values).get('model')?.documentId;
+  const id = Number.isSafeInteger(raw) ? String(raw) : raw;
+  if (typeof id !== 'string' || !/^[1-9][0-9]{0,18}$/.test(id) || BigInt(id) > 9223372036854775807n)
     throw Error('Missing real gift model documentId');
-  return String(id);
+  return id;
 }
 
 function readModelAnimation(root, documentId) {

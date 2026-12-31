@@ -83,12 +83,18 @@ async function history(item, network, limit, hash) {
   url.searchParams.set('limit', String(limit));
   if (hash) url.searchParams.set('hash', hash);
   const headers = process.env.TONCENTER_API_KEY ? { 'X-API-Key': process.env.TONCENTER_API_KEY } : {};
-  await delay(Math.max(0, next - Date.now()));
-  next = Date.now() + 1200;
-  const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw Error('TON history unavailable');
-  const { transactions } = await res.json();
-  return transactions;
+  // Retry only the index read, without restarting settlement or rebroadcasting.
+  for (let attempt = 1; ; attempt++) {
+    await delay(Math.max(0, next - Date.now()));
+    next = Date.now() + 1200;
+    const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    if (res.ok) return (await res.json()).transactions;
+    await res.body?.cancel();
+    const retryAfter = Number(res.headers.get('retry-after'));
+    if (attempt >= 3 || ![429, 502, 503, 504].includes(res.status) || retryAfter > 10)
+      throw Error('TON history unavailable: HTTP ' + res.status);
+    await delay(Math.max(2 * attempt, retryAfter || 0) * 1000);
+  }
 }
 
 export async function depositReceipt(item, sender, body, network = 'testnet') {

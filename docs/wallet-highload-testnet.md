@@ -24,7 +24,11 @@ other processes: the issuer allocates its Highload query IDs in SQLite.
 Metadata and images are served from `https://testgramnft.xie.su`; the profile's
 external link is `https://testgramfragment.xie.su`.
 
-Use the testnet overlay in addition to wallet-testnet.yml. From docker/compose:
+Load both overlays for the testnet issuer. In `docker/compose/.env` set
+`COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:wallet-testnet.yml:wallet-gift-issuer.testnet.yml`.
+An explicit `-f` list replaces this setting. Omitting `wallet-testnet.yml`
+would remove `/run/testgram/engine.sock` from both messengers, so the issuer
+overlay requires the wallet engine. From docker/compose:
 
 ```sh
 docker compose -p mytelegram run --rm --no-deps wallet-gift-issuer status 1
@@ -57,8 +61,11 @@ The first authorized withdrawal deploys the collection if needed and waits for
 the correct code and state before minting. Subsequent withdrawals reuse it.
 The title comes from the stored gift. `TESTGRAM_GIFT_ISSUER_SERIES` is an
 optional JSON map of title overrides, never an allowlist. Before first mint the
-issuer renders a deterministic WebP gift image and matching Lottie/TGS media from
-`GiftId` and `Num`. Already published files and metadata are reused unchanged.
+issuer reads the model's original `<DocumentId>.tgs` or `<DocumentId>.lottie.json`
+and its matching 512×512 `<DocumentId>.webp` from the `testgram-nft-art` volume.
+Use the exact decimal model ID from `unique-star-gifts.Attributes`, without
+rounding it to a JavaScript number. New collections also require
+`collection-<GiftId>.webp` from the catalogue artwork.
 Changing the metadata base, issuer or compiled code changes collection addresses.
 The existing pinned GiftId 1 and any already deployed legacy collection retain
 their original `testnet-<GiftId>` code and URI. New series use the distinct v2
