@@ -746,10 +746,13 @@ Three methods and one setting, all in `Services/Ringtones/`: `account.uploadRing
   takes `ios_sound` under `#if os(iOS)` and `other_sound` otherwise — so Telegram for macOS belongs with
   the desktop clients. An unknown platform fills all three rather than losing the choice.
   `NotificationSoundConverter` owns both directions and the split.
-* **An absent field means "leave it alone".** `PeerNotifySettingsAggregate` merges into the current state
-  instead of replacing it; every field of `inputPeerNotifySettings` is behind a flag and clients send
-  only what they change, so replacing meant muting a chat cleared its sound and choosing a sound unmuted
-  the chat.
+* **Merge partial edits, but distinguish inherited mute from explicit unmute.** A sound-only change
+  must preserve the mute and a mute-only change must preserve the sound. For a dialog or forum topic,
+  Android's `NotificationsController.setDialogNotificationsSettings` removes `notify2_` on unmute
+  when the category is enabled. `updateServerNotificationsSettings` then sends previews, silent posting
+  and sound without `mute_until`. Clear the stored mute override in that case and for empty settings:
+  the missing TL bit lets the client inherit from the parent. An explicit `mute_until = 0` must keep
+  bit 2 set so the chat can remain enabled even when its category is muted.
 * **A `notificationSoundRingtone` id is stored without checking the saved list.** Android sends the sound
   in the same call as `mute_until`, so answering `SETTINGS_INVALID` for a list that went stale on another
   device would also lose the mute; tdlib does not validate either, and a client whose id no longer
@@ -757,10 +760,8 @@ Three methods and one setting, all in `Services/Ringtones/`: `account.uploadRing
 * **The three category forms are part of this surface.** `inputNotifyUsers` / `inputNotifyChats` /
   `inputNotifyBroadcasts` are stored under their peer type with no peer id, exactly how
   `account.getNotifySettings` reads them back — that is where Android's "Notifications and Sounds" screen
-  sets a tone for all private chats, groups or channels at once. They used to throw
-  `NotImplementedException`, which left the request unanswered. `inputNotifyForumTopic` answers
-  `SETTINGS_INVALID`: per-topic settings need an aggregate id that can hold the topic, and storing it as
-  the channel's settings would mute the whole channel.
+  sets a tone for all private chats, groups or channels at once. `inputNotifyForumTopic` uses
+  `peer_topic_notify_settings` keyed by user, peer and topic, independently of the channel's settings.
 * **`updateSavedRingtones` and `updateNotifySettings` are both pushed**, excluding `PermAuthKeyId` (with
   PFS the request arrives on a temporary key). Neither existed: a sound added on one device never
   appeared on another, and Android reads notify settings once and then waits for that update forever.

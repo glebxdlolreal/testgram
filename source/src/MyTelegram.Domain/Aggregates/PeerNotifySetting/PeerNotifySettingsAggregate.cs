@@ -12,10 +12,8 @@ public class PeerNotifySettingsAggregate : SnapshotAggregateRoot<PeerNotifySetti
     }
 
     /// <summary>
-    /// Applies the settings a client sent. Every parameter is optional on the wire, and an absent one means
-    /// "leave this as it is" — <c>inputPeerNotifySettings</c> has a flag per field and clients send only what
-    /// they are changing. Replacing the whole object instead, which this used to do, means muting a chat
-    /// clears its notification sound and choosing a sound unmutes the chat.
+    /// Merge partial edits without losing the sound or mute. A reset removes the mute override
+    /// (inherit from the category); an explicit zero instead enables notifications even in a muted category.
     /// See https://corefork.telegram.org/api/ringtones#setting-notification-sounds
     /// </summary>
     public void UpdatePeerNotifySettings(RequestInfo requestInfo,
@@ -33,14 +31,15 @@ public class PeerNotifySettingsAggregate : SnapshotAggregateRoot<PeerNotifySetti
         NotificationSoundValue? storiesAndroidSound = null,
         NotificationSoundValue? storiesOtherSound = null,
         bool? storiesMuted = null,
-        bool? storiesHideSender = null)
+        bool? storiesHideSender = null,
+        bool inheritMute = false)
     {
         var current = _state.PeerNotifySettings ?? PeerNotifySettings.DefaultSettings;
 
         var peerNotifySettings = new PeerNotifySettings(
             showPreviews ?? current.ShowPreviews,
             silent ?? current.Silent,
-            muteUntil ?? current.MuteUntil,
+            inheritMute ? null : muteUntil ?? current.MuteUntil,
             string.IsNullOrEmpty(sound) ? current.Sound : sound,
             iosSound ?? current.IosSound,
             androidSound ?? current.AndroidSound,

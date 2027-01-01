@@ -1,6 +1,8 @@
 using System.Reflection;
 using EventFlow;
 using EventFlow.Aggregates;
+using EventFlow.Aggregates.ExecutionResults;
+using EventFlow.Commands;
 using EventFlow.Queries;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -213,6 +215,57 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task NotifySettings_Unmute_DistinguishesInheritanceFromExplicitZeroAndPartialChanges()
+    {
+        const long channelId = 800000001L;
+        var peerHelper = new Mock<IPeerHelper>();
+        peerHelper.Setup(x => x.GetPeer(It.IsAny<IInputPeer>(), TestUserId))
+            .Returns(new Peer(PeerType.Channel, channelId));
+        var bus = new Mock<ICommandBus>();
+        UpdatePeerNotifySettingsCommand? published = null;
+        bus.Setup(x => x.PublishAsync(It.IsAny<UpdatePeerNotifySettingsCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<ICommand<PeerNotifySettingsAggregate, PeerNotifySettingsId, IExecutionResult>, CancellationToken>(
+                (command, _) => published = (UpdatePeerNotifySettingsCommand)command)
+            .ReturnsAsync(ExecutionResult.Success());
+        var handler = new Handlers.LatestLayer.Account.UpdateNotifySettingsHandler(
+            bus.Object, peerHelper.Object, NullLogger<Handlers.LatestLayer.Account.UpdateNotifySettingsHandler>.Instance);
+        var aggregate = new PeerNotifySettingsAggregate(PeerNotifySettingsId.Create(TestUserId, PeerType.Channel, channelId));
+        var input = CreateInput(TestUserId) with { DeviceType = DeviceType.Android };
+
+        async Task<TPeerNotifySettings> Update(TInputPeerNotifySettings settings)
+        {
+            published = null;
+            await handler.HandleAsync(input with { ReqMsgId = aggregate.Version + 1 }, new RequestUpdateNotifySettings
+            {
+                Peer = new TInputNotifyPeer { Peer = new TInputPeerChannel { ChannelId = channelId, AccessHash = 1 } },
+                Settings = settings
+            });
+            await new UpdatePeerNotifySettingsCommandHandler().ExecuteAsync(aggregate, published.ShouldNotBeNull(), default);
+            var updated = aggregate.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<PeerNotifySettingsUpdatedEvent>();
+            return new PeerNotifySettingsMapper().Map(updated.PeerNotifySettings);
+        }
+
+        await Update(new() { MuteUntil = int.MaxValue, StoriesMuted = true });
+        var sound = new TNotificationSoundRingtone { Id = 123 };
+        (await Update(new() { Sound = sound })).MuteUntil.ShouldBe(int.MaxValue);
+
+        // Android removes notify2_ when notifications are enabled for the category.
+        var inherited = await Update(new() { ShowPreviews = true, Silent = false, Sound = sound });
+        inherited.MuteUntil.ShouldBeNull();
+        (inherited.CalculateFlags() & 4).ShouldBe(0);
+        inherited.StoriesMuted.ShouldBe(true);
+
+        await Update(new() { MuteUntil = int.MaxValue });
+        var enabled = await Update(new() { MuteUntil = 0 });
+        enabled.MuteUntil.ShouldBe(0);
+        (enabled.CalculateFlags() & 4).ShouldBe(4);
+        enabled.AndroidSound.ShouldBeOfType<TNotificationSoundRingtone>().Id.ShouldBe(123);
+
+        await Update(new() { MuteUntil = int.MaxValue });
+        (await Update(new())).MuteUntil.ShouldBeNull();
+    }
+
     [RequiresMongoDbFact]
     public async Task NotifySettings_Topics_Exceptions_Reset_And_StoriesFlags_WorkEndToEnd()
     {
@@ -286,6 +339,20 @@ public class Track1AccountHandlersTests(MongoFixture fixture) : IClassFixture<Mo
         var excUpdates = ((TRpcResult)excObj).Result.ShouldBeOfType<TUpdates>();
         excUpdates.Updates.OfType<TUpdateNotifySettings>()
             .Any(u => u.Peer is TNotifyForumTopic { TopMsgId: 42 }).ShouldBeTrue();
+
+        await InvokeAsync(updateHandler, CreateInput(uid) with { DeviceType = DeviceType.Android },
+            new RequestUpdateNotifySettings
+            {
+                Peer = topicPeer,
+                Settings = new TInputPeerNotifySettings
+                {
+                    ShowPreviews = true, Silent = false, Sound = new TNotificationSoundDefault()
+                }
+            });
+        var unmuted = await InvokeAsync(getHandler, CreateInput(uid), new RequestGetNotifySettings { Peer = topicPeer });
+        var inherited = ((TRpcResult)unmuted).Result.ShouldBeOfType<TPeerNotifySettings>();
+        inherited.MuteUntil.ShouldBeNull();
+        inherited.StoriesMuted.ShouldBe(true);
 
         // 4. ResetNotifySettingsHandler clears topic exceptions and pushes updates
         var resetHandler = CreateMessengerHandler("MyTelegram.Messenger.Handlers.LatestLayer.Account.ResetNotifySettingsHandler",

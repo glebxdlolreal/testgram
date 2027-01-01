@@ -64,6 +64,8 @@ internal sealed class UpdateNotifySettingsHandler : RpcResultObjectHandler<Reque
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, RequestUpdateNotifySettings obj)
     {
         var userId = input.UserId;
+        var inheritMute = obj.Peer is TInputNotifyPeer or TInputNotifyForumTopic &&
+                          ResetsMuteOverride(obj.Settings);
 
         var sound = NotificationSoundConverter.ToValue(obj.Settings.Sound);
         var (iosSound, androidSound, otherSound) =
@@ -99,7 +101,7 @@ internal sealed class UpdateNotifySettingsHandler : RpcResultObjectHandler<Reque
                 current => new PeerNotifySettings(
                     obj.Settings.ShowPreviews ?? current.ShowPreviews,
                     obj.Settings.Silent ?? current.Silent,
-                    obj.Settings.MuteUntil ?? current.MuteUntil,
+                    inheritMute ? null : obj.Settings.MuteUntil ?? current.MuteUntil,
                     current.Sound,
                     iosSound ?? current.IosSound,
                     androidSound ?? current.AndroidSound,
@@ -198,13 +200,22 @@ internal sealed class UpdateNotifySettingsHandler : RpcResultObjectHandler<Reque
             storiesAndroid,
             storiesOther,
             obj.Settings.StoriesMuted,
-            obj.Settings.StoriesHideSender);
+            obj.Settings.StoriesHideSender,
+            inheritMute);
 
         await _commandBus.PublishAsync(command);
 
         // Answered by OtherDomainEventHandler once the event has been applied.
         return null!;
     }
+
+    // Android removes notify2_ when unmuting back to the category default. Its full dialog
+    // settings still include previews, silent posting and sound. An empty settings object
+    // also requests defaults (e.g. TDLib). A sound-only or story-only edit is a patch.
+    private static bool ResetsMuteOverride(IInputPeerNotifySettings settings) =>
+        settings.MuteUntil == null && settings is
+            { ShowPreviews: not null, Silent: not null, Sound: not null } or
+            { ShowPreviews: null, Silent: null, Sound: null, StoriesMuted: null, StoriesHideSender: null, StoriesSound: null };
 
     private async Task<bool> ValidatePeerAsync(IRequestInput input, Peer? peer)
     {
