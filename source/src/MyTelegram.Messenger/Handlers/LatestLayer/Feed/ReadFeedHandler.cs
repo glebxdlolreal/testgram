@@ -93,13 +93,15 @@ internal sealed class ReadFeedHandler(
             await collection.ReplaceOneAsync(filter, document, new ReplaceOptions { IsUpsert = true });
         }
 
+        var (unreadCount, unreadMutedCount) = await GetUnreadCountsAsync(input.UserId, maxPosition);
+
         // UnreadCount and UnreadMutedCount share flag bit 0 in TUpdateReadFeed and must be populated together.
         var update = new TUpdateReadFeed
         {
             FilterId = obj.FilterId,
             MaxPosition = maxPosition,
-            UnreadCount = 0,
-            UnreadMutedCount = 0
+            UnreadCount = unreadCount,
+            UnreadMutedCount = unreadMutedCount
         };
 
         var updates = new TUpdates
@@ -117,6 +119,86 @@ internal sealed class ReadFeedHandler(
             excludeAuthKeyId: input.PermAuthKeyId);
 
         return updates;
+    }
+
+    private async Task<(int UnreadCount, int UnreadMutedCount)> GetUnreadCountsAsync(
+        long userId,
+        TFeedPosition readPosition)
+    {
+        var newsCollection = mongoDatabase.GetCollection<BsonDocument>("user_channel_news");
+        var newsRows = await newsCollection
+            .Find(Builders<BsonDocument>.Filter.Eq("user_id", userId) &
+                  Builders<BsonDocument>.Filter.Eq("in_news", true))
+            .Project(Builders<BsonDocument>.Projection.Include("channel_id"))
+            .ToListAsync();
+        var channelIds = newsRows
+            .Where(row => row.TryGetValue("channel_id", out var value) && value.IsNumeric)
+            .Select(row => ReadInt64(row, "channel_id"))
+            .Where(id => id > 0)
+            .Distinct()
+            .ToArray();
+        if (channelIds.Length == 0)
+        {
+            return (0, 0);
+        }
+
+        var afterPosition = Builders<BsonDocument>.Filter.Gt("Date", readPosition.Date) |
+            (Builders<BsonDocument>.Filter.Eq("Date", readPosition.Date) &
+             (Builders<BsonDocument>.Filter.Gt("OwnerPeerId", readPosition.Peer switch
+              {
+                  TPeerChannel channel => channel.ChannelId,
+                  TPeerChat chat => chat.ChatId,
+                  TPeerUser user => user.UserId,
+                  _ => 0
+              }) |
+              (Builders<BsonDocument>.Filter.Eq("OwnerPeerId", readPosition.Peer switch
+               {
+                   TPeerChannel channel => channel.ChannelId,
+                   TPeerChat chat => chat.ChatId,
+                   TPeerUser user => user.UserId,
+                   _ => 0
+               }) & Builders<BsonDocument>.Filter.Gt("MessageId", readPosition.Id))));
+        var messages = mongoDatabase.GetCollection<BsonDocument>("eventflow-messagereadmodel");
+        var unreadFilter = Builders<BsonDocument>.Filter.In("OwnerPeerId", channelIds) &
+                           Builders<BsonDocument>.Filter.Eq("Post", true) & afterPosition;
+        var unread = (int)Math.Min(int.MaxValue, await messages.CountDocumentsAsync(unreadFilter));
+
+        var dialogIds = channelIds
+            .Select(channelId => DialogId.Create(userId, PeerType.Channel, channelId).Value)
+            .ToArray();
+        var dialogRows = await mongoDatabase.GetCollection<BsonDocument>("eventflow-dialogreadmodel")
+            .Find(Builders<BsonDocument>.Filter.In("_id", dialogIds))
+            .Project(Builders<BsonDocument>.Projection.Include("_id").Include("NotifySettings"))
+            .ToListAsync();
+        var mutedChannelIds = dialogRows
+            .Where(IsMuted)
+            .Select(row => row.GetValue("_id", BsonNull.Value).AsString)
+            .Select(id => channelIds.FirstOrDefault(channelId =>
+                DialogId.Create(userId, PeerType.Channel, channelId).Value == id))
+            .Where(id => id > 0)
+            .ToArray();
+        var muted = mutedChannelIds.Length == 0
+            ? 0
+            : (int)Math.Min(int.MaxValue, await messages.CountDocumentsAsync(
+                Builders<BsonDocument>.Filter.In("OwnerPeerId", mutedChannelIds) &
+                Builders<BsonDocument>.Filter.Eq("Post", true) & afterPosition));
+        return (unread, muted);
+    }
+
+    private static bool IsMuted(BsonDocument row)
+    {
+        if (!row.TryGetValue("NotifySettings", out var settings) || settings is not BsonDocument notify)
+        {
+            return false;
+        }
+
+        var muteUntil = notify.GetValue("MuteUntil", notify.GetValue("muteUntil", BsonNull.Value));
+        if (!muteUntil.IsNumeric)
+        {
+            return false;
+        }
+
+        return muteUntil.ToInt64() > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     }
 
     private static bool IsNewerPosition(TFeedPosition candidate, long peerId, BsonDocument existing)

@@ -635,6 +635,9 @@ public class LogFixesRegressionTests
 
         var db = new Mock<IMongoDatabase>();
         db.Setup(x => x.GetCollection<BsonDocument>(ReadFeedHandler.CollectionName, null)).Returns(col.Object);
+        // No subscribed news channels means the correct unread and muted-unread counts are both zero.
+        db.Setup(x => x.GetCollection<BsonDocument>("user_channel_news", null))
+            .Returns(MockCollection(() => []).Object);
 
         var pushed = new List<(Peer Peer, IObject Data, long ExcludeAuthKeyId)>();
         var sender = new Mock<IObjectMessageSender>();

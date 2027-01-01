@@ -1,4 +1,8 @@
-﻿using Google.Protobuf;
+﻿using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using Google.Protobuf;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Domain.Aggregates.Photo;
@@ -25,7 +29,8 @@ public class MediaHelper(
     IMongoDatabase mongoDatabase,
     IStoryAccessService storyAccessService,
     IWebPageScraperService? webPageScraperService = null,
-    IGifTranscodeService? gifTranscodeService = null)
+    IGifTranscodeService? gifTranscodeService = null,
+    IIdGenerator? idGenerator = null)
     : IMediaHelper, ITransientDependency
 {
     public MessageType GeMessageType(IMessageMedia? media)
@@ -50,6 +55,7 @@ public class MediaHelper(
             TMessageMediaPaidMedia paidMedia => ClassifyPaidMedia(paidMedia),
             TMessageMediaPhoto => MessageType.Photo,
             TMessageMediaPoll => MessageType.Poll,
+            TMessageMediaWidget => MessageType.Text,
             TMessageMediaStory => MessageType.Text,
             TMessageMediaToDo => MessageType.Todo,
             TMessageMediaUnsupported => MessageType.Text,
@@ -827,6 +833,10 @@ public class MediaHelper(
                 return CreateMediaInvoice(inputMediaInvoice);
             case TInputMediaEmpty:
                 return new TMessageMediaEmpty();
+            case TInputMediaWidget widget:
+                return await CreateMediaWidgetAsync(widget, selfUserId);
+            case TInputMediaWidgetId widgetId:
+                return await CreateMediaWidgetByIdAsync(widgetId, selfUserId);
             case TInputMediaGeoLive inputMediaGeoLive:
                 return CreateMediaGeoLive(inputMediaGeoLive);
             case TInputMediaGeoPoint inputMediaGeoPoint:
@@ -844,6 +854,153 @@ public class MediaHelper(
             default:
                 return null;
         }
+    }
+
+    private async Task<IMessageMedia> CreateMediaWidgetAsync(TInputMediaWidget widget, long selfUserId)
+    {
+        if (string.IsNullOrEmpty(widget.Html) || widget.Html.Contains('\0'))
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetHtmlInvalid.ThrowRpcError();
+        }
+
+        if (widget.Width < 0 || (widget.Width != 0 && widget.Width < 200) ||
+            widget.Height is < 0 or > 600 ||
+            (widget.Height != 0 && widget.Height < 50))
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetHtmlInvalid.ThrowRpcError();
+        }
+
+        if (widget.PublicData?.Contains('\0') == true || widget.ChatData?.Contains('\0') == true)
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetDataInvalid.ThrowRpcError();
+        }
+
+        byte[] htmlBytes;
+        try
+        {
+            htmlBytes = new UTF8Encoding(false, true).GetBytes(widget.Html);
+        }
+        catch (EncoderFallbackException)
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetHtmlInvalid.ThrowRpcError();
+            throw;
+        }
+
+        byte[]? publicDataBytes;
+        byte[]? chatDataBytes;
+        try
+        {
+            var strictUtf8 = new UTF8Encoding(false, true);
+            publicDataBytes = string.IsNullOrEmpty(widget.PublicData) ? null : strictUtf8.GetBytes(widget.PublicData);
+            chatDataBytes = string.IsNullOrEmpty(widget.ChatData) ? null : strictUtf8.GetBytes(widget.ChatData);
+        }
+        catch (EncoderFallbackException)
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetDataInvalid.ThrowRpcError();
+            throw;
+        }
+
+        if (publicDataBytes?.Length > 1024 || chatDataBytes?.Length > 1024)
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetDataTooLarge.ThrowRpcError();
+        }
+
+        if (htmlBytes.Length > 32 * 1024)
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetTooLarge.ThrowRpcError();
+        }
+
+        using var output = new MemoryStream();
+        using (var zlib = new ZLibStream(output, CompressionLevel.SmallestSize, leaveOpen: true))
+        {
+            zlib.Write(htmlBytes);
+        }
+
+        var payload = output.ToArray();
+        if (payload.Length > 4 * 1024)
+        {
+            WidgetExtraRpcErrors.InputMediaWidgetTooLarge.ThrowRpcError();
+        }
+
+        long? publicDataHash = null;
+        if (publicDataBytes != null)
+        {
+            var digest = SHA256.HashData(publicDataBytes);
+            publicDataHash = BinaryPrimitives.ReadInt64LittleEndian(digest);
+        }
+
+        long? widgetId = null;
+        if (widget.SharedWidget)
+        {
+            if (selfUserId <= 0)
+            {
+                WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
+            }
+
+            if (idGenerator == null)
+            {
+                WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
+            }
+
+            widgetId = await idGenerator!.NextLongIdAsync(IdType.BotWidgetId, selfUserId);
+            await mongoDatabase.GetCollection<BsonDocument>("bot_shared_widgets").InsertOneAsync(new BsonDocument
+            {
+                ["_id"] = widgetId.Value,
+                ["bot_user_id"] = selfUserId,
+                ["payload"] = new BsonBinaryData(payload),
+                ["width"] = widget.Width,
+                ["height"] = widget.Height,
+                ["can_query"] = widget.AllowQueries,
+                ["public_data"] = publicDataBytes == null ? BsonNull.Value : widget.PublicData,
+                ["public_data_hash"] = publicDataHash.HasValue ? new BsonInt64(publicDataHash.Value) : BsonNull.Value,
+                ["created_at"] = DateTime.UtcNow
+            });
+        }
+
+        return new TMessageMediaWidget
+        {
+            Width = widget.Width,
+            Height = widget.Height,
+            Payload = payload,
+            CanQuery = widget.AllowQueries,
+            PublicData = publicDataBytes == null ? null : widget.PublicData,
+            PublicDataHash = publicDataHash,
+            ChatData = chatDataBytes == null ? null : widget.ChatData,
+            WidgetId = widgetId
+        };
+    }
+
+    private async Task<IMessageMedia> CreateMediaWidgetByIdAsync(TInputMediaWidgetId input, long selfUserId)
+    {
+        if (input.WidgetId <= 0 || selfUserId <= 0)
+        {
+            WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
+        }
+
+        var document = await mongoDatabase.GetCollection<BsonDocument>("bot_shared_widgets")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", input.WidgetId) &
+                  Builders<BsonDocument>.Filter.Eq("bot_user_id", selfUserId))
+            .FirstOrDefaultAsync();
+        if (document == null || !document.TryGetValue("payload", out var storedPayload) ||
+            storedPayload is not BsonBinaryData)
+        {
+            WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
+        }
+
+        var binaryPayload = document!["payload"].AsBsonBinaryData;
+        var publicData = document!.GetValue("public_data", BsonNull.Value);
+        var publicDataHash = document.GetValue("public_data_hash", BsonNull.Value);
+        return new TMessageMediaWidget
+        {
+            WidgetId = input.WidgetId,
+            Payload = binaryPayload.Bytes,
+            Width = document.GetValue("width", 0).ToInt32(),
+            Height = document.GetValue("height", 0).ToInt32(),
+            CanQuery = document.GetValue("can_query", false).ToBoolean(),
+            PublicData = publicData.IsString ? publicData.AsString : null,
+            PublicDataHash = publicDataHash.IsNumeric ? publicDataHash.ToInt64() : null,
+            ChatData = string.IsNullOrEmpty(input.ChatData) ? null : input.ChatData
+        };
     }
 
     private async Task<IMessageMedia> CreateMediaGameAsync(TInputMediaGame inputMediaGame, long selfUserId)
