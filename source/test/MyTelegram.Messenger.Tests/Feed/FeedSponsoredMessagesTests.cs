@@ -1,0 +1,170 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using Moq;
+using MyTelegram.Messenger.Handlers.LatestLayer.Feed;
+using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
+using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Feed;
+using MyTelegram.Messenger.Services.Interfaces;
+using MyTelegram.Messenger.Tests.Stats;
+using MyTelegram.QueryHandlers.MongoDB.Messaging;
+using MyTelegram.ReadModel.Interfaces;
+using MyTelegram.Schema;
+using MyTelegram.Schema.Feed;
+using MyTelegram.Schema.Messages;
+using FeedSponsoredHandler = MyTelegram.Messenger.Handlers.LatestLayer.Feed.GetSponsoredMessagesHandler;
+
+namespace MyTelegram.Messenger.Tests.Feed;
+
+public sealed class FeedSponsoredMessagesTests
+{
+    [Fact]
+    public async Task Disabled_feature_returns_empty_without_reading_campaigns()
+    {
+        var sponsored = new EmptyFeedSponsoredStore();
+        var handler = new FeedSponsoredHandler(sponsored,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = false }), Mock.Of<IUserAppService>(),
+            NullLogger<FeedSponsoredHandler>.Instance);
+
+        var response = await handler.HandleAsync(Input(42), new MyTelegram.Schema.Feed.RequestGetSponsoredMessages());
+
+        Assert.IsType<TSponsoredMessagesEmpty>(((TRpcResult)response).Result);
+        Assert.Equal(0, sponsored.GetCalls);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Enabled_feature_with_no_campaigns_returns_empty()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var users = new Mock<IUserAppService>();
+        users.Setup(x => x.GetAsync(42)).ReturnsAsync((IUserReadModel?)null);
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database),
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = true }), users.Object,
+            NullLogger<FeedSponsoredHandler>.Instance);
+
+        var response = await handler.HandleAsync(Input(42), new MyTelegram.Schema.Feed.RequestGetSponsoredMessages());
+
+        Assert.IsType<TSponsoredMessagesEmpty>(((TRpcResult)response).Result);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Matching_campaign_is_returned_and_its_impression_is_counted()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var campaigns = mongo.Database.GetCollection<BsonDocument>("feed_sponsored");
+        await campaigns.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "campaign-1",
+            ["enabled"] = true,
+            ["for_you"] = true,
+            ["premium_only"] = false,
+            ["url"] = "https://example.org/promo",
+            ["title"] = "Campaign",
+            ["text"] = "A sponsored feed post",
+            ["button_text"] = "Visit",
+            ["impressions_limit"] = 2L
+        });
+        var users = new Mock<IUserAppService>();
+        users.Setup(x => x.GetAsync(42)).ReturnsAsync((IUserReadModel?)null);
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database),
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = true, SponsoredMax = 1 }), users.Object,
+            NullLogger<FeedSponsoredHandler>.Instance);
+
+        var response = await handler.HandleAsync(Input(42), new MyTelegram.Schema.Feed.RequestGetSponsoredMessages { ForYou = true });
+
+        var message = Assert.IsType<TSponsoredMessage>(Assert.Single(
+            Assert.IsType<TSponsoredMessages>(((TRpcResult)response).Result).Messages));
+        Assert.Equal("Campaign", message.Title);
+        Assert.Equal("A sponsored feed post", message.Message);
+        Assert.Equal("Visit", message.ButtonText);
+        Assert.Equal(16, message.RandomId.Length);
+        Assert.Equal(1L, (await campaigns.Find(Builders<BsonDocument>.Filter.Eq("_id", "campaign-1"))
+            .SingleAsync()).GetValue("impressions").ToInt64());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Premium_user_does_not_receive_a_premium_only_campaign()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await mongo.Database.GetCollection<BsonDocument>("feed_sponsored").InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "premium-campaign",
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["premium_only"] = true,
+            ["url"] = "https://example.org/promo",
+            ["title"] = "Premium campaign",
+            ["text"] = "Sponsored",
+            ["impressions_limit"] = 10L
+        });
+        var users = new Mock<IUserAppService>();
+        var user = new Mock<IUserReadModel>();
+        user.SetupGet(x => x.Premium).Returns(true);
+        users.Setup(x => x.GetAsync(42)).ReturnsAsync(user.Object);
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database),
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = true }), users.Object,
+            NullLogger<FeedSponsoredHandler>.Instance);
+
+        var response = await handler.HandleAsync(Input(42), new MyTelegram.Schema.Feed.RequestGetSponsoredMessages());
+
+        Assert.IsType<TSponsoredMessagesEmpty>(((TRpcResult)response).Result);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Report_is_recorded_only_for_an_issued_random_id()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await mongo.Database.GetCollection<BsonDocument>("feed_sponsored").InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "report-campaign",
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["text"] = "Sponsored",
+            ["url"] = "https://example.org/report",
+            ["title"] = "Report campaign",
+            ["button_text"] = "Open",
+            ["impressions_limit"] = 5L
+        });
+        var store = new FeedSponsoredStore(mongo.Database);
+        var issued = Assert.IsType<TSponsoredMessage>(Assert.Single(await store.GetAsync(42, false, false,
+            (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1)));
+        var reports = new Mock<ISponsoredMessagesService>(MockBehavior.Strict);
+        var handler = new ReportSponsoredMessageHandler(reports.Object, Mock.Of<IUserAppService>(), store);
+
+        var response = await handler.HandleAsync(Input(42), new RequestReportSponsoredMessage
+        {
+            RandomId = issued.RandomId,
+            Option = "spam"u8.ToArray()
+        });
+
+        Assert.IsType<MyTelegram.Schema.Channels.TSponsoredMessageReportResultReported>(((TRpcResult)response).Result);
+        Assert.True(await store.IsIssuedAsync(42, issued.RandomId, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        Assert.False(await store.IsIssuedAsync(43, issued.RandomId, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        var impression = await mongo.Database.GetCollection<BsonDocument>("feed_sponsored_impressions")
+            .Find(Builders<BsonDocument>.Filter.Eq("random_id", new BsonBinaryData(issued.RandomId.ToArray())))
+            .SingleAsync();
+        Assert.True(impression["reported"].AsBoolean);
+        Assert.Equal(1, await mongo.Database.GetCollection<BsonDocument>("sponsored_message_events")
+            .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Report_for_an_unissued_random_id_returns_ad_expired()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var reports = new Mock<ISponsoredMessagesService>();
+        reports.Setup(service => service.ResolveActiveAdAsync(It.IsAny<byte[]>(), It.IsAny<int>()))
+            .ReturnsAsync((SponsoredAdResolution?)null);
+        var handler = new ReportSponsoredMessageHandler(reports.Object, Mock.Of<IUserAppService>(),
+            new FeedSponsoredStore(mongo.Database));
+
+        var error = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(Input(42),
+            new RequestReportSponsoredMessage { RandomId = new byte[16], Option = "spam"u8.ToArray() }));
+
+        error.RpcError.Message.ShouldBe("AD_EXPIRED");
+    }
+
+    private static IRequestInput Input(long userId) => Mock.Of<IRequestInput>(x => x.UserId == userId);
+}

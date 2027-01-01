@@ -42,7 +42,7 @@ public static class InlineResultConverter
                 ? new TInputMediaWidget
                 {
                     AllowQueries = inlineWidget.AllowQueries,
-                    SharedWidget = false,
+                    SharedWidget = source is TInputBotInlineMessageWidget { SharedWidget: true },
                     Width = widget.Width,
                     Height = widget.Height,
                     Html = Decompress(widget.Payload),

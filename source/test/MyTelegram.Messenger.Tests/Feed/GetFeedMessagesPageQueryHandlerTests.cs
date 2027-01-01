@@ -4,6 +4,8 @@ using MyTelegram.EventFlow.ReadStores;
 using MyTelegram.Queries;
 using MyTelegram.QueryHandlers.MongoDB.Messaging;
 using MyTelegram.ReadModel.MongoDB;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MyTelegram.Messenger.Tests.Feed;
 
@@ -19,7 +21,9 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
             Post(20, 1, 100),
             Post(20, 2, 80)
         };
-        var handler = new GetFeedMessagesPageQueryHandler(new MessageStore(posts));
+        var handler = new GetFeedMessagesPageQueryHandler(new MessageStore(posts),
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MaxActiveChannelAgeSeconds = int.MaxValue }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
 
         var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
             [10, 20], null, null, new FeedCursor(100, 20, 1), 0, 10), CancellationToken.None);
@@ -33,6 +37,69 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
             [10, 20], null, null, new FeedCursor(90, 10, 2), -2, 3), CancellationToken.None);
         Assert.Equal([(10L, 1), (10L, 2), (20L, 2)],
             shiftedNewer.Select(post => (post.OwnerPeerId, post.MessageId)));
+    }
+
+    [Fact]
+    public async Task Int_min_value_add_offset_stops_at_the_configured_scan_limit()
+    {
+        var posts = Enumerable.Range(1, 40).Select(id => Post(10, id, id)).ToArray();
+        var store = new MessageStore(posts);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MaxOffsetScan = 10,
+                MaxActiveChannelAgeSeconds = int.MaxValue
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            [10], null, null, new FeedCursor(1, 10, 1), int.MinValue, 3), CancellationToken.None);
+
+        Assert.Equal([10, 9, 8], page.Select(post => post.MessageId));
+        Assert.InRange(store.FindCalls, 1, 5);
+    }
+
+    [Fact]
+    public async Task Large_positive_add_offset_is_rebased_at_the_configured_scan_limit()
+    {
+        var posts = Enumerable.Range(1, 40).Select(id => Post(10, id, id)).ToArray();
+        var store = new MessageStore(posts);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MaxOffsetScan = 10,
+                MaxActiveChannelAgeSeconds = int.MaxValue
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            [10], null, null, null, int.MaxValue, 3), CancellationToken.None);
+
+        Assert.Equal([30, 29, 28], page.Select(post => post.MessageId));
+        Assert.InRange(store.FindCalls, 2, 5);
+    }
+
+    [Fact]
+    public async Task Two_thousand_channels_are_limited_to_the_most_recent_active_channels()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var posts = Enumerable.Range(1, 2_000).Select(id => Post(id, 1, now - 2_000 + id)).ToArray();
+        var store = new MessageStore(posts);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MaxActiveChannels = 25,
+                MaxActiveChannelAgeSeconds = 10_000
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            Enumerable.Range(1, 2_000).Select(id => (long)id).ToArray(), null, null, null, 0, 1),
+            CancellationToken.None);
+
+        Assert.Single(page);
+        Assert.Equal(25, store.FindCalls);
+        Assert.Equal(1, store.GroupByCalls);
     }
 
     private static MessageReadModel Post(long peerId, int messageId, int date)
@@ -67,20 +134,29 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     private sealed class MessageStore(IReadOnlyCollection<MessageReadModel> posts)
         : IQueryOnlyReadModelStore<MessageReadModel>
     {
+        public int FindCalls { get; private set; }
+        public int GroupByCalls { get; private set; }
+
         public IQueryable<MessageReadModel> GetAll() => posts.AsQueryable();
 
         public Task<IReadOnlyCollection<MessageReadModel>> FindAsync(
             Expression<Func<MessageReadModel, bool>> filter, int skip = 0, int limit = 0,
             SortOptions<MessageReadModel>? sort = null, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyCollection<MessageReadModel>>(
+        {
+            FindCalls++;
+            return Task.FromResult<IReadOnlyCollection<MessageReadModel>>(
                 Apply(posts.Where(filter.Compile()), skip, limit, sort).ToArray());
+        }
 
         public Task<IReadOnlyCollection<TResult>> FindAsync<TResult>(
             Expression<Func<MessageReadModel, bool>> filter,
             Expression<Func<MessageReadModel, TResult>> createResult, int skip = 0, int limit = 0,
             SortOptions<MessageReadModel>? sort = null, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyCollection<TResult>>(
+        {
+            FindCalls++;
+            return Task.FromResult<IReadOnlyCollection<TResult>>(
                 Apply(posts.Where(filter.Compile()), skip, limit, sort).Select(createResult.Compile()).ToArray());
+        }
 
         public Task<MessageReadModel?> FirstOrDefaultAsync(Expression<Func<MessageReadModel, bool>> filter,
             CancellationToken cancellationToken = default)
@@ -100,8 +176,11 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
             Expression<Func<MessageReadModel, bool>>? filter,
             Expression<Func<MessageReadModel, TKey>> keySelector,
             Expression<Func<IGrouping<TKey, MessageReadModel>, TResult>> resultSelector)
-            => Task.FromResult((filter == null ? posts.AsEnumerable() : posts.Where(filter.Compile()))
+        {
+            GroupByCalls++;
+            return Task.FromResult((filter == null ? posts.AsEnumerable() : posts.Where(filter.Compile()))
                 .GroupBy(keySelector.Compile()).Select(resultSelector.Compile()).ToList());
+        }
 
         private static IEnumerable<MessageReadModel> Apply(IEnumerable<MessageReadModel> source, int skip, int limit,
             SortOptions<MessageReadModel>? sort)

@@ -69,15 +69,38 @@ internal sealed class FeedSettingsStore(IMongoDatabase database, IQueryProcessor
         ["updated_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
     };
 
-    private static TFeedSettings FromDocument(BsonDocument row) => new()
+    internal static TFeedSettings FromDocument(BsonDocument row) => new()
     {
-        ExcludeArchive = row["exclude_archive"].ToBoolean(),
-        OpenAdded = row["open_added"].ToBoolean(),
-        ExpandedView = row["expanded_view"].ToBoolean(),
-        FilterIds = [.. row["filter_ids"].AsBsonArray.Select(x => x.ToInt32())],
-        ForYouTranslateToLang = row.GetValue("for_you_translate_to_lang", BsonNull.Value).IsBsonNull
-            ? null : row["for_you_translate_to_lang"].AsString,
-        ForYouDoNotTranslateLangs = row.GetValue("for_you_do_not_translate_langs", BsonNull.Value).IsBsonNull
-            ? null : [.. row["for_you_do_not_translate_langs"].AsBsonArray.Select(x => x.AsString)]
+        ExcludeArchive = GetBoolean(row, "exclude_archive"),
+        OpenAdded = GetBoolean(row, "open_added"),
+        ExpandedView = GetBoolean(row, "expanded_view"),
+        FilterIds = GetIntArray(row, "filter_ids"),
+        ForYouTranslateToLang = GetString(row, "for_you_translate_to_lang"),
+        ForYouDoNotTranslateLangs = GetStringArray(row, "for_you_do_not_translate_langs")
     };
+
+    private static bool GetBoolean(BsonDocument row, string name) =>
+        row.TryGetValue(name, out var value) && value.IsBoolean && value.AsBoolean;
+
+    private static TVector<int> GetIntArray(BsonDocument row, string name)
+    {
+        if (!row.TryGetValue(name, out var value) || !value.IsBsonArray) return [];
+        var result = new List<int>(value.AsBsonArray.Count);
+        foreach (var item in value.AsBsonArray)
+        {
+            if (!FeedBsonValues.TryGetInt32(item, out var number)) return [];
+            result.Add(number);
+        }
+        return [.. result];
+    }
+
+    private static string? GetString(BsonDocument row, string name) =>
+        row.TryGetValue(name, out var value) && value.IsString ? value.AsString : null;
+
+    private static TVector<string>? GetStringArray(BsonDocument row, string name)
+    {
+        if (!row.TryGetValue(name, out var value) || value.IsBsonNull) return null;
+        if (!value.IsBsonArray || value.AsBsonArray.Any(item => !item.IsString)) return null;
+        return [.. value.AsBsonArray.Select(item => item.AsString)];
+    }
 }

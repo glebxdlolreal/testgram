@@ -1,5 +1,6 @@
 using System.Text;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Feed;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -17,7 +18,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 internal sealed class ReportSponsoredMessageHandler(
     ISponsoredMessagesService sponsoredMessagesService,
-    IUserAppService userAppService)
+    IUserAppService userAppService,
+    IFeedSponsoredStore feedSponsoredStore)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestReportSponsoredMessage, MyTelegram.Schema.Channels.ISponsoredMessageReportResult>
 {
     private const string OptionHideAllAds = "hide_ads";
@@ -50,7 +52,9 @@ internal sealed class ReportSponsoredMessageHandler(
         }
 
         var randomId = obj.RandomId.ToArray();
-        var ad = await sponsoredMessagesService.ResolveActiveAdAsync(randomId, CurrentDate);
+        var feedIssued = await feedSponsoredStore.IsIssuedAsync(input.UserId, randomId, CurrentDate);
+        var ad = feedIssued ? new SponsoredAdResolution(SponsoredAdKind.Message, true, true) :
+            await sponsoredMessagesService.ResolveActiveAdAsync(randomId, CurrentDate);
         if (ad == null || !ad.IsActive || !ad.CanReport)
         {
             RpcErrors.RpcErrors400.AdExpired.ThrowRpcError();
@@ -114,13 +118,10 @@ internal sealed class ReportSponsoredMessageHandler(
                 }
 
                 await sponsoredMessagesService.SetSponsoredEnabledForUserAsync(input.UserId, false);
-                await sponsoredMessagesService.RecordReportAsync(
-                    input.UserId,
-                    randomId,
-                    ad!.Kind,
-                    OptionHideAllAds,
-                    hideForUser: true,
-                    CurrentDate);
+                if (feedIssued)
+                    await feedSponsoredStore.RecordReportAsync(input.UserId, randomId, OptionHideAllAds, CurrentDate);
+                else
+                    await sponsoredMessagesService.RecordReportAsync(input.UserId, randomId, ad!.Kind, OptionHideAllAds, true, CurrentDate);
 
                 return new TSponsoredMessageReportResultAdsHidden();
             }
@@ -131,13 +132,10 @@ internal sealed class ReportSponsoredMessageHandler(
             RpcErrors.RpcErrors400.OptionInvalid.ThrowRpcError();
         }
 
-        await sponsoredMessagesService.RecordReportAsync(
-            input.UserId,
-            randomId,
-            ad!.Kind,
-            optionText,
-            hideForUser: true,
-            CurrentDate);
+        if (feedIssued)
+            await feedSponsoredStore.RecordReportAsync(input.UserId, randomId, optionText, CurrentDate);
+        else
+            await sponsoredMessagesService.RecordReportAsync(input.UserId, randomId, ad!.Kind, optionText, true, CurrentDate);
 
         return new TSponsoredMessageReportResultReported();
     }

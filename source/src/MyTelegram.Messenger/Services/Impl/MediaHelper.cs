@@ -858,6 +858,33 @@ public class MediaHelper(
 
     private async Task<IMessageMedia> CreateMediaWidgetAsync(TInputMediaWidget widget, long selfUserId)
     {
+        var media = CreateWidgetPreview(widget);
+        if (widget.SharedWidget)
+        {
+            if (selfUserId <= 0 || idGenerator == null)
+                WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
+
+            media.WidgetId = await idGenerator!.NextLongIdAsync(IdType.BotWidgetId);
+            await mongoDatabase.GetCollection<BsonDocument>("bot_shared_widgets").InsertOneAsync(new BsonDocument
+            {
+                ["_id"] = media.WidgetId.Value,
+                ["bot_user_id"] = selfUserId,
+                ["payload"] = new BsonBinaryData(media.Payload.ToArray()),
+                ["width"] = media.Width,
+                ["height"] = media.Height,
+                ["can_query"] = media.CanQuery,
+                ["public_data"] = media.PublicData == null ? BsonNull.Value : media.PublicData,
+                ["public_data_hash"] = media.PublicDataHash.HasValue ? new BsonInt64(media.PublicDataHash.Value) : BsonNull.Value,
+                ["public_data_period"] = 30,
+                ["created_at"] = DateTime.UtcNow
+            });
+        }
+
+        return media;
+    }
+
+    internal static TMessageMediaWidget CreateWidgetPreview(TInputMediaWidget widget)
+    {
         if (string.IsNullOrEmpty(widget.Html) || widget.Html.Contains('\0'))
         {
             WidgetExtraRpcErrors.InputMediaWidgetHtmlInvalid.ThrowRpcError();
@@ -929,35 +956,6 @@ public class MediaHelper(
             publicDataHash = BinaryPrimitives.ReadInt64LittleEndian(digest);
         }
 
-        long? widgetId = null;
-        if (widget.SharedWidget)
-        {
-            if (selfUserId <= 0)
-            {
-                WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
-            }
-
-            if (idGenerator == null)
-            {
-                WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
-            }
-
-            widgetId = await idGenerator!.NextLongIdAsync(IdType.BotWidgetId);
-            await mongoDatabase.GetCollection<BsonDocument>("bot_shared_widgets").InsertOneAsync(new BsonDocument
-            {
-                ["_id"] = widgetId.Value,
-                ["bot_user_id"] = selfUserId,
-                ["payload"] = new BsonBinaryData(payload),
-                ["width"] = widget.Width,
-                ["height"] = widget.Height,
-                ["can_query"] = widget.AllowQueries,
-                ["public_data"] = publicDataBytes == null ? BsonNull.Value : widget.PublicData,
-                ["public_data_hash"] = publicDataHash.HasValue ? new BsonInt64(publicDataHash.Value) : BsonNull.Value,
-                ["public_data_period"] = 30,
-                ["created_at"] = DateTime.UtcNow
-            });
-        }
-
         return new TMessageMediaWidget
         {
             Width = widget.Width,
@@ -967,7 +965,7 @@ public class MediaHelper(
             PublicData = publicDataBytes == null ? null : widget.PublicData,
             PublicDataHash = publicDataHash,
             ChatData = chatDataBytes == null ? null : widget.ChatData,
-            WidgetId = widgetId
+            WidgetId = null
         };
     }
 

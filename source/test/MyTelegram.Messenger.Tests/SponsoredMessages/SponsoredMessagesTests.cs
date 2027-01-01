@@ -25,6 +25,7 @@ using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Boosts;
 using MyTelegram.Messenger.Services.Caching;
 using MyTelegram.Messenger.Services.Channels;
+using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
@@ -507,7 +508,8 @@ public class SponsoredMessagesTests
     {
         var sponsored = new Mock<ISponsoredMessagesService>(MockBehavior.Loose);
         var userApp = new Mock<IUserAppService>(MockBehavior.Loose);
-        var handler = new ReportSponsoredMessageHandler(sponsored.Object, userApp.Object);
+        var handler = new ReportSponsoredMessageHandler(sponsored.Object, userApp.Object,
+            new MyTelegram.Messenger.Tests.Feed.EmptyFeedSponsoredStore());
 
         // Unknown / expired ad -> 400 AD_EXPIRED
         sponsored.Setup(s => s.ResolveActiveAdAsync(It.Is<byte[]>(b => b[0] == 99), It.IsAny<int>()))

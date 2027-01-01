@@ -19,6 +19,7 @@ using MyTelegram.Messenger.Handlers.LatestLayer.Contacts;
 using MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 using MyTelegram.Messenger.QueryServer.DomainEventHandlers;
 using MyTelegram.Messenger.Services.ActionBar;
+using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Messenger.Services.Documents;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Privacy;
@@ -394,7 +395,8 @@ public class ActionBarHandlersTests
         var sponsored = new Mock<ISponsoredMessagesService>(MockBehavior.Loose);
         sponsored.Setup(s => s.ResolveActiveAdAsync(It.IsAny<byte[]>(), It.IsAny<int>()))
             .ReturnsAsync(new SponsoredAdResolution(SponsoredAdKind.Message, CanReport: true, IsActive: true));
-        var handler = new ReportSponsoredMessageHandler(sponsored.Object, Mock.Of<IUserAppService>());
+        var handler = new ReportSponsoredMessageHandler(sponsored.Object, Mock.Of<IUserAppService>(),
+            new MyTelegram.Messenger.Tests.Feed.EmptyFeedSponsoredStore());
 
         var step1 = await handler.HandleAsync(Input(), new RequestReportSponsoredMessage
         {

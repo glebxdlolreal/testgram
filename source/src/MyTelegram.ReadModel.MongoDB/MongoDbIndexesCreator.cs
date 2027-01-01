@@ -196,6 +196,10 @@ public class MongoDbIndexesCreator(
                 new CreateIndexOptions { Name = "ttl_widget_data_change_windows", ExpireAfter = TimeSpan.Zero }));
         await CreateRawIndexAsync("feed_read_positions", "idx_feed_read_positions_user_filter",
             ["user_id", "filter_id"]);
+        await CreateRawIndexAsync("feed_sponsored", "idx_feed_sponsored_active_window",
+            ["enabled", "for_you", "start_date", "end_date"]);
+        await CreateRawIndexAsync("feed_sponsored_impressions", "idx_feed_sponsored_impressions_random_user",
+            ["random_id", "user_id", "issued_at"]);
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_user",
             ["bot_user_id"]);
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_chat",

@@ -23,15 +23,28 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
                 filter.Gt("created_at", now.AddMinutes(-15)) & filter.Gt("expires_at", now))
             .SortByDescending(x => x["created_at"]).FirstOrDefaultAsync();
         if (row == null) return null;
-        var keys = row["items"].AsBsonArray
-            .Where(item => item.AsBsonDocument.GetValue("role", "opened").AsString == "opened")
-            .Select(i => MessageId.Create(i["peer_id"].ToInt64(), i["msg_id"].ToInt32()).Value).ToList();
-        if (keys.Count == 0) return (row["_id"].ToInt64(), []);
+        if (!row.TryGetValue("items", out var itemsValue) || !itemsValue.IsBsonArray ||
+            !row.TryGetValue("_id", out var recommendationId) ||
+            !FeedBsonValues.TryGetInt64(recommendationId, out var id))
+            return null;
+        var keys = new List<string>();
+        foreach (var item in itemsValue.AsBsonArray)
+        {
+            if (!item.IsBsonDocument) continue;
+            var document = item.AsBsonDocument;
+            if (!document.GetValue("role", "opened").IsString ||
+                document.GetValue("role", "opened").AsString != "opened" ||
+                !document.TryGetValue("peer_id", out var peerId) || !FeedBsonValues.TryGetInt64(peerId, out var peer) ||
+                !document.TryGetValue("msg_id", out var messageId) || !FeedBsonValues.TryGetInt32(messageId, out var message))
+                continue;
+            keys.Add(MessageId.Create(peer, message).Value);
+        }
+        if (keys.Count == 0) return (id, []);
         var posts = (await queries.ProcessAsync(new GetMessagesByIdListQuery(keys)))
             .Where(m => m.Post && !m.IsQuickReplyMessage && m.ToPeerType == PeerType.Channel)
             .ToDictionary(m => MessageId.Create(m.OwnerPeerId, m.MessageId).Value);
         if (!keys.All(posts.ContainsKey)) return null;
-        return (row["_id"].ToInt64(), keys.Select(key => posts[key]).ToList());
+        return (id, keys.Select(key => posts[key]).ToList());
     }
 
     public async Task<long> SaveAsync(long userId, string scope, bool refresh,

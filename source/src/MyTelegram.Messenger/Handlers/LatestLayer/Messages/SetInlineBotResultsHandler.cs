@@ -2,6 +2,7 @@ using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Impl;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// <summary>
@@ -168,17 +169,23 @@ internal sealed class SetInlineBotResultsHandler(
             {
                 case TInputBotInlineMessageWidget widget:
                 {
-                    var media = await mediaHelper.SaveMediaAsync(new TInputMediaWidget
+                    try
                     {
-                        AllowQueries = widget.AllowQueries,
-                        SharedWidget = widget.SharedWidget,
-                        Width = widget.Width,
-                        Height = widget.Height,
-                        Html = widget.Html,
-                        PublicData = widget.PublicData,
-                        ChatData = widget.ChatData
-                    }, input.UserId);
-                    widgetMessage = ToInlineWidget(widget, media as TMessageMediaWidget);
+                        widgetMessage = ToInlineWidget(widget, MediaHelper.CreateWidgetPreview(new TInputMediaWidget
+                        {
+                            AllowQueries = widget.AllowQueries,
+                            SharedWidget = widget.SharedWidget,
+                            Width = widget.Width,
+                            Height = widget.Height,
+                            Html = widget.Html,
+                            PublicData = widget.PublicData,
+                            ChatData = widget.ChatData
+                        }));
+                    }
+                    catch (RpcException)
+                    {
+                        continue;
+                    }
                     break;
                 }
                 case TInputBotInlineMessageWidgetId widgetId:
@@ -213,9 +220,8 @@ internal sealed class SetInlineBotResultsHandler(
         return converted;
     }
 
-    private static TBotInlineMessageWidget ToInlineWidget(IInputBotInlineMessage source, TMessageMediaWidget? media)
+    private static TBotInlineMessageWidget ToInlineWidget(IInputBotInlineMessage source, TMessageMediaWidget media)
     {
-        if (media == null) throw new InvalidOperationException("Widget media conversion did not produce widget media.");
         return new TBotInlineMessageWidget
         {
             InvertMedia = source switch

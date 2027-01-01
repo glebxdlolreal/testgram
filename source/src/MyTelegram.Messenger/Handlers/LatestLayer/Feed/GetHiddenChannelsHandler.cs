@@ -16,6 +16,8 @@ internal sealed class GetHiddenChannelsHandler(
     IChatConverterService chats)
     : RpcResultObjectHandler<MyTelegram.Schema.Feed.RequestGetHiddenChannels, MyTelegram.Schema.Feed.IHiddenChannels>
 {
+    private static readonly ConcurrentDictionary<long, long> LastCleanupByUser = new();
+
     protected override async Task<MyTelegram.Schema.Feed.IHiddenChannels> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Feed.RequestGetHiddenChannels obj)
     {
         var limit = Math.Clamp(obj.Limit, 1, 100);
@@ -33,7 +35,8 @@ internal sealed class GetHiddenChannelsHandler(
             afterChannel = parsedChannel;
         }
 
-        await RemoveDeletedChannelsAsync(input.UserId);
+        if (ShouldRunCleanup(input.UserId, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))
+            await RemoveDeletedChannelsAsync(input.UserId);
         IReadOnlyCollection<long>? matchingChannelIds = null;
         var keyword = obj.Query?.Trim().TrimStart('@');
         if (!string.IsNullOrEmpty(keyword))
@@ -58,6 +61,22 @@ internal sealed class GetHiddenChannelsHandler(
             Items = [.. valid.Select(x => (IHiddenChannel)new THiddenChannel { Peer = new TPeerChannel { ChannelId = x.ChannelId }, HiddenAt = (int)x.HiddenAt })],
             NextOffset = next
         };
+    }
+
+    internal static bool ShouldRunCleanup(long userId, long now)
+    {
+        while (true)
+        {
+            if (LastCleanupByUser.TryGetValue(userId, out var lastRun))
+            {
+                if (now - lastRun < 3600) return false;
+                if (LastCleanupByUser.TryUpdate(userId, now, lastRun)) return true;
+            }
+            else if (LastCleanupByUser.TryAdd(userId, now))
+            {
+                return true;
+            }
+        }
     }
 
     private async Task RemoveDeletedChannelsAsync(long userId)

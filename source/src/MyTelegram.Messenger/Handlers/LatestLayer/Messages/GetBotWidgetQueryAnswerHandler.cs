@@ -25,6 +25,7 @@ public sealed class GetBotWidgetQueryAnswerHandler(
     IInlineBotMessageStore inlineBotMessageStore,
     WalletService walletService,
     IOptions<MyTelegramMessengerServerOptions> options,
+    IOptions<WidgetQueryValidationOptions> widgetOptions,
     ILogger<GetBotWidgetQueryAnswerHandler> logger)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestGetBotWidgetQueryAnswer, MyTelegram.Schema.Messages.IBotWidgetQueryAnswer>
 {
@@ -69,7 +70,7 @@ public sealed class GetBotWidgetQueryAnswerHandler(
         var chatType = WebAppInitDataBuilder.ResolveChatType(chatPeer, input.UserId, botId, channel);
         var chatInstance = long.Parse(WebAppInitDataBuilder.ComputeChatInstance(botId, chatPeer, null),
             System.Globalization.CultureInfo.InvariantCulture);
-        var walletCard = WidgetQueryValidation.Validate(obj.QueryType, botId)
+        var walletCard = WidgetQueryValidation.Validate(obj.QueryType, botId, widgetOptions.Value.SignDomainTemplate)
             ? await walletService.GetCardAsync(input.UserId)
             : null;
         var queryId = Random.Shared.NextInt64(1, long.MaxValue);

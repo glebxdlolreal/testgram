@@ -1163,7 +1163,11 @@ async def _inline_result(client, bot, value, foreign_id=None):
         answer = await asyncio.wait_for(fetch, 8)
         assert answer.query_id == query_id and len(answer.results) == 1
         preview = answer.results[0].send_message
-        assert isinstance(preview, InlineWidget) and preview.invert_media and preview.widget_id
+        assert isinstance(preview, InlineWidget) and preview.invert_media
+        if isinstance(value, InlineWidgetById):
+            assert preview.widget_id == value.widget_id
+        else:
+            assert preview.widget_id is None
         assert zlib.decompress(preview.payload).decode() == InlineWidgetInput.HTML
         return answer.query_id, nonce, preview
     finally:
@@ -1182,15 +1186,26 @@ def _sent_widget(updates):
 async def _check_widgets(client, bot, other):
     assert (await bot.get_me()).id != (await other.get_me()).id
     peer = types.InputPeerSelf()
-    _, _, foreign = await _inline_result(client, other, InlineWidgetInput())
+    foreign_query, foreign_result_id, foreign = await _inline_result(client, other, InlineWidgetInput())
+    assert foreign.widget_id is None
+    foreign_sent = _sent_widget(await client(functions.messages.SendInlineBotResultRequest(
+        peer=peer, query_id=foreign_query, id=foreign_result_id)))
+    foreign_widget_id = foreign_sent.media.widget_id
+    assert foreign_widget_id
+
+    for _ in range(100):
+        _, _, preview = await _inline_result(client, bot, InlineWidgetInput())
+        assert preview.widget_id is None, "inline previews must not allocate shared widget documents"
+
     widget_id = None
     for chat_data in ("private", "reused"):
         value = InlineWidgetById(widget_id) if widget_id else InlineWidgetInput()
-        query, result_id, preview = await _inline_result(client, bot, value, foreign.widget_id if not widget_id else None)
-        widget_id = widget_id or preview.widget_id
+        query, result_id, preview = await _inline_result(
+            client, bot, value, foreign_widget_id if not widget_id else None)
         sent = _sent_widget(await client(functions.messages.SendInlineBotResultRequest(
             peer=peer, query_id=query, id=result_id)))
-        assert sent.invert_media and sent.media.widget_id == widget_id != foreign.widget_id
+        widget_id = widget_id or sent.media.widget_id
+        assert sent.invert_media and sent.media.widget_id == widget_id != foreign_widget_id
         assert sent.media.can_query and not sent.media.background_query and not sent.media.is_copy
         assert sent.media.chat_data == chat_data and sent.media.public_data == "initial"
         assert sent.media.public_data_hash == preview.public_data_hash and sent.media.payload == preview.payload
@@ -1349,21 +1364,24 @@ async def run_one(session, label: str, same_account_watcher=None):
 
         if len(feed.messages) >= 3:
             offset_item = feed.messages[2]
-            shifted_page = await client(GetFeedRequest(
-                limit=2,
-                offset_position=FeedPosition(offset_item.date, offset_item.peer_id, offset_item.id),
-                add_offset=-2,
-            ))
-            assert isinstance(shifted_page, FeedMessages), type(shifted_page)
-            expected_keys = [
-                (_peer_id(message.peer_id), message.id)
-                for message in feed.messages[1:3]
-            ]
-            actual_keys = [
-                (_peer_id(message.peer_id), message.id)
-                for message in shifted_page.messages
-            ]
-            assert actual_keys == expected_keys, "negative add_offset must start at the requested relative position"
+            for add_offset in (-1, -2, -5, -(1 << 31)):
+                shifted_page = await asyncio.wait_for(client(GetFeedRequest(
+                    limit=2,
+                    offset_position=FeedPosition(offset_item.date, offset_item.peer_id, offset_item.id),
+                    add_offset=add_offset,
+                )), timeout=15)
+                assert isinstance(shifted_page, FeedMessages), type(shifted_page)
+                assert len(shifted_page.messages) <= 2
+                if add_offset == -2:
+                    expected_keys = [
+                        (_peer_id(message.peer_id), message.id)
+                        for message in feed.messages[1:3]
+                    ]
+                    actual_keys = [
+                        (_peer_id(message.peer_id), message.id)
+                        for message in shifted_page.messages
+                    ]
+                    assert actual_keys == expected_keys, "negative add_offset must start at the requested relative position"
 
         page_keys = {
             (_peer_id(message.peer_id), message.id)

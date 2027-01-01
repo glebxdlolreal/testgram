@@ -19,6 +19,7 @@ internal sealed class GetProfileWidgetQueryAnswerHandler(
     IFromMessagePeerResolver fromMessagePeerResolver,
     IBotUpdatesSender botUpdatesSender,
     WalletService walletService,
+    IOptions<WidgetQueryValidationOptions> widgetOptions,
     ILogger<GetProfileWidgetQueryAnswerHandler> logger)
     : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestGetProfileWidgetQueryAnswer, MyTelegram.Schema.Messages.IBotWidgetQueryAnswer>
 {
@@ -32,7 +33,7 @@ internal sealed class GetProfileWidgetQueryAnswerHandler(
         var botId = await ResolveUserIdAsync(input, obj.Bot);
         if (await userAppService.GetAsync(botId) is not { Bot: true, IsDeleted: not true })
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
-        var walletCard = WidgetQueryValidation.Validate(obj.QueryType, botId)
+        var walletCard = WidgetQueryValidation.Validate(obj.QueryType, botId, widgetOptions.Value.SignDomainTemplate)
             ? await walletService.GetCardAsync(input.UserId)
             : null;
 

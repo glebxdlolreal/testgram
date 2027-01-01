@@ -5,6 +5,7 @@ using EventFlow.Commands;
 using EventFlow.Queries;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
 using MyTelegram.Core;
@@ -13,6 +14,7 @@ using MyTelegram.Messenger.Services.Impl;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Services.Stories;
 using MyTelegram.Services.Services;
+using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Schema;
 
 namespace MyTelegram.Messenger.Tests.Feed;
@@ -81,6 +83,47 @@ public sealed class WidgetMediaTests
         var otherBot = await Should.ThrowAsync<RpcException>(() => helper.SaveMediaAsync(
             new TInputMediaWidgetId { WidgetId = widgetId }, botId + 1));
         otherBot.RpcError.Message.ShouldBe("WIDGET_ID_INVALID");
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Inline_widget_previews_do_not_persist_shared_widgets_until_send()
+    {
+        const long botId = 1003;
+        const long widgetId = 99887767;
+        using var mongo = Stats.EmbeddedMongoServer.Start();
+        var idGenerator = new Mock<IIdGenerator>();
+        idGenerator.Setup(x => x.NextLongIdAsync(IdType.BotWidgetId, 0, 1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(widgetId);
+        var helper = CreateHelper(mongo.Database, idGenerator.Object);
+        var collection = mongo.Database.GetCollection<BsonDocument>("bot_shared_widgets");
+        var input = new TInputMediaWidget
+        {
+            SharedWidget = true,
+            AllowQueries = true,
+            Width = 240,
+            Html = "<html><body>shared preview</body></html>"
+        };
+
+        for (var i = 0; i < 100; i++)
+        {
+            MediaHelper.CreateWidgetPreview(input).WidgetId.ShouldBeNull();
+        }
+
+        (await collection.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).ShouldBe(0);
+        var saved = (TMessageMediaWidget)(await helper.SaveMediaAsync(input, botId))!;
+        saved.WidgetId.ShouldBe(widgetId);
+        (await collection.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).ShouldBe(1);
+    }
+
+    [Fact]
+    public void Oversized_inline_widget_html_is_rejected_for_the_caller_to_skip()
+    {
+        var error = Should.Throw<RpcException>(() => MediaHelper.CreateWidgetPreview(new TInputMediaWidget
+        {
+            Html = new string('x', 40 * 1024)
+        }));
+
+        error.RpcError.Message.ShouldBe("INPUT_MEDIA_WIDGET_TOO_LARGE");
     }
 
     private static MediaHelper CreateHelper(IMongoDatabase database, IIdGenerator? idGenerator = null)

@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MyTelegram.Messenger.Options;
 using MyTelegram.Messenger.Services.FeedRanking;
+using MyTelegram.Messenger.Services.Widgets;
+using MyTelegram.QueryHandlers.MongoDB.Messaging;
 
 namespace MyTelegram.Messenger.Extensions;
 
@@ -24,6 +26,8 @@ public static class Track2Extensions
         services.Configure<WebPageOptions>(configuration.GetSection(WebPageOptions.SectionName));
         services.Configure<EmojiUrlOptions>(configuration.GetSection(EmojiUrlOptions.SectionName));
         services.Configure<FeedRankingOptions>(configuration.GetSection("App:FeedRanking"));
+        services.Configure<FeedQueryOptions>(configuration.GetSection("Feed"));
+        services.Configure<WidgetQueryValidationOptions>(configuration.GetSection("Widgets"));
 
         // All Track 2 services (ChannelInputResolver, ChatOwnershipTransferService, ForumTopicService,
         // UserDefaultHistoryTtlStore, WebPageScraperService, AiTextService, InlineBotMessageStore)

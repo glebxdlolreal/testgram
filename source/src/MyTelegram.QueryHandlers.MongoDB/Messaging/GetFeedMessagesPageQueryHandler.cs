@@ -1,15 +1,40 @@
 using MyTelegram.ReadModel.MongoDB;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
 
 namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 
 /// <summary>Merge owner-indexed streams in feed order (date, channel, message).</summary>
-public sealed class GetFeedMessagesPageQueryHandler(IQueryOnlyReadModelStore<MessageReadModel> store)
+public sealed class GetFeedMessagesPageQueryHandler(
+    IQueryOnlyReadModelStore<MessageReadModel> store,
+    IOptions<FeedQueryOptions> options,
+    ILogger<GetFeedMessagesPageQueryHandler> logger)
     : IQueryHandler<GetFeedMessagesPageQuery, IReadOnlyCollection<IMessageReadModel>>
 {
     public async Task<IReadOnlyCollection<IMessageReadModel>> ExecuteQueryAsync(
         GetFeedMessagesPageQuery query, CancellationToken cancellationToken)
     {
         var result = new List<IMessageReadModel>(query.Limit);
+        var channels = query.Channels;
+        var maxActiveChannels = Math.Clamp(options.Value.MaxActiveChannels, 1, 10_000);
+        var mongoQueries = 0;
+        if (channels.Count > 0)
+        {
+            var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var minDate = now - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
+            Expression<Func<MessageReadModel, bool>> activeFilter = x => channels.Contains(x.OwnerPeerId) && x.Post &&
+                x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date >= minDate && x.Date <= now;
+            mongoQueries++;
+            var activity = await store.GroupByAsync<long, FeedChannelActivity>(activeFilter,
+                message => message.OwnerPeerId,
+                group => new FeedChannelActivity(group.Key, group.Max(message => message.Date)));
+            channels = activity.OrderByDescending(channel => channel.LastPostDate)
+                .ThenByDescending(channel => channel.ChannelId).Take(maxActiveChannels)
+                .Select(channel => channel.ChannelId).ToArray();
+            query = query with { Channels = channels };
+        }
+
+        var maxScan = Math.Clamp(options.Value.MaxOffsetScan, 1, 100_000);
         if (query.Offset != null && query.AddOffset < 0)
         {
             // add_offset is applied to the inclusive offset position, so -1 starts at the
@@ -17,16 +42,17 @@ public sealed class GetFeedMessagesPageQueryHandler(IQueryOnlyReadModelStore<Mes
             var distance = -(long)query.AddOffset;
             MessageReadModel? start = null;
             long skipped = 0;
-            await foreach (var post in MergeAsync(query, true, cancellationToken, includeOffset: true))
+            await foreach (var post in MergeAsync(query, true, cancellationToken, () => mongoQueries++, includeOffset: true))
             {
-                if (skipped++ == distance - 1)
+                skipped++;
+                start = post;
+                if (skipped >= distance || skipped >= maxScan)
                 {
-                    start = post;
                     break;
                 }
             }
 
-            if (start == null)
+            if (start == null || skipped < distance && skipped < maxScan)
             {
                 query = query with { Offset = null, AddOffset = 0 };
             }
@@ -40,22 +66,49 @@ public sealed class GetFeedMessagesPageQueryHandler(IQueryOnlyReadModelStore<Mes
                 };
             }
         }
+        else if (query.AddOffset > maxScan)
+        {
+            MessageReadModel? start = null;
+            long skipped = 0;
+            await foreach (var post in MergeAsync(query, false, cancellationToken, () => mongoQueries++))
+            {
+                skipped++;
+                start = post;
+                if (skipped >= maxScan) break;
+            }
+
+            if (start == null)
+            {
+                logger.LogDebug("Feed merge completed: channels={ChannelCount}, mongoQueries={MongoQueryCount}",
+                    channels.Count, mongoQueries);
+                return result;
+            }
+
+            query = query with
+            {
+                Offset = new FeedCursor(start.Date, start.OwnerPeerId, start.MessageId),
+                AddOffset = 0
+            };
+        }
 
         if (result.Count < query.Limit)
         {
             var skip = Math.Max(0, query.AddOffset);
-            await foreach (var post in MergeAsync(query, false, cancellationToken))
+            await foreach (var post in MergeAsync(query, false, cancellationToken, () => mongoQueries++))
             {
                 if (skip-- > 0) continue;
                 result.Add(post);
                 if (result.Count == query.Limit) break;
             }
         }
+        logger.LogDebug("Feed merge completed: channels={ChannelCount}, mongoQueries={MongoQueryCount}",
+            channels.Count, mongoQueries);
         return result;
     }
 
     private async IAsyncEnumerable<MessageReadModel> MergeAsync(GetFeedMessagesPageQuery query, bool ascending,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, bool includeOffset = false)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct, Action onFind,
+        bool includeOffset = false)
     {
         var direction = ascending ? SortType.Ascending : SortType.Descending;
         var sort = new SortOptions<MessageReadModel>(x => x.Date, direction).ThenBy(x => x.MessageId, direction);
@@ -79,6 +132,7 @@ public sealed class GetFeedMessagesPageQueryHandler(IQueryOnlyReadModelStore<Mes
                 filter = filter.And(ascending ? After(owner, offset, includeOffset) : Before(owner, offset, false));
             if (last is { } cursor)
                 filter = filter.And(ascending ? After(owner, cursor, false) : Before(owner, cursor, false));
+            onFind();
             return new Queue<MessageReadModel>(await store.FindAsync(filter, 0, batch, sort: sort, cancellationToken: ct));
         }
 
@@ -117,4 +171,6 @@ public sealed class GetFeedMessagesPageQueryHandler(IQueryOnlyReadModelStore<Mes
         return inclusive ? x => x.Date > p.Date || x.Date == p.Date && x.MessageId >= p.MessageId
                          : x => x.Date > p.Date || x.Date == p.Date && x.MessageId > p.MessageId;
     }
+
+    private sealed record FeedChannelActivity(long ChannelId, int LastPostDate);
 }

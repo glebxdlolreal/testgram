@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Feed;
 
@@ -41,7 +42,8 @@ internal static class FeedInterestCatalog
     private static FeedInterestCategoryDefinition? Read(BsonDocument row)
     {
         var idValue = row.GetValue("id", row.GetValue("Id", row.GetValue("_id", BsonNull.Value)));
-        if (!idValue.IsNumeric || !row.TryGetValue("title", out var title) && !row.TryGetValue("Title", out title) ||
+        if (!FeedBsonValues.TryGetInt32(idValue, out var id) ||
+            !row.TryGetValue("title", out var title) && !row.TryGetValue("Title", out title) ||
             !title.IsString || string.IsNullOrWhiteSpace(title.AsString))
             return null;
 
@@ -52,7 +54,7 @@ internal static class FeedInterestCatalog
                 .Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
             : [];
         keywords.Add(title.AsString);
-        return new FeedInterestCategoryDefinition(idValue.ToInt32(), title.AsString,
+        return new FeedInterestCategoryDefinition(id, title.AsString,
             emojiValue.IsString ? emojiValue.AsString : string.Empty, keywords);
     }
 }

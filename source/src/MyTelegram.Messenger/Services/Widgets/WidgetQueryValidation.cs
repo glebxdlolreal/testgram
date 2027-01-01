@@ -6,7 +6,10 @@ namespace MyTelegram.Messenger.Services.Widgets;
 
 internal static class WidgetQueryValidation
 {
-    public static bool Validate(IWidgetQueryType queryType, long botId)
+    private const long SignatureMaxAgeSeconds = 300;
+    private const long SignatureFutureSkewSeconds = 60;
+
+    public static bool Validate(IWidgetQueryType queryType, long botId, string? signDomainTemplate = null)
     {
         switch (queryType)
         {
@@ -14,7 +17,7 @@ internal static class WidgetQueryValidation
                 return data.WithWallet;
             case TWidgetQueryTypeSignData sign:
                 ValidateWallet(sign.Wallet);
-                ValidateSignature(sign.SignData, sign.Wallet, botId);
+                ValidateSignature(sign.SignData, sign.Wallet, botId, signDomainTemplate);
                 return false;
             case TWidgetQueryTypeSentTransaction transaction:
                 ValidateWallet(transaction.Wallet);
@@ -46,7 +49,8 @@ internal static class WidgetQueryValidation
         }
     }
 
-    private static void ValidateSignature(IDataJSON? signData, IUserWallet wallet, long botId)
+    private static void ValidateSignature(IDataJSON? signData, IUserWallet wallet, long botId,
+        string? signDomainTemplate)
     {
         var data = signData as TDataJSON;
         if (data == null || !IsValidString(data.Data, 32 * 1024))
@@ -62,22 +66,27 @@ internal static class WidgetQueryValidation
             string? signature = null;
             string? address = null;
             string? domain = null;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (root.ValueKind != JsonValueKind.Object ||
                 !TryGetString(root, "signature", out signature) ||
                 !TryGetString(root, "address", out address) ||
                 !root.TryGetProperty("timestamp", out var timestamp) ||
-                timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out var timestampValue) || timestampValue <= 0 ||
+                timestamp.ValueKind != JsonValueKind.Number || !timestamp.TryGetInt64(out var timestampValue) ||
+                timestampValue < now - SignatureMaxAgeSeconds || timestampValue > now + SignatureFutureSkewSeconds ||
                 !TryGetString(root, "domain", out domain) ||
-                !root.TryGetProperty("payload", out _))
+                root.TryGetProperty("payload", out var payload) &&
+                (payload.ValueKind != JsonValueKind.String || !IsValidOptionalString(payload.GetString(), 32 * 1024)))
             {
                 RpcErrors.RpcErrors400.DataInvalid.ThrowRpcError();
                 return;
             }
 
             var signatureBytes = Convert.FromBase64String(signature!);
+            var expectedDomain = (string.IsNullOrWhiteSpace(signDomainTemplate) ? "bot{botId}" : signDomainTemplate)
+                .Replace("{botId}", botId.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
             if (signatureBytes.Length != 64 ||
                 !string.Equals(address, wallet.Address, StringComparison.Ordinal) ||
-                !string.Equals(domain, $"bot{botId}", StringComparison.Ordinal))
+                !string.Equals(domain, expectedDomain, StringComparison.OrdinalIgnoreCase))
             {
                 RpcErrors.RpcErrors400.DataInvalid.ThrowRpcError();
             }
@@ -108,6 +117,19 @@ internal static class WidgetQueryValidation
     private static bool IsValidString(string? value, int maxBytes)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Contains('\0')) return false;
+        try
+        {
+            return new UTF8Encoding(false, true).GetByteCount(value) <= maxBytes;
+        }
+        catch (EncoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidOptionalString(string? value, int maxBytes)
+    {
+        if (value == null || value.Contains('\0')) return false;
         try
         {
             return new UTF8Encoding(false, true).GetByteCount(value) <= maxBytes;

@@ -89,21 +89,7 @@ internal sealed class GetForYouHandler(
         }
 
         var messageObjects = messageConverterService.ToMessageList(input.UserId, selectedMessages, [], [], []);
-        var byKey = selectedMessages.Zip(messageObjects).ToDictionary(pair => MessageKey(pair.First), pair => pair.Second);
-        foreach (var group in GroupMessages(selectedMessages))
-        {
-            if (group.Count == 1)
-            {
-                items.Add(new TFeedItemMessage { Message = byKey[MessageKey(group[0])] });
-            }
-            else
-            {
-                items.Add(new TFeedItemMessageGroup
-                {
-                    Messages = [.. group.Select(message => byKey[MessageKey(message)])]
-                });
-            }
-        }
+        items.AddRange(BuildMessageItems(selectedMessages, messageObjects));
 
         var chatIds = selectedMessages.Select(message => message.OwnerPeerId).Distinct().ToList();
         var chats = chatIds.Count == 0 ? [] : await chatConverterService.GetChannelListAsync(input, chatIds);
@@ -422,6 +408,40 @@ internal sealed class GetForYouHandler(
     }
 
     private static string MessageKey(IMessageReadModel message) => $"{message.OwnerPeerId}:{message.MessageId}";
+
+    internal static IReadOnlyCollection<IFeedItem> BuildMessageItems(
+        IReadOnlyList<IMessageReadModel> selectedMessages, IReadOnlyCollection<IMessage> messageObjects)
+    {
+        var byKey = new Dictionary<(long OwnerPeerId, int MessageId), IMessage>();
+        foreach (var message in messageObjects)
+        {
+            if (message is TMessage { PeerId: TPeerChannel peer } channelMessage)
+                byKey.TryAdd((peer.ChannelId, channelMessage.Id), message);
+        }
+
+        var items = new List<IFeedItem>();
+        foreach (var group in GroupMessages(selectedMessages))
+        {
+            var convertedMessages = new List<IMessage>(group.Count);
+            foreach (var message in group)
+            {
+                if (!byKey.TryGetValue((message.OwnerPeerId, message.MessageId), out var converted))
+                {
+                    convertedMessages.Clear();
+                    break;
+                }
+                convertedMessages.Add(converted);
+            }
+
+            if (convertedMessages.Count != group.Count) continue;
+            if (convertedMessages.Count == 1)
+                items.Add(new TFeedItemMessage { Message = convertedMessages[0] });
+            else
+                items.Add(new TFeedItemMessageGroup { Messages = [.. convertedMessages] });
+        }
+
+        return items;
+    }
 
     private sealed record ScoredMessage(IMessageReadModel Message, double Score);
     private sealed record EventScore(int Likes, int Dislikes, int Opens, int Neighbours);
