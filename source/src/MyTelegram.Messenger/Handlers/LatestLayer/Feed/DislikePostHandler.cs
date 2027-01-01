@@ -34,7 +34,7 @@ internal sealed class DislikePostHandler(
         await accessHashHelper2.CheckAccessHashAsync(input, obj.Peer);
         var message = await queryProcessor.ProcessAsync(
             new GetMessageByPeerIdAndMessageIdQuery(peer!.PeerId, obj.MsgId));
-        if (message is not { PublicPosts: true })
+        if (peer!.PeerType != PeerType.Channel || message is not { Post: true, PublicPosts: true })
         {
             RpcErrors.RpcErrors400.MessageIdInvalid.ThrowRpcError();
         }

@@ -54,6 +54,11 @@ public class MongoDbIndexesCreator(
             Builders<MessageReadModel>.IndexKeys
                 .Ascending(p => p.OwnerPeerId)
                 .Descending(p => p.MessageId));
+        // Feed scans restrict to broadcast posts and compare the full (Date, OwnerPeerId, MessageId)
+        // cursor. Keep the owner/date/message prefix together so readFeed counts do not scan every
+        // message in a channel set.
+        await CreateRawIndexAsync("eventflow-messagereadmodel", "idx_feed_owner_post_date_peer_msg",
+            ["OwnerPeerId", "Post", "Date", "MessageId"]);
 
         // A message thread is read through either leg of "ReplyToMsgId == root || TopMsgId == root"
         // (see GetMessagesQueryHandler), and both legs are scoped to the chat the thread lives in.
@@ -175,6 +180,16 @@ public class MongoDbIndexesCreator(
 
         await CreateIndexAsync<DialogFilterReadModel>(p => p.OwnerUserId);
         await CreateIndexAsync<DialogFilterSettingsReadModel>(p => p.OwnerUserId);
+        await CreateRawIndexAsync("user_channel_news", "idx_user_channel_news_user_enabled",
+            ["user_id", "in_news", "channel_id"]);
+        await CreateRawIndexAsync("feed_events", "idx_feed_events_user_peer_date",
+            ["user_id", "peer_id", "date"]);
+        await CreateRawIndexAsync("feed_read_positions", "idx_feed_read_positions_user_filter",
+            ["user_id", "filter_id"]);
+        await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_user",
+            ["bot_user_id"]);
+        await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_chat",
+            ["bot_user_id", "user_id"]);
         await CreateIndexAsync<QuickReplyListReadModel>(p => p.OwnerUserId);
         await CreateIndexAsync<PollReadModel>(p => p.ToPeerId);
         await CreateIndexAsync<PollReadModel>(p => p.PollId);

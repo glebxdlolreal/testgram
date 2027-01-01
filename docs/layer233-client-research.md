@@ -1,76 +1,114 @@
-# Layer 233 feed and widget research
+# Feed and widget client research
 
-This note records the Layer 233 facts verified while implementing the feed surfaces. The Telegram
-API pages describe current semantics; the Android tree linked below contains the exact Layer 233
-wire contracts used by a shipped client. This does not claim that every Telegram client was audited.
+This document records the protocol evidence used for the implemented feed and widget paths. The
+repository's canonical TL bundle is the source for wire registration; corefork links below are the
+source for method semantics and errors. The original task called this work "Layer 233", but the
+production feed definitions are the later feed definitions in the checked-in bundle.
 
-## Schema and client evidence
+## Schema boundary
 
-- The repository TL bundle has exact layers 233 and 237 and ends at 237. Layers 238, 239 and 240 are
-  absent. Layer 233 already contains `feed.getFeed#9be28f71`, `feed.readFeed#b436c1ff`,
-  `feed.getForYou#33b8e5eb`, `feed.getInterestCategories#ba7a1dba`,
-  `feed.setInterestCategories#9f2958dc`, `messages.reportFeedEvents#e4a2d5d0`,
-  `channels.joinChannel#416cb50c` and `channels.editChannelNews#d704f985`.
-- Layer 233's widget constructors in the checked-in bundle are
-  `inputMediaWidget#44f6c04e` and `messageMediaWidget#2238f214`. The generated schema models are
+- `source/src/MyTelegram.LayerTranscoding/Resources/tl-schemas-bundle.bin.gz` declares
+  `canonicalLayer: 237`, `minLayer: 2`, and `maxLayer: 237`. `TlLayerRegistry` builds the canonical
+  server schema from that layer in [TlLayerRegistry.cs](../source/src/MyTelegram.LayerTranscoding/Schema/TlLayerRegistry.cs:136).
+- The bundle contains an earlier `feed.getFeed#7e76d7d3` definition without source settings and the
+  canonical `feed.getFeed#9be28f71` definition with `settings:FeedSourcesSettings`; the generated
+  request used by this server is the latter. `feed.getForYou#33b8e5eb` includes the `refresh` flag.
+- The checked-in canonical widget constructors are `inputMediaWidget#44f6c04e`,
+  `inputMediaWidgetId#7c855cb5`, and `messageMediaWidget#2238f214`. They are represented by
   [TInputMediaWidget.cs](../source/src/MyTelegram.Schema/Entities/TInputMediaWidget.cs) and
   [TMessageMediaWidget.cs](../source/src/MyTelegram.Schema/Entities/TMessageMediaWidget.cs).
+- There is no `agent.getProviders`, `agent.getSettings`, `agent.connect`, `agent.disconnect`, or
+  `agent.setActiveProvider` definition in the bundle. `https://corefork.telegram.org/method/agent.getProviders`
+  returns HTTP 404, and the production API index has no `agent.*` methods. Adding them would be a
+  private TL extension, so `agent.*` is intentionally blocked and no schema or generated code was
+  changed.
+
+The public schema index numbers some feed and agent definitions under later numbers than the
+Android preview material. Those numbers are inventory metadata, not an additional source for this
+server. Constructor IDs are taken from the checked-in bundle, and no bundle mutation or schema
+regeneration was performed.
+
+## Client and API evidence
+
 - Android's [TL_feed.java](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/tgnet/tl/TL_feed.java)
-  defines `FeedItem` as message, message group, or interest-category prompt, and implements the
-  feed position / cursor fields. `NewsActivity.java` calls `feed.getFeed`, `feed.readFeed`, and the
-  interest-category get/set methods.
-- Android's [WidgetMedia.java](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/utils/twidget/WidgetMedia.java)
-  consumes `messageMediaWidget.payload`. The local widget sandbox's
-  [profile-v1.md](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/jni/twidget/widget-sandbox/docs/profile-v1.md)
-  records the HTML limit of 32 KiB and the zlib-compressed payload limit of 4 KiB. These are client
-  integration limits, not official Telegram API limits.
-- [corefork's bot widget API](https://corefork.telegram.org/api/bots/widgets) documents the same byte
-  limits and exact errors `INPUT_MEDIA_WIDGET_TOO_LARGE`, `INPUT_MEDIA_WIDGET_HTML_INVALID`,
-  `INPUT_MEDIA_WIDGET_DATA_TOO_LARGE`, and `INPUT_MEDIA_WIDGET_DATA_INVALID`. It also documents
-  `shared_widget`/`widget_id` ownership and reuse through `inputMediaWidgetId`.
+  models `FeedItem` as a message, message group, or interest-category prompt and carries feed
+  positions and the `feedMessages` settings object. [NewsActivity.java](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/NewsActivity.java)
+  calls `feed.getFeed`, `feed.readFeed`, and the interest-category methods.
+- [corefork feed.getFeed](https://corefork.telegram.org/method/feed.getFeed) documents `filter_id`,
+  `FeedSourcesSettings`, cursor bounds, `offset_to_max_read`, and `feedMessagesNotModified`.
+  The implementation resolves folder membership, archive exclusion, lexicographic
+  `(date, peer, message_id)` cursors, and hashes the actual returned page.
+- [corefork feed.getForYou](https://corefork.telegram.org/method/feed.getForYou) documents the
+  optional query and refresh flag. The implementation uses real posts from active subscriptions, interest
+  selection, telemetry, hard filters, and configurable scoring.
+- [corefork channels.joinChannel](https://corefork.telegram.org/method/channels.joinChannel) and
+  [channels.editChannelNews](https://corefork.telegram.org/method/channels.editChannelNews) define
+  the news-source flag. A completed `for_news` join is persisted in `user_channel_news`; a pending
+  join request is not marked until approval. `editChannelNews` returns a channel update and pushes
+  the invalidation to the user's other sessions.
+- [corefork feed.readFeed](https://corefork.telegram.org/method/feed.readFeed) defines the shared
+  unread flags. `unread_count` is total unread and `unread_muted_count` is the muted subset. The
+  server computes both from broadcast posts after the stored lexicographic read position and uses
+  the compound feed index declared in `MongoDbIndexesCreator`.
+- [corefork bot widgets](https://corefork.telegram.org/api/bots/widgets) and Android's
+  [WidgetMedia.java](https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/utils/twidget/WidgetMedia.java)
+  define the compressed HTML payload path. The sandbox profile records the 32 KiB HTML and 4 KiB
+  compressed-payload limits. Shared public data is hashed and returned through the implemented
+  `getWidgetPublicData`/edit methods; widget query data is validated to 1--64 bytes and routed to
+  the owning bot with pending Mongo records.
 
-## API semantics
+The following client repositories were not available for a complete source audit of these newer
+surfaces in this checkout: TDLib, Telegram iOS, macOS, tweb, telegram-tt, tdesktop, Telegram X,
+and Unigram. Their lack of an audit is recorded rather than treated as evidence of different wire
+semantics. Android is the only client source used for rendering details here.
 
-- [feed.getFeed](https://corefork.telegram.org/method/feed.getFeed) returns followed-channel posts
-  in reverse chronological order and accepts `FeedPosition` cursors, bounds, and a response hash.
-- [feed.readFeed](https://corefork.telegram.org/method/feed.readFeed) stores a maximum read position
-  for a feed filter and returns `updateReadFeed`, which carries unread and muted-unread counts under
-  one shared flag.
-- [feed.getInterestCategories](https://corefork.telegram.org/method/feed.getInterestCategories)
-  accepts a hash and can return `interestCategoriesNotModified`.
-- [channels.joinChannel](https://corefork.telegram.org/method/channels.joinChannel) accepts the
-  optional `for_news` flag. A join request is not a completed membership and must not be marked as
-  an active news source until approval.
-- [channels.editChannelNews](https://corefork.telegram.org/method/channels.editChannelNews) toggles
-  the current user's news inclusion for a channel.
-- [messages.reportFeedEvents](https://corefork.telegram.org/method/messages.reportFeedEvents)
-  accepts a vector of client-side feed event records.
-- The category catalogue now uses the user-provided
-  [feed.getInterestCategories response fixture](https://raw.githubusercontent.com/glebxdlolreal/prodserverchangesall/refs/heads/main/feed.getInterestCategories.json):
-  nine categories with integer IDs, titles, and Unicode emoji. That fixture contains no custom-emoji
-  document IDs, so `emoji_document_id` remains absent for these entries.
+## Implemented server behavior
 
-## Known implementation and configuration state
+- `feed.getFeed` uses every active joined broadcast channel for the Added tab, validates `filter_id`
+  and source folders, excludes the archive when requested, loads real broadcast posts, applies all cursor/bound parameters, returns
+  `TFeedMessages` with mandatory `TFeedSettings`, and returns `TFeedMessagesNotModified` when the
+  page hash matches.
+- `feed.getForYou` uses real posts from the user's active channel subscriptions. It emits `feedItemInterestCategories` when no
+  interests are selected, supports text queries, groups adjacent album messages, fills channel
+  objects, and applies the B2 rules below.
+- `feed.readFeed` persists monotonic positions in `feed_read_positions`, computes total and muted
+  unread counts, and pushes `updateReadFeed` to other sessions.
+- Feed events are stored in `feed_events` and feed ranking consumes likes, dislikes, opens, and
+  recommendation roles by channel.
+- Widget query and data handlers cover message widgets, inline message widgets, profile widgets,
+  public-data `NotModified` responses, and bot answer timeouts. `bot_shared_widgets`,
+  `bot_profile_widgets`, `pending_widget_queries`, and `pending_profile_widget_queries` have
+  indexes in [MongoDbIndexesCreator.cs](../source/src/MyTelegram.ReadModel.MongoDB/MongoDbIndexesCreator.cs:180).
 
-- `getFeed` and `getForYou` still return empty vectors. Category get/set now use the cited nine-item
-  catalogue and persist selected IDs in `feed_user_interests`. The category hash is server-defined
-  and stable over ordered catalogue IDs plus selected IDs.
-- There is no feed ranking configuration or ranking data in the repository. A production `getForYou`
-  ranking cannot be inferred from the category fixture; its B2 weights and windows need explicit
-  configuration and real post data.
-- `news_feed` is a string-valued AppConfig mode. Code default, Compose `.env`, and both running
-  messenger services currently set it to `disabled`; deployment/configuration was not changed.
-- Widget AppConfig uses boolean kill switches `widgets_disabled` and `web_widgets_disabled`; both are
-  `true` in Compose and both running services. They remain unchanged because query/polling handlers
-  and client-render validation are outside the completed widget media path.
-- The specified `agent.*` constructors are Layer 239 material, but the repository bundle stops at
-  Layer 237. Per the user's instruction, no Layer 239 constructors or generated schema were added.
-- The exact official behavior of B2 ranking weights and windows is not documented in corefork; any
-  such ranking remains an explicitly labeled heuristic and needs real post/sample data to validate.
+The bundle also contains later Layer 236/237 feed RPCs that are outside the requested news-feed
+block: `feed.getSponsoredMessages`, `feed.getHiddenChannels`, `feed.getSettings`,
+`feed.setChannelHidden`, `feed.setExpandedView`, `feed.setForYouSettings`, `feed.setSelectedTab`,
+and `feed.translatePosts`. Their existing handlers are deliberately listed here rather than
+silently presented as Layer 233 behavior; implementing translation, sponsored inventory, or the
+remaining feed preferences needs the corresponding product data and is outside the feed 235
+surface implemented in this change.
 
-## Verification boundary
+## B2 ranking classification
 
-The Android Layer 233 feed and widget implementation was inspected. TDLib, iOS, macOS, tweb,
-telegram-tt, tdesktop, Telegram X, and Unigram have not been audited for this change. A successful
-RPC or a server-side build is not client-render verification; `news_feed=disabled` also prevents a
-live client check through the current running services.
+The ranking is an explicitly non-official heuristic derived from the measurements in the task, not
+Telegram documentation. Tunable values live in `Services/Feed/FeedRankingOptions.cs` and bind from
+`App:FeedRanking`.
+
+Hard filters: trimmed text shorter than 40 characters; posts younger than 5400 seconds or older
+than seven days; rich messages; giveaway actions/media; and reply buttons labelled as subscription
+or giveaway actions.
+
+Configurable score terms: text length with a plateau near 1000 characters, freshness, view reach
+relative to channel participants, media, paragraph breaks, external links, reposts, advertising,
+events, selected-interest keyword matches, and recorded likes/dislikes/open/neighbour events.
+Results are diversified so one channel is not adjacent to itself when another candidate exists;
+album messages are grouped. The implementation does not claim to reproduce Telegram's private
+ranking model.
+
+## Configuration and verification boundary
+
+`news_feed`, `widgets_disabled`, and `web_widgets_disabled` are enabled in the local Compose `.env`
+for this test deployment and mirrored in `.env.example`; production secrets are not committed. The
+messenger solution builds successfully. The live Telethon smoke test uses an isolated local reader
+session and verifies category hashing, a non-empty Added feed, channel entities, newest-first order,
+page hashing with `feedMessagesNotModified`, and the personalized-feed response.

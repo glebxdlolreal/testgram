@@ -1,6 +1,7 @@
 using MyTelegram.Messenger.Services.Channels;
 using MyTelegram.Messenger.Services.Bots;
 using MyTelegram.Messenger.Services.Premium;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Helpers;
 
@@ -116,6 +117,28 @@ internal sealed class JoinChannelHandler(
 
             // Log to admin log
             await AdminLogHelper.LogParticipantJoin(mongoDatabase, channelReadModel.ChannelId, input.UserId);
+
+            // The command is asynchronous, so the membership read model still contains the old
+            // state here. A normal join command is the successful membership transition; persist
+            // the feed preference alongside it. Join-request flows intentionally do not set this
+            // flag until an administrator accepts the request.
+            if (obj.ForNews)
+            {
+                var collection = mongoDatabase.GetCollection<BsonDocument>("user_channel_news");
+                var id = $"{input.UserId}:{channelReadModel.ChannelId}";
+                await collection.ReplaceOneAsync(
+                    Builders<BsonDocument>.Filter.Eq("_id", id),
+                    new BsonDocument
+                    {
+                        ["_id"] = id,
+                        ["user_id"] = input.UserId,
+                        ["channel_id"] = channelReadModel.ChannelId,
+                        ["in_news"] = true,
+                        ["date"] = CurrentDate,
+                        ["updated_at"] = DateTime.UtcNow
+                    },
+                    new ReplaceOptions { IsUpsert = true });
+            }
         }
 
         return null !;

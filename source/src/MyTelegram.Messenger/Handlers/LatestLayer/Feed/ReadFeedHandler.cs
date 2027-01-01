@@ -19,7 +19,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Feed;
 internal sealed class ReadFeedHandler(
     IChannelAppService channelAppService,
     IMongoDatabase mongoDatabase,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    IQueryProcessor? queryProcessor = null)
     : RpcResultObjectHandler<MyTelegram.Schema.Feed.RequestReadFeed, MyTelegram.Schema.IUpdates>
 {
     public const string CollectionName = "feed_read_positions";
@@ -29,6 +30,12 @@ internal sealed class ReadFeedHandler(
         MyTelegram.Schema.Feed.RequestReadFeed obj)
     {
         if (obj.FilterId < 0)
+        {
+            RpcErrors.RpcErrors400.FilterIdInvalid.ThrowRpcError();
+        }
+
+        if (obj.FilterId > 0 && queryProcessor != null &&
+            await queryProcessor.ProcessAsync(new GetDialogFilterByIdQuery(input.UserId, obj.FilterId)) == null)
         {
             RpcErrors.RpcErrors400.FilterIdInvalid.ThrowRpcError();
         }
@@ -212,7 +219,7 @@ internal sealed class ReadFeedHandler(
         var existingPeerId = ReadInt64(existing, "peer_id");
         if (peerId != existingPeerId)
         {
-            return true;
+            return peerId > existingPeerId;
         }
 
         var existingMsgId = ReadInt64(existing, "max_msg_id");

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MyTelegram.Messenger.Options;
+using MyTelegram.Messenger.Services.FeedRanking;
 
 namespace MyTelegram.Messenger.Extensions;
 
@@ -22,6 +23,7 @@ public static class Track2Extensions
         services.Configure<AiOptions>(configuration.GetSection(AiOptions.SectionName));
         services.Configure<WebPageOptions>(configuration.GetSection(WebPageOptions.SectionName));
         services.Configure<EmojiUrlOptions>(configuration.GetSection(EmojiUrlOptions.SectionName));
+        services.Configure<FeedRankingOptions>(configuration.GetSection("App:FeedRanking"));
 
         // All Track 2 services (ChannelInputResolver, ChatOwnershipTransferService, ForumTopicService,
         // UserDefaultHistoryTtlStore, WebPageScraperService, AiTextService, InlineBotMessageStore)

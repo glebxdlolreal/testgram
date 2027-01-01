@@ -573,24 +573,24 @@ public class MediaHelper(
             // If .tgs, .webp or has sticker attribute - add sticker attributes
             if (result is TMessageMediaDocument { Document: TDocument doc })
             {
-                var fileName = media is TInputMediaUploadedDocument uploaded ? 
+                var fileName = media is TInputMediaUploadedDocument uploaded ?
                     string.Join(",", uploaded.Attributes.OfType<TDocumentAttributeFilename>().Select(a => a.FileName)) : "";
                 var hasStickerAttr = doc.Attributes.OfType<TDocumentAttributeSticker>().Any();
                 var hasUploadStickerAttr = media is TInputMediaUploadedDocument u && u.Attributes.OfType<TDocumentAttributeSticker>().Any();
-                
+
                 var isSticker = doc.MimeType == "application/x-tgsticker" ||
                                 doc.MimeType == "image/webp" ||
                                 hasStickerAttr ||
                                 hasUploadStickerAttr ||
-                                (media is TInputMediaUploadedDocument up && 
-                                    (up.Attributes.OfType<TDocumentAttributeFilename>().Any(a => 
-                                                                                
-                                        a.FileName.EndsWith(".tgs", StringComparison.OrdinalIgnoreCase) || 
+                                (media is TInputMediaUploadedDocument up &&
+                                    (up.Attributes.OfType<TDocumentAttributeFilename>().Any(a =>
+
+                                        a.FileName.EndsWith(".tgs", StringComparison.OrdinalIgnoreCase) ||
                                         a.FileName.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))));
-                
-                logger.LogInformation("SaveMedia: original mime={Mime}, fileName='{FileName}', hasStickerAttr={HasSticker}, hasUploadStickerAttr={HasUploadSticker}, isSticker={IsSticker}", 
+
+                logger.LogInformation("SaveMedia: original mime={Mime}, fileName='{FileName}', hasStickerAttr={HasSticker}, hasUploadStickerAttr={HasUploadSticker}, isSticker={IsSticker}",
                     doc.MimeType, fileName, hasStickerAttr, hasUploadStickerAttr, isSticker);
-                
+
                 if (isSticker)
                 {
                     if (fileName.EndsWith(".tgs", StringComparison.OrdinalIgnoreCase))
@@ -953,6 +953,7 @@ public class MediaHelper(
                 ["can_query"] = widget.AllowQueries,
                 ["public_data"] = publicDataBytes == null ? BsonNull.Value : widget.PublicData,
                 ["public_data_hash"] = publicDataHash.HasValue ? new BsonInt64(publicDataHash.Value) : BsonNull.Value,
+                ["public_data_period"] = 30,
                 ["created_at"] = DateTime.UtcNow
             });
         }
