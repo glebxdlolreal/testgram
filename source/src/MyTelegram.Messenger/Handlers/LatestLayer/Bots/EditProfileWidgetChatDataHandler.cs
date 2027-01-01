@@ -15,7 +15,8 @@ internal sealed class EditProfileWidgetChatDataHandler(
     IUserAppService userAppService,
     IAccessHashHelper2 accessHashHelper,
     IMongoDatabase mongoDatabase,
-    IObjectMessageSender objectMessageSender)
+    IObjectMessageSender objectMessageSender,
+    WidgetDataRateLimiter rateLimiter)
     : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestEditProfileWidgetChatData, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Bots.RequestEditProfileWidgetChatData obj)
@@ -30,6 +31,8 @@ internal sealed class EditProfileWidgetChatDataHandler(
             RpcErrors.RpcErrors400.UserIdInvalid.ThrowRpcError();
 
         var (value, _) = WidgetDataHelper.Validate(obj.ChatData);
+        if (await rateLimiter.TryAcquireAsync(input.UserId, 0) is { } waitSeconds)
+            RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(waitSeconds);
         var collection = mongoDatabase.GetCollection<BsonDocument>(ProfileWidgetStore.CollectionName);
         await collection.UpdateOneAsync(
             ProfileWidgetStore.ChatFilter(input.UserId, target.UserId),

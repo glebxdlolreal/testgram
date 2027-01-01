@@ -127,9 +127,10 @@ public class RpcFeaturePolicyTests
     {
         var settings = new ConfigurationBuilder().AddInMemoryCollection().Build();
         using var config = new AppConfigHelper(configuration: settings);
+        var dispatched = 0;
         using var provider = new ServiceCollection()
             .AddSingleton<IRpcFeaturePolicy>(new RpcFeaturePolicy(config, _users.Object, Mock.Of<IPremiumPurchaseGate>(), Mock.Of<IStarsPurchaseGate>()))
-            .AddSingleton<IObjectHandler, GetFeedHandler>().BuildServiceProvider();
+            .AddSingleton<IObjectHandler>(new RecordingHandler<Schema.Feed.RequestGetFeed>(() => dispatched++)).BuildServiceProvider();
         var registry = new HandlerHelper(provider, NullLogger<HandlerHelper>.Instance);
         var query = new Schema.Feed.RequestGetFeed();
         Assert.True(registry.TryGetHandler(query.ConstructorId, out var handler));
@@ -144,6 +145,7 @@ public class RpcFeaturePolicyTests
         settings.Reload();
         _users.Setup(u => u.CheckAccountPremiumStatusAsync(42)).Returns(Task.CompletedTask);
         await handler.HandleAsync(_input, query);
+        Assert.Equal(2, dispatched);
         _users.Verify(u => u.CheckAccountPremiumStatusAsync(42), Times.Once);
     }
 

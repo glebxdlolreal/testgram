@@ -12,7 +12,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 public sealed class EditMessageWidgetDataHandler(
     IAiMessageAccess messageAccess,
-    ICommandBus commandBus)
+    ICommandBus commandBus,
+    WidgetDataRateLimiter rateLimiter)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditMessageWidgetData, MyTelegram.Schema.IUpdates>
 {
     protected override async Task<MyTelegram.Schema.IUpdates> HandleCoreAsync(
@@ -44,6 +45,10 @@ public sealed class EditMessageWidgetDataHandler(
         {
             (chatData, _) = WidgetDataHelper.Validate(obj.ChatData);
         }
+
+        if (await rateLimiter.TryAcquireMessageAsync(input.UserId, widget.WidgetId,
+                message.OwnerPeerId, message.MessageId) is { } waitSeconds)
+            RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(waitSeconds);
 
         var updated = new TMessageMediaWidget
         {

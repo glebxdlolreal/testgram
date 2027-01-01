@@ -62,31 +62,31 @@ surfaces in this checkout: TDLib, Telegram iOS, macOS, tweb, telegram-tt, tdeskt
 and Unigram. Their lack of an audit is recorded rather than treated as evidence of different wire
 semantics. Android is the only client source used for rendering details here.
 
-## Implemented server behavior
+## Server behavior status
 
-- `feed.getFeed` uses every active joined broadcast channel for the Added tab, validates `filter_id`
-  and source folders, excludes the archive when requested, loads real broadcast posts, applies all cursor/bound parameters, returns
-  `TFeedMessages` with mandatory `TFeedSettings`, and returns `TFeedMessagesNotModified` when the
-  page hash matches.
-- `feed.getForYou` uses real posts from the user's active channel subscriptions. It emits `feedItemInterestCategories` when no
-  interests are selected, supports text queries, groups adjacent album messages, fills channel
-  objects, and applies the B2 rules below.
-- `feed.readFeed` persists monotonic positions in `feed_read_positions`, computes total and muted
-  unread counts, and pushes `updateReadFeed` to other sessions.
-- Feed events are stored in `feed_events` and feed ranking consumes likes, dislikes, opens, and
-  recommendation roles by channel.
-- Widget query and data handlers cover message widgets, inline message widgets, profile widgets,
-  public-data `NotModified` responses, and bot answer timeouts. `bot_shared_widgets`,
-  `bot_profile_widgets`, `pending_widget_queries`, and `pending_profile_widget_queries` have
-  indexes in [MongoDbIndexesCreator.cs](../source/src/MyTelegram.ReadModel.MongoDB/MongoDbIndexesCreator.cs:180).
+The table describes this checkout after the feed and widget implementation pass. “Implemented” means
+the handler uses the relevant state and returns the matching TL constructor; “Unavailable inventory”
+means the protocol is handled with its explicit empty constructor because this repository has no
+feed-ad inventory.
 
-The bundle also contains later Layer 236/237 feed RPCs that are outside the requested news-feed
-block: `feed.getSponsoredMessages`, `feed.getHiddenChannels`, `feed.getSettings`,
-`feed.setChannelHidden`, `feed.setExpandedView`, `feed.setForYouSettings`, `feed.setSelectedTab`,
-and `feed.translatePosts`. Their existing handlers are deliberately listed here rather than
-silently presented as Layer 233 behavior; implementing translation, sponsored inventory, or the
-remaining feed preferences needs the corresponding product data and is outside the feed 235
-surface implemented in this change.
+| Method or feature | Status | Handler or implementation | Current behavior / remaining work |
+|---|---|---|---|
+| `feed.getFeed` | Implemented | [GetFeedHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/GetFeedHandler.cs), [GetFeedMessagesPageQueryHandler.cs](../source/src/MyTelegram.QueryHandlers.MongoDB/Messaging/GetFeedMessagesPageQueryHandler.cs) | Reads persisted settings and active sources; Mongo cursor streams are merged by `(date, peer, msg_id)`, with request/settings/read position included in the page hash. |
+| `feed.getForYou` | Implemented | [GetForYouHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/GetForYouHandler.cs), [FeedRecommendations.cs](../source/src/MyTelegram.Messenger/Services/Feed/FeedRecommendations.cs) | Uses persisted recommendation IDs, refresh reuse, event windows, category keywords, fresh-post fallback, page diversity and content deduplication. Ranking remains a non-official heuristic. |
+| `feed.readFeed` | Implemented | [ReadFeedHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/ReadFeedHandler.cs) | Stores monotonic read positions, counts unread and muted posts, and pushes `updateReadFeed` to other sessions. |
+| `feed.getInterestCategories` / `feed.setInterestCategories` | Implemented | [GetInterestCategoriesHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/GetInterestCategoriesHandler.cs), [SetInterestCategoriesHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/SetInterestCategoriesHandler.cs) | Serves the database-backed category catalogue and stores selections. |
+| `feed.likePost` / `feed.dislikePost` | Implemented | [LikePostHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/LikePostHandler.cs), [DislikePostHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/DislikePostHandler.cs) | Validates channel posts and records explicit feedback in `feed_events`. |
+| `messages.reportFeedEvents` | Implemented | [ReportFeedEventsHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/ReportFeedEventsHandler.cs) | Validates channel posts, links known recommendation IDs and roles, marks unknown recommendations, and deduplicates events by user/session/post/action/minute. |
+| `feed.getSettings` / `feed.setSelectedTab` / `feed.setExpandedView` / `feed.setForYouSettings` | Implemented | [FeedSettingsStore.cs](../source/src/MyTelegram.Messenger/Services/Feed/FeedSettingsStore.cs), [FeedSettingsUpdateNotifier.cs](../source/src/MyTelegram.Messenger/Services/Feed/FeedSettingsUpdateNotifier.cs) | Stores complete settings, removes stale folder IDs on read and pushes `updateForYouSettings` to other sessions. |
+| `feed.setChannelHidden` / `feed.getHiddenChannels` | Implemented | [SetChannelHiddenHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/SetChannelHiddenHandler.cs), [GetHiddenChannelsHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/GetHiddenChannelsHandler.cs) | Validates membership, excludes hidden sources from both feeds, applies channel search and cursor pagination, and removes stale channels. |
+| `feed.translatePosts` | Implemented | [TranslatePostsHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/TranslatePostsHandler.cs) | Uses the configured translation client and cache; returns one translated text per input, preserves eligible entities and enforces configured request limits. |
+| `feed.getSponsoredMessages` | Unavailable inventory | [GetSponsoredMessagesHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Feed/GetSponsoredMessagesHandler.cs) | Returns `messages.sponsoredMessagesEmpty`; no feed-ad inventory exists in this repository. |
+| Inline widget result set/send | Implemented | [SetInlineBotResultsHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SetInlineBotResultsHandler.cs), [SendInlineBotResultHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/SendInlineBotResultHandler.cs), [InlineResultConverter.cs](../source/src/MyTelegram.Messenger/Services/Bots/InlineResultConverter.cs) | Converts widget and widget-ID result constructors, checks ownership through the media helper, and sends `messageMediaWidget` with a registered widget ID. |
+| Widget copies and query types | Implemented | [ForwardMessageSaga.cs](../source/src/MyTelegram.Domain/Sagas/ForwardMessageSaga.cs), [GetBotWidgetQueryAnswerHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/GetBotWidgetQueryAnswerHandler.cs), [WidgetQueryValidation.cs](../source/src/MyTelegram.Messenger/Services/Widgets/WidgetQueryValidation.cs) | Copies retain the original widget ID and set `is_copy`; data, sign-data, sent-transaction, inline and copy query updates are routed to the owning bot. |
+| Widget cache period and update rate limit | Implemented | [EditWidgetDataHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Messages/EditWidgetDataHandler.cs), [EditProfileWidgetDataHandler.cs](../source/src/MyTelegram.Messenger/Handlers/LatestLayer/Bots/EditProfileWidgetDataHandler.cs), [WidgetDataRateLimiter.cs](../source/src/MyTelegram.Messenger/Services/Widgets/WidgetDataRateLimiter.cs) | Persists bounded public-data periods and limits per-bot/widget changes per minute from configuration. |
+
+`agent.*` is blocked from production API work: these methods are absent from the canonical bundle and
+`corefork.telegram.org` returns 404. Adding them would require a private TL extension.
 
 ## B2 ranking classification
 
@@ -94,9 +94,9 @@ The ranking is an explicitly non-official heuristic derived from the measurement
 Telegram documentation. Tunable values live in `Services/Feed/FeedRankingOptions.cs` and bind from
 `App:FeedRanking`.
 
-Hard filters: trimmed text shorter than 40 characters; posts younger than 5400 seconds or older
-than seven days; rich messages; giveaway actions/media; and reply buttons labelled as subscription
-or giveaway actions.
+Hard filters: text captions shorter than 40 characters; posts younger than 5400 seconds or older
+than seven days; rich messages; and explicit giveaway actions/media. Ordinary reply-button wording is
+not used as a substring-based filter.
 
 Configurable score terms: text length with a plateau near 1000 characters, freshness, view reach
 relative to channel participants, media, paragraph breaks, external links, reposts, advertising,
@@ -105,10 +105,26 @@ Results are diversified so one channel is not adjacent to itself when another ca
 album messages are grouped. The implementation does not claim to reproduce Telegram's private
 ranking model.
 
+## Feed query plan check
+
+The cursor change was compared against a temporary MongoDB fixture with 20,000 posts spread
+across 50 broadcast channels. Before the change, the global read-model query materialized up to
+5,000 message documents and examined 5,049 index keys, followed by an in-memory global sort
+(`SORT_MERGE`/`IXSCAN` branches). That was the hard page ceiling.
+
+After the change, the per-channel cursor query uses `idx_feed_owner_post_date_peer_msg` with
+`OwnerPeerId` and `Post` equality plus the date/message cursor bounds. The first page's 50
+bounded streams examined 800 keys and returned 800 candidate documents (16 per channel) for the
+k-way merge. Each stream was an `IXSCAN`; there was no `COLLSCAN` and no blocking global sort.
+The fixture was removed after measurement. The unit coverage exercises cursor ordering and
+`add_offset`; live RPC timing, `readFeed`'s two count queries, and an explain against the
+deployed test database still require the authorized Telethon/test-db environment.
+
 ## Configuration and verification boundary
 
-`news_feed`, `widgets_disabled`, and `web_widgets_disabled` are enabled in the local Compose `.env`
-for this test deployment and mirrored in `.env.example`; production secrets are not committed. The
-messenger solution builds successfully. The live Telethon smoke test uses an isolated local reader
-session and verifies category hashing, a non-empty Added feed, channel entities, newest-first order,
-page hashing with `feedMessagesNotModified`, and the personalized-feed response.
+`docker/compose/.env.example` keeps `news_feed=disabled`, `widgets_disabled=true`, and
+`web_widgets_disabled=true`. The local `docker/compose/.env` may override these for an isolated test
+deployment; it is not tracked. Production secrets are not committed. The Telethon smoke test lives in
+[`tests/telethon_feed_widget_test.py`](../tests/telethon_feed_widget_test.py); its current coverage is
+listed in that file and requires the configured isolated test sessions. Performance `explain()` checks
+require the test MongoDB dataset and are reported separately from compilation/unit tests.

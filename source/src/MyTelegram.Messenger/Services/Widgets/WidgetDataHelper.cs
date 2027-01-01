@@ -21,6 +21,8 @@ internal static class WidgetDataHelper
             return (null, null);
         }
 
+        if (value.Contains('\0')) WidgetExtraRpcErrors.InputMediaWidgetDataInvalid.ThrowRpcError();
+
         byte[] bytes;
         try
         {

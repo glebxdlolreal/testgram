@@ -204,6 +204,8 @@ internal sealed class SendMultiMediaHandler(IMessageAppService messageAppService
             var media = prevalidatedStoryMedia[i] ?? await mediaHelper.SaveMediaAsync(inputSingleMedia.Media, input.UserId);
 
             await sentGifProcessor.PrepareAsync(input, media);
+            if (media is TMessageMediaWidget widget)
+                widget.BackgroundQuery = widget.CanQuery && toPeerForPaid.PeerType == PeerType.User;
             media = await attachedStickerRecorder.ProcessAsync(inputSingleMedia.Media, media);
             var sendMessageInput = new SendMessageInput(requestInfo, input.UserId, peerHelper.GetPeer(obj.Peer, input.UserId), inputSingleMedia.Message, inputSingleMedia.RandomId, clearDraft: obj.ClearDraft, entities: inputSingleMedia.Entities, media: media, //replyToMsgId: replyToMsgId,
  inputReplyTo: obj.ReplyTo, sendMessageType: SendMessageType.Media, messageType: mediaHelper.GeMessageType(media), groupId: groupId, groupItemCount: groupItemCount, topMsgId: topMsgId, sendAs: sendAs, effect: effect, inputQuickReplyShortcut: obj.QuickReplyShortcut, isSendGroupedMessage: true, silent: obj.Silent, scheduleDate: obj.ScheduleDate, invertMedia: obj.InvertMedia, paidMessageStars: paidMessageStars, savedPeerId: savedPeerId, noForwards: obj.Noforwards);

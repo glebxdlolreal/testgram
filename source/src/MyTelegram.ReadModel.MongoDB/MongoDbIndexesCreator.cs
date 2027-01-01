@@ -184,6 +184,16 @@ public class MongoDbIndexesCreator(
             ["user_id", "in_news", "channel_id"]);
         await CreateRawIndexAsync("feed_events", "idx_feed_events_user_peer_date",
             ["user_id", "peer_id", "date"]);
+        await CreateRawIndexAsync("feed_events", "idx_feed_events_window", ["user_id", "date"]);
+        await CreateRawIndexAsync("feed_hidden_channels", "idx_feed_hidden_cursor", ["user_id", "hidden_at", "channel_id"]);
+        await CreateRawIndexAsync("feed_recommendations", "idx_feed_recommendations_recent",
+            ["user_id", "scope", "created_at"]);
+        await database.GetCollection<BsonDocument>("feed_recommendations").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument("expires_at", 1),
+                new CreateIndexOptions { Name = "ttl_feed_recommendations", ExpireAfter = TimeSpan.Zero }));
+        await database.GetCollection<BsonDocument>("widget_data_change_windows").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument("expires_at", 1),
+                new CreateIndexOptions { Name = "ttl_widget_data_change_windows", ExpireAfter = TimeSpan.Zero }));
         await CreateRawIndexAsync("feed_read_positions", "idx_feed_read_positions_user_filter",
             ["user_id", "filter_id"]);
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_user",

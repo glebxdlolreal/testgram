@@ -22,4 +22,8 @@ public sealed class FeedRankingOptions
     public double LikeBoost { get; set; } = 1.0;
     public double OpenBoost { get; set; } = 0.35;
     public double DislikePenalty { get; set; } = 1.5;
+    public int EventWindowDays { get; set; } = 30;
+    public double NeighbourOpenBoost { get; set; } = 0.15;
+    public int MaxPostsPerChannelPerPage { get; set; } = 2;
+    public double FreshFallbackWeight { get; set; } = 0.35;
 }

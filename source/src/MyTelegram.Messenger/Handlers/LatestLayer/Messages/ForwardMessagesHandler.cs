@@ -429,6 +429,21 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
             var sourceMessageId = obj.Id[i];
             var sourceMessage = messageMap[sourceMessageId];
             var media = sourceMessage.Media2 ?? sourceMessage.Media?.ToTObject<IMessageMedia>();
+            if (media is TMessageMediaWidget widgetMedia)
+            {
+                media = new TMessageMediaWidget
+                {
+                    IsCopy = true,
+                    CanQuery = widgetMedia.CanQuery && widgetMedia.WidgetId.HasValue,
+                    BackgroundQuery = false,
+                    Width = widgetMedia.Width,
+                    Height = widgetMedia.Height,
+                    Payload = widgetMedia.Payload,
+                    PublicData = widgetMedia.PublicData,
+                    PublicDataHash = widgetMedia.PublicDataHash,
+                    WidgetId = widgetMedia.WidgetId
+                };
+            }
             if (obj.VideoTimestamp.HasValue && media is TMessageMediaDocument { Video: true } mediaDocument)
             {
                 media = WithVideoTimestamp(mediaDocument, obj.VideoTimestamp.Value);
@@ -470,7 +485,7 @@ public sealed class ForwardMessagesHandler(ICommandBus commandBus, IPeerHelper p
                 originalSendAs: sourceMessage.SendAs,
                 originalFwdHeader: sourceMessage.FwdHeader,
                 forwardFromLinkedChannel: false,
-                dropAuthor: obj.DropAuthor || (obj.FromEphemeral && sourceMessage.SenderUserId == 0),
+                dropAuthor: media is not TMessageMediaWidget && (obj.DropAuthor || (obj.FromEphemeral && sourceMessage.SenderUserId == 0)),
                 requestedSendAs: isMonoforum ? null : sendAs,
                 hiddenAuthorNames: fromNames);
 

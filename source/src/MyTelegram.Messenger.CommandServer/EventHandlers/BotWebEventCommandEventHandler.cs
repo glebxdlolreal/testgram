@@ -72,7 +72,8 @@ public class BotWebEventCommandEventHandler(
                 inputQuickReplyShortcut: Deserialize<IInputQuickReplyShortcut>(eventData.InlineOptions?.QuickReplyShortcut),
                 savedPeerId: eventData.InlineOptions?.SavedUserId is long savedId ? new Peer(PeerType.User, savedId) : null,
                 silent: eventData.Silent,
-                scheduleDate: eventData.ScheduleDate)
+                scheduleDate: eventData.ScheduleDate,
+                invertMedia: eventData.InlineOptions?.InvertMedia == true)
             {
                 InlinePaidStarsLimit = eventData.InlineOptions?.AllowPaidStars,
                 ViaBotId = eventData.ViaBotId,

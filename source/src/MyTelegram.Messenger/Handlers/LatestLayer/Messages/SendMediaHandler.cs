@@ -314,6 +314,8 @@ internal sealed class SendMediaHandler(IMediaHelper mediaHelper, IMessageAppServ
 
             // Stickers the client baked into the image are recorded here, so other users can find their
             // packs. See https://corefork.telegram.org/api/stickers#attached-stickers
+            if (media is TMessageMediaWidget widget)
+                widget.BackgroundQuery = widget.CanQuery && toPeer.PeerType == PeerType.User;
             media = await attachedStickerRecorder.ProcessAsync(obj.Media, media);
 
             if (obj.Media is TInputMediaInvoice)

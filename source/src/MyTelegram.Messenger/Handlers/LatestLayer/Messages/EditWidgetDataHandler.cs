@@ -13,7 +13,8 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Messages;
 /// </remarks>
 public sealed class EditWidgetDataHandler(
     IMongoDatabase mongoDatabase,
-    IQueryProcessor queryProcessor)
+    IQueryProcessor queryProcessor,
+    WidgetDataRateLimiter rateLimiter)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditWidgetData, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(
@@ -30,11 +31,8 @@ public sealed class EditWidgetDataHandler(
         }
 
         var (value, hash) = WidgetDataHelper.Validate(obj.PublicData);
-        if (obj.CacheTime is { } cacheTime &&
-            (cacheTime < WidgetDataHelper.MinPeriod || cacheTime > WidgetDataHelper.MaxPeriod))
-        {
-            new RpcError(400, "CACHE_TIME_INVALID").ThrowRpcError();
-        }
+        if (await rateLimiter.TryAcquireAsync(input.UserId, obj.WidgetId) is { } waitSeconds)
+            RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(waitSeconds);
 
         var collection = mongoDatabase.GetCollection<BsonDocument>(WidgetDataHelper.SharedWidgetsCollection);
         var filter = Builders<BsonDocument>.Filter.And(
@@ -46,7 +44,8 @@ public sealed class EditWidgetDataHandler(
             .Set("updated_at", DateTime.UtcNow);
         if (obj.CacheTime is { } period)
         {
-            update = update.Set("public_data_period", period);
+            update = update.Set("public_data_period", Math.Clamp(period,
+                WidgetDataHelper.MinPeriod, WidgetDataHelper.MaxPeriod));
         }
 
         var result = await collection.UpdateOneAsync(filter, update);

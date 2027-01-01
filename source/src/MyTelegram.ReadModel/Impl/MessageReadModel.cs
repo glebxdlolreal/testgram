@@ -614,6 +614,13 @@ public class MessageReadModel : IMessageReadModel,
 
     public Task ApplyAsync(IReadModelContext context, IDomainEvent<MessageAggregate, MessageId, MessageReplyCountDecrementedEvent> domainEvent, CancellationToken cancellationToken)
     {
+        // A late counter update must not upsert a deleted root or linked post with a null id.
+        if (Id == null)
+        {
+            context.MarkForDeletion();
+            return Task.CompletedTask;
+        }
+
         if (!AcceptReplyCount(domainEvent.AggregateIdentity.Value, domainEvent.AggregateSequenceNumber)) return Task.CompletedTask;
         if (Reply != null)
         {

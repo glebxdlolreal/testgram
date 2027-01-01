@@ -37,7 +37,7 @@ internal sealed class SendInlineBotResultHandler(
     IRichMessageService richMessages,
     IAccessHashHelper2 hashes,
     IFromMessagePeerResolver contexts,
-    IInlineBotMessageStore? inlineBotMessageStore = null,
+    IInlineBotMessageStore inlineBotMessageStore,
     IOptions<MyTelegramMessengerServerOptions>? serverOptions = null,
     IMessageAppService? messageAppService = null) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSendInlineBotResult, MyTelegram.Schema.IUpdates>
 {
@@ -123,15 +123,12 @@ internal sealed class SendInlineBotResultHandler(
         if (obj.ReplyTo != null)
             await messageAppService!.ValidateReplyToAsync(input.UserId, peer, obj.ReplyTo);
         var hideVia = obj.HideVia && await CanHideViaAsync(botId);
-        TRichMessage? resolved = null;
-        if (selected!.SendMessage is TInputBotInlineMessageRichMessage)
-        {
-            var preview = ReadObject<TVector<IBotInlineResult>>(stored!, "results")?
-                .FirstOrDefault(r => r.Id == obj.Id)?.SendMessage;
-            if (preview is not TBotInlineMessageRichMessage { RichMessage: TRichMessage body })
-                throw RichMarkup.Invalid();
-            resolved = body;
-        }
+        var convertedPreview = ReadObject<TVector<IBotInlineResult>>(stored!, "results")?
+            .FirstOrDefault(r => r.Id == obj.Id)?.SendMessage;
+        TRichMessage? resolved = convertedPreview is TBotInlineMessageRichMessage { RichMessage: TRichMessage body }
+            ? body : null;
+        if (selected!.SendMessage is TInputBotInlineMessageRichMessage && resolved == null)
+            throw RichMarkup.Invalid();
         if (peer.PeerType == PeerType.Channel && obj.ReplyTo is TInputReplyToMessage)
         {
             var channel = await channelAppService.GetAsync((long?)peer.PeerId);
@@ -139,7 +136,10 @@ internal sealed class SendInlineBotResultHandler(
         }
 
         var (messageText, entities, replyMarkup, media, richMessage) = await InlineResultConverter.ResolveSendAsync(
-            input, input.UserId, selected, richMessages, mediaResolver, resolved);
+            input, botId, selected, richMessages, mediaResolver, mediaHelper, convertedPreview);
+        if (media is TMessageMediaWidget widget)
+            widget.BackgroundQuery = widget.CanQuery && peer.PeerType == PeerType.User &&
+                                     peer.PeerId != input.UserId && peer.PeerId != botId;
         await sentGifProcessor.PrepareAsync(input, media);
         var notify = botId > 0 && await InlineFeedback.ShouldNotifyAsync(mongoDatabase, botId);
         TInputBotInlineMessageID64? inlineMsgId = null;
@@ -147,7 +147,7 @@ internal sealed class SendInlineBotResultHandler(
         {
             notify = false;
         }
-        else if (botId > 0 && replyMarkup is TReplyInlineMarkup && inlineBotMessageStore != null)
+        else if (botId > 0 && (replyMarkup is TReplyInlineMarkup || media is TMessageMediaWidget))
         {
             var ownerPeerId = peer.PeerType == PeerType.Channel ? peer.PeerId : input.UserId;
             var dcId = serverOptions?.Value.ThisDcId ?? 2;
@@ -176,7 +176,9 @@ internal sealed class SendInlineBotResultHandler(
             ScheduleDate: shortcut == null ? obj.ScheduleDate : null,
             SendAs: sendAs,
             ViaBotId: botId > 0 && !hideVia ? botId : null,
-            InlineOptions: new InlineSendOptions(obj.AllowPaidStars ?? 0, shortcut?.ToBytes(), savedPeer?.PeerId),
+            InlineOptions: new InlineSendOptions(obj.AllowPaidStars ?? 0, shortcut?.ToBytes(), savedPeer?.PeerId,
+                selected.SendMessage is TInputBotInlineMessageWidget { InvertMedia: true } or
+                    TInputBotInlineMessageWidgetId { InvertMedia: true }),
             ReplyRequestInfo: input.ToRequestInfo(), BotInlineId: inlineMsgId?.Id, RichMessage: richMessage));
 
         if (notify)

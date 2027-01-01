@@ -8,13 +8,6 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Feed;
 /// </remarks>
 internal sealed class GetSponsoredMessagesHandler : RpcResultObjectHandler<MyTelegram.Schema.Feed.RequestGetSponsoredMessages, MyTelegram.Schema.Messages.ISponsoredMessages>
 {
-    protected override async Task<MyTelegram.Schema.Messages.ISponsoredMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Feed.RequestGetSponsoredMessages obj)
-    {
-        return new TSponsoredMessages
-        {
-            Chats = [],
-            Messages = [],
-            Users = []
-        };
-    }
+    protected override Task<MyTelegram.Schema.Messages.ISponsoredMessages> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Feed.RequestGetSponsoredMessages obj) =>
+        Task.FromResult<MyTelegram.Schema.Messages.ISponsoredMessages>(new TSponsoredMessagesEmpty());
 }

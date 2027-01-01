@@ -1,5 +1,7 @@
 using MongoDB.Bson;
 using MyTelegram.Messenger.Services.Bots;
+using MyTelegram.Messenger.Services.Wallets;
+using MyTelegram.Messenger.Services.Widgets;
 using MyTelegram.Schema;
 
 namespace MyTelegram.Messenger.Handlers.LatestLayer.Bots;
@@ -16,6 +18,7 @@ internal sealed class GetProfileWidgetQueryAnswerHandler(
     IPeerHelper peerHelper,
     IFromMessagePeerResolver fromMessagePeerResolver,
     IBotUpdatesSender botUpdatesSender,
+    WalletService walletService,
     ILogger<GetProfileWidgetQueryAnswerHandler> logger)
     : RpcResultObjectHandler<MyTelegram.Schema.Bots.RequestGetProfileWidgetQueryAnswer, MyTelegram.Schema.Messages.IBotWidgetQueryAnswer>
 {
@@ -29,6 +32,9 @@ internal sealed class GetProfileWidgetQueryAnswerHandler(
         var botId = await ResolveUserIdAsync(input, obj.Bot);
         if (await userAppService.GetAsync(botId) is not { Bot: true, IsDeleted: not true })
             RpcErrors.RpcErrors400.BotInvalid.ThrowRpcError();
+        var walletCard = WidgetQueryValidation.Validate(obj.QueryType, botId)
+            ? await walletService.GetCardAsync(input.UserId)
+            : null;
 
         var queryId = Random.Shared.NextInt64(1, long.MaxValue);
         var update = new TUpdateBotProfileWidgetQuery
@@ -36,7 +42,8 @@ internal sealed class GetProfileWidgetQueryAnswerHandler(
             QueryId = queryId,
             QueryType = obj.QueryType,
             UserId = input.UserId,
-            Data = obj.Data
+            Data = obj.Data,
+            WalletCard = walletCard
         };
         var result = await botUpdatesSender.SendQueryAndWaitAsync(
             PendingCollection,

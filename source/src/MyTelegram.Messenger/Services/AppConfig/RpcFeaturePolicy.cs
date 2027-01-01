@@ -4,7 +4,7 @@ using MyTelegram.Messenger.Services.Premium;
 using BotsApi = MyTelegram.Schema.Bots;
 using CommunitiesApi = MyTelegram.Schema.Communities;
 using Ephemeral = MyTelegram.Schema.Ephemeral;
-using Feed = MyTelegram.Schema.Feed;
+using FeedApi = MyTelegram.Schema.Feed;
 using PaymentsApi = MyTelegram.Schema.Payments;
 using StoriesApi = MyTelegram.Schema.Stories;
 using Wallet = MyTelegram.Schema.Wallet;
@@ -20,7 +20,7 @@ public sealed partial class RpcFeaturePolicy(IAppConfigHelper config, IUserAppSe
     public async ValueTask CheckAsync(IRequestInput input, IObject request)
     {
         var ns = request.GetType().Namespace;
-        if (ns == typeof(Feed.RequestGetFeed).Namespace || request is RequestEditChannelNews or RequestReportFeedEvents)
+        if (ns == typeof(FeedApi.RequestGetFeed).Namespace || request is RequestEditChannelNews or RequestReportFeedEvents)
             await RequireModeAsync(input, "news_feed", Disabled);
 
         if (ns == typeof(Wallet.RequestGetState).Namespace || ns == typeof(Schema.Toncenter.RequestGetStreamingUrl).Namespace || request is PaymentsApi.RequestWithdrawStarsRevenueToWallet)
@@ -68,10 +68,10 @@ public sealed partial class RpcFeaturePolicy(IAppConfigHelper config, IUserAppSe
                 RequireWidgets();
                 break;
             case RequestToggleAutotranslation { Enabled: true } or RequestTogglePeerTranslations { Disabled: false }
-                or Feed.RequestSetForYouSettings { TranslateToLang.Length: > 0 }:
+                or FeedApi.RequestSetForYouSettings { TranslateToLang.Length: > 0 }:
                 await RequireModeAsync(input, "translations_auto_enabled", RpcErrors.RpcErrors406.TranslationsDisabled);
                 break;
-            case RequestTranslateText or RequestTranslateRichMessage or Feed.RequestTranslatePosts
+            case RequestTranslateText or RequestTranslateRichMessage or FeedApi.RequestTranslatePosts
                 or RequestComposeMessageWithAI { TranslateToLang: not null }
                 or RequestComposeRichMessageWithAI { TranslateToLang: not null }:
                 await RequireModeAsync(input, "translations_manual_enabled", RpcErrors.RpcErrors406.TranslationsDisabled);

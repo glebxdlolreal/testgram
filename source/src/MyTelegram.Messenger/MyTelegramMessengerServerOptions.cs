@@ -87,6 +87,7 @@ public class MyTelegramMessengerServerOptions
     public WebFilesConfig WebFiles { get; set; } = new();
     public TranscriptionConfig Transcription { get; set; } = new();
     public TranslationConfig Translation { get; set; } = new();
+    public WidgetDataOptions WidgetData { get; set; } = new();
     public ApiAppsConfig ApiApps { get; set; } = new();
     public CdnConfig Cdn { get; set; } = new();
 }
@@ -855,6 +856,12 @@ public enum TextTranslationProvider
     /// <c>https://api-free.deepl.com</c>; a paid key only works against <c>https://api.deepl.com</c>.
     /// </summary>
     DeepL
+}
+
+/// <summary>Limits bot widget public-data changes that fan out updates to clients.</summary>
+public sealed class WidgetDataOptions
+{
+    public int MaxChangesPerMinutePerWidget { get; set; } = 30;
 }
 
 /// <summary>

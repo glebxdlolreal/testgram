@@ -17,9 +17,10 @@ internal sealed class GetInterestCategoriesHandler(IMongoDatabase mongoDatabase)
 {
     protected override async Task<MyTelegram.Schema.Feed.IInterestCategories> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Feed.RequestGetInterestCategories obj)
     {
-        var selected = await ReadSelectedAsync(input.UserId);
+        var categories = await FeedInterestCatalog.LoadAsync(mongoDatabase);
+        var selected = (await ReadSelectedAsync(input.UserId)).Where(id => categories.Any(category => category.Id == id)).ToList();
         var hash = VectorHashHelper.ComputeNonZeroHash(
-            FeedInterestCatalog.Categories.Select(category => (long)category.Id)
+            categories.Select(category => (long)category.Id)
                 .Concat([0L])
                 .Concat(selected.Select(id => (long)id)));
         if (obj.Hash != 0 && obj.Hash == hash)
@@ -29,7 +30,7 @@ internal sealed class GetInterestCategoriesHandler(IMongoDatabase mongoDatabase)
 
         return new TInterestCategories
         {
-            Categories = new TVector<IInterestCategory>(FeedInterestCatalog.Categories),
+            Categories = new TVector<IInterestCategory>(categories.Select(category => category.ToTl())),
             Selected = new TVector<int>(selected)
         };
     }

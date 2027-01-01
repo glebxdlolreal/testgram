@@ -264,6 +264,12 @@ public record GetMessagesByUserIdQuery(
     long OwnerPeerId,
     long ToPeerId) : IQuery<IReadOnlyCollection<IMessageReadModel>>;
 
+public readonly record struct FeedCursor(int Date, long PeerId, int MessageId);
+
+public record GetFeedMessagesPageQuery(IReadOnlyCollection<long> Channels, FeedCursor? Max,
+    FeedCursor? Min, FeedCursor? Offset, int AddOffset, int Limit)
+    : IQuery<IReadOnlyCollection<IMessageReadModel>>;
+
 public record GetMessagesQuery(
     long OwnerPeerId,
     MessageType MessageType,
@@ -818,7 +824,7 @@ public record GetMyMessageReactionsQuery(long UserId, long ToPeerId, int Message
     : IQuery<IReadOnlyCollection<IReaction>>;
 
 public record GetMessageReactionsListQuery(long UserId, Peer ToPeer, int MessageId, long? ReactionId, int Skip, int Limit) : IQuery<IReadOnlyCollection<IUserReactionReadModel>>;
-public record GetChannelIdsByKeywordQuery(long UserId, string Keyword, int Limit) : IQuery<IReadOnlyCollection<long>>;
+public record GetChannelIdsByKeywordQuery(long UserId, string Keyword, int Limit, IReadOnlyCollection<long>? WithinChannels = null) : IQuery<IReadOnlyCollection<long>>;
 public record GetPendingRequestsCountQuery(long ChannelId) : IQuery<int>;
 public record GetRecentRequestUserIdListQuery(long ChannelId, int Limit) : IQuery<IReadOnlyCollection<long>>;
 public record GetChatInviteImportersQuery(long ChannelId,

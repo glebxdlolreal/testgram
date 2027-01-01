@@ -86,6 +86,43 @@ public class InlineBotMessageEditingTests(InlineBotMongoFixture mongoFixture) : 
         Assert.Equal(body.EncryptionOwnerId, rich.RichMessage.EncryptionOwnerId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Inline_invert_media_survives_command_event_serialization(bool invertMedia)
+    {
+        var serializer = new SendWebViewMessageCommandEventDataSerializer();
+        var writer = new System.Buffers.ArrayBufferWriter<byte>();
+        var request = new SendWebViewMessageCommandEvent(RegularUserId, 0, 237,
+            new Peer(PeerType.User, TargetUserId), "Widget", 42, SendMessageType.Media, MessageType.Text,
+            ReplyRequestInfo: CreateInput(RegularUserId).ToRequestInfo(),
+            InlineOptions: new InlineSendOptions(0, null, null, invertMedia));
+
+        serializer.Serialize(writer, request);
+        var sent = serializer.Deserialize(writer.WrittenMemory);
+
+        Assert.Equal(invertMedia, sent.InlineOptions!.InvertMedia);
+        Assert.Equal(request.ReplyRequestInfo!.RequestId, sent.ReplyRequestInfo!.RequestId);
+    }
+
+    [Fact]
+    public void Legacy_inline_options_payload_defaults_invert_media_to_false()
+    {
+        var serializer = new SendWebViewMessageCommandEventDataSerializer();
+        var writer = new System.Buffers.ArrayBufferWriter<byte>();
+        var request = new SendWebViewMessageCommandEvent(RegularUserId, 0, 237,
+            new Peer(PeerType.User, TargetUserId), "Widget", 42, SendMessageType.Media, MessageType.Text,
+            ReplyRequestInfo: CreateInput(RegularUserId).ToRequestInfo(),
+            InlineOptions: new InlineSendOptions(0, new byte[] { 1, 2, 3 }, null));
+
+        serializer.Serialize(writer, request);
+        var legacyPayload = writer.WrittenMemory[..^1];
+        var sent = serializer.Deserialize(legacyPayload);
+
+        Assert.False(sent.InlineOptions!.InvertMedia);
+        Assert.Equal(new byte[] { 1, 2, 3 }, sent.InlineOptions.QuickReplyShortcut);
+    }
+
     [Fact]
     public async Task Business_callback_uses_the_checked_dialog_and_the_connected_owners_copy()
     {

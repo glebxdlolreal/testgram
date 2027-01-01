@@ -54,7 +54,7 @@ public sealed class WidgetMediaTests
         const long widgetId = 99887766;
         using var mongo = Stats.EmbeddedMongoServer.Start();
         var idGenerator = new Mock<IIdGenerator>();
-        idGenerator.Setup(x => x.NextLongIdAsync(IdType.BotWidgetId, botId, 1, It.IsAny<CancellationToken>()))
+        idGenerator.Setup(x => x.NextLongIdAsync(IdType.BotWidgetId, 0, 1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(widgetId);
         var helper = CreateHelper(mongo.Database, idGenerator.Object);
 

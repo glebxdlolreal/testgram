@@ -649,7 +649,10 @@ public class LogFixesRegressionTests
                 (peer, data, excludeKey, _, _, _, _, _, _, _, _) => pushed.Add((peer, data, excludeKey ?? 0)))
             .Returns(Task.CompletedTask);
 
-        var handler = new ReadFeedHandler(channelApp.Object, db.Object, sender.Object);
+        var sources = new Mock<MyTelegram.Messenger.Services.Feed.IFeedSources>();
+        sources.Setup(x => x.ResolveAsync(It.IsAny<long>(), 0, null))
+            .ReturnsAsync((new TFeedSettings { FilterIds = [] }, (IReadOnlyCollection<long>)Array.Empty<long>()));
+        var handler = new ReadFeedHandler(channelApp.Object, db.Object, sender.Object, sources.Object);
 
         // Invalid filter_id -> FILTER_ID_INVALID
         (await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(CreateInput(), new RequestReadFeed
@@ -677,11 +680,12 @@ public class LogFixesRegressionTests
         pushed.ShouldHaveSingleItem().ExcludeAuthKeyId.ShouldBe(PermAuthKeyId);
 
         // Older position Date=1900, Id=25 must NOT overwrite stored newer position
-        await handler.HandleAsync(CreateInput(), new RequestReadFeed
+        var older = Unwrap<TUpdates>(await handler.HandleAsync(CreateInput(), new RequestReadFeed
         {
             FilterId = 0,
             MaxPosition = new TFeedPosition { Date = 1900, Peer = new TPeerChannel { ChannelId = ChannelId }, Id = 25 }
-        });
+        }));
+        older.Updates.OfType<TUpdateReadFeed>().Single().MaxPosition.Date.ShouldBe(2000);
         stored["max_date"].AsInt32.ShouldBe(2000);
         stored["max_msg_id"].AsInt32.ShouldBe(26);
     }
@@ -785,10 +789,18 @@ public class LogFixesRegressionTests
         var db = new Mock<IMongoDatabase>();
         db.Setup(x => x.GetCollection<BsonDocument>(ReportFeedEventsHandler.CollectionName, null)).Returns(col.Object);
 
-        var handler = new ReportFeedEventsHandler(new PeerHelper(), accessHashHelper.Object, db.Object);
+        var queryProcessor = new Mock<IQueryProcessor>();
+        queryProcessor.Setup(x => x.ProcessAsync(
+                It.IsAny<GetMessagesByOwnerAndMessageIdListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GetMessagesByOwnerAndMessageIdListQuery query, CancellationToken _) =>
+                (IReadOnlyCollection<IMessageReadModel>)query.MessageIdList.Select(id =>
+                    Mock.Of<IMessageReadModel>(message => message.Post && message.OwnerPeerId == query.OwnerPeerId &&
+                        message.MessageId == id)).ToList());
 
-        // Empty batch succeeds without touching DB
-        var emptyRes = Unwrap<IBool>(await handler.HandleAsync(CreateInput(), new RequestReportFeedEvents { Events = [] }));
+        var handler = new ReportFeedEventsHandler(new PeerHelper(), accessHashHelper.Object, queryProcessor.Object, db.Object);
+
+        var emptyRes = Unwrap<IBool>(await handler.HandleAsync(CreateInput(),
+            new RequestReportFeedEvents { Events = [] }));
         emptyRes.ShouldBeOfType<TBoolTrue>();
 
         // Missing Action -> MESSAGE_ID_INVALID
@@ -813,6 +825,7 @@ public class LogFixesRegressionTests
             Events =
             [
                 new TInputFeedEvent { Peer = peer, MsgId = 25, Action = "list_view", Surface = "chat_list", DurationMs = 3110 },
+                new TInputFeedEvent { Peer = peer, MsgId = 25, Action = "list_view", Surface = "chat_list" },
                 new TInputFeedEvent { Peer = peer, MsgId = 26, Action = "open_media", Surface = "channel", Kind = "photo", DurationMs = 863 }
             ]
         }));

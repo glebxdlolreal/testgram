@@ -35,4 +35,5 @@ public enum IdType
     StoryAlbumId = 28,
     CollectionId = 29,
     BotWidgetId = 30,
+    FeedRecommendationId = 31,
 }

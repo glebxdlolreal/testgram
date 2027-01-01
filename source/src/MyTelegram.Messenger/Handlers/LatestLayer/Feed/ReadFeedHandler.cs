@@ -1,3 +1,4 @@
+using MyTelegram.Messenger.Services.Feed;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -20,7 +21,7 @@ internal sealed class ReadFeedHandler(
     IChannelAppService channelAppService,
     IMongoDatabase mongoDatabase,
     IObjectMessageSender objectMessageSender,
-    IQueryProcessor? queryProcessor = null)
+    IFeedSources sources)
     : RpcResultObjectHandler<MyTelegram.Schema.Feed.RequestReadFeed, MyTelegram.Schema.IUpdates>
 {
     public const string CollectionName = "feed_read_positions";
@@ -34,11 +35,7 @@ internal sealed class ReadFeedHandler(
             RpcErrors.RpcErrors400.FilterIdInvalid.ThrowRpcError();
         }
 
-        if (obj.FilterId > 0 && queryProcessor != null &&
-            await queryProcessor.ProcessAsync(new GetDialogFilterByIdQuery(input.UserId, obj.FilterId)) == null)
-        {
-            RpcErrors.RpcErrors400.FilterIdInvalid.ThrowRpcError();
-        }
+        var (_, channelIds) = await sources.ResolveAsync(input.UserId, obj.FilterId, null);
 
         if (obj.MaxPosition is not TFeedPosition maxPosition || maxPosition.Id < 0 || maxPosition.Peer == null)
         {
@@ -82,8 +79,7 @@ internal sealed class ReadFeedHandler(
         var filter = Builders<BsonDocument>.Filter.Eq("_id", docId);
         var existing = await collection.Find(filter).FirstOrDefaultAsync();
 
-        var shouldUpdate = existing == null || IsNewerPosition(maxPosition, peer.PeerId, existing);
-        if (shouldUpdate)
+        while (existing == null || IsNewerPosition(maxPosition, peer.PeerId, existing))
         {
             var document = new BsonDocument
             {
@@ -97,10 +93,41 @@ internal sealed class ReadFeedHandler(
                 ["updated_at"] = DateTime.UtcNow
             };
 
-            await collection.ReplaceOneAsync(filter, document, new ReplaceOptions { IsUpsert = true });
+            var expected = filter;
+            if (existing != null)
+            {
+                foreach (var field in new[] { "max_date", "peer_id", "max_msg_id" })
+                    expected &= Builders<BsonDocument>.Filter.Eq(field, existing[field]);
+            }
+            try
+            {
+                var written = await collection.ReplaceOneAsync(expected, document,
+                    new ReplaceOptions { IsUpsert = existing == null });
+                if (written.MatchedCount > 0 || written.UpsertedId != null)
+                {
+                    existing = document;
+                    break;
+                }
+            }
+            catch (MongoWriteException ex) when (ex.WriteError.Category == ServerErrorCategory.DuplicateKey)
+            {
+                // A concurrent first read created the row.
+            }
+            existing = await collection.Find(filter).FirstOrDefaultAsync();
         }
 
-        var (unreadCount, unreadMutedCount) = await GetUnreadCountsAsync(input.UserId, maxPosition);
+        var peerId = existing["peer_id"].ToInt64();
+        maxPosition = new TFeedPosition
+        {
+            Date = existing["max_date"].ToInt32(), Id = existing["max_msg_id"].ToInt32(),
+            Peer = (PeerType)existing["peer_type"].ToInt32() switch
+            {
+                PeerType.Chat => new TPeerChat { ChatId = peerId },
+                PeerType.Channel => new TPeerChannel { ChannelId = peerId },
+                _ => new TPeerUser { UserId = peerId }
+            }
+        };
+        var (unreadCount, unreadMutedCount) = await GetUnreadCountsAsync(input.UserId, maxPosition, channelIds);
 
         // UnreadCount and UnreadMutedCount share flag bit 0 in TUpdateReadFeed and must be populated together.
         var update = new TUpdateReadFeed
@@ -130,21 +157,9 @@ internal sealed class ReadFeedHandler(
 
     private async Task<(int UnreadCount, int UnreadMutedCount)> GetUnreadCountsAsync(
         long userId,
-        TFeedPosition readPosition)
+        TFeedPosition readPosition, IReadOnlyCollection<long> channelIds)
     {
-        var newsCollection = mongoDatabase.GetCollection<BsonDocument>("user_channel_news");
-        var newsRows = await newsCollection
-            .Find(Builders<BsonDocument>.Filter.Eq("user_id", userId) &
-                  Builders<BsonDocument>.Filter.Eq("in_news", true))
-            .Project(Builders<BsonDocument>.Projection.Include("channel_id"))
-            .ToListAsync();
-        var channelIds = newsRows
-            .Where(row => row.TryGetValue("channel_id", out var value) && value.IsNumeric)
-            .Select(row => ReadInt64(row, "channel_id"))
-            .Where(id => id > 0)
-            .Distinct()
-            .ToArray();
-        if (channelIds.Length == 0)
+        if (channelIds.Count == 0)
         {
             return (0, 0);
         }
@@ -170,18 +185,15 @@ internal sealed class ReadFeedHandler(
                            Builders<BsonDocument>.Filter.Eq("Post", true) & afterPosition;
         var unread = (int)Math.Min(int.MaxValue, await messages.CountDocumentsAsync(unreadFilter));
 
-        var dialogIds = channelIds
-            .Select(channelId => DialogId.Create(userId, PeerType.Channel, channelId).Value)
-            .ToArray();
+        var dialogIds = channelIds.ToDictionary(id => DialogId.Create(userId, PeerType.Channel, id).Value);
         var dialogRows = await mongoDatabase.GetCollection<BsonDocument>("eventflow-dialogreadmodel")
-            .Find(Builders<BsonDocument>.Filter.In("_id", dialogIds))
+            .Find(Builders<BsonDocument>.Filter.In("_id", dialogIds.Keys))
             .Project(Builders<BsonDocument>.Projection.Include("_id").Include("NotifySettings"))
             .ToListAsync();
         var mutedChannelIds = dialogRows
             .Where(IsMuted)
             .Select(row => row.GetValue("_id", BsonNull.Value).AsString)
-            .Select(id => channelIds.FirstOrDefault(channelId =>
-                DialogId.Create(userId, PeerType.Channel, channelId).Value == id))
+            .Select(id => dialogIds[id])
             .Where(id => id > 0)
             .ToArray();
         var muted = mutedChannelIds.Length == 0
@@ -189,7 +201,7 @@ internal sealed class ReadFeedHandler(
             : (int)Math.Min(int.MaxValue, await messages.CountDocumentsAsync(
                 Builders<BsonDocument>.Filter.In("OwnerPeerId", mutedChannelIds) &
                 Builders<BsonDocument>.Filter.Eq("Post", true) & afterPosition));
-        return (unread, muted);
+        return (Math.Max(0, unread - muted), muted);
     }
 
     private static bool IsMuted(BsonDocument row)

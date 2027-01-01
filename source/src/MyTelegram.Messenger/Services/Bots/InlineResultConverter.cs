@@ -1,4 +1,5 @@
 using MyTelegram.Schema;
+using System.Text;
 
 namespace MyTelegram.Messenger.Services.Bots;
 
@@ -16,20 +17,79 @@ namespace MyTelegram.Messenger.Services.Bots;
 public static class InlineResultConverter
 {
     internal static async Task<(string Text, TVector<IMessageEntity>? Entities, IReplyMarkup? Markup,
-        IMessageMedia? Media, StoredRichMessage? Rich)> ResolveSendAsync(IRequestInput input, long userId,
+        IMessageMedia? Media, StoredRichMessage? Rich)> ResolveSendAsync(IRequestInput input, long widgetOwnerId,
         IInputBotInlineResult result, Ai.IRichMessageService richMessages, Gifs.IInlineResultMediaResolver resolver,
-        TRichMessage? preview = null)
+        MyTelegram.Messenger.Services.Interfaces.IMediaHelper mediaHelper,
+        IBotInlineMessage? convertedPreview = null)
     {
         if (result.SendMessage is TInputBotInlineMessageRichMessage rich)
         {
+            var preview = convertedPreview is TBotInlineMessageRichMessage { RichMessage: TRichMessage body } ? body : null;
             var stored = preview == null
                 ? await richMessages.StoreAsync(input, rich.RichMessage)
                 : await richMessages.StoreAsync(input, preview);
             return (string.Empty, null, rich.ReplyMarkup, null, stored);
         }
 
+        if (result.SendMessage is TInputBotInlineMessageWidget or TInputBotInlineMessageWidgetId)
+        {
+            if (convertedPreview is not TBotInlineMessageWidget widget)
+                throw new InvalidOperationException("The stored inline widget result has no converted preview.");
+            var source = result.SendMessage;
+            var inputMedia = widget.WidgetId is long widgetId
+                ? (IInputMedia)new TInputMediaWidgetId { WidgetId = widgetId, ChatData = widget.ChatData }
+                : source is TInputBotInlineMessageWidget inlineWidget
+                ? new TInputMediaWidget
+                {
+                    AllowQueries = inlineWidget.AllowQueries,
+                    SharedWidget = false,
+                    Width = widget.Width,
+                    Height = widget.Height,
+                    Html = Decompress(widget.Payload),
+                    PublicData = widget.PublicData,
+                    ChatData = widget.ChatData
+                }
+                : new TInputMediaWidgetId
+                {
+                    WidgetId = widget.WidgetId ?? 0,
+                    ChatData = widget.ChatData
+                };
+            var saved = await mediaHelper.SaveMediaAsync(inputMedia, widgetOwnerId);
+            if (saved is not TMessageMediaWidget savedWidgetMedia)
+                throw new InvalidOperationException("The inline widget media helper returned a different media type.");
+            var replyMarkup = source switch
+            {
+                TInputBotInlineMessageWidget inputWidget => inputWidget.ReplyMarkup,
+                TInputBotInlineMessageWidgetId inputWidgetId => inputWidgetId.ReplyMarkup,
+                _ => null
+            };
+            var widgetCaption = source switch
+            {
+                TInputBotInlineMessageWidget inputWidget => inputWidget.Message,
+                TInputBotInlineMessageWidgetId inputWidgetId => inputWidgetId.Message,
+                _ => string.Empty
+            };
+            var entities = source switch
+            {
+                TInputBotInlineMessageWidget inputWidget => inputWidget.Entities,
+                TInputBotInlineMessageWidgetId inputWidgetId => inputWidgetId.Entities,
+                _ => null
+            };
+            return (widgetCaption, entities, replyMarkup, new TMessageMediaWidget
+            {
+                Width = savedWidgetMedia.Width,
+                Height = savedWidgetMedia.Height,
+                Payload = savedWidgetMedia.Payload,
+                CanQuery = savedWidgetMedia.CanQuery,
+                PublicData = savedWidgetMedia.PublicData,
+                PublicDataHash = savedWidgetMedia.PublicDataHash,
+                ChatData = savedWidgetMedia.ChatData,
+                WidgetId = savedWidgetMedia.WidgetId
+            }, null);
+        }
+
         var message = ToBotInlineMessage(result.SendMessage);
-        var media = await resolver.ResolveSendMediaAsync(userId, result, input.Layer);
+        var media = await resolver.ResolveSendMediaAsync(input.UserId, result, input.Layer);
         var text = media is TMessageMediaGeo or TMessageMediaGeoLive or TMessageMediaVenue or TMessageMediaContact
             ? string.Empty : GetMessageText(message);
         return (text, GetMessageEntities(message), GetReplyMarkup(message), media, null);
@@ -50,7 +110,8 @@ public static class InlineResultConverter
         IPhoto? photo = null,
         IDocument? document = null,
         WebFiles.IWebDocumentProxy? urlSigner = null,
-        TRichMessage? richMessage = null)
+        TRichMessage? richMessage = null,
+        IBotInlineMessage? widgetMessage = null)
     {
         switch (input)
         {
@@ -64,7 +125,7 @@ public static class InlineResultConverter
                     Url = generic.Url,
                     Thumb = ToWebDocument(generic.Thumb, urlSigner),
                     Content = ToWebDocument(generic.Content, urlSigner),
-                    SendMessage = ToBotInlineMessage(generic.SendMessage, richMessage)
+                    SendMessage = widgetMessage ?? ToBotInlineMessage(generic.SendMessage, richMessage)
                 };
 
             case TInputBotInlineResultPhoto photoResult:
@@ -73,7 +134,7 @@ public static class InlineResultConverter
                     Id = photoResult.Id,
                     Type = photoResult.Type,
                     Photo = photo,
-                    SendMessage = ToBotInlineMessage(photoResult.SendMessage, richMessage)
+                    SendMessage = widgetMessage ?? ToBotInlineMessage(photoResult.SendMessage, richMessage)
                 };
 
             case TInputBotInlineResultDocument documentResult:
@@ -84,7 +145,7 @@ public static class InlineResultConverter
                     Title = documentResult.Title,
                     Description = documentResult.Description,
                     Document = document,
-                    SendMessage = ToBotInlineMessage(documentResult.SendMessage, richMessage)
+                    SendMessage = widgetMessage ?? ToBotInlineMessage(documentResult.SendMessage, richMessage)
                 };
 
             case TInputBotInlineResultGame gameResult:
@@ -93,7 +154,7 @@ public static class InlineResultConverter
                     Id = gameResult.Id,
                     Type = "game",
                     Title = gameResult.ShortName,
-                    SendMessage = ToBotInlineMessage(gameResult.SendMessage, richMessage)
+                    SendMessage = widgetMessage ?? ToBotInlineMessage(gameResult.SendMessage, richMessage)
                 };
 
             default:
@@ -123,6 +184,9 @@ public static class InlineResultConverter
                     Entities = text.Entities,
                     ReplyMarkup = text.ReplyMarkup
                 };
+
+            case TInputBotInlineMessageWidget or TInputBotInlineMessageWidgetId:
+                throw new InvalidOperationException("Inline widgets require media conversion before serialization.");
 
             case TInputBotInlineMessageMediaAuto auto:
                 return new TBotInlineMessageMediaAuto
@@ -176,6 +240,14 @@ public static class InlineResultConverter
             default:
                 return new TBotInlineMessageText { Message = string.Empty };
         }
+    }
+
+    private static string Decompress(ReadOnlyMemory<byte> payload)
+    {
+        using var input = new MemoryStream(payload.ToArray());
+        using var zlib = new System.IO.Compression.ZLibStream(input, System.IO.Compression.CompressionMode.Decompress);
+        using var reader = new StreamReader(zlib, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
+        return reader.ReadToEnd();
     }
 
     /// <summary>

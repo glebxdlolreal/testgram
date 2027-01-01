@@ -15,9 +15,10 @@ internal sealed class SetInterestCategoriesHandler(IMongoDatabase mongoDatabase)
 {
     protected override async Task<IBool> HandleCoreAsync(IRequestInput input, MyTelegram.Schema.Feed.RequestSetInterestCategories obj)
     {
-        if (obj.CategoryIds == null || obj.CategoryIds.Count > FeedInterestCatalog.Ids.Count ||
+        var validCategoryIds = (await FeedInterestCatalog.LoadAsync(mongoDatabase)).Select(category => category.Id).ToHashSet();
+        if (obj.CategoryIds == null || obj.CategoryIds.Count > validCategoryIds.Count ||
             obj.CategoryIds.Distinct().Count() != obj.CategoryIds.Count ||
-            obj.CategoryIds.Any(id => !FeedInterestCatalog.Ids.Contains(id)))
+            obj.CategoryIds.Any(id => !validCategoryIds.Contains(id)))
         {
             FeedExtraRpcErrors.InterestCategoryInvalid.ThrowRpcError();
         }

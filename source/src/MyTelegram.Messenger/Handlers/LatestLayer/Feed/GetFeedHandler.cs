@@ -1,6 +1,7 @@
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.Messenger.Converters.ConverterServices;
+using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Messenger.Services.Hashing;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Feed;
@@ -13,63 +14,38 @@ namespace MyTelegram.Messenger.Handlers.LatestLayer.Feed;
 /// </summary>
 /// <remarks>Access: [User ?] [Bot ?] [Anonymous ?]</remarks>
 internal sealed class GetFeedHandler(
-    IQueryProcessor? queryProcessor = null,
-    IChatConverterService? chatConverterService = null,
-    IMessageConverterService? messageConverterService = null,
-    IMongoDatabase? mongoDatabase = null)
+    IQueryProcessor queryProcessor,
+    IChatConverterService chatConverterService,
+    IMessageConverterService messageConverterService,
+    IMongoDatabase mongoDatabase,
+    IFeedSources sources,
+    IFeedSettingsUpdateNotifier notifier)
     : RpcResultObjectHandler<RequestGetFeed, IFeedMessages>
 {
     private const int DefaultLimit = 50;
     private const int MaxLimit = 100;
-    private const int CandidateLimit = 5000;
     private const string ReadCollectionName = "feed_read_positions";
 
     protected override async Task<IFeedMessages> HandleCoreAsync(IRequestInput input, RequestGetFeed obj)
     {
-        // The feature-policy unit harness registers this handler without the messenger read-model
-        // services. Production DI always supplies all four services; keep the harness response valid
-        // so that the test exercises policy dispatch rather than service construction.
-        if (queryProcessor == null || chatConverterService == null || messageConverterService == null || mongoDatabase == null)
-        {
-            return new TFeedMessages
-            {
-                Settings = new TFeedSettings { FilterIds = [] },
-                Messages = [],
-                Chats = [],
-                Users = []
-            };
-        }
-
-        var settings = await BuildFeedSettingsAsync(input.UserId, obj.Settings);
-        var channelIds = await GetNewsChannelIdsAsync(input.UserId, obj.FilterId, obj.Settings);
-        var messages = await LoadMessagesAsync(input.UserId, channelIds);
-
-        messages = messages.Where(message => IsWithinBounds(message, obj.MaxPosition, obj.MinPosition))
-            .OrderByDescending(message => message.Date)
-            .ThenByDescending(message => message.OwnerPeerId)
-            .ThenByDescending(message => message.MessageId)
-            .ToList();
-
-        var offset = obj.OffsetToMaxRead ? await ReadPositionAsync(input.UserId, obj.FilterId) : obj.OffsetPosition;
-        var offsetIndex = offset == null
-            ? 0
-            : messages.FindIndex(message => IsOlder(message, offset));
-        if (offsetIndex < 0) offsetIndex = messages.Count;
-        var start = Math.Clamp(offsetIndex + obj.AddOffset, 0, messages.Count);
+        var (settings, channelIds) = await sources.ResolveAsync(input.UserId, obj.FilterId, obj.Settings);
+        if (obj.Settings != null)
+            await notifier.NotifyAsync(input.UserId, settings, input.PermAuthKeyId);
+        var readPosition = await ReadPositionAsync(input.UserId, obj.FilterId);
+        var offset = obj.OffsetToMaxRead ? readPosition : obj.OffsetPosition;
         var limit = obj.Limit is > 0 and <= MaxLimit ? obj.Limit : DefaultLimit;
-        var page = messages.Skip(start).Take(limit).ToList();
-        var hash = ComputeFeedHash(page);
+        var page = (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
+            Cursor(obj.MaxPosition), Cursor(obj.MinPosition), Cursor(offset), obj.AddOffset, limit))).ToList();
+        var hash = ComputeFeedHash(page, settings, readPosition, obj);
         if (obj.Hash != 0 && obj.Hash == hash)
         {
             return new TFeedMessagesNotModified { Settings = settings };
         }
 
-        var messageObjects = messageConverterService!.ToMessageList(input.UserId, page, [], [], []);
+        var messageObjects = messageConverterService.ToMessageList(input.UserId, page, [], [], []);
         var chats = page.Count == 0
             ? new List<IChat>()
-            : await chatConverterService!.GetChannelListAsync(input, page.Select(message => message.OwnerPeerId).Distinct().ToList());
-        var readPosition = await ReadPositionAsync(input.UserId, obj.FilterId);
-
+            : await chatConverterService.GetChannelListAsync(input, page.Select(message => message.OwnerPeerId).Distinct().ToList());
         return new TFeedMessages
         {
             Settings = settings,
@@ -82,97 +58,9 @@ internal sealed class GetFeedHandler(
         };
     }
 
-    private async Task<TFeedSettings> BuildFeedSettingsAsync(long userId, IFeedSourcesSettings? sourceSettings)
-    {
-        var filters = await queryProcessor!.ProcessAsync(new GetDialogFiltersQuery(userId));
-        return new TFeedSettings
-        {
-            ExcludeArchive = sourceSettings?.ExcludeArchive ?? false,
-            FilterIds = [.. filters.Select(filter => filter.Filter.Id).OrderBy(id => id)]
-        };
-    }
-
-    private async Task<IReadOnlyCollection<long>> GetNewsChannelIdsAsync(long userId, int filterId,
-        IFeedSourcesSettings? sourceSettings)
-    {
-        // The Added tab is the complete stream of active broadcast-channel
-        // subscriptions. `user_channel_news` only records the optional
-        // "news source" toggle and must not hide ordinary subscriptions.
-        var joinedIds = await queryProcessor!.ProcessAsync(
-            new GetAllJoinedChannelIdListQuery(userId, ActiveOnly: true));
-        // Keep membership IDs even when a channel read-model row is temporarily
-        // absent. The message query below enforces broadcast-channel delivery
-        // (`ToPeerType == Channel`) and only returns actual posts.
-        var newsIds = joinedIds.Where(id => id > 0).ToHashSet();
-        var filters = await queryProcessor!.ProcessAsync(new GetDialogFiltersQuery(userId));
-        if (filterId > 0)
-        {
-            var folder = filters.FirstOrDefault(filter => filter.Filter.Id == filterId);
-            if (folder == null)
-            {
-                RpcErrors.RpcErrors400.FilterIdInvalid.ThrowRpcError();
-            }
-
-            var folderDialogs = await queryProcessor!.ProcessAsync(new GetDialogsQuery(
-                userId, null, null, new OffsetInfo(), newsIds.Count + 1, newsIds.ToList(), filterId));
-            var folderChannels = folderDialogs
-                .Where(dialog => dialog.ToPeerType == PeerType.Channel)
-                .Select(dialog => dialog.ToPeerId)
-                .ToHashSet();
-            newsIds.IntersectWith(folderChannels);
-        }
-
-        if (sourceSettings?.FilterIds is { Count: > 0 } filterIds)
-        {
-            if (filterIds.Any(id => id <= 0 || filters.All(filter => filter.Filter.Id != id)))
-            {
-                RpcErrors.RpcErrors400.FilterIdInvalid.ThrowRpcError();
-            }
-
-            var selected = new HashSet<long>();
-            foreach (var selectedFilterId in filterIds.Distinct())
-            {
-                var selectedDialogs = await queryProcessor!.ProcessAsync(new GetDialogsQuery(
-                    userId, null, null, new OffsetInfo(), newsIds.Count + 1, newsIds.ToList(), selectedFilterId));
-                selected.UnionWith(selectedDialogs
-                    .Where(dialog => dialog.ToPeerType == PeerType.Channel)
-                    .Select(dialog => dialog.ToPeerId));
-            }
-            newsIds.IntersectWith(selected);
-        }
-
-        if (sourceSettings?.ExcludeArchive == true)
-        {
-            var archivedDialogs = await queryProcessor!.ProcessAsync(new GetDialogsQuery(
-                userId, null, null, new OffsetInfo(), newsIds.Count + 1, newsIds.ToList(), 1));
-            newsIds.ExceptWith(archivedDialogs
-                .Where(dialog => dialog.ToPeerType == PeerType.Channel)
-                .Select(dialog => dialog.ToPeerId));
-        }
-
-        return newsIds;
-    }
-
-    private async Task<List<IMessageReadModel>> LoadMessagesAsync(long userId, IReadOnlyCollection<long> channelIds)
-    {
-        if (channelIds.Count == 0)
-        {
-            return [];
-        }
-
-        var query = new GetMessagesQuery(
-            0, MessageType.Unknown, null, null, 0, CandidateLimit, null, null, userId, 0,
-            JoinedChannelIdList: channelIds.ToList(), BroadcastsOnly: true)
-        {
-            IsSearchGlobal = true
-        };
-        var result = await queryProcessor!.ProcessAsync(query);
-        return result.Where(message => message.Post && message.OwnerPeerId > 0).ToList();
-    }
-
     private async Task<TFeedPosition?> ReadPositionAsync(long userId, int filterId)
     {
-        var row = await mongoDatabase!.GetCollection<BsonDocument>(ReadCollectionName)
+        var row = await mongoDatabase.GetCollection<BsonDocument>(ReadCollectionName)
             .Find(Builders<BsonDocument>.Filter.Eq("_id", $"{userId}:{filterId}"))
             .FirstOrDefaultAsync();
         if (row == null || !row.TryGetValue("peer_id", out var peerValue))
@@ -195,26 +83,17 @@ internal sealed class GetFeedHandler(
         };
     }
 
-    private static bool IsWithinBounds(IMessageReadModel message, IFeedPosition? max, IFeedPosition? min)
+    private static FeedCursor? Cursor(IFeedPosition? position)
     {
-        var position = ToTuple(message);
-        return (max == null || position.CompareTo(ToTuple(max)) <= 0) && (min == null || position.CompareTo(ToTuple(min)) >= 0);
-    }
-
-    private static bool IsOlder(IMessageReadModel message, IFeedPosition position) => ToTuple(message).CompareTo(ToTuple(position)) < 0;
-
-    private static (int Date, long Peer, int Id) ToTuple(IMessageReadModel message) => (message.Date, message.OwnerPeerId, message.MessageId);
-
-    private static (int Date, long Peer, int Id) ToTuple(IFeedPosition position)
-    {
-        var peer = position.Peer switch
+        if (position == null) return null;
+        var peerId = position.Peer switch
         {
             TPeerChannel channel => channel.ChannelId,
             TPeerChat chat => chat.ChatId,
             TPeerUser user => user.UserId,
             _ => 0
         };
-        return (position.Date, peer, position.Id);
+        return new FeedCursor(position.Date, peerId, position.Id);
     }
 
     private static TFeedPosition ToPosition(IMessageReadModel message) => new()
@@ -224,9 +103,40 @@ internal sealed class GetFeedHandler(
         Id = message.MessageId
     };
 
-    private static long ComputeFeedHash(IReadOnlyCollection<IMessageReadModel> messages)
+    private static long ComputeFeedHash(IReadOnlyCollection<IMessageReadModel> messages, TFeedSettings settings,
+        TFeedPosition? readPosition, RequestGetFeed request)
     {
         ulong hash = 0;
+        hash = VectorHashHelper.Mix(hash, request.FilterId);
+        hash = VectorHashHelper.Mix(hash, request.Limit);
+        hash = VectorHashHelper.Mix(hash, request.AddOffset);
+        hash = VectorHashHelper.Mix(hash, request.OffsetToMaxRead ? 1 : 0);
+        void MixPosition(IFeedPosition? position)
+        {
+            hash = VectorHashHelper.Mix(hash, position?.Date ?? 0);
+            hash = VectorHashHelper.Mix(hash, position?.Id ?? 0);
+            hash = VectorHashHelper.Mix(hash, position == null ? 0 : Cursor(position)?.PeerId ?? 0);
+        }
+
+        MixPosition(request.MaxPosition);
+        MixPosition(request.MinPosition);
+        MixPosition(request.OffsetPosition);
+        hash = VectorHashHelper.Mix(hash, settings.ExcludeArchive ? 1 : 0);
+        hash = VectorHashHelper.Mix(hash, settings.OpenAdded ? 1 : 0);
+        hash = VectorHashHelper.Mix(hash, settings.ExpandedView ? 1 : 0);
+        hash = VectorHashHelper.Mix(hash, settings.FilterIds.Count);
+        foreach (var filterId in settings.FilterIds) hash = VectorHashHelper.Mix(hash, filterId);
+        void MixLanguage(string? language)
+        {
+            hash = VectorHashHelper.Mix(hash, language?.Length ?? 0);
+            foreach (var c in language ?? "") hash = VectorHashHelper.Mix(hash, c);
+        }
+        MixLanguage(settings.ForYouTranslateToLang);
+        hash = VectorHashHelper.Mix(hash, settings.ForYouDoNotTranslateLangs?.Count ?? 0);
+        foreach (var lang in settings.ForYouDoNotTranslateLangs ?? []) MixLanguage(lang);
+        hash = VectorHashHelper.Mix(hash, readPosition?.Date ?? 0);
+        hash = VectorHashHelper.Mix(hash, readPosition?.Id ?? 0);
+        hash = VectorHashHelper.Mix(hash, Cursor(readPosition)?.PeerId ?? 0);
         foreach (var message in messages)
         {
             hash = VectorHashHelper.Mix(hash, message.Date);
@@ -235,6 +145,6 @@ internal sealed class GetFeedHandler(
             hash = VectorHashHelper.Mix(hash, message.EditDate ?? message.Date);
         }
 
-        return messages.Count == 0 ? 0 : (long)(hash == 0 ? 1 : hash);
+        return (long)(hash == 0 ? 1 : hash);
     }
 }

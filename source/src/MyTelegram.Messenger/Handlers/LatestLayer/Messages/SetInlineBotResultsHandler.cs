@@ -25,6 +25,7 @@ internal sealed class SetInlineBotResultsHandler(
     IQueryProcessor queryProcessor,
     MyTelegram.Messenger.Services.Gifs.IInlineResultMediaResolver mediaResolver,
     MyTelegram.Messenger.Services.WebFiles.IWebDocumentProxy webDocumentProxy,
+    MyTelegram.Messenger.Services.Interfaces.IMediaHelper mediaHelper,
     Services.Ai.IRichMessageService richMessages,
     ILogger<SetInlineBotResultsHandler> logger) : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestSetInlineBotResults, IBool>
 {
@@ -133,6 +134,12 @@ internal sealed class SetInlineBotResultsHandler(
                 case TInputBotInlineMessageMediaAuto auto:
                     MessageEntityValidator.Validate(auto.Message, auto.Entities);
                     break;
+                case TInputBotInlineMessageWidget widget:
+                    MessageEntityValidator.Validate(widget.Message, widget.Entities);
+                    break;
+                case TInputBotInlineMessageWidgetId widgetId:
+                    MessageEntityValidator.Validate(widgetId.Message, widgetId.Entities);
+                    break;
             }
         }
     }
@@ -156,8 +163,37 @@ internal sealed class SetInlineBotResultsHandler(
                 ? await richMessages.ResolveAsync(input, message.RichMessage) : null;
             var document = await mediaResolver.ResolveDocumentAsync(result);
             var photo = await mediaResolver.ResolvePhotoAsync(result, input.Layer);
+            IBotInlineMessage? widgetMessage = null;
+            switch (result.SendMessage)
+            {
+                case TInputBotInlineMessageWidget widget:
+                {
+                    var media = await mediaHelper.SaveMediaAsync(new TInputMediaWidget
+                    {
+                        AllowQueries = widget.AllowQueries,
+                        SharedWidget = widget.SharedWidget,
+                        Width = widget.Width,
+                        Height = widget.Height,
+                        Html = widget.Html,
+                        PublicData = widget.PublicData,
+                        ChatData = widget.ChatData
+                    }, input.UserId);
+                    widgetMessage = ToInlineWidget(widget, media as TMessageMediaWidget);
+                    break;
+                }
+                case TInputBotInlineMessageWidgetId widgetId:
+                {
+                    var media = await mediaHelper.SaveMediaAsync(new TInputMediaWidgetId
+                    {
+                        WidgetId = widgetId.WidgetId,
+                        ChatData = widgetId.ChatData
+                    }, input.UserId);
+                    widgetMessage = ToInlineWidget(widgetId, media as TMessageMediaWidget);
+                    break;
+                }
+            }
             var botInlineResult = InlineResultConverter.ToBotInlineResult(result, photo: photo, document: document,
-                urlSigner: webDocumentProxy, richMessage: rich);
+                urlSigner: webDocumentProxy, richMessage: rich, widgetMessage: widgetMessage);
             if (botInlineResult == null)
             {
                 continue;
@@ -175,5 +211,44 @@ internal sealed class SetInlineBotResultsHandler(
         }
 
         return converted;
+    }
+
+    private static TBotInlineMessageWidget ToInlineWidget(IInputBotInlineMessage source, TMessageMediaWidget? media)
+    {
+        if (media == null) throw new InvalidOperationException("Widget media conversion did not produce widget media.");
+        return new TBotInlineMessageWidget
+        {
+            InvertMedia = source switch
+            {
+                TInputBotInlineMessageWidget widget => widget.InvertMedia,
+                TInputBotInlineMessageWidgetId widgetId => widgetId.InvertMedia,
+                _ => false
+            },
+            Width = media.Width,
+            Height = media.Height,
+            Payload = media.Payload,
+            PublicData = media.PublicData,
+            PublicDataHash = media.PublicDataHash,
+            ChatData = media.ChatData,
+            ReplyMarkup = source switch
+            {
+                TInputBotInlineMessageWidget widget => widget.ReplyMarkup,
+                TInputBotInlineMessageWidgetId widgetId => widgetId.ReplyMarkup,
+                _ => null
+            },
+            WidgetId = media.WidgetId,
+            Message = source switch
+            {
+                TInputBotInlineMessageWidget widget => widget.Message,
+                TInputBotInlineMessageWidgetId widgetId => widgetId.Message,
+                _ => string.Empty
+            },
+            Entities = source switch
+            {
+                TInputBotInlineMessageWidget widget => widget.Entities,
+                TInputBotInlineMessageWidgetId widgetId => widgetId.Entities,
+                _ => null
+            }
+        };
     }
 }

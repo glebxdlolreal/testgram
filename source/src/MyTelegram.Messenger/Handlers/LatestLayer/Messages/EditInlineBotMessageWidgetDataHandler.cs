@@ -15,7 +15,8 @@ public sealed class EditInlineBotMessageWidgetDataHandler(
     IUserAppService userAppService,
     IInlineBotMessageStore inlineBotMessageStore,
     IQueryProcessor queryProcessor,
-    ICommandBus commandBus)
+    ICommandBus commandBus,
+    WidgetDataRateLimiter rateLimiter)
     : RpcResultObjectHandler<MyTelegram.Schema.Messages.RequestEditInlineBotMessageWidgetData, IBool>
 {
     protected override async Task<IBool> HandleCoreAsync(
@@ -73,6 +74,10 @@ public sealed class EditInlineBotMessageWidgetDataHandler(
         {
             (chatData, _) = WidgetDataHelper.Validate(obj.ChatData);
         }
+
+        if (await rateLimiter.TryAcquireMessageAsync(input.UserId, widget.WidgetId,
+                message.OwnerPeerId, message.MessageId) is { } waitSeconds)
+            RpcErrors.RpcErrors420.FloodWaitX.ThrowRpcError(waitSeconds);
 
         var updated = new TMessageMediaWidget
         {

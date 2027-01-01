@@ -22,7 +22,7 @@ internal sealed class SetBotGuestChatResultHandler(GuestChatService guests, IInl
         var request = await guests.ConsumeAsync(input.UserId, obj.QueryId);
         var peer = new Peer(request.Type, request.Target);
         var (text, entitiesList, markup, media, rich) = await InlineResultConverter.ResolveSendAsync(
-            input, input.UserId, obj.Result, richMessages, resolver);
+            input, input.UserId, obj.Result, richMessages, resolver, mediaHelper);
         if (rich == null && media == null && string.IsNullOrWhiteSpace(text)) RpcErrors.RpcErrors400.MessageEmpty.ThrowRpcError();
         if (text.Length > config.GetInt32Value("message_length_max", 4096)) RpcErrors.RpcErrors400.MessageTooLong.ThrowRpcError();
         var formatting = await entities.ProcessAsync(text, entitiesList, peer, MessageEntityProcessingOptions.ValidateOnly);

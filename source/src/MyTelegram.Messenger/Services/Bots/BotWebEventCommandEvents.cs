@@ -39,7 +39,8 @@ public sealed record SendWebViewMessageCommandEvent(
     StoredRichMessage? RichMessage = null,
     InlineSendOptions? InlineOptions = null);
 
-public sealed record InlineSendOptions(long AllowPaidStars, byte[]? QuickReplyShortcut, long? SavedUserId);
+public sealed record InlineSendOptions(long AllowPaidStars, byte[]? QuickReplyShortcut, long? SavedUserId,
+    bool InvertMedia = false);
 
 /// <inheritdoc />
 public sealed class SendWebViewMessageCommandEventDataSerializer
@@ -78,7 +79,7 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             (data.GuestInlineId.HasValue ? 4 : 0) +
             (data.BotInlineId.HasValue || hasBody ? 4 : 0) +
             (hasBody ? 8 + 4 + (data.RichMessage?.Data.Length ?? 0) : 0) +
-            (data.InlineOptions != null ? 8 + 8 + 4 + shortcut.Length : 0) +
+            (data.InlineOptions != null ? 8 + 8 + 4 + shortcut.Length + 1 : 0) +
             (data.ReplyRequestInfo != null ? RequestInfoSerializerHelper.GetSize(replyConnBytes.Length) : 0);
 
         var span = writer.GetSpan(size);
@@ -146,6 +147,7 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             BinaryPrimitives.WriteInt64LittleEndian(span[o..], options.SavedUserId ?? 0);
             o += 8;
             WriteBlob(span, ref o, shortcut);
+            span[o++] = options.InvertMedia ? (byte)1 : (byte)0;
         }
         writer.Advance(o);
     }
@@ -212,7 +214,9 @@ public sealed class SendWebViewMessageCommandEventDataSerializer
             var savedUserId = BinaryPrimitives.ReadInt64LittleEndian(span[o..]);
             o += 8;
             var shortcut = ReadBlob(span, ref o);
-            options = new InlineSendOptions(limit, shortcut.Length > 0 ? shortcut : null, savedUserId == 0 ? null : savedUserId);
+            var invertMedia = o < span.Length && span[o++] != 0;
+            options = new InlineSendOptions(limit, shortcut.Length > 0 ? shortcut : null,
+                savedUserId == 0 ? null : savedUserId, invertMedia);
         }
         return new SendWebViewMessageCommandEvent(
             senderUserId,

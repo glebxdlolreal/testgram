@@ -72,7 +72,7 @@ internal sealed class SendWebViewResultMessageHandler(
         }
 
         var (messageText, entities, replyMarkup, media, rich) = await InlineResultConverter.ResolveSendAsync(
-            input, userId, obj.Result, richMessages, mediaResolver);
+            input, userId, obj.Result, richMessages, mediaResolver, mediaHelper);
 
         // Route onto command-server so message ids do not collide with query-server and
         // updateWebViewResultSent is pushed right after the message is queued.

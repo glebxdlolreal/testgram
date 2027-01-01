@@ -153,7 +153,7 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             originalSendAs: item.SendAs,
             originalFwdHeader: item.FwdHeader,
             forwardFromLinkedChannel: _state.ForwardFromLinkedChannel,
-            dropAuthor: _state.DropAuthor,
+            dropAuthor: _state.DropAuthor && item.Media is not TMessageMediaWidget,
             requestedSendAs: _state.SendAs,
             hiddenAuthorNames: _state.FromNames);
 
@@ -204,7 +204,20 @@ public class ForwardMessageSaga : MyInMemoryAggregateSaga<ForwardMessageSaga, Fo
             return outMessageId;
         }
 
-        var media = item.Media;
+        var media = item.Media is TMessageMediaWidget widgetMedia
+            ? new TMessageMediaWidget
+            {
+                IsCopy = true,
+                CanQuery = widgetMedia.CanQuery && widgetMedia.WidgetId.HasValue,
+                BackgroundQuery = false,
+                Width = widgetMedia.Width,
+                Height = widgetMedia.Height,
+                Payload = widgetMedia.Payload,
+                PublicData = widgetMedia.PublicData,
+                PublicDataHash = widgetMedia.PublicDataHash,
+                WidgetId = widgetMedia.WidgetId
+            }
+            : item.Media;
         if (_state.VideoTimestamp.HasValue && media is TMessageMediaDocument { Video: true } messageMediaDocument)
         {
             media = WithVideoTimestamp(messageMediaDocument, _state.VideoTimestamp.Value);

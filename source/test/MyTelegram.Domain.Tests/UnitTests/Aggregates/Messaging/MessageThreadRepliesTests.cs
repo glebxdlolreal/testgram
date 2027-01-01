@@ -1,3 +1,6 @@
+using EventFlow.ReadStores;
+using MyTelegram.ReadModel.Impl;
+
 namespace MyTelegram.Domain.Tests.UnitTests.Aggregates.Messaging;
 
 /// <summary>
@@ -85,6 +88,37 @@ public class MessageThreadRepliesTests : TestsFor<MessageAggregate>
             .ShouldBeOfType<MessageReplyCountDecrementedEvent>();
         decremented.Replies.ShouldBe(1);
         decremented.Pts.ShouldBe(13);
+    }
+
+    [Fact]
+    public void Deleting_a_reply_after_its_root_does_not_update_the_deleted_message()
+    {
+        CreateChannelMessage();
+        Sut.ReplyToMessage(A<RequestInfo>(), A<long>().ToUserPeer(), repliesPts: 11, messageId: 101);
+        Sut.DeleteChannelMessage(A<RequestInfo>());
+        Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<ChannelMessageDeletedEvent>();
+
+        Sut.DecrementMessageReply(pts: 13);
+
+        Sut.UncommittedEvents.ShouldNotContain(p => p.AggregateEvent is MessageReplyCountDecrementedEvent);
+    }
+
+    [Fact]
+    public async Task Late_decrement_does_not_recreate_a_missing_thread_projection()
+    {
+        CreateChannelMessage();
+        Sut.ReplyToMessage(A<RequestInfo>(), A<long>().ToUserPeer(), repliesPts: 11, messageId: 101);
+        Sut.DecrementMessageReply(pts: 13);
+        var decrement = Sut.UncommittedEvents.Last().AggregateEvent.ShouldBeOfType<MessageReplyCountDecrementedEvent>();
+        var domainEvent = (IDomainEvent<MessageAggregate, MessageId, MessageReplyCountDecrementedEvent>)
+            ADomainEvent<MessageAggregate, MessageId, MessageReplyCountDecrementedEvent>(decrement, 3);
+        var context = new Mock<IReadModelContext>();
+        var missing = new MessageReadModel();
+
+        await missing.ApplyAsync(context.Object, domainEvent, CancellationToken.None);
+
+        context.Verify(c => c.MarkForDeletion(), Times.Once);
+        missing.ReplyCountSourceId.ShouldBeNull();
     }
 
     [Fact]

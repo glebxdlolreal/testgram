@@ -942,7 +942,7 @@ public class MediaHelper(
                 WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
             }
 
-            widgetId = await idGenerator!.NextLongIdAsync(IdType.BotWidgetId, selfUserId);
+            widgetId = await idGenerator!.NextLongIdAsync(IdType.BotWidgetId);
             await mongoDatabase.GetCollection<BsonDocument>("bot_shared_widgets").InsertOneAsync(new BsonDocument
             {
                 ["_id"] = widgetId.Value,
@@ -988,6 +988,7 @@ public class MediaHelper(
             WidgetExtraRpcErrors.WidgetIdInvalid.ThrowRpcError();
         }
 
+        var (chatData, _) = MyTelegram.Messenger.Services.Widgets.WidgetDataHelper.Validate(input.ChatData);
         var binaryPayload = document!["payload"].AsBsonBinaryData;
         var publicData = document!.GetValue("public_data", BsonNull.Value);
         var publicDataHash = document.GetValue("public_data_hash", BsonNull.Value);
@@ -1000,7 +1001,7 @@ public class MediaHelper(
             CanQuery = document.GetValue("can_query", false).ToBoolean(),
             PublicData = publicData.IsString ? publicData.AsString : null,
             PublicDataHash = publicDataHash.IsNumeric ? publicDataHash.ToInt64() : null,
-            ChatData = string.IsNullOrEmpty(input.ChatData) ? null : input.ChatData
+            ChatData = chatData
         };
     }
 

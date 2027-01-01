@@ -637,7 +637,9 @@ public class MessageAggregate : SnapshotAggregateRoot<MessageAggregate, MessageI
 
     public void DecrementMessageReply(int pts)
     {
-        Specs.AggregateIsCreated.ThrowDomainErrorIfNotSatisfied(this);
+        // A bulk delete may remove the thread root before the saga processes its replies.
+        if (IsNew || _state.IsDeleted) return;
+
         var reply = _state.MessageItem.Reply;
         if (reply == null || reply.Replies <= 0)
         {
