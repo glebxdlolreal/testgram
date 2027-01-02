@@ -47,11 +47,8 @@ internal sealed class FeedSponsoredStore(IMongoDatabase database, IOptions<FeedQ
                       Builders<BsonDocument>.Filter.Lte("start_date", now)) &
                      (Builders<BsonDocument>.Filter.Exists("end_date", false) |
                       Builders<BsonDocument>.Filter.Gt("end_date", now));
-        filter &= premium
-            // Premium users receive only campaigns targeted to them; regular users never receive targeted campaigns.
-            ? Builders<BsonDocument>.Filter.Eq("premium_only", true)
-            : Builders<BsonDocument>.Filter.Exists("premium_only", false) |
-              Builders<BsonDocument>.Filter.Eq("premium_only", false);
+        if (!premium)
+            filter &= Builders<BsonDocument>.Filter.Ne("premium_only", true);
         if (recentlyShown.Count > 0)
             filter &= Builders<BsonDocument>.Filter.Nin("_id", recentlyShown);
         var rows = await database.GetCollection<BsonDocument>(Campaigns).Find(filter)

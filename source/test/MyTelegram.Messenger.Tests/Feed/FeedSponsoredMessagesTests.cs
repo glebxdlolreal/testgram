@@ -155,27 +155,44 @@ public sealed class FeedSponsoredMessagesTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Premium_sees_only_targeted_campaigns()
+    public async Task Premium_sees_all_campaigns_and_regular_users_only_see_untargeted_campaigns()
     {
         using var mongo = EmbeddedMongoServer.Start();
         var campaigns = mongo.Database.GetCollection<BsonDocument>("feed_sponsored");
-        await InsertCampaignAsync(mongo.Database, "premium-target", premiumOnly: true);
+        await campaigns.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "no-premium-field",
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["url"] = "https://example.org/no-field",
+            ["title"] = "No premium field",
+            ["text"] = "Sponsored",
+            ["button_text"] = "Open",
+            ["impressions_limit"] = 10L
+        });
         await campaigns.InsertOneAsync(new BsonDocument
         {
             ["_id"] = "regular-campaign",
             ["enabled"] = true,
             ["for_you"] = false,
+            ["premium_only"] = false,
             ["url"] = "https://example.org/regular",
             ["title"] = "Regular campaign",
             ["text"] = "Sponsored",
             ["button_text"] = "Open",
             ["impressions_limit"] = 10L
         });
+        await InsertCampaignAsync(mongo.Database, "premium-target", premiumOnly: true);
         var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
 
-        var result = await store.GetAsync(42, false, true, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 5);
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var premium = await store.GetAsync(42, false, true, now, 5);
+        var regular = await store.GetAsync(43, false, false, now, 5);
 
-        Assert.Equal(["Campaign"], result.Select(message => Assert.IsType<TSponsoredMessage>(message).Title));
+        Assert.Equal(3, premium.Count);
+        Assert.Equal(2, regular.Count);
+        Assert.DoesNotContain(regular, message => Assert.IsType<TSponsoredMessage>(message).Title == "Campaign");
+        Assert.Contains(premium, message => Assert.IsType<TSponsoredMessage>(message).Title == "Campaign");
     }
 
     [RequiresMongoDbFact]
