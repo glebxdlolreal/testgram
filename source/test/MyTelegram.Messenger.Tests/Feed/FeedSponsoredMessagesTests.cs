@@ -88,8 +88,35 @@ public sealed class FeedSponsoredMessagesTests
         Assert.Equal("A sponsored feed post", message.Message);
         Assert.Equal("Visit", message.ButtonText);
         Assert.Equal(16, message.RandomId.Length);
+        var sponsoredMessages = Assert.IsType<TSponsoredMessages>(((TRpcResult)response).Result);
+        Assert.Equal(5, sponsoredMessages.PostsBetween);
+        Assert.Null(sponsoredMessages.FirstAfterPosts);
         Assert.Equal(1L, (await campaigns.Find(Builders<BsonDocument>.Filter.Eq("_id", "campaign-1"))
             .SingleAsync()).GetValue("impressions").ToInt64());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Posts_between_can_be_overridden_and_is_clamped()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await InsertCampaignAsync(mongo.Database, "placement-campaign", premiumOnly: false);
+        var users = new Mock<IUserAppService>();
+        users.Setup(x => x.GetAsync(42)).ReturnsAsync((IUserReadModel?)null);
+        var options = Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+        {
+            SponsoredEnabled = true,
+            SponsoredPostsBetween = 72
+        });
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database, options), options, users.Object,
+            NullLogger<FeedSponsoredHandler>.Instance);
+
+        var response = await handler.HandleAsync(Input(42), new MyTelegram.Schema.Feed.RequestGetSponsoredMessages());
+
+        var sponsored = Assert.IsType<TSponsoredMessages>(((TRpcResult)response).Result);
+        Assert.Equal(50, sponsored.PostsBetween);
+        Assert.Null(sponsored.FirstAfterPosts);
+        Assert.Null(sponsored.StartDelay);
+        Assert.Null(sponsored.BetweenDelay);
     }
 
     [RequiresMongoDbFact]

@@ -31,6 +31,7 @@ internal sealed class GetSponsoredMessagesHandler(
         if (messages.Count == 0) return new TSponsoredMessagesEmpty();
         return new TSponsoredMessages
         {
+            PostsBetween = Math.Clamp(options.Value.SponsoredPostsBetween, 1, 50),
             Messages = [.. messages],
             Chats = [],
             Users = []
