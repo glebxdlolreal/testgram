@@ -345,6 +345,25 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
+    public async Task Expired_snapshot_is_recomputed()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var store = new MessageStore([Post(10, 1, now - 10)]);
+        var cache = NewCache();
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 0 }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, cache);
+        var query = new GetFeedMessagesPageQuery([10], null, null, null, 0, 1,
+            UserId: 55, SettingsKey: "expired-snapshot");
+
+        await handler.ExecuteQueryAsync(query, CancellationToken.None);
+        ((MemoryCache)cache).Compact(1.0);
+        await handler.ExecuteQueryAsync(query, CancellationToken.None);
+
+        store.GroupByCalls.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task Over_limit_is_logged_once()
     {
         var reference = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();

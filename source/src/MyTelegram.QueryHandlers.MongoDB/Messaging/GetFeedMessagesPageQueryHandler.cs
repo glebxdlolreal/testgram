@@ -80,7 +80,11 @@ public sealed class GetFeedMessagesPageQueryHandler(
                 logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallbackChannels={FallbackChannels}",
                     subscribedChannelCount, activeChannelCount, fallbackChannelCount);
                 snapshot = new FeedChannelSnapshot(selectedChannels);
-                cache.Set(cacheKey, snapshot, TimeSpan.FromSeconds(bucket));
+                cache.Set(cacheKey, snapshot, new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(bucket * 2),
+                    Size = channels.Count
+                });
             }
             channels = snapshot!.Channels;
             query = query with { Channels = channels };
