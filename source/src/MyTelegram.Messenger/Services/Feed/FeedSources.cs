@@ -3,14 +3,14 @@ namespace MyTelegram.Messenger.Services.Feed;
 public interface IFeedSources
 {
     Task<(TFeedSettings Settings, IReadOnlyCollection<long> Channels)> ResolveAsync(
-        long userId, int filterId, IFeedSourcesSettings? changes);
+        long userId, int filterId, IFeedSourcesSettings? changes, bool excludeHidden = false);
 }
 
 internal sealed class FeedSources(IQueryProcessor queries, IFeedSettingsStore store, IFeedHiddenChannelsStore hidden)
     : IFeedSources, ITransientDependency
 {
     public async Task<(TFeedSettings Settings, IReadOnlyCollection<long> Channels)> ResolveAsync(
-        long userId, int filterId, IFeedSourcesSettings? changes)
+        long userId, int filterId, IFeedSourcesSettings? changes, bool excludeHidden = false)
     {
         if (filterId != 0 || changes?.FilterIds != null)
         {
@@ -32,7 +32,8 @@ internal sealed class FeedSources(IQueryProcessor queries, IFeedSettingsStore st
 
         var joined = await queries.ProcessAsync(new GetAllJoinedChannelIdListQuery(userId, ActiveOnly: true));
         var ids = joined.Where(id => id > 0).ToHashSet();
-        ids.ExceptWith(await hidden.GetHiddenIdsAsync(userId));
+        if (excludeHidden)
+            ids.ExceptWith(await hidden.GetHiddenIdsAsync(userId));
         async Task<IEnumerable<long>> Folder(int id)
         {
             if (ids.Count == 0) return [];

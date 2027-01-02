@@ -37,7 +37,7 @@ internal sealed class GetForYouHandler(
         var categories = await FeedInterestCatalog.LoadAsync(mongoDatabase);
         var categoriesById = categories.ToDictionary(category => category.Id);
         var selectedInterests = (await GetSelectedInterestsAsync(input.UserId)).Where(categoriesById.ContainsKey).ToHashSet();
-        var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null);
+        var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null, excludeHidden: true);
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
         var recent = obj.Refresh ? null : await recommendations.RecentAsync(input.UserId, scope);
         var items = new List<IFeedItem>(limit);
