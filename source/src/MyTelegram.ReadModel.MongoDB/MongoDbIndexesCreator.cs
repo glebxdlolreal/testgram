@@ -1,11 +1,13 @@
 ﻿using MongoDB.Bson;
+using Microsoft.Extensions.Configuration;
 
 namespace MyTelegram.ReadModel.MongoDB;
 
 public class MongoDbIndexesCreator(
     IMongoDatabase database,
     IReadModelDescriptionProvider descriptionProvider,
-    IMongoDbEventPersistenceInitializer eventPersistenceInitializer)
+    IMongoDbEventPersistenceInitializer eventPersistenceInitializer,
+    IConfiguration? configuration = null)
     : MongoDbIndexesCreatorBase(database,
         descriptionProvider,
         eventPersistenceInitializer), ITransientDependency
@@ -200,6 +202,14 @@ public class MongoDbIndexesCreator(
             ["enabled", "for_you", "start_date", "end_date"]);
         await CreateRawIndexAsync("feed_sponsored_impressions", "idx_feed_sponsored_impressions_random_user",
             ["random_id", "user_id", "issued_at"]);
+        await CreateRawIndexAsync("feed_sponsored_impressions", "idx_feed_sponsored_impressions_user_time",
+            ["user_id", "issued_at"]);
+        var ttlDays = int.TryParse(configuration?["Feed:SponsoredImpressionTtlDays"], out var configuredTtlDays)
+            ? Math.Clamp(configuredTtlDays, 1, 3650)
+            : 30;
+        await database.GetCollection<BsonDocument>("feed_sponsored_impressions").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument("issued_at", 1),
+                new CreateIndexOptions { Name = "idx_feed_sponsored_impressions_ttl", ExpireAfter = TimeSpan.FromDays(ttlDays) }));
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_user",
             ["bot_user_id"]);
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_chat",

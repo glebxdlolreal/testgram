@@ -1,5 +1,10 @@
+using EventFlow;
+using EventFlow.Extensions;
+using EventFlow.MongoDB.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
@@ -9,8 +14,11 @@ using MyTelegram.Messenger.Services.ActionBar;
 using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Messenger.Services.Interfaces;
 using MyTelegram.Messenger.Tests.Stats;
+using MyTelegram.EventFlow.MongoDB;
+using MyTelegram.EventFlow.MongoDB.Extensions;
 using MyTelegram.QueryHandlers.MongoDB.Messaging;
 using MyTelegram.ReadModel.Interfaces;
+using MyTelegram.ReadModel.MongoDB;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Feed;
 using MyTelegram.Schema.Messages;
@@ -40,7 +48,7 @@ public sealed class FeedSponsoredMessagesTests
         using var mongo = EmbeddedMongoServer.Start();
         var users = new Mock<IUserAppService>();
         users.Setup(x => x.GetAsync(42)).ReturnsAsync((IUserReadModel?)null);
-        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database),
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database, FeedOptions()),
             Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = true }), users.Object,
             NullLogger<FeedSponsoredHandler>.Instance);
 
@@ -68,7 +76,7 @@ public sealed class FeedSponsoredMessagesTests
         });
         var users = new Mock<IUserAppService>();
         users.Setup(x => x.GetAsync(42)).ReturnsAsync((IUserReadModel?)null);
-        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database),
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database, FeedOptions()),
             Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = true, SponsoredMax = 1 }), users.Object,
             NullLogger<FeedSponsoredHandler>.Instance);
 
@@ -85,7 +93,7 @@ public sealed class FeedSponsoredMessagesTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Premium_user_does_not_receive_a_premium_only_campaign()
+    public async Task Premium_only_campaign_requires_premium()
     {
         using var mongo = EmbeddedMongoServer.Start();
         await mongo.Database.GetCollection<BsonDocument>("feed_sponsored").InsertOneAsync(new BsonDocument
@@ -97,19 +105,121 @@ public sealed class FeedSponsoredMessagesTests
             ["url"] = "https://example.org/promo",
             ["title"] = "Premium campaign",
             ["text"] = "Sponsored",
+            ["button_text"] = "Open",
             ["impressions_limit"] = 10L
         });
         var users = new Mock<IUserAppService>();
         var user = new Mock<IUserReadModel>();
         user.SetupGet(x => x.Premium).Returns(true);
         users.Setup(x => x.GetAsync(42)).ReturnsAsync(user.Object);
-        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database),
-            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredEnabled = true }), users.Object,
+        var premiumOptions = Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+        {
+            SponsoredEnabled = true,
+            SponsoredServeToPremium = true
+        });
+        var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database, premiumOptions),
+            premiumOptions, users.Object,
             NullLogger<FeedSponsoredHandler>.Instance);
 
+        var regularStore = new FeedSponsoredStore(mongo.Database, FeedOptions());
+        Assert.Empty(await regularStore.GetAsync(41, false, false, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1));
         var response = await handler.HandleAsync(Input(42), new MyTelegram.Schema.Feed.RequestGetSponsoredMessages());
 
-        Assert.IsType<TSponsoredMessagesEmpty>(((TRpcResult)response).Result);
+        Assert.IsType<TSponsoredMessages>( ((TRpcResult)response).Result);
+    }
+
+    [Fact]
+    public async Task Premium_does_not_get_ads_when_disabled()
+    {
+        var database = new Mock<IMongoDatabase>(MockBehavior.Strict);
+        var store = new FeedSponsoredStore(database.Object,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredServeToPremium = false }));
+
+        Assert.Empty(await store.GetAsync(42, false, true, 1_800_000_000, 1));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Repeated_request_is_capped_by_cooldown()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await InsertCampaignAsync(mongo.Database, "cooldown-campaign", premiumOnly: false);
+        var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        Assert.Single(await store.GetAsync(42, false, false, now, 1));
+        Assert.Empty(await store.GetAsync(42, false, false, now + 1, 1));
+        Assert.Equal(1L, (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", "cooldown-campaign")).SingleAsync())["impressions"].ToInt64());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Hourly_cap_returns_empty()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await InsertCampaignAsync(mongo.Database, "hourly-campaign", premiumOnly: false);
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await mongo.Database.GetCollection<BsonDocument>("feed_sponsored_impressions").InsertManyAsync(
+            Enumerable.Range(1, 3).Select(id => new BsonDocument
+            {
+                ["_id"] = $"old-{id}",
+                ["user_id"] = 42L,
+                ["campaign_id"] = $"old-campaign-{id}",
+                ["random_id"] = new BsonBinaryData(new byte[16]),
+                ["issued_at"] = now - id
+            }));
+        var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
+
+        Assert.Empty(await store.GetAsync(42, false, false, now, 1));
+        Assert.Equal(0, (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", "hourly-campaign")).SingleAsync()).GetValue("impressions", 0).ToInt32());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Invalid_campaign_is_dropped()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await mongo.Database.GetCollection<BsonDocument>("feed_sponsored").InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "invalid-campaign",
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["url"] = "https://example.org/promo",
+            ["title"] = "Campaign",
+            ["text"] = "Sponsored",
+            ["impressions_limit"] = 10L
+        });
+
+        Assert.Empty(await new FeedSponsoredStore(mongo.Database, FeedOptions()).GetAsync(42, false, false,
+            (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Ttl_index_exists()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IMongoDbContext>(new TestMongoDbContext(mongo.Database));
+        services.AddReadModelMongoDbContext<TestMongoDbContext>();
+        services.AddEventFlow(options =>
+        {
+            options.ConfigureMongoDb(mongo.Client, mongo.Database.DatabaseNamespace.DatabaseName);
+            options.UseMongoDbEventStore();
+            options.UseMongoDbSnapshotStore();
+        });
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Feed:SponsoredImpressionTtlDays"] = "30" }).Build());
+        services.AddSingleton<MongoDbIndexesCreator>();
+
+        using var provider = services.BuildServiceProvider();
+        await provider.GetRequiredService<MongoDbIndexesCreator>().CreateAllIndexesAsync();
+
+        var indexes = await (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored_impressions").Indexes.ListAsync())
+            .ToListAsync();
+        Assert.Contains(indexes, index => index["name"] == "idx_feed_sponsored_impressions_ttl" &&
+            index.GetValue("expireAfterSeconds", 0).ToInt32() == 30 * 24 * 60 * 60);
+        Assert.Contains(indexes, index => index["name"] == "idx_feed_sponsored_impressions_random_user");
+        Assert.Contains(indexes, index => index["name"] == "idx_feed_sponsored_impressions_user_time");
     }
 
     [RequiresMongoDbFact]
@@ -127,7 +237,7 @@ public sealed class FeedSponsoredMessagesTests
             ["button_text"] = "Open",
             ["impressions_limit"] = 5L
         });
-        var store = new FeedSponsoredStore(mongo.Database);
+        var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
         var issued = Assert.IsType<TSponsoredMessage>(Assert.Single(await store.GetAsync(42, false, false,
             (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1)));
         var reports = new Mock<ISponsoredMessagesService>(MockBehavior.Strict);
@@ -158,7 +268,7 @@ public sealed class FeedSponsoredMessagesTests
         reports.Setup(service => service.ResolveActiveAdAsync(It.IsAny<byte[]>(), It.IsAny<int>()))
             .ReturnsAsync((SponsoredAdResolution?)null);
         var handler = new ReportSponsoredMessageHandler(reports.Object, Mock.Of<IUserAppService>(),
-            new FeedSponsoredStore(mongo.Database));
+            new FeedSponsoredStore(mongo.Database, FeedOptions()));
 
         var error = await Should.ThrowAsync<RpcException>(() => handler.HandleAsync(Input(42),
             new RequestReportSponsoredMessage { RandomId = new byte[16], Option = "spam"u8.ToArray() }));
@@ -167,4 +277,26 @@ public sealed class FeedSponsoredMessagesTests
     }
 
     private static IRequestInput Input(long userId) => Mock.Of<IRequestInput>(x => x.UserId == userId);
+
+    private static IOptions<FeedQueryOptions> FeedOptions() =>
+        Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions());
+
+    private static Task InsertCampaignAsync(IMongoDatabase database, string id, bool premiumOnly) =>
+        database.GetCollection<BsonDocument>("feed_sponsored").InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = id,
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["premium_only"] = premiumOnly,
+            ["url"] = "https://example.org/promo",
+            ["title"] = "Campaign",
+            ["text"] = "Sponsored",
+            ["button_text"] = "Open",
+            ["impressions_limit"] = 10L
+        });
+
+    private sealed class TestMongoDbContext(IMongoDatabase database) : IMongoDbContext
+    {
+        public IMongoDatabase GetDatabase() => database;
+    }
 }

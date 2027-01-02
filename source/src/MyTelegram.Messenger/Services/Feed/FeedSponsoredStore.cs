@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MyTelegram.QueryHandlers.MongoDB.Messaging;
@@ -16,7 +17,7 @@ internal interface IFeedSponsoredStore
         CancellationToken cancellationToken = default);
 }
 
-internal sealed class FeedSponsoredStore(IMongoDatabase database) : IFeedSponsoredStore, ITransientDependency
+internal sealed class FeedSponsoredStore(IMongoDatabase database, IOptions<FeedQueryOptions> options) : IFeedSponsoredStore, ITransientDependency
 {
     private const string Campaigns = "feed_sponsored";
     private const string Impressions = "feed_sponsored_impressions";
@@ -24,18 +25,37 @@ internal sealed class FeedSponsoredStore(IMongoDatabase database) : IFeedSponsor
     public async Task<IReadOnlyCollection<ISponsoredMessage>> GetAsync(long userId, bool forYou, bool premium, int now, int max,
         CancellationToken cancellationToken = default)
     {
-        if (max <= 0) return [];
+        if (max <= 0 || premium && !options.Value.SponsoredServeToPremium) return [];
+        var impressions = database.GetCollection<BsonDocument>(Impressions);
+        var hourlyLimit = Math.Clamp(options.Value.SponsoredMaxPerHour, 1, 100);
+        var userAndHour = Builders<BsonDocument>.Filter.Eq("user_id", userId) &
+                          Builders<BsonDocument>.Filter.Gte("issued_at", now - 3_600);
+        if (await impressions.CountDocumentsAsync(userAndHour, cancellationToken: cancellationToken) >= hourlyLimit)
+            return [];
+
+        var cooldownSeconds = Math.Clamp(options.Value.SponsoredCooldownSeconds, 0, 30 * 24 * 60 * 60);
+        var recentImpressions = await impressions.Find(
+                Builders<BsonDocument>.Filter.Eq("user_id", userId) &
+                Builders<BsonDocument>.Filter.Gte("issued_at", now - cooldownSeconds))
+            .Project(Builders<BsonDocument>.Projection.Include("campaign_id"))
+            .ToListAsync(cancellationToken);
+        var recentlyShown = recentImpressions.Where(row => row.TryGetValue("campaign_id", out var id) && !id.IsBsonNull)
+            .Select(row => row["campaign_id"]).ToHashSet();
         var filter = Builders<BsonDocument>.Filter.Eq("enabled", true) &
                      Builders<BsonDocument>.Filter.Eq("for_you", forYou) &
                      (Builders<BsonDocument>.Filter.Exists("start_date", false) |
                       Builders<BsonDocument>.Filter.Lte("start_date", now)) &
                      (Builders<BsonDocument>.Filter.Exists("end_date", false) |
                       Builders<BsonDocument>.Filter.Gt("end_date", now));
-        if (premium)
-            filter &= Builders<BsonDocument>.Filter.Exists("premium_only", false) |
-                      Builders<BsonDocument>.Filter.Eq("premium_only", false);
+        filter &= premium
+            ? Builders<BsonDocument>.Filter.Exists("premium_only", false) |
+              Builders<BsonDocument>.Filter.Eq("premium_only", true)
+            : Builders<BsonDocument>.Filter.Exists("premium_only", false) |
+              Builders<BsonDocument>.Filter.Eq("premium_only", false);
+        if (recentlyShown.Count > 0)
+            filter &= Builders<BsonDocument>.Filter.Nin("_id", recentlyShown);
         var rows = await database.GetCollection<BsonDocument>(Campaigns).Find(filter)
-            .SortByDescending(x => x["_id"]).Limit(Math.Clamp(max * 4, 1, 100)).ToListAsync(cancellationToken);
+            .SortByDescending(x => x["_id"]).Limit(500).ToListAsync(cancellationToken);
         var result = new List<ISponsoredMessage>(max);
         foreach (var row in rows)
         {
