@@ -25,7 +25,7 @@ internal sealed class FeedSponsoredStore(IMongoDatabase database, IOptions<FeedQ
     public async Task<IReadOnlyCollection<ISponsoredMessage>> GetAsync(long userId, bool forYou, bool premium, int now, int max,
         CancellationToken cancellationToken = default)
     {
-        if (max <= 0 || premium && !options.Value.SponsoredServeToPremium) return [];
+        if (max <= 0) return [];
         var impressions = database.GetCollection<BsonDocument>(Impressions);
         var hourlyLimit = Math.Clamp(options.Value.SponsoredMaxPerHour, 1, 100);
         var userAndHour = Builders<BsonDocument>.Filter.Eq("user_id", userId) &
@@ -49,7 +49,6 @@ internal sealed class FeedSponsoredStore(IMongoDatabase database, IOptions<FeedQ
                       Builders<BsonDocument>.Filter.Gt("end_date", now));
         filter &= premium
             // Premium users receive only campaigns targeted to them; regular users never receive targeted campaigns.
-            // This branch is unreachable while SponsoredServeToPremium is false, its default.
             ? Builders<BsonDocument>.Filter.Eq("premium_only", true)
             : Builders<BsonDocument>.Filter.Exists("premium_only", false) |
               Builders<BsonDocument>.Filter.Eq("premium_only", false);

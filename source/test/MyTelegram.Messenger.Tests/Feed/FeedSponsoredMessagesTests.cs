@@ -114,8 +114,7 @@ public sealed class FeedSponsoredMessagesTests
         users.Setup(x => x.GetAsync(42)).ReturnsAsync(user.Object);
         var premiumOptions = Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
         {
-            SponsoredEnabled = true,
-            SponsoredServeToPremium = true
+            SponsoredEnabled = true
         });
         var handler = new FeedSponsoredHandler(new FeedSponsoredStore(mongo.Database, premiumOptions),
             premiumOptions, users.Object,
@@ -145,11 +144,7 @@ public sealed class FeedSponsoredMessagesTests
             ["button_text"] = "Open",
             ["impressions_limit"] = 10L
         });
-        var store = new FeedSponsoredStore(mongo.Database,
-            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
-            {
-                SponsoredServeToPremium = true
-            }));
+        var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
 
         var result = await store.GetAsync(42, false, true, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 5);
 
@@ -178,16 +173,6 @@ public sealed class FeedSponsoredMessagesTests
         var result = await store.GetAsync(42, false, false, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 5);
 
         Assert.Equal(["Regular campaign"], result.Select(message => Assert.IsType<TSponsoredMessage>(message).Title));
-    }
-
-    [Fact]
-    public async Task Premium_does_not_get_ads_when_disabled()
-    {
-        var database = new Mock<IMongoDatabase>(MockBehavior.Strict);
-        var store = new FeedSponsoredStore(database.Object,
-            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredServeToPremium = false }));
-
-        Assert.Empty(await store.GetAsync(42, false, true, 1_800_000_000, 1));
     }
 
     [RequiresMongoDbFact]

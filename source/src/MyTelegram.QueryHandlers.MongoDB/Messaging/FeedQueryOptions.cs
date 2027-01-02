@@ -10,7 +10,6 @@ public sealed class FeedQueryOptions
     public int AnchorBucketSeconds { get; set; } = 600;
     public bool SponsoredEnabled { get; set; }
     public int SponsoredMax { get; set; } = 1;
-    public bool SponsoredServeToPremium { get; set; }
     public int SponsoredCooldownSeconds { get; set; } = 86_400;
     public int SponsoredMaxPerHour { get; set; } = 3;
     public int SponsoredImpressionTtlDays { get; set; } = 30;
