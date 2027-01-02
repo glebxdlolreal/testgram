@@ -102,6 +102,39 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
         Assert.Equal(1, store.GroupByCalls);
     }
 
+    [Fact]
+    public async Task Old_posts_are_returned_when_no_channel_is_active()
+    {
+        var oldDate = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 40 * 24 * 60 * 60;
+        var store = new MessageStore([Post(10, 1, oldDate)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 20 }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            [10], null, null, null, 0, 10), CancellationToken.None);
+
+        Assert.Equal([1], page.Select(post => post.MessageId));
+        Assert.Equal(2, store.GroupByCalls);
+    }
+
+    [Fact]
+    public async Task Fallback_not_executed_when_active_channels_enough()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var posts = Enumerable.Range(1, 30).Select(id => Post(id, 1, now - id)).ToArray();
+        var store = new MessageStore(posts);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 20 }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
+
+        await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            Enumerable.Range(1, 30).Select(id => (long)id).ToArray(), null, null, null, 0, 1),
+            CancellationToken.None);
+
+        Assert.Equal(1, store.GroupByCalls);
+    }
+
     private static MessageReadModel Post(long peerId, int messageId, int date)
     {
         var post = new MessageReadModel();

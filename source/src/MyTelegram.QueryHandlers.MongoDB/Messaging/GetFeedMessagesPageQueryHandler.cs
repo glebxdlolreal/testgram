@@ -20,6 +20,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
         var mongoQueries = 0;
         if (channels.Count > 0)
         {
+            var subscribedChannelCount = channels.Count;
             var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var minDate = now - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
             Expression<Func<MessageReadModel, bool>> activeFilter = x => channels.Contains(x.OwnerPeerId) && x.Post &&
@@ -31,6 +32,29 @@ public sealed class GetFeedMessagesPageQueryHandler(
             channels = activity.OrderByDescending(channel => channel.LastPostDate)
                 .ThenByDescending(channel => channel.ChannelId).Take(maxActiveChannels)
                 .Select(channel => channel.ChannelId).ToArray();
+            var activeChannelCount = channels.Count;
+            var minimumActiveChannels = Math.Min(Math.Max(0, options.Value.MinActiveChannels), subscribedChannelCount);
+            var fallbackChannelCount = 0;
+            if (channels.Count < minimumActiveChannels)
+            {
+                Expression<Func<MessageReadModel, bool>> fallbackFilter = x => query.Channels.Contains(x.OwnerPeerId) && x.Post &&
+                    x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage;
+                mongoQueries++;
+                var fallbackActivity = await store.GroupByAsync<long, FeedChannelActivity>(fallbackFilter,
+                    message => message.OwnerPeerId,
+                    group => new FeedChannelActivity(group.Key, group.Max(message => message.Date)));
+                var combined = activity.Concat(fallbackActivity)
+                    .GroupBy(channel => channel.ChannelId)
+                    .Select(group => group.OrderByDescending(channel => channel.LastPostDate).First())
+                    .OrderByDescending(channel => channel.LastPostDate)
+                    .ThenByDescending(channel => channel.ChannelId)
+                    .Take(maxActiveChannels)
+                    .ToArray();
+                fallbackChannelCount = combined.Length - activeChannelCount;
+                channels = combined.Select(channel => channel.ChannelId).ToArray();
+            }
+            logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallback={FallbackChannelCount}",
+                subscribedChannelCount, activeChannelCount, fallbackChannelCount);
             query = query with { Channels = channels };
         }
 

@@ -6,6 +6,7 @@ public sealed class FeedQueryOptions
     public int HiddenChannelsLimit { get; set; } = 1_000;
     public int MaxActiveChannels { get; set; } = 1_000;
     public int MaxActiveChannelAgeSeconds { get; set; } = 7 * 24 * 60 * 60;
+    public int MinActiveChannels { get; set; } = 20;
     public bool SponsoredEnabled { get; set; }
     public int SponsoredMax { get; set; } = 1;
 }
