@@ -28,7 +28,7 @@ public sealed class GetForYouHandlerTests
         var second = await GetFeedAsync(handler);
 
         Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
-        var scope = FeedRecommendations.Scope(null, 2, [10], []);
+        var scope = FeedRecommendations.ServedScope(null, [10], []);
         var served = await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served")
             .Find(Builders<BsonDocument>.Filter.Eq("_id", $"42:{scope}")).SingleAsync();
         Assert.Equal(2, served["served"].AsBsonArray.Count);
@@ -38,6 +38,38 @@ public sealed class GetForYouHandlerTests
             Assert.True(item.AsBsonDocument.Contains("msg_id"));
             Assert.True(item.AsBsonDocument.Contains("date"));
         });
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Different_limits_share_served_posts()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = Enumerable.Range(1, 60).Select(id => PostModel(id, 100, peerId: id + 10)).ToArray();
+        var handler = CreateHandler(mongo.Database, () => posts);
+
+        var first = await GetFeedAsync(handler, limit: 20);
+        var second = await GetFeedAsync(handler, limit: 30);
+
+        Assert.Equal(19, MessageIds(first).Length);
+        Assert.Equal(29, MessageIds(second).Length);
+        Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Served_history_is_capped_to_the_5000_newest_posts()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        var posts = Enumerable.Range(1, 6_000)
+            .Select(id => PostModel(id, 10, id))
+            .ToArray();
+
+        await recommendations.MarkServedAsync(42, "bounded", posts);
+        var served = await recommendations.GetServedAsync(42, "bounded");
+
+        Assert.Equal(5_000, served.Count);
+        Assert.DoesNotContain((10L, 1), served);
+        Assert.Contains((10L, 6_000), served);
     }
 
     [RequiresMongoDbFact]
@@ -131,10 +163,10 @@ public sealed class GetForYouHandlerTests
     }
 
     private static async Task<TForYouFeed> GetFeedAsync(GetForYouHandler handler,
-        bool refresh = false, string? query = null)
+        bool refresh = false, string? query = null, int limit = 2)
     {
         var response = await handler.HandleAsync(Mock.Of<IRequestInput>(input => input.UserId == 42),
-            new RequestGetForYou { Limit = 2, Refresh = refresh, Query = query });
+            new RequestGetForYou { Limit = limit, Refresh = refresh, Query = query });
         return Assert.IsType<TForYouFeed>(((TRpcResult)response).Result);
     }
 
@@ -143,13 +175,13 @@ public sealed class GetForYouHandlerTests
         .Select(item => Assert.IsType<TMessage>(item.Message).Id)
         .ToArray();
 
-    private static IMessageReadModel PostModel(int messageId, int textLength)
+    private static IMessageReadModel PostModel(int messageId, int textLength, int? date = null, long peerId = 10)
     {
         var post = new Mock<IMessageReadModel>();
-        post.SetupGet(model => model.OwnerPeerId).Returns(10);
+        post.SetupGet(model => model.OwnerPeerId).Returns(peerId);
         post.SetupGet(model => model.MessageId).Returns(messageId);
-        post.SetupGet(model => model.Date).Returns((int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 10_000);
-        post.SetupGet(model => model.Message).Returns(new string('x', textLength));
+        post.SetupGet(model => model.Date).Returns(date ?? (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 10_000);
+        post.SetupGet(model => model.Message).Returns(new string('x', textLength) + messageId);
         post.SetupGet(model => model.Post).Returns(true);
         post.SetupGet(model => model.ToPeerType).Returns(PeerType.Channel);
         post.SetupGet(model => model.MessageType).Returns(MessageType.Text);

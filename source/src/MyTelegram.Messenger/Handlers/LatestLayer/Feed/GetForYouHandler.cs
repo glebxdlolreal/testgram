@@ -39,13 +39,14 @@ internal sealed class GetForYouHandler(
         var selectedInterests = (await GetSelectedInterestsAsync(input.UserId)).Where(categoriesById.ContainsKey).ToHashSet();
         var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null, excludeHidden: true);
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
+        var servedScope = FeedRecommendations.ServedScope(obj.Query, channelIds, selectedInterests);
         var searchMode = !string.IsNullOrWhiteSpace(obj.Query);
         var served = !searchMode
-            ? await recommendations.GetServedAsync(input.UserId, scope)
+            ? await recommendations.GetServedAsync(input.UserId, servedScope)
             : new HashSet<(long PeerId, int MessageId)>();
         if (!searchMode && obj.Refresh)
         {
-            await recommendations.ClearServedAsync(input.UserId, scope);
+            await recommendations.ClearServedAsync(input.UserId, servedScope);
         }
 
         var recent = searchMode && !obj.Refresh
@@ -112,7 +113,7 @@ internal sealed class GetForYouHandler(
 
         if (!searchMode)
         {
-            await recommendations.MarkServedAsync(input.UserId, scope, returnedMessages);
+            await recommendations.MarkServedAsync(input.UserId, servedScope, returnedMessages);
         }
 
         var chatIds = returnedMessages.Select(message => message.OwnerPeerId).Distinct().ToList();

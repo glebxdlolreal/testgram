@@ -317,6 +317,12 @@ public sealed class FeedSponsoredMessagesTests
             index.GetValue("expireAfterSeconds", 0).ToInt32() == 30 * 24 * 60 * 60);
         Assert.Contains(indexes, index => index["name"] == "idx_feed_sponsored_impressions_random_user");
         Assert.Contains(indexes, index => index["name"] == "idx_feed_sponsored_impressions_user_time");
+
+        var servedIndexes = await (await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served").Indexes.ListAsync())
+            .ToListAsync();
+        Assert.Contains(servedIndexes, index => index["name"] == "ttl_feed_for_you_served" &&
+            index.GetValue("expireAfterSeconds", 0).ToInt32() == 7 * 24 * 60 * 60 &&
+            index["key"].AsBsonDocument.GetValue("updated_at", 0).ToInt32() == 1);
     }
 
     [RequiresMongoDbFact]

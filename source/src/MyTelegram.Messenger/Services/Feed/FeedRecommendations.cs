@@ -6,6 +6,7 @@ namespace MyTelegram.Messenger.Services.Feed;
 internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator ids, IQueryProcessor queries)
     : ITransientDependency
 {
+    private const int MaximumServedPosts = 5_000;
     internal const string Collection = "feed_recommendations";
     internal const string ServedCollection = "feed_for_you_served";
     private IMongoCollection<BsonDocument> Rows => database.GetCollection<BsonDocument>(Collection);
@@ -14,6 +15,12 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
     public static string Scope(string? query, int limit, IEnumerable<long> channels, IEnumerable<int> interests)
     {
         var key = $"{limit}:{string.Join(',', channels.Order())}:{string.Join(',', interests.Order())}:{query?.Trim()}";
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
+    }
+
+    public static string ServedScope(string? query, IEnumerable<long> channels, IEnumerable<int> interests)
+    {
+        var key = $"{string.Join(',', channels.Order())}:{string.Join(',', interests.Order())}:{query?.Trim()}";
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
     }
 
@@ -77,6 +84,7 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
     public async Task<HashSet<(long PeerId, int MessageId)>> GetServedAsync(long userId, string scope)
     {
         var row = await ServedRows.Find(Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)))
+            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id"))
             .FirstOrDefaultAsync();
         if (row == null || !row.TryGetValue("served", out var value) || !value.IsBsonArray)
             return [];
@@ -99,10 +107,10 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
         Builders<BsonDocument>.Update.Set("served", new BsonArray()).Set("updated_at", DateTime.UtcNow),
         new UpdateOptions { IsUpsert = true });
 
-    public Task MarkServedAsync(long userId, string scope, IReadOnlyCollection<IMessageReadModel> posts)
+    public async Task MarkServedAsync(long userId, string scope, IReadOnlyCollection<IMessageReadModel> posts)
     {
         if (posts.Count == 0)
-            return Task.CompletedTask;
+            return;
 
         var served = posts.DistinctBy(post => (post.OwnerPeerId, post.MessageId))
             .Select(post => (BsonValue)new BsonDocument
@@ -112,9 +120,27 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
                 ["date"] = post.Date
             })
             .ToArray();
-        return ServedRows.UpdateOneAsync(
+        var combined = new BsonDocument("$setUnion", new BsonArray
+        {
+            new BsonDocument("$ifNull", new BsonArray { "$served", new BsonArray() }),
+            new BsonArray(served)
+        });
+        var sorted = new BsonDocument("$sortArray", new BsonDocument
+        {
+            ["input"] = combined,
+            ["sortBy"] = new BsonDocument("date", -1)
+        });
+        var pipeline = new[]
+        {
+            new BsonDocument("$set", new BsonDocument
+            {
+                ["served"] = new BsonDocument("$slice", new BsonArray { sorted, MaximumServedPosts }),
+                ["updated_at"] = DateTime.UtcNow
+            })
+        };
+        await ServedRows.UpdateOneAsync(
             Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
-            Builders<BsonDocument>.Update.AddToSetEach("served", served).Set("updated_at", DateTime.UtcNow),
+            new PipelineUpdateDefinition<BsonDocument>(pipeline),
             new UpdateOptions { IsUpsert = true });
     }
 
