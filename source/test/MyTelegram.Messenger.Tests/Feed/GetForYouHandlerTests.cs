@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using EventFlow.Queries;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -9,6 +11,7 @@ using MyTelegram.Messenger.Services.FeedRanking;
 using MyTelegram.ReadModel.Interfaces;
 using MyTelegram.Messenger.Tests.Stats;
 using MyTelegram.Queries;
+using MyTelegram.QueryHandlers.MongoDB.Messaging;
 using MyTelegram.ReadModel.MongoDB;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Feed;
@@ -131,7 +134,7 @@ public sealed class GetForYouHandlerTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Candidate_refill_stops_after_two_additional_pages()
+    public async Task Candidate_refill_reaches_the_tail_and_restarts_after_an_empty_batch()
     {
         using var mongo = EmbeddedMongoServer.Start();
         var posts = Enumerable.Range(1, 1_600).Select(id => PostModel(id, 10)).ToArray();
@@ -143,11 +146,44 @@ public sealed class GetForYouHandlerTests
         await recommendations.MarkServedAsync(42, servedScope,
             posts.OrderByDescending(post => post.MessageId).Take(1_500).ToArray());
 
-        var feed = await GetFeedAsync(handler, limit: 21);
-
-        Assert.Empty(MessageIds(feed));
-        Assert.Equal(3, pageOffsets.Count);
+        var first = await GetFeedAsync(handler, limit: 51);
+        Assert.Equal(4, pageOffsets.Count);
         Assert.All(pageOffsets.Skip(1), offset => Assert.NotNull(offset));
+        var second = await GetFeedAsync(handler, limit: 51);
+        Assert.Equal(Enumerable.Range(1, 100).Reverse(), MessageIds(first).Concat(MessageIds(second)));
+
+        Assert.Empty((await GetFeedAsync(handler)).Items);
+        Assert.Equal(1_600, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Scan_limit_bounds_the_last_page_and_logs_the_page_count()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = Enumerable.Range(1, 700).Select(id => PostModel(id, 10)).ToArray();
+        var limits = new List<int>();
+        var logger = new DebugLogger<GetForYouHandler>();
+        var handler = CreateHandler(mongo.Database, () => posts, maxForYouScan: 550, logger: logger,
+            onFeedQuery: query => limits.Add(query.Limit));
+        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        await recommendations.MarkServedAsync(42, FeedRecommendations.ServedScope(null), posts.Skip(150).ToArray());
+
+        Assert.Empty((await GetFeedAsync(handler)).Items);
+        Assert.Equal([500, 50], limits);
+        Assert.Contains("posts=550, pages=2", Assert.Single(logger.Messages));
+        Assert.Equal(700, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+    }
+
+    private sealed class DebugLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => level == LogLevel.Debug;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error,
+            Func<TState, Exception?, string> format)
+        {
+            if (IsEnabled(level)) Messages.Add(format(state, error));
+        }
     }
 
     [RequiresMongoDbFact]
@@ -233,7 +269,8 @@ public sealed class GetForYouHandlerTests
 
     private static GetForYouHandler CreateHandler(IMongoDatabase database,
         Func<IReadOnlyCollection<IMessageReadModel>> loadPosts, int maxPostsPerChannel = 2,
-        Action<GetFeedMessagesPageQuery>? onFeedQuery = null, IReadOnlyCollection<long>? channels = null)
+        Action<GetFeedMessagesPageQuery>? onFeedQuery = null, IReadOnlyCollection<long>? channels = null,
+        int maxForYouScan = 10_000, ILogger<GetForYouHandler>? logger = null)
     {
         var queries = new Mock<IQueryProcessor>();
         queries.Setup(query => query.ProcessAsync(It.IsAny<GetFeedMessagesPageQuery>(), It.IsAny<CancellationToken>()))
@@ -296,7 +333,9 @@ public sealed class GetForYouHandlerTests
                 MinTextLength = 1,
                 MaxPostsPerChannelPerPage = maxPostsPerChannel
             }),
-            sources.Object, recommendations);
+            sources.Object, recommendations,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MaxForYouScan = maxForYouScan }),
+            logger ?? NullLogger<GetForYouHandler>.Instance);
     }
 
     private static async Task<TForYouFeed> GetFeedAsync(GetForYouHandler handler,

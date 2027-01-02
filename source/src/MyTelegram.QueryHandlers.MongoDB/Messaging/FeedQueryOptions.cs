@@ -2,6 +2,7 @@ namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 
 public sealed class FeedQueryOptions
 {
+    public int MaxForYouScan { get; set; } = 10_000;
     public int MaxOffsetScan { get; set; } = 10_000;
     public int HiddenChannelsLimit { get; set; } = 1_000;
     public int MaxActiveChannels { get; set; } = 1_000;

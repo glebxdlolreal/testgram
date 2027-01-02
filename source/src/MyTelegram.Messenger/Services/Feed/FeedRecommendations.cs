@@ -84,10 +84,16 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
     public async Task<HashSet<(long PeerId, int MessageId)>> GetServedAsync(long userId, string scope)
     {
         var row = await ServedRows.Find(Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)))
-            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id"))
+            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id").Include("reset_pending"))
             .FirstOrDefaultAsync();
         if (row == null || !row.TryGetValue("served", out var value) || !value.IsBsonArray)
             return [];
+
+        if (row.GetValue("reset_pending", false) == true)
+        {
+            await ClearServedAsync(userId, scope);
+            return [];
+        }
 
         var served = new HashSet<(long PeerId, int MessageId)>();
         foreach (var item in value.AsBsonArray)
@@ -102,11 +108,13 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
         return served;
     }
 
-    public Task ClearServedAsync(long userId, string scope) => ServedRows.UpdateOneAsync(
-        Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
-        Builders<BsonDocument>.Update.Set("served", new BsonArray())
-            .Set("updated_at", DateTime.UtcNow),
-        new UpdateOptions { IsUpsert = true });
+    public Task ClearServedAsync(long userId, string scope, bool onNextRequest = false)
+    {
+        var update = Builders<BsonDocument>.Update.Set("reset_pending", onNextRequest);
+        if (!onNextRequest) update = update.Set("served", new BsonArray());
+        return ServedRows.UpdateOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)), update);
+    }
 
     public async Task MarkServedAsync(long userId, string scope, IReadOnlyCollection<IMessageReadModel> posts)
     {

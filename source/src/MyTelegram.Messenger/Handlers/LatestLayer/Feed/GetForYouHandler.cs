@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -6,6 +7,7 @@ using MyTelegram.Messenger.Services.FeedRanking;
 using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Messenger.Services.FeedCatalog;
 using MyTelegram.Queries;
+using MyTelegram.QueryHandlers.MongoDB.Messaging;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Feed;
 using System.Text.RegularExpressions;
@@ -24,7 +26,9 @@ internal sealed class GetForYouHandler(
     IMongoDatabase mongoDatabase,
     IOptions<FeedRankingOptions> rankingOptions,
     IFeedSources sources,
-    FeedRecommendations recommendations)
+    FeedRecommendations recommendations,
+    IOptions<FeedQueryOptions> queryOptions,
+    ILogger<GetForYouHandler> logger)
     : RpcResultObjectHandler<RequestGetForYou, IForYouFeed>
 {
     private const int DefaultLimit = 20;
@@ -65,46 +69,52 @@ internal sealed class GetForYouHandler(
         else
         {
             var candidateLimit = CandidateLimit(channelIds.Count);
-            candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
-            var candidatePoolExhausted = candidateMessages.Count < candidateLimit;
             var messageLimit = limit - items.Count;
-            if (!searchMode && messageLimit > 0)
+            var scanLimit = searchMode ? candidateLimit : Math.Clamp(queryOptions.Value.MaxForYouScan, 1, 100_000);
+            var messages = new List<IMessageReadModel>();
+            var seen = new HashSet<(long, int)>();
+            var scanned = 0;
+            var pages = 0;
+            FeedCursor? offset = null;
+            while (scanned < scanLimit)
             {
-                var knownCandidates = candidateMessages
-                    .Select(message => (message.OwnerPeerId, message.MessageId)).ToHashSet();
-                for (var extraPage = 0; extraPage < 2; extraPage++)
+                var requested = Math.Min(candidateLimit, scanLimit - scanned);
+                var page = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings, requested, offset);
+                pages++;
+                scanned += page.Count;
+                foreach (var message in page)
                 {
-                    var unservedCount = candidateMessages.Count(message =>
-                        !served.Contains((message.OwnerPeerId, message.MessageId)));
-                    if (unservedCount >= messageLimit || candidateMessages.Count < candidateLimit ||
-                        candidateMessages.Count == 0)
-                        break;
-
-                    var last = candidateMessages[^1];
-                    var more = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings,
-                        new FeedCursor(last.Date, last.OwnerPeerId, last.MessageId));
-                    candidatePoolExhausted = more.Count < candidateLimit;
-                    var additions = more.Where(message => knownCandidates.Add((message.OwnerPeerId, message.MessageId)))
-                        .ToList();
-                    if (additions.Count == 0)
-                        break;
-
-                    candidateMessages.AddRange(additions);
-                    if (more.Count < candidateLimit)
-                        break;
+                    var key = (message.OwnerPeerId, message.MessageId);
+                    if (!seen.Add(key)) continue;
+                    candidateMessages.Add(message);
+                    if (!served.Contains(key) && PassesHardFilters(message))
+                        messages.Add(message);
                 }
+
+                if (searchMode || messages.Count >= messageLimit || page.Count < requested) break;
+                var last = page[^1];
+                offset = new FeedCursor(last.Date, last.OwnerPeerId, last.MessageId);
             }
 
-            var messages = searchMode
-                ? candidateMessages
-                : candidateMessages.Where(message => !served.Contains((message.OwnerPeerId, message.MessageId))).ToList();
+            if (!searchMode && scanned >= scanLimit)
+                logger.LogDebug("For You scan limit reached: posts={Posts}, pages={Pages}", scanned, pages);
+
+            if (!searchMode && messageLimit > 0 && messages.Count == 0 && served.Count > 0)
+            {
+                await recommendations.ClearServedAsync(input.UserId, servedScope, onNextRequest: !obj.Refresh);
+                if (obj.Refresh)
+                    messages = candidateMessages.Where(message => PassesHardFilters(message)).ToList();
+                else
+                    items.Clear();
+            }
+
             var events = await LoadEventsAsync(input.UserId);
             var channelReadModels = await LoadChannelsAsync(channelIds);
             var mediaHashes = await LoadMediaHashesAsync(
                 mongoDatabase.GetCollection<DocumentReadModel>("eventflow-documentreadmodel"), messages);
             var includeFresh = obj.Refresh && !searchMode;
             var eligible = messages
-                .Where(message => PassesHardFilters(message, allowFreshPosts: includeFresh))
+                .Where(message => includeFresh || !IsFreshFallback(message))
                 .Select(message => new ScoredMessage(message, Score(message, selectedInterests, categoriesById, events, channelReadModels)))
                 .ToList();
             List<IMessageReadModel> SelectPage()
@@ -121,23 +131,9 @@ internal sealed class GetForYouHandler(
             if (!includeFresh && selectedMessages.Count < messageLimit)
             {
                 eligible.AddRange(messages
-                    .Where(message => IsFreshFallback(message) && PassesHardFilters(message, allowFreshPosts: true))
+                    .Where(message => IsFreshFallback(message))
                     .Select(message => new ScoredMessage(message,
                         Score(message, selectedInterests, categoriesById, events, channelReadModels, freshFallback: true))));
-                selectedMessages = SelectPage();
-            }
-
-            if (selectedMessages.Count == 0 && obj.Refresh && !searchMode && candidatePoolExhausted)
-            {
-                await recommendations.ClearServedAsync(input.UserId, servedScope);
-                served.Clear();
-                candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
-                messages = candidateMessages;
-                eligible = messages
-                    .Where(message => PassesHardFilters(message, allowFreshPosts: includeFresh))
-                    .Select(message => new ScoredMessage(message,
-                        Score(message, selectedInterests, categoriesById, events, channelReadModels)))
-                    .ToList();
                 selectedMessages = SelectPage();
             }
         }
@@ -184,14 +180,13 @@ internal sealed class GetForYouHandler(
     }
 
     private async Task<List<IMessageReadModel>> LoadMessagesAsync(long userId, IReadOnlyCollection<long> channelIds,
-        string? query, TFeedSettings settings, FeedCursor? offset = null)
+        string? query, TFeedSettings settings, int candidateLimit, FeedCursor? offset)
     {
         if (channelIds.Count == 0)
         {
             return [];
         }
 
-        var candidateLimit = CandidateLimit(channelIds.Count);
         if (string.IsNullOrWhiteSpace(query))
         {
             var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
@@ -239,14 +234,13 @@ internal sealed class GetForYouHandler(
         !row.TryGetValue("recommendation_id", out var id) || id.IsBsonNull ||
         row.GetValue("recommendation_role", "").ToString() != "unknown";
 
-    private bool PassesHardFilters(IMessageReadModel message, bool allowFreshPosts)
+    private bool PassesHardFilters(IMessageReadModel message)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var age = now - message.Date;
         var text = message.Message ?? string.Empty;
         if ((!string.IsNullOrEmpty(message.Message) && text.Trim().Length < Options.MinTextLength) ||
-            age < 0 || age > Options.MaxAgeSeconds ||
-            (!allowFreshPosts && age < Options.MinAgeSeconds))
+            age < 0 || age > Options.MaxAgeSeconds)
         {
             return false;
         }
