@@ -390,6 +390,33 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
+    public async Task Newly_subscribed_channel_rebuilds_an_empty_snapshot_intersection_in_the_same_bucket()
+    {
+        const int anchor = 1_800_000_000;
+        var store = new MessageStore([Post(10, 1, anchor), Post(20, 1, anchor - 1)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MinActiveChannels = 0,
+                MaxActiveChannels = 10
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+        var query = new GetFeedMessagesPageQuery([10], null, null, null, 0, 1,
+            UserId: 55, AnchorOverrideSeconds: anchor);
+
+        var first = await handler.ExecuteQueryAsync(query, CancellationToken.None);
+        var second = await handler.ExecuteQueryAsync(query with
+        {
+            Channels = [20],
+            Offset = new FeedCursor(anchor, 10, 1)
+        }, CancellationToken.None);
+
+        first.Single().OwnerPeerId.ShouldBe(10L);
+        second.Select(post => post.OwnerPeerId).ShouldBe([20L]);
+        store.GroupByCalls.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task Feed_channel_snapshot_cache_evicts_entries_at_its_size_limit()
     {
         using var cache = new FeedChannelSnapshotCache();
