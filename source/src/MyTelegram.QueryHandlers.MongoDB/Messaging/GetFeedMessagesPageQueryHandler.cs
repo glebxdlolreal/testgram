@@ -1,7 +1,6 @@
 using MyTelegram.ReadModel.MongoDB;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Caching.Memory;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -12,7 +11,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
     IQueryOnlyReadModelStore<MessageReadModel> store,
     IOptions<FeedQueryOptions> options,
     ILogger<GetFeedMessagesPageQueryHandler> logger,
-    IMemoryCache cache)
+    FeedChannelSnapshotCache cache)
     : IQueryHandler<GetFeedMessagesPageQuery, IReadOnlyCollection<IMessageReadModel>>
 {
     public async Task<IReadOnlyCollection<IMessageReadModel>> ExecuteQueryAsync(
@@ -38,7 +37,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
             var settingsKey = query.SettingsKey ?? string.Empty;
             var settingsHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settingsKey)));
             var cacheKey = $"feed-channel-snapshot:{query.UserId}:{query.FilterId}:{bucketStart}:{settingsHash}";
-            if (!cache.TryGetValue(cacheKey, out FeedChannelSnapshot? snapshot))
+            if (!cache.TryGet(cacheKey, out FeedChannelSnapshot? snapshot))
             {
                 var subscribedChannelCount = channels.Count;
                 var minDate = bucketStart - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
@@ -80,11 +79,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
                 logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallbackChannels={FallbackChannels}",
                     subscribedChannelCount, activeChannelCount, fallbackChannelCount);
                 snapshot = new FeedChannelSnapshot(selectedChannels);
-                cache.Set(cacheKey, snapshot, new MemoryCacheEntryOptions
-                {
-                    AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(bucket * 2),
-                    Size = channels.Count
-                });
+                cache.Set(cacheKey, snapshot, selectedChannels.Length, TimeSpan.FromSeconds(bucket));
             }
             channels = snapshot!.Channels;
             if (channels.Count > 0)
@@ -239,5 +234,4 @@ public sealed class GetFeedMessagesPageQueryHandler(
     }
 
     private sealed record FeedChannelActivity(long ChannelId, int LastPostDate);
-    private sealed record FeedChannelSnapshot(IReadOnlyCollection<long> Channels);
 }

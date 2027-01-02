@@ -23,6 +23,7 @@ public static class Track2Extensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.AddMemoryCache();
+        services.AddSingleton<FeedChannelSnapshotCache>();
         services.Configure<AiOptions>(configuration.GetSection(AiOptions.SectionName));
         services.Configure<WebPageOptions>(configuration.GetSection(WebPageOptions.SectionName));
         services.Configure<EmojiUrlOptions>(configuration.GetSection(EmojiUrlOptions.SectionName));

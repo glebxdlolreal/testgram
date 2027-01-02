@@ -6,7 +6,6 @@ using MyTelegram.QueryHandlers.MongoDB.Messaging;
 using MyTelegram.ReadModel.MongoDB;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace MyTelegram.Messenger.Tests.Feed;
@@ -391,22 +390,30 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
-    public async Task Expired_snapshot_is_recomputed()
+    public async Task Feed_channel_snapshot_cache_evicts_entries_at_its_size_limit()
     {
-        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var store = new MessageStore([Post(10, 1, now - 10)]);
-        var cache = NewCache();
-        var handler = new GetFeedMessagesPageQueryHandler(store,
-            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 0 }),
-            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, cache);
-        var query = new GetFeedMessagesPageQuery([10], null, null, null, 0, 1,
-            UserId: 55, SettingsKey: "expired-snapshot");
+        using var cache = new FeedChannelSnapshotCache();
+        const int channelCount = 10_000;
+        const int entryCount = 201;
 
-        await handler.ExecuteQueryAsync(query, CancellationToken.None);
-        ((MemoryCache)cache).Compact(1.0);
-        await handler.ExecuteQueryAsync(query, CancellationToken.None);
+        for (var entryId = 0; entryId < entryCount; entryId++)
+        {
+            var channels = Enumerable.Range(0, channelCount)
+                .Select(channelId => (long)entryId * channelCount + channelId)
+                .ToArray();
+            cache.Set($"snapshot:{entryId}", new FeedChannelSnapshot(channels), channelCount, TimeSpan.FromMinutes(1));
+        }
 
-        store.GroupByCalls.ShouldBe(2);
+        var retainedCount = 0;
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            retainedCount = Enumerable.Range(0, entryCount)
+                .Count(entryId => cache.TryGet($"snapshot:{entryId}", out _));
+            if (retainedCount < entryCount) break;
+            await Task.Delay(10);
+        }
+
+        retainedCount.ShouldBeLessThan(entryCount);
     }
 
     [Fact]
@@ -442,7 +449,7 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
         return post;
     }
 
-    private static IMemoryCache NewCache() => new MemoryCache(new MemoryCacheOptions());
+    private static FeedChannelSnapshotCache NewCache() => new();
 
     private static void Set<T>(T target, string name, object value)
     {
