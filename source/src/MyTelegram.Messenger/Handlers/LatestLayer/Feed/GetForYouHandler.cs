@@ -39,22 +39,37 @@ internal sealed class GetForYouHandler(
         var selectedInterests = (await GetSelectedInterestsAsync(input.UserId)).Where(categoriesById.ContainsKey).ToHashSet();
         var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null, excludeHidden: true);
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
-        var recent = obj.Refresh ? null : await recommendations.RecentAsync(input.UserId, scope);
+        var searchMode = !string.IsNullOrWhiteSpace(obj.Query);
+        var served = !searchMode
+            ? await recommendations.GetServedAsync(input.UserId, scope)
+            : new HashSet<(long PeerId, int MessageId)>();
+        if (!searchMode && obj.Refresh)
+        {
+            await recommendations.ClearServedAsync(input.UserId, scope);
+        }
+
+        var recent = searchMode && !obj.Refresh
+            ? await recommendations.RecentAsync(input.UserId, scope)
+            : null;
         var items = new List<IFeedItem>(limit);
         if (selectedInterests.Count == 0 && items.Count < limit)
         {
             items.Add(new TFeedItemInterestCategories());
         }
 
-        long recommendationId;
+        long? recommendationId = recent?.Id;
         List<IMessageReadModel> selectedMessages;
+        List<IMessageReadModel> candidateMessages = [];
         if (recent.HasValue)
         {
             (recommendationId, selectedMessages) = recent.Value;
         }
         else
         {
-            var messages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
+            candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
+            var messages = searchMode
+                ? candidateMessages
+                : candidateMessages.Where(message => !served.Contains((message.OwnerPeerId, message.MessageId))).ToList();
             var events = await LoadEventsAsync(input.UserId);
             var channelReadModels = await LoadChannelsAsync(channelIds);
             var mediaHashes = await LoadMediaHashesAsync(
@@ -83,15 +98,24 @@ internal sealed class GetForYouHandler(
                         Score(message, selectedInterests, categoriesById, events, channelReadModels, freshFallback: true))));
                 selectedMessages = SelectPage();
             }
-
-            recommendationId = await recommendations.SaveAsync(input.UserId, scope, obj.Refresh,
-                selectedMessages, FindNeighbours(messages, selectedMessages));
         }
 
         var messageObjects = messageConverterService.ToMessageList(input.UserId, selectedMessages, [], [], []);
-        items.AddRange(BuildMessageItems(selectedMessages, messageObjects));
+        var messageItems = BuildMessageItems(selectedMessages, messageObjects);
+        items.AddRange(messageItems);
+        var returnedMessages = GetReturnedMessages(selectedMessages, messageItems);
+        if (!recent.HasValue)
+        {
+            recommendationId = await recommendations.SaveAsync(input.UserId, scope, obj.Refresh,
+                returnedMessages, FindNeighbours(candidateMessages, returnedMessages));
+        }
 
-        var chatIds = selectedMessages.Select(message => message.OwnerPeerId).Distinct().ToList();
+        if (!searchMode)
+        {
+            await recommendations.MarkServedAsync(input.UserId, scope, returnedMessages);
+        }
+
+        var chatIds = returnedMessages.Select(message => message.OwnerPeerId).Distinct().ToList();
         var chats = chatIds.Count == 0 ? [] : await chatConverterService.GetChannelListAsync(input, chatIds);
         return new TForYouFeed
         {
@@ -443,6 +467,29 @@ internal sealed class GetForYouHandler(
         }
 
         return items;
+    }
+
+    private static IReadOnlyCollection<IMessageReadModel> GetReturnedMessages(
+        IReadOnlyCollection<IMessageReadModel> selectedMessages, IReadOnlyCollection<IFeedItem> items)
+    {
+        var keys = new HashSet<(long PeerId, int MessageId)>();
+        foreach (var item in items)
+        {
+            if (item is TFeedItemMessage { Message: TMessage { PeerId: TPeerChannel peer } message })
+            {
+                keys.Add((peer.ChannelId, message.Id));
+            }
+            else if (item is TFeedItemMessageGroup group)
+            {
+                foreach (var groupMessage in group.Messages.OfType<TMessage>())
+                {
+                    if (groupMessage.PeerId is TPeerChannel channel)
+                        keys.Add((channel.ChannelId, groupMessage.Id));
+                }
+            }
+        }
+
+        return selectedMessages.Where(message => keys.Contains((message.OwnerPeerId, message.MessageId))).ToArray();
     }
 
     private sealed record ScoredMessage(IMessageReadModel Message, double Score);

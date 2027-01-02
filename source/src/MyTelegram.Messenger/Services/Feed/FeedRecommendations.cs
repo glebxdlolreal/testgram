@@ -7,7 +7,9 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
     : ITransientDependency
 {
     internal const string Collection = "feed_recommendations";
+    internal const string ServedCollection = "feed_for_you_served";
     private IMongoCollection<BsonDocument> Rows => database.GetCollection<BsonDocument>(Collection);
+    private IMongoCollection<BsonDocument> ServedRows => database.GetCollection<BsonDocument>(ServedCollection);
 
     public static string Scope(string? query, int limit, IEnumerable<long> channels, IEnumerable<int> interests)
     {
@@ -71,4 +73,50 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
         });
         return id;
     }
+
+    public async Task<HashSet<(long PeerId, int MessageId)>> GetServedAsync(long userId, string scope)
+    {
+        var row = await ServedRows.Find(Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)))
+            .FirstOrDefaultAsync();
+        if (row == null || !row.TryGetValue("served", out var value) || !value.IsBsonArray)
+            return [];
+
+        var served = new HashSet<(long PeerId, int MessageId)>();
+        foreach (var item in value.AsBsonArray)
+        {
+            if (!item.IsBsonDocument) continue;
+            var document = item.AsBsonDocument;
+            if (document.TryGetValue("peer_id", out var peerId) && FeedBsonValues.TryGetInt64(peerId, out var peer) &&
+                document.TryGetValue("msg_id", out var messageId) && FeedBsonValues.TryGetInt32(messageId, out var message))
+                served.Add((peer, message));
+        }
+
+        return served;
+    }
+
+    public Task ClearServedAsync(long userId, string scope) => ServedRows.UpdateOneAsync(
+        Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
+        Builders<BsonDocument>.Update.Set("served", new BsonArray()).Set("updated_at", DateTime.UtcNow),
+        new UpdateOptions { IsUpsert = true });
+
+    public Task MarkServedAsync(long userId, string scope, IReadOnlyCollection<IMessageReadModel> posts)
+    {
+        if (posts.Count == 0)
+            return Task.CompletedTask;
+
+        var served = posts.DistinctBy(post => (post.OwnerPeerId, post.MessageId))
+            .Select(post => (BsonValue)new BsonDocument
+            {
+                ["peer_id"] = post.OwnerPeerId,
+                ["msg_id"] = post.MessageId,
+                ["date"] = post.Date
+            })
+            .ToArray();
+        return ServedRows.UpdateOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
+            Builders<BsonDocument>.Update.AddToSetEach("served", served).Set("updated_at", DateTime.UtcNow),
+            new UpdateOptions { IsUpsert = true });
+    }
+
+    private static string ServedId(long userId, string scope) => $"{userId}:{scope}";
 }

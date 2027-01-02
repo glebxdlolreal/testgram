@@ -1,12 +1,75 @@
+using EventFlow.Queries;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using Moq;
 using MyTelegram.Messenger.Handlers.LatestLayer.Feed;
+using MyTelegram.Messenger.Converters.ConverterServices;
+using MyTelegram.Messenger.Services.Feed;
+using MyTelegram.Messenger.Services.FeedRanking;
 using MyTelegram.ReadModel.Interfaces;
+using MyTelegram.Messenger.Tests.Stats;
+using MyTelegram.Queries;
 using MyTelegram.ReadModel.MongoDB;
 using MyTelegram.Schema;
+using MyTelegram.Schema.Feed;
 
 namespace MyTelegram.Messenger.Tests.Feed;
 
 public sealed class GetForYouHandlerTests
 {
+    [RequiresMongoDbFact]
+    public async Task Consecutive_requests_return_disjoint_posts()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = new[] { PostModel(1, 100), PostModel(2, 300), PostModel(3, 500) };
+        var handler = CreateHandler(mongo.Database, () => posts);
+
+        var first = await GetFeedAsync(handler);
+        var second = await GetFeedAsync(handler);
+
+        Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
+        var scope = FeedRecommendations.Scope(null, 2, [10], []);
+        var served = await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", $"42:{scope}")).SingleAsync();
+        Assert.Equal(2, served["served"].AsBsonArray.Count);
+        Assert.All(served["served"].AsBsonArray, item =>
+        {
+            Assert.True(item.AsBsonDocument.Contains("peer_id"));
+            Assert.True(item.AsBsonDocument.Contains("msg_id"));
+            Assert.True(item.AsBsonDocument.Contains("date"));
+        });
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Refresh_rebuilds_from_new_candidates_without_repeating_previous_batch()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var previous = PostModel(1, 500);
+        var refreshed = PostModel(2, 100);
+        var handler = CreateHandler(mongo.Database, () => [previous, refreshed]);
+
+        var first = await GetFeedAsync(handler);
+        var second = await GetFeedAsync(handler, refresh: true);
+
+        Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
+        Assert.Equal([2], MessageIds(second));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Search_requests_keep_the_existing_repeat_behavior()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = new[] { PostModel(1, 100) };
+        var handler = CreateHandler(mongo.Database, () => posts);
+
+        var first = await GetFeedAsync(handler, query: "needle");
+        var second = await GetFeedAsync(handler, query: "needle");
+
+        Assert.Equal([1], MessageIds(first));
+        Assert.Equal([1], MessageIds(second));
+        Assert.Equal(first.RecommendationId, second.RecommendationId);
+    }
+
     [Fact]
     public void Missing_converted_message_skips_only_its_group()
     {
@@ -21,6 +84,76 @@ public sealed class GetForYouHandlerTests
 
         var item = Assert.Single(items);
         Assert.Equal(3, Assert.IsType<TFeedItemMessage>(item).Message.Id);
+    }
+
+    private static GetForYouHandler CreateHandler(IMongoDatabase database,
+        Func<IReadOnlyCollection<IMessageReadModel>> loadPosts)
+    {
+        var queries = new Mock<IQueryProcessor>();
+        queries.Setup(query => query.ProcessAsync(It.IsAny<GetFeedMessagesPageQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(loadPosts()));
+        queries.Setup(query => query.ProcessAsync(It.IsAny<GetMessagesQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(loadPosts()));
+        queries.Setup(query => query.ProcessAsync(It.IsAny<GetMessagesByIdListQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(loadPosts()));
+        queries.Setup(query => query.ProcessAsync(It.IsAny<GetChannelByChannelIdListQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<IChannelReadModel>());
+
+        var messageConverter = new Mock<IMessageConverterService>();
+        messageConverter.Setup(converter => converter.ToMessageList(It.IsAny<long>(),
+                It.IsAny<IReadOnlyCollection<IMessageReadModel>>(), It.IsAny<IReadOnlyCollection<IPollReadModel>?>(),
+                It.IsAny<IReadOnlyCollection<IPollAnswerVoterReadModel>?>(), It.IsAny<IReadOnlyCollection<IUserReactionReadModel>?>()))
+            .Returns((long _, IReadOnlyCollection<IMessageReadModel> models, IReadOnlyCollection<IPollReadModel>? _,
+                IReadOnlyCollection<IPollAnswerVoterReadModel>? _, IReadOnlyCollection<IUserReactionReadModel>? _) =>
+                models.Select(model => (IMessage)new TMessage
+                {
+                    Id = model.MessageId,
+                    PeerId = new TPeerChannel { ChannelId = model.OwnerPeerId }
+                }).ToList());
+
+        var chatConverter = new Mock<IChatConverterService>();
+        chatConverter.Setup(converter => converter.GetChannelListAsync(It.IsAny<IRequestWithAccessHashKeyId>(),
+                It.IsAny<List<long>>(), It.IsAny<IReadOnlyCollection<IChannelMemberReadModel>?>()))
+            .ReturnsAsync([]);
+        var sources = new Mock<IFeedSources>();
+        sources.Setup(service => service.ResolveAsync(42, 0, null, true))
+            .ReturnsAsync((new TFeedSettings { FilterIds = [] }, (IReadOnlyCollection<long>)[10]));
+
+        var ids = new Mock<IIdGenerator>();
+        long recommendationId = 100;
+        ids.Setup(generator => generator.NextLongIdAsync(IdType.FeedRecommendationId,
+                It.IsAny<long>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(Interlocked.Increment(ref recommendationId)));
+        var recommendations = new FeedRecommendations(database, ids.Object, queries.Object);
+        return new GetForYouHandler(queries.Object, chatConverter.Object, messageConverter.Object, database,
+            Microsoft.Extensions.Options.Options.Create(new FeedRankingOptions { MinTextLength = 1 }),
+            sources.Object, recommendations);
+    }
+
+    private static async Task<TForYouFeed> GetFeedAsync(GetForYouHandler handler,
+        bool refresh = false, string? query = null)
+    {
+        var response = await handler.HandleAsync(Mock.Of<IRequestInput>(input => input.UserId == 42),
+            new RequestGetForYou { Limit = 2, Refresh = refresh, Query = query });
+        return Assert.IsType<TForYouFeed>(((TRpcResult)response).Result);
+    }
+
+    private static int[] MessageIds(TForYouFeed feed) => feed.Items
+        .OfType<TFeedItemMessage>()
+        .Select(item => Assert.IsType<TMessage>(item.Message).Id)
+        .ToArray();
+
+    private static IMessageReadModel PostModel(int messageId, int textLength)
+    {
+        var post = new Mock<IMessageReadModel>();
+        post.SetupGet(model => model.OwnerPeerId).Returns(10);
+        post.SetupGet(model => model.MessageId).Returns(messageId);
+        post.SetupGet(model => model.Date).Returns((int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 10_000);
+        post.SetupGet(model => model.Message).Returns(new string('x', textLength));
+        post.SetupGet(model => model.Post).Returns(true);
+        post.SetupGet(model => model.ToPeerType).Returns(PeerType.Channel);
+        post.SetupGet(model => model.MessageType).Returns(MessageType.Text);
+        return post.Object;
     }
 
     private static IMessageReadModel Post(long peerId, int messageId)
