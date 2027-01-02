@@ -37,7 +37,7 @@ internal sealed class GetForYouHandler(
         var categories = await FeedInterestCatalog.LoadAsync(mongoDatabase);
         var categoriesById = categories.ToDictionary(category => category.Id);
         var selectedInterests = (await GetSelectedInterestsAsync(input.UserId)).Where(categoriesById.ContainsKey).ToHashSet();
-        var (_, channelIds) = await sources.ResolveAsync(input.UserId, 0, null);
+        var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null);
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
         var recent = obj.Refresh ? null : await recommendations.RecentAsync(input.UserId, scope);
         var items = new List<IFeedItem>(limit);
@@ -54,7 +54,7 @@ internal sealed class GetForYouHandler(
         }
         else
         {
-            var messages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query);
+            var messages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
             var events = await LoadEventsAsync(input.UserId);
             var channelReadModels = await LoadChannelsAsync(channelIds);
             var mediaHashes = await LoadMediaHashesAsync(
@@ -117,7 +117,8 @@ internal sealed class GetForYouHandler(
         return ids.AsBsonArray.Where(value => value.IsNumeric).Select(value => value.ToInt32()).ToHashSet();
     }
 
-    private async Task<List<IMessageReadModel>> LoadMessagesAsync(long userId, IReadOnlyCollection<long> channelIds, string? query)
+    private async Task<List<IMessageReadModel>> LoadMessagesAsync(long userId, IReadOnlyCollection<long> channelIds,
+        string? query, TFeedSettings settings)
     {
         if (channelIds.Count == 0)
         {
@@ -127,8 +128,10 @@ internal sealed class GetForYouHandler(
         var candidateLimit = Math.Clamp(channelIds.Count * 100, 500, 20_000);
         if (string.IsNullOrWhiteSpace(query))
         {
+            var referenceDate = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
             return (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
-                null, null, null, 0, candidateLimit))).ToList();
+                null, null, null, 0, candidateLimit, userId, 0, referenceDate, settingsKey))).ToList();
         }
 
         var messagesQuery = new GetMessagesQuery(

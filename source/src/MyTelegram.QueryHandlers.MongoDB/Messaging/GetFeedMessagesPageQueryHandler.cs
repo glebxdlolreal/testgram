@@ -1,6 +1,9 @@
 using MyTelegram.ReadModel.MongoDB;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Caching.Memory;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 
@@ -8,7 +11,8 @@ namespace MyTelegram.QueryHandlers.MongoDB.Messaging;
 public sealed class GetFeedMessagesPageQueryHandler(
     IQueryOnlyReadModelStore<MessageReadModel> store,
     IOptions<FeedQueryOptions> options,
-    ILogger<GetFeedMessagesPageQueryHandler> logger)
+    ILogger<GetFeedMessagesPageQueryHandler> logger,
+    IMemoryCache cache)
     : IQueryHandler<GetFeedMessagesPageQuery, IReadOnlyCollection<IMessageReadModel>>
 {
     public async Task<IReadOnlyCollection<IMessageReadModel>> ExecuteQueryAsync(
@@ -23,41 +27,56 @@ public sealed class GetFeedMessagesPageQueryHandler(
         var mongoQueries = 0;
         if (channels.Count > 0)
         {
-            var subscribedChannelCount = channels.Count;
-            var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var minDate = now - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
-            Expression<Func<MessageReadModel, bool>> activeFilter = x => channels.Contains(x.OwnerPeerId) && x.Post &&
-                x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date >= minDate && x.Date <= now;
-            mongoQueries++;
-            var activity = await store.GroupByAsync<long, FeedChannelActivity>(activeFilter,
-                message => message.OwnerPeerId,
-                group => new FeedChannelActivity(group.Key, group.Max(message => message.Date)));
-            channels = activity.OrderByDescending(channel => channel.LastPostDate)
-                .ThenByDescending(channel => channel.ChannelId).Take(maxActiveChannels)
-                .Select(channel => channel.ChannelId).ToArray();
-            var activeChannelCount = channels.Count;
-            var minimumActiveChannels = Math.Min(Math.Max(0, options.Value.MinActiveChannels), subscribedChannelCount);
-            var fallbackChannelCount = 0;
-            if (channels.Count < minimumActiveChannels)
+            var referenceDate = query.ReferenceDate != 0 ? query.ReferenceDate :
+                query.Max?.Date ?? query.Offset?.Date ?? (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var settingsKey = query.SettingsKey ?? string.Empty;
+            var settingsHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settingsKey)));
+            var cacheKey = $"feed-channel-snapshot:{query.UserId}:{query.FilterId}:{referenceDate}:{settingsHash}";
+            if (!cache.TryGetValue(cacheKey, out FeedChannelSnapshot? snapshot))
             {
-                Expression<Func<MessageReadModel, bool>> fallbackFilter = x => query.Channels.Contains(x.OwnerPeerId) && x.Post &&
-                    x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage;
+                var subscribedChannelCount = channels.Count;
+                var minDate = referenceDate - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
+                Expression<Func<MessageReadModel, bool>> activeFilter = x => channels.Contains(x.OwnerPeerId) && x.Post &&
+                    x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date >= minDate && x.Date <= referenceDate;
                 mongoQueries++;
-                var fallbackActivity = await store.GroupByAsync<long, FeedChannelActivity>(fallbackFilter,
+                var activity = await store.GroupByAsync<long, FeedChannelActivity>(activeFilter,
                     message => message.OwnerPeerId,
                     group => new FeedChannelActivity(group.Key, group.Max(message => message.Date)));
-                var combined = activity.Concat(fallbackActivity)
-                    .GroupBy(channel => channel.ChannelId)
-                    .Select(group => group.OrderByDescending(channel => channel.LastPostDate).First())
+                var activeChannelCount = activity.Count;
+                var combined = activity
                     .OrderByDescending(channel => channel.LastPostDate)
                     .ThenByDescending(channel => channel.ChannelId)
-                    .Take(maxActiveChannels)
-                    .ToArray();
-                fallbackChannelCount = combined.Length - activeChannelCount;
-                channels = combined.Select(channel => channel.ChannelId).ToArray();
+                    .ToList();
+                var minimumActiveChannels = Math.Min(Math.Max(0, options.Value.MinActiveChannels), subscribedChannelCount);
+                var fallbackChannelCount = 0;
+                if (combined.Count < minimumActiveChannels)
+                {
+                    Expression<Func<MessageReadModel, bool>> fallbackFilter = x => query.Channels.Contains(x.OwnerPeerId) && x.Post &&
+                        x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date <= referenceDate;
+                    mongoQueries++;
+                    var fallbackActivity = await store.GroupByAsync<long, FeedChannelActivity>(fallbackFilter,
+                        message => message.OwnerPeerId,
+                        group => new FeedChannelActivity(group.Key, group.Max(message => message.Date)));
+                    combined = combined.Concat(fallbackActivity)
+                        .GroupBy(channel => channel.ChannelId)
+                        .Select(group => group.OrderByDescending(channel => channel.LastPostDate).First())
+                        .OrderByDescending(channel => channel.LastPostDate)
+                        .ThenByDescending(channel => channel.ChannelId)
+                        .ToList();
+                    fallbackChannelCount = combined.Count - activeChannelCount;
+                }
+
+                var totalChannelCount = combined.Count;
+                var selectedChannels = combined.Take(maxActiveChannels).Select(channel => channel.ChannelId).ToArray();
+                if (totalChannelCount > maxActiveChannels)
+                    logger.LogWarning("Feed active channel set truncated: userId={UserId}, total={TotalChannelCount}, kept={KeptChannelCount}",
+                        query.UserId, totalChannelCount, selectedChannels.Length);
+                logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallback={FallbackChannelCount}",
+                    subscribedChannelCount, activeChannelCount, fallbackChannelCount);
+                snapshot = new FeedChannelSnapshot(selectedChannels);
+                cache.Set(cacheKey, snapshot, TimeSpan.FromSeconds(60));
             }
-            logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallback={FallbackChannelCount}",
-                subscribedChannelCount, activeChannelCount, fallbackChannelCount);
+            channels = snapshot!.Channels;
             query = query with { Channels = channels };
         }
 
@@ -200,4 +219,5 @@ public sealed class GetFeedMessagesPageQueryHandler(
     }
 
     private sealed record FeedChannelActivity(long ChannelId, int LastPostDate);
+    private sealed record FeedChannelSnapshot(IReadOnlyCollection<long> Channels);
 }

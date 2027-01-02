@@ -34,8 +34,11 @@ internal sealed class GetFeedHandler(
         var readPosition = await ReadPositionAsync(input.UserId, obj.FilterId);
         var offset = obj.OffsetToMaxRead ? readPosition : obj.OffsetPosition;
         var limit = obj.Limit is > 0 and <= MaxLimit ? obj.Limit : DefaultLimit;
+        var referenceDate = Cursor(obj.MaxPosition)?.Date ?? offset?.Date ?? (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
         var page = (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
-            Cursor(obj.MaxPosition), Cursor(obj.MinPosition), Cursor(offset), obj.AddOffset, limit))).ToList();
+            Cursor(obj.MaxPosition), Cursor(obj.MinPosition), Cursor(offset), obj.AddOffset, limit,
+            input.UserId, obj.FilterId, referenceDate, settingsKey))).ToList();
         var hash = ComputeFeedHash(page, settings, readPosition, obj);
         if (obj.Hash != 0 && obj.Hash == hash)
         {

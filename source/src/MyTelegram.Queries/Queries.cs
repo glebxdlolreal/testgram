@@ -267,7 +267,8 @@ public record GetMessagesByUserIdQuery(
 public readonly record struct FeedCursor(int Date, long PeerId, int MessageId);
 
 public record GetFeedMessagesPageQuery(IReadOnlyCollection<long> Channels, FeedCursor? Max,
-    FeedCursor? Min, FeedCursor? Offset, int AddOffset, int Limit)
+    FeedCursor? Min, FeedCursor? Offset, int AddOffset, int Limit,
+    long UserId = 0, int FilterId = 0, int ReferenceDate = 0, string? SettingsKey = null)
     : IQuery<IReadOnlyCollection<IMessageReadModel>>;
 
 public record GetMessagesQuery(
