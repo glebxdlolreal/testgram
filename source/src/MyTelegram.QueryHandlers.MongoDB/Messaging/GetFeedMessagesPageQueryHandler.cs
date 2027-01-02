@@ -14,6 +14,9 @@ public sealed class GetFeedMessagesPageQueryHandler(
     public async Task<IReadOnlyCollection<IMessageReadModel>> ExecuteQueryAsync(
         GetFeedMessagesPageQuery query, CancellationToken cancellationToken)
     {
+        if (Math.Abs((long)query.AddOffset) > options.Value.MaxOffsetScan)
+            RpcErrors.RpcErrors400.OffsetInvalid.ThrowRpcError();
+
         var result = new List<IMessageReadModel>(query.Limit);
         var channels = query.Channels;
         var maxActiveChannels = Math.Clamp(options.Value.MaxActiveChannels, 1, 10_000);

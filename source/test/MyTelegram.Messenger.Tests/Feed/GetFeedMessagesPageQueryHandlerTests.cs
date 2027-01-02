@@ -40,7 +40,7 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
-    public async Task Int_min_value_add_offset_stops_at_the_configured_scan_limit()
+    public async Task Huge_negative_offset_is_rejected()
     {
         var posts = Enumerable.Range(1, 40).Select(id => Post(10, id, id)).ToArray();
         var store = new MessageStore(posts);
@@ -52,31 +52,32 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
             }),
             NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
 
-        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
-            [10], null, null, new FeedCursor(1, 10, 1), int.MinValue, 3), CancellationToken.None);
+        var error = await Should.ThrowAsync<RpcException>(() => handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            [10], null, null, new FeedCursor(1, 10, 1), int.MinValue, 3), CancellationToken.None));
 
-        Assert.Equal([10, 9, 8], page.Select(post => post.MessageId));
-        Assert.InRange(store.FindCalls, 1, 5);
+        Assert.Equal(400, error.RpcError.ErrorCode);
+        Assert.Equal("OFFSET_INVALID", error.RpcError.Message);
+        Assert.Equal(0, store.FindCalls);
+        Assert.Equal(0, store.GroupByCalls);
     }
 
     [Fact]
-    public async Task Large_positive_add_offset_is_rebased_at_the_configured_scan_limit()
+    public async Task Offset_within_limit_still_works()
     {
-        var posts = Enumerable.Range(1, 40).Select(id => Post(10, id, id)).ToArray();
+        var posts = Enumerable.Range(1, 10_010).Select(id => Post(10, id, id)).ToArray();
         var store = new MessageStore(posts);
         var handler = new GetFeedMessagesPageQueryHandler(store,
             Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
             {
-                MaxOffsetScan = 10,
                 MaxActiveChannelAgeSeconds = int.MaxValue
             }),
             NullLogger<GetFeedMessagesPageQueryHandler>.Instance);
 
         var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
-            [10], null, null, null, int.MaxValue, 3), CancellationToken.None);
+            [10], null, null, new FeedCursor(1, 10, 1), -9_999, 3), CancellationToken.None);
 
-        Assert.Equal([30, 29, 28], page.Select(post => post.MessageId));
-        Assert.InRange(store.FindCalls, 2, 5);
+        Assert.Equal([9_999, 9_998, 9_997], page.Select(post => post.MessageId));
+        Assert.True(store.FindCalls > 0);
     }
 
     [Fact]
