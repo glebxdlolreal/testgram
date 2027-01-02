@@ -207,9 +207,20 @@ public class MongoDbIndexesCreator(
         var ttlDays = int.TryParse(configuration?["Feed:SponsoredImpressionTtlDays"], out var configuredTtlDays)
             ? Math.Clamp(configuredTtlDays, 1, 3650)
             : 30;
-        await database.GetCollection<BsonDocument>("feed_sponsored_impressions").Indexes.CreateOneAsync(
-            new CreateIndexModel<BsonDocument>(new BsonDocument("issued_at", 1),
-                new CreateIndexOptions { Name = "idx_feed_sponsored_impressions_ttl", ExpireAfter = TimeSpan.FromDays(ttlDays) }));
+        const string ttlIndexName = "idx_feed_sponsored_impressions_ttl";
+        var impressionsCollection = database.GetCollection<BsonDocument>("feed_sponsored_impressions");
+        var ttlIndex = new CreateIndexModel<BsonDocument>(new BsonDocument("issued_at", 1),
+            new CreateIndexOptions { Name = ttlIndexName, ExpireAfter = TimeSpan.FromDays(ttlDays) });
+        try
+        {
+            await impressionsCollection.Indexes.CreateOneAsync(ttlIndex);
+        }
+        catch (MongoCommandException ex) when (ex.Code is 85 or 86)
+        {
+            // TTL options may change between deployments while MongoDB retains the existing index.
+            await impressionsCollection.Indexes.DropOneAsync(ttlIndexName);
+            await impressionsCollection.Indexes.CreateOneAsync(ttlIndex);
+        }
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_user",
             ["bot_user_id"]);
         await CreateRawIndexAsync("bot_profile_widgets", "idx_bot_profile_widgets_bot_chat",

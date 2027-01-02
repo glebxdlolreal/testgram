@@ -223,6 +223,54 @@ public sealed class FeedSponsoredMessagesTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Ttl_index_is_recreated_when_days_change()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IMongoDbContext>(new TestMongoDbContext(mongo.Database));
+        services.AddReadModelMongoDbContext<TestMongoDbContext>();
+        services.AddEventFlow(options =>
+        {
+            options.ConfigureMongoDb(mongo.Client, mongo.Database.DatabaseNamespace.DatabaseName);
+            options.UseMongoDbEventStore();
+            options.UseMongoDbSnapshotStore();
+        });
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Feed:SponsoredImpressionTtlDays"] = "30" }).Build());
+        services.AddSingleton<MongoDbIndexesCreator>();
+
+        using (var provider = services.BuildServiceProvider())
+        {
+            await provider.GetRequiredService<MongoDbIndexesCreator>().CreateAllIndexesAsync();
+        }
+
+        var updatedServices = new ServiceCollection();
+        updatedServices.AddLogging();
+        updatedServices.AddSingleton<IMongoDbContext>(new TestMongoDbContext(mongo.Database));
+        updatedServices.AddReadModelMongoDbContext<TestMongoDbContext>();
+        updatedServices.AddEventFlow(options =>
+        {
+            options.ConfigureMongoDb(mongo.Client, mongo.Database.DatabaseNamespace.DatabaseName);
+            options.UseMongoDbEventStore();
+            options.UseMongoDbSnapshotStore();
+        });
+        updatedServices.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["Feed:SponsoredImpressionTtlDays"] = "2" }).Build());
+        updatedServices.AddSingleton<MongoDbIndexesCreator>();
+
+        using (var provider = updatedServices.BuildServiceProvider())
+        {
+            await provider.GetRequiredService<MongoDbIndexesCreator>().CreateAllIndexesAsync();
+        }
+
+        var indexes = await (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored_impressions")
+            .Indexes.ListAsync()).ToListAsync();
+        Assert.Contains(indexes, index => index["name"] == "idx_feed_sponsored_impressions_ttl" &&
+            index.GetValue("expireAfterSeconds", 0).ToInt32() == 2 * 24 * 60 * 60);
+    }
+
+    [RequiresMongoDbFact]
     public async Task Report_is_recorded_only_for_an_issued_random_id()
     {
         using var mongo = EmbeddedMongoServer.Start();
