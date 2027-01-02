@@ -34,13 +34,13 @@ internal sealed class GetForYouHandler(
 
     protected override async Task<IForYouFeed> HandleCoreAsync(IRequestInput input, RequestGetForYou obj)
     {
+        var servedScope = FeedRecommendations.ServedScope(obj.Query);
         var limit = obj.Limit is > 0 and <= MaxLimit ? obj.Limit : DefaultLimit;
         var categories = await FeedInterestCatalog.LoadAsync(mongoDatabase);
         var categoriesById = categories.ToDictionary(category => category.Id);
         var selectedInterests = (await GetSelectedInterestsAsync(input.UserId)).Where(categoriesById.ContainsKey).ToHashSet();
         var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null, excludeHidden: true);
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
-        var servedScope = FeedRecommendations.ServedScope(obj.Query, channelIds, selectedInterests);
         var searchMode = !string.IsNullOrWhiteSpace(obj.Query);
         var servedState = !searchMode
             ? await recommendations.GetServedStateAsync(input.UserId, servedScope)

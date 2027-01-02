@@ -18,9 +18,9 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
     }
 
-    public static string ServedScope(string? query, IEnumerable<long> channels, IEnumerable<int> interests)
+    public static string ServedScope(string? query)
     {
-        var key = $"{string.Join(',', channels.Order())}:{string.Join(',', interests.Order())}:{query?.Trim()}";
+        var key = string.IsNullOrWhiteSpace(query) ? "feed" : $"search:{query.Trim().ToLowerInvariant()}";
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
     }
 

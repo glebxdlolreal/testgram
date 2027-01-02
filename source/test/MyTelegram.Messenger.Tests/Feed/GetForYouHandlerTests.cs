@@ -28,7 +28,7 @@ public sealed class GetForYouHandlerTests
         var second = await GetFeedAsync(handler);
 
         Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
-        var scope = FeedRecommendations.ServedScope(null, [10], []);
+        var scope = FeedRecommendations.ServedScope(null);
         var served = await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served")
             .Find(Builders<BsonDocument>.Filter.Eq("_id", $"42:{scope}")).SingleAsync();
         Assert.Equal(2, served["served"].AsBsonArray.Count);
@@ -38,6 +38,43 @@ public sealed class GetForYouHandlerTests
             Assert.True(item.AsBsonDocument.Contains("msg_id"));
             Assert.True(item.AsBsonDocument.Contains("date"));
         });
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Served_history_survives_subscription_change()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var channels = new List<long> { 10 };
+        var posts = new[] { PostModel(1, 100), PostModel(2, 100) };
+        var handler = CreateHandler(mongo.Database, () => posts, channels: channels);
+
+        Assert.Equal(2, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+        channels.Add(20);
+        Assert.Equal(1, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+        await AssertServedHistoryAsync(mongo.Database);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Served_history_survives_interest_change()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = new[] { PostModel(1, 100), PostModel(2, 100) };
+        var handler = CreateHandler(mongo.Database, () => posts);
+
+        Assert.Equal(2, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+        await mongo.Database.GetCollection<BsonDocument>("feed_user_interests").InsertOneAsync(
+            new BsonDocument { ["_id"] = "42", ["category_ids"] = new BsonArray { 1 } });
+        var next = await GetFeedAsync(handler);
+        Assert.DoesNotContain(next.Items, item => item is TFeedItemInterestCategories);
+        Assert.Equal([1], MessageIds(next));
+        await AssertServedHistoryAsync(mongo.Database);
+    }
+
+    private static async Task AssertServedHistoryAsync(IMongoDatabase database)
+    {
+        var recommendations = new FeedRecommendations(database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        var history = await recommendations.GetServedAsync(42, FeedRecommendations.ServedScope(null));
+        Assert.True(history.SetEquals([(10L, 1), (10L, 2)]));
     }
 
     [RequiresMongoDbFact]
@@ -81,7 +118,7 @@ public sealed class GetForYouHandlerTests
         var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100,
             onFeedQuery: query => pageOffsets.Add(query.Offset));
         var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
-        var servedScope = FeedRecommendations.ServedScope(null, [10], []);
+        var servedScope = FeedRecommendations.ServedScope(null);
         await recommendations.MarkServedAsync(42, servedScope,
             posts.OrderByDescending(post => post.MessageId).Take(500).ToArray());
 
@@ -102,7 +139,7 @@ public sealed class GetForYouHandlerTests
         var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100,
             onFeedQuery: query => pageOffsets.Add(query.Offset));
         var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
-        var servedScope = FeedRecommendations.ServedScope(null, [10], []);
+        var servedScope = FeedRecommendations.ServedScope(null);
         await recommendations.MarkServedAsync(42, servedScope,
             posts.OrderByDescending(post => post.MessageId).Take(1_500).ToArray());
 
@@ -140,7 +177,7 @@ public sealed class GetForYouHandlerTests
         var posts = Enumerable.Range(1, 1_600).Select(id => PostModel(id, 100)).ToArray();
         var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100);
         var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
-        var servedScope = FeedRecommendations.ServedScope(null, [10], []);
+        var servedScope = FeedRecommendations.ServedScope(null);
         await recommendations.MarkServedAsync(42, servedScope,
             posts.OrderByDescending(post => post.MessageId).Take(1_500).ToArray());
 
@@ -195,7 +232,7 @@ public sealed class GetForYouHandlerTests
 
     private static GetForYouHandler CreateHandler(IMongoDatabase database,
         Func<IReadOnlyCollection<IMessageReadModel>> loadPosts, int maxPostsPerChannel = 2,
-        Action<GetFeedMessagesPageQuery>? onFeedQuery = null)
+        Action<GetFeedMessagesPageQuery>? onFeedQuery = null, IReadOnlyCollection<long>? channels = null)
     {
         var queries = new Mock<IQueryProcessor>();
         queries.Setup(query => query.ProcessAsync(It.IsAny<GetFeedMessagesPageQuery>(), It.IsAny<CancellationToken>()))
@@ -244,7 +281,7 @@ public sealed class GetForYouHandlerTests
             .ReturnsAsync([]);
         var sources = new Mock<IFeedSources>();
         sources.Setup(service => service.ResolveAsync(42, 0, null, true))
-            .ReturnsAsync((new TFeedSettings { FilterIds = [] }, (IReadOnlyCollection<long>)[10]));
+            .ReturnsAsync(() => (new TFeedSettings { FilterIds = [] }, channels ?? [10]));
 
         var ids = new Mock<IIdGenerator>();
         long recommendationId = 100;
