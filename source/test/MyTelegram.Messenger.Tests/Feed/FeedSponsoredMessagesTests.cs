@@ -323,6 +323,11 @@ public sealed class FeedSponsoredMessagesTests
         Assert.Contains(servedIndexes, index => index["name"] == "ttl_feed_for_you_served" &&
             index.GetValue("expireAfterSeconds", 0).ToInt32() == 7 * 24 * 60 * 60 &&
             index["key"].AsBsonDocument.GetValue("updated_at", 0).ToInt32() == 1);
+        var inNewsIndexes = await (await mongo.Database.GetCollection<BsonDocument>("user_channel_news").Indexes.ListAsync())
+            .ToListAsync();
+        Assert.Contains(inNewsIndexes, index => index["name"] == "idx_user_channel_news_user_in_news" &&
+            index["key"].AsBsonDocument.GetValue("user_id", 0).ToInt32() == 1 &&
+            index["key"].AsBsonDocument.GetValue("in_news", 0).ToInt32() == 1);
     }
 
     [RequiresMongoDbFact]

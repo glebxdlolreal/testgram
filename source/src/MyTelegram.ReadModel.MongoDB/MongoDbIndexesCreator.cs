@@ -182,6 +182,8 @@ public class MongoDbIndexesCreator(
 
         await CreateIndexAsync<DialogFilterReadModel>(p => p.OwnerUserId);
         await CreateIndexAsync<DialogFilterSettingsReadModel>(p => p.OwnerUserId);
+        await CreateRawIndexAsync("user_channel_news", "idx_user_channel_news_user_in_news",
+            ["user_id", "in_news"]);
         await CreateRawIndexAsync("user_channel_news", "idx_user_channel_news_user_enabled",
             ["user_id", "in_news", "channel_id"]);
         await CreateRawIndexAsync("feed_events", "idx_feed_events_user_peer_date",
