@@ -220,15 +220,31 @@ public sealed class FeedSponsoredMessagesTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Repeated_request_is_capped_by_cooldown()
+    public async Task Default_cooldown_allows_repeated_request_after_one_minute()
     {
         using var mongo = EmbeddedMongoServer.Start();
-        await InsertCampaignAsync(mongo.Database, "cooldown-campaign", premiumOnly: false);
+        await InsertCampaignAsync(mongo.Database, "no-cooldown-campaign", premiumOnly: false);
         var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         Assert.Single(await store.GetAsync(42, false, false, now, 1));
-        Assert.Empty(await store.GetAsync(42, false, false, now + 1, 1));
+        Assert.Single(await store.GetAsync(42, false, false, now + 60, 1));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Configured_cooldown_suppresses_repeated_request_within_one_minute()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await InsertCampaignAsync(mongo.Database, "cooldown-campaign", premiumOnly: false);
+        var options = Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+        {
+            SponsoredCooldownSeconds = 3_600
+        });
+        var store = new FeedSponsoredStore(mongo.Database, options);
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        Assert.Single(await store.GetAsync(42, false, false, now, 1));
+        Assert.Empty(await store.GetAsync(42, false, false, now + 60, 1));
         Assert.Equal(1L, (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored")
             .Find(Builders<BsonDocument>.Filter.Eq("_id", "cooldown-campaign")).SingleAsync())["impressions"].ToInt64());
     }
