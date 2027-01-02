@@ -42,13 +42,10 @@ internal sealed class GetForYouHandler(
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
         var servedScope = FeedRecommendations.ServedScope(obj.Query, channelIds, selectedInterests);
         var searchMode = !string.IsNullOrWhiteSpace(obj.Query);
-        var served = !searchMode
-            ? await recommendations.GetServedAsync(input.UserId, servedScope)
-            : new HashSet<(long PeerId, int MessageId)>();
-        if (!searchMode && obj.Refresh)
-        {
-            await recommendations.ClearServedAsync(input.UserId, servedScope);
-        }
+        var servedState = !searchMode
+            ? await recommendations.GetServedStateAsync(input.UserId, servedScope)
+            : (Posts: new HashSet<(long PeerId, int MessageId)>(), RefreshCursor: (FeedCursor?)null);
+        var served = servedState.Posts;
 
         var recent = searchMode && !obj.Refresh
             ? await recommendations.RecentAsync(input.UserId, scope)
@@ -68,11 +65,13 @@ internal sealed class GetForYouHandler(
         }
         else
         {
-            candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
+            var candidateLimit = CandidateLimit(channelIds.Count);
+            candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings,
+                offset: obj.Refresh && !searchMode ? servedState.RefreshCursor : null);
+            var candidatePoolExhausted = candidateMessages.Count < candidateLimit;
             var messageLimit = limit - items.Count;
             if (!searchMode && messageLimit > 0)
             {
-                var candidateLimit = CandidateLimit(channelIds.Count);
                 var knownCandidates = candidateMessages
                     .Select(message => (message.OwnerPeerId, message.MessageId)).ToHashSet();
                 for (var extraPage = 0; extraPage < 2; extraPage++)
@@ -86,6 +85,7 @@ internal sealed class GetForYouHandler(
                     var last = candidateMessages[^1];
                     var more = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings,
                         new FeedCursor(last.Date, last.OwnerPeerId, last.MessageId));
+                    candidatePoolExhausted = more.Count < candidateLimit;
                     var additions = more.Where(message => knownCandidates.Add((message.OwnerPeerId, message.MessageId)))
                         .ToList();
                     if (additions.Count == 0)
@@ -126,6 +126,29 @@ internal sealed class GetForYouHandler(
                     .Select(message => new ScoredMessage(message,
                         Score(message, selectedInterests, categoriesById, events, channelReadModels, freshFallback: true))));
                 selectedMessages = SelectPage();
+            }
+
+            if (selectedMessages.Count == 0 && obj.Refresh && !searchMode && candidatePoolExhausted)
+            {
+                await recommendations.ClearServedAsync(input.UserId, servedScope);
+                served.Clear();
+                candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
+                messages = candidateMessages;
+                eligible = messages
+                    .Where(message => PassesHardFilters(message, allowFreshPosts: false))
+                    .Select(message => new ScoredMessage(message,
+                        Score(message, selectedInterests, categoriesById, events, channelReadModels)))
+                    .ToList();
+                selectedMessages = SelectPage();
+                if (selectedMessages.Count < messageLimit)
+                {
+                    eligible.AddRange(messages
+                        .Where(message => IsFreshFallback(message) && PassesHardFilters(message, allowFreshPosts: true))
+                        .Select(message => new ScoredMessage(message,
+                            Score(message, selectedInterests, categoriesById, events, channelReadModels,
+                                freshFallback: true))));
+                    selectedMessages = SelectPage();
+                }
             }
         }
 

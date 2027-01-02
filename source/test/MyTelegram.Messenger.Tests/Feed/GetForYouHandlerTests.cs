@@ -114,18 +114,52 @@ public sealed class GetForYouHandlerTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Refresh_rebuilds_from_new_candidates_without_repeating_previous_batch()
+    public async Task Refresh_advances_until_pool_is_exhausted_then_starts_again()
     {
         using var mongo = EmbeddedMongoServer.Start();
-        var previous = PostModel(1, 500);
-        var refreshed = PostModel(2, 100);
-        var handler = CreateHandler(mongo.Database, () => [previous, refreshed]);
+        var posts = new[] { PostModel(1, 100), PostModel(2, 100), PostModel(3, 100) };
+        var handler = CreateHandler(mongo.Database, () => posts);
 
-        var first = await GetFeedAsync(handler);
+        var first = await GetFeedAsync(handler, refresh: true);
         var second = await GetFeedAsync(handler, refresh: true);
+        var third = await GetFeedAsync(handler, refresh: true);
+        var restarted = await GetFeedAsync(handler, refresh: true);
 
         Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
+        Assert.Empty(MessageIds(second).Intersect(MessageIds(third)));
+        Assert.Equal([3], MessageIds(first));
         Assert.Equal([2], MessageIds(second));
+        Assert.Equal([1], MessageIds(third));
+        Assert.Equal(MessageIds(first), MessageIds(restarted));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Refresh_advances_beyond_the_candidate_refill_window()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = Enumerable.Range(1, 1_600).Select(id => PostModel(id, 100)).ToArray();
+        var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100);
+        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        var servedScope = FeedRecommendations.ServedScope(null, [10], []);
+        await recommendations.MarkServedAsync(42, servedScope,
+            posts.OrderByDescending(post => post.MessageId).Take(1_500).ToArray());
+
+        var feed = await GetFeedAsync(handler, refresh: true);
+
+        Assert.Equal([100], MessageIds(feed));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Served_refresh_cursor_keeps_the_oldest_shown_post()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        await recommendations.MarkServedAsync(42, "cursor", [PostModel(30, 10, date: 300), PostModel(20, 10, date: 200)]);
+        await recommendations.MarkServedAsync(42, "cursor", [PostModel(40, 10, date: 400)]);
+
+        var state = await recommendations.GetServedStateAsync(42, "cursor");
+
+        Assert.Equal(new FeedCursor(200, 10, 20), state.RefreshCursor);
     }
 
     [RequiresMongoDbFact]
@@ -182,7 +216,8 @@ public sealed class GetForYouHandlerTests
                         .ThenByDescending(message => message.MessageId);
                 }
 
-                return Task.FromResult<IReadOnlyCollection<IMessageReadModel>>(ordered.Take(request.Limit).ToArray());
+                return Task.FromResult<IReadOnlyCollection<IMessageReadModel>>(
+                    ordered.Skip(Math.Max(0, request.AddOffset)).Take(request.Limit).ToArray());
             });
         queries.Setup(query => query.ProcessAsync(It.IsAny<GetMessagesQuery>(), It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(loadPosts()));
