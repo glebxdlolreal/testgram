@@ -417,6 +417,29 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
+    public async Task Bucket_rollover_recomputes_snapshot()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var bucket = 600;
+        var firstBucket = now - now % bucket;
+        var store = new MessageStore([Post(10, 1, now - 10)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MinActiveChannels = 0,
+                AnchorBucketSeconds = bucket
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, new FeedChannelSnapshotCache());
+        var query = new GetFeedMessagesPageQuery([10], null, null, null, 0, 1,
+            UserId: 55, SettingsKey: "rollover");
+
+        await handler.ExecuteQueryAsync(query with { AnchorOverrideSeconds = firstBucket }, CancellationToken.None);
+        await handler.ExecuteQueryAsync(query with { AnchorOverrideSeconds = firstBucket + bucket }, CancellationToken.None);
+
+        store.GroupByCalls.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task Over_limit_is_logged_once()
     {
         var reference = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
