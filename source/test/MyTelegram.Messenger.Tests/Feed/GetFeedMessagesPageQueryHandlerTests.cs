@@ -345,6 +345,52 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
+    public async Task Unsubscribed_channel_is_dropped_within_bucket()
+    {
+        const int anchor = 1_800_000_000;
+        var store = new MessageStore([Post(10, 2, anchor), Post(20, 1, anchor - 1), Post(10, 1, anchor - 2)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 0 }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+        var query = new GetFeedMessagesPageQuery([10, 20], null, null, null, 0, 1,
+            UserId: 55, AnchorOverrideSeconds: anchor);
+
+        var first = await handler.ExecuteQueryAsync(query, CancellationToken.None);
+        var second = await handler.ExecuteQueryAsync(query with { Channels = [10] }, CancellationToken.None);
+
+        first.Single().MessageId.ShouldBe(2);
+        second.Select(post => post.OwnerPeerId).ShouldBe([10L]);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Newly_subscribed_channel_posts_appear_on_next_page()
+    {
+        const int anchor = 1_800_000_000;
+        var store = new MessageStore([Post(10, 1, anchor), Post(20, 1, anchor - 1)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MinActiveChannels = 0,
+                MaxActiveChannels = 10
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+        var query = new GetFeedMessagesPageQuery([10], null, null, null, 0, 1,
+            UserId: 55, AnchorOverrideSeconds: anchor);
+
+        var first = await handler.ExecuteQueryAsync(query, CancellationToken.None);
+        var second = await handler.ExecuteQueryAsync(query with
+        {
+            Channels = [10, 20],
+            Offset = new FeedCursor(anchor, 10, 1),
+            AnchorOverrideSeconds = anchor + 600
+        }, CancellationToken.None);
+
+        first.Single().OwnerPeerId.ShouldBe(10L);
+        second.Select(post => post.OwnerPeerId).ShouldBe([20L]);
+    }
+
+    [Fact]
     public async Task Expired_snapshot_is_recomputed()
     {
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();

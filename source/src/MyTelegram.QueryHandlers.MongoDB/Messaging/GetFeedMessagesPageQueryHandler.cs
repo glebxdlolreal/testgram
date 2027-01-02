@@ -87,6 +87,16 @@ public sealed class GetFeedMessagesPageQueryHandler(
                 });
             }
             channels = snapshot!.Channels;
+            if (channels.Count > 0)
+            {
+                var current = new HashSet<long>(query.Channels);
+                channels = channels.Where(current.Contains).ToList();
+                if (channels.Count == 0)
+                {
+                    logger.LogDebug("Feed channel snapshot is empty after membership filter: cached={CachedCount}", snapshot.Channels.Count);
+                    return result;
+                }
+            }
             query = query with { Channels = channels };
         }
 
