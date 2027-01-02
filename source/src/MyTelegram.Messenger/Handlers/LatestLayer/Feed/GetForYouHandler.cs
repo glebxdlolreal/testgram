@@ -5,6 +5,7 @@ using MyTelegram.Messenger.Converters.ConverterServices;
 using MyTelegram.Messenger.Services.FeedRanking;
 using MyTelegram.Messenger.Services.Feed;
 using MyTelegram.Messenger.Services.FeedCatalog;
+using MyTelegram.Queries;
 using MyTelegram.Schema;
 using MyTelegram.Schema.Feed;
 using System.Text.RegularExpressions;
@@ -68,6 +69,34 @@ internal sealed class GetForYouHandler(
         else
         {
             candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
+            var messageLimit = limit - items.Count;
+            if (!searchMode && messageLimit > 0)
+            {
+                var candidateLimit = CandidateLimit(channelIds.Count);
+                var knownCandidates = candidateMessages
+                    .Select(message => (message.OwnerPeerId, message.MessageId)).ToHashSet();
+                for (var extraPage = 0; extraPage < 2; extraPage++)
+                {
+                    var unservedCount = candidateMessages.Count(message =>
+                        !served.Contains((message.OwnerPeerId, message.MessageId)));
+                    if (unservedCount >= messageLimit || candidateMessages.Count < candidateLimit ||
+                        candidateMessages.Count == 0)
+                        break;
+
+                    var last = candidateMessages[^1];
+                    var more = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings,
+                        new FeedCursor(last.Date, last.OwnerPeerId, last.MessageId));
+                    var additions = more.Where(message => knownCandidates.Add((message.OwnerPeerId, message.MessageId)))
+                        .ToList();
+                    if (additions.Count == 0)
+                        break;
+
+                    candidateMessages.AddRange(additions);
+                    if (more.Count < candidateLimit)
+                        break;
+                }
+            }
+
             var messages = searchMode
                 ? candidateMessages
                 : candidateMessages.Where(message => !served.Contains((message.OwnerPeerId, message.MessageId))).ToList();
@@ -75,7 +104,6 @@ internal sealed class GetForYouHandler(
             var channelReadModels = await LoadChannelsAsync(channelIds);
             var mediaHashes = await LoadMediaHashesAsync(
                 mongoDatabase.GetCollection<DocumentReadModel>("eventflow-documentreadmodel"), messages);
-            var messageLimit = limit - items.Count;
             var eligible = messages
                 .Where(message => PassesHardFilters(message, allowFreshPosts: false))
                 .Select(message => new ScoredMessage(message, Score(message, selectedInterests, categoriesById, events, channelReadModels)))
@@ -143,19 +171,19 @@ internal sealed class GetForYouHandler(
     }
 
     private async Task<List<IMessageReadModel>> LoadMessagesAsync(long userId, IReadOnlyCollection<long> channelIds,
-        string? query, TFeedSettings settings)
+        string? query, TFeedSettings settings, FeedCursor? offset = null)
     {
         if (channelIds.Count == 0)
         {
             return [];
         }
 
-        var candidateLimit = Math.Clamp(channelIds.Count * 100, 500, 20_000);
+        var candidateLimit = CandidateLimit(channelIds.Count);
         if (string.IsNullOrWhiteSpace(query))
         {
             var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
             return (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
-                null, null, null, 0, candidateLimit, userId, 0, settingsKey))).ToList();
+                null, null, offset, 0, candidateLimit, userId, 0, settingsKey))).ToList();
         }
 
         var messagesQuery = new GetMessagesQuery(
@@ -168,6 +196,8 @@ internal sealed class GetForYouHandler(
         var result = await queryProcessor.ProcessAsync(messagesQuery);
         return result.Where(message => message.Post && message.OwnerPeerId > 0).ToList();
     }
+
+    private static int CandidateLimit(int channelCount) => Math.Clamp(channelCount * 100, 500, 20_000);
 
     private async Task<IReadOnlyDictionary<long, IChannelReadModel>> LoadChannelsAsync(IReadOnlyCollection<long> channelIds)
     {

@@ -73,6 +73,47 @@ public sealed class GetForYouHandlerTests
     }
 
     [RequiresMongoDbFact]
+    public async Task Exhausted_candidate_page_loads_older_unserved_posts()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = Enumerable.Range(1, 600).Select(id => PostModel(id, 10)).ToArray();
+        var pageOffsets = new List<FeedCursor?>();
+        var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100,
+            onFeedQuery: query => pageOffsets.Add(query.Offset));
+        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        var servedScope = FeedRecommendations.ServedScope(null, [10], []);
+        await recommendations.MarkServedAsync(42, servedScope,
+            posts.OrderByDescending(post => post.MessageId).Take(500).ToArray());
+
+        var feed = await GetFeedAsync(handler, limit: 21);
+
+        Assert.Equal(20, MessageIds(feed).Length);
+        Assert.Equal(2, pageOffsets.Count);
+        Assert.Null(pageOffsets[0]);
+        Assert.NotNull(pageOffsets[1]);
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Candidate_refill_stops_after_two_additional_pages()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var posts = Enumerable.Range(1, 1_600).Select(id => PostModel(id, 10)).ToArray();
+        var pageOffsets = new List<FeedCursor?>();
+        var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100,
+            onFeedQuery: query => pageOffsets.Add(query.Offset));
+        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
+        var servedScope = FeedRecommendations.ServedScope(null, [10], []);
+        await recommendations.MarkServedAsync(42, servedScope,
+            posts.OrderByDescending(post => post.MessageId).Take(1_500).ToArray());
+
+        var feed = await GetFeedAsync(handler, limit: 21);
+
+        Assert.Empty(MessageIds(feed));
+        Assert.Equal(3, pageOffsets.Count);
+        Assert.All(pageOffsets.Skip(1), offset => Assert.NotNull(offset));
+    }
+
+    [RequiresMongoDbFact]
     public async Task Refresh_rebuilds_from_new_candidates_without_repeating_previous_batch()
     {
         using var mongo = EmbeddedMongoServer.Start();
@@ -119,11 +160,30 @@ public sealed class GetForYouHandlerTests
     }
 
     private static GetForYouHandler CreateHandler(IMongoDatabase database,
-        Func<IReadOnlyCollection<IMessageReadModel>> loadPosts)
+        Func<IReadOnlyCollection<IMessageReadModel>> loadPosts, int maxPostsPerChannel = 2,
+        Action<GetFeedMessagesPageQuery>? onFeedQuery = null)
     {
         var queries = new Mock<IQueryProcessor>();
         queries.Setup(query => query.ProcessAsync(It.IsAny<GetFeedMessagesPageQuery>(), It.IsAny<CancellationToken>()))
-            .Returns(() => Task.FromResult(loadPosts()));
+            .Returns((GetFeedMessagesPageQuery request, CancellationToken _) =>
+            {
+                onFeedQuery?.Invoke(request);
+                IEnumerable<IMessageReadModel> ordered = loadPosts()
+                    .OrderByDescending(message => message.Date)
+                    .ThenByDescending(message => message.OwnerPeerId)
+                    .ThenByDescending(message => message.MessageId);
+                if (request.Offset is { } offset)
+                {
+                    ordered = ordered.Where(message => message.Date < offset.Date ||
+                        message.Date == offset.Date && (message.OwnerPeerId < offset.PeerId ||
+                            message.OwnerPeerId == offset.PeerId && message.MessageId < offset.MessageId))
+                        .OrderByDescending(message => message.Date)
+                        .ThenByDescending(message => message.OwnerPeerId)
+                        .ThenByDescending(message => message.MessageId);
+                }
+
+                return Task.FromResult<IReadOnlyCollection<IMessageReadModel>>(ordered.Take(request.Limit).ToArray());
+            });
         queries.Setup(query => query.ProcessAsync(It.IsAny<GetMessagesQuery>(), It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(loadPosts()));
         queries.Setup(query => query.ProcessAsync(It.IsAny<GetMessagesByIdListQuery>(), It.IsAny<CancellationToken>()))
@@ -158,7 +218,11 @@ public sealed class GetForYouHandlerTests
             .Returns(() => Task.FromResult(Interlocked.Increment(ref recommendationId)));
         var recommendations = new FeedRecommendations(database, ids.Object, queries.Object);
         return new GetForYouHandler(queries.Object, chatConverter.Object, messageConverter.Object, database,
-            Microsoft.Extensions.Options.Options.Create(new FeedRankingOptions { MinTextLength = 1 }),
+            Microsoft.Extensions.Options.Options.Create(new FeedRankingOptions
+            {
+                MinTextLength = 1,
+                MaxPostsPerChannelPerPage = maxPostsPerChannel
+            }),
             sources.Object, recommendations);
     }
 
