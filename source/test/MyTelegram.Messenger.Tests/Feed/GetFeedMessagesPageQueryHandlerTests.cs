@@ -126,17 +126,34 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     {
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var anchor = now - now % 600;
-        var posts = Enumerable.Range(1, 30).Select(id => Post(id, 1, anchor - id)).ToArray();
+        var posts = Enumerable.Range(1, 5).Select(id => Post(id, 1, anchor - id)).ToArray();
         var store = new MessageStore(posts);
         var handler = new GetFeedMessagesPageQueryHandler(store,
-            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 20 }),
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions()),
             NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
 
         await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
-            Enumerable.Range(1, 30).Select(id => (long)id).ToArray(), null, null, null, 0, 1),
+            Enumerable.Range(1, 100).Select(id => (long)id).ToArray(), null, null, null, 0, 1),
             CancellationToken.None);
 
-        Assert.Equal(1, store.GroupByCalls);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Fallback_uses_minimum_three_by_default()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var anchor = now - now % 600;
+        var store = new MessageStore([Post(10, 1, anchor - 1), Post(20, 1, anchor - 2)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions()),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+
+        await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            Enumerable.Range(1, 100).Select(id => (long)id).ToArray(), null, null, null, 0, 1),
+            CancellationToken.None);
+
+        store.GroupByCalls.ShouldBe(2);
     }
 
     [Fact]

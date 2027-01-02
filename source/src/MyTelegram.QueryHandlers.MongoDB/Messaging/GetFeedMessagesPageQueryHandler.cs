@@ -75,7 +75,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
                 if (totalChannelCount > maxActiveChannels)
                     logger.LogWarning("Feed active channel set truncated: userId={UserId}, total={TotalChannelCount}, kept={KeptChannelCount}",
                         query.UserId, totalChannelCount, selectedChannels.Length);
-                logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallback={FallbackChannelCount}",
+                logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallbackChannels={FallbackChannels}",
                     subscribedChannelCount, activeChannelCount, fallbackChannelCount);
                 snapshot = new FeedChannelSnapshot(selectedChannels);
                 cache.Set(cacheKey, snapshot, TimeSpan.FromSeconds(bucket));
