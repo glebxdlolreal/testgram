@@ -220,15 +220,47 @@ public sealed class FeedSponsoredMessagesTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Default_cooldown_allows_repeated_request_after_one_minute()
+    public async Task Campaigns_rotate_then_start_a_new_cycle()
     {
         using var mongo = EmbeddedMongoServer.Start();
-        await InsertCampaignAsync(mongo.Database, "no-cooldown-campaign", premiumOnly: false);
-        var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
+        await InsertCampaignAsync(mongo.Database, "campaign-1", premiumOnly: false, title: "Campaign 1");
+        await InsertCampaignAsync(mongo.Database, "campaign-2", premiumOnly: false, title: "Campaign 2");
+        await InsertCampaignAsync(mongo.Database, "campaign-3", premiumOnly: false, title: "Campaign 3");
+        var store = new FeedSponsoredStore(mongo.Database,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { SponsoredMaxPerHour = 10 }));
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var first = Assert.IsType<TSponsoredMessage>(Assert.Single(await store.GetAsync(42, false, false, now, 1)));
+        var second = Assert.IsType<TSponsoredMessage>(Assert.Single(await store.GetAsync(42, false, false, now, 1)));
+        await store.GetAsync(42, false, false, now, 1);
+        var nextCycle = Assert.IsType<TSponsoredMessage>(Assert.Single(await store.GetAsync(42, false, false, now, 1)));
+
+        Assert.Equal("Campaign 3", first.Title);
+        Assert.Equal("Campaign 2", second.Title);
+        Assert.Equal(first.Title, nextCycle.Title);
+        Assert.Equal(2L, (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored_cycles")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", "42:0:0")).SingleAsync())["cycle_id"].ToInt64());
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Single_campaign_is_suppressed_until_the_hourly_cap()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        await InsertCampaignAsync(mongo.Database, "single-cycle-campaign", premiumOnly: false);
+        var options = Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+        {
+            SponsoredCooldownSeconds = 3_600,
+            SponsoredMaxPerHour = 3
+        });
+        var store = new FeedSponsoredStore(mongo.Database, options);
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         Assert.Single(await store.GetAsync(42, false, false, now, 1));
-        Assert.Single(await store.GetAsync(42, false, false, now + 60, 1));
+        Assert.Empty(await store.GetAsync(42, false, false, now + 60, 1));
+        Assert.Empty(await store.GetAsync(42, false, false, now + 120, 1));
+        Assert.Empty(await store.GetAsync(42, false, false, now + 180, 1));
+        Assert.Equal(1L, (await mongo.Database.GetCollection<BsonDocument>("feed_sponsored")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", "single-cycle-campaign")).SingleAsync())["impressions"].ToInt64());
     }
 
     [RequiresMongoDbFact]
@@ -437,7 +469,7 @@ public sealed class FeedSponsoredMessagesTests
     private static IOptions<FeedQueryOptions> FeedOptions() =>
         Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions());
 
-    private static Task InsertCampaignAsync(IMongoDatabase database, string id, bool premiumOnly) =>
+    private static Task InsertCampaignAsync(IMongoDatabase database, string id, bool premiumOnly, string title = "Campaign") =>
         database.GetCollection<BsonDocument>("feed_sponsored").InsertOneAsync(new BsonDocument
         {
             ["_id"] = id,
@@ -445,7 +477,7 @@ public sealed class FeedSponsoredMessagesTests
             ["for_you"] = false,
             ["premium_only"] = premiumOnly,
             ["url"] = "https://example.org/promo",
-            ["title"] = "Campaign",
+            ["title"] = title,
             ["text"] = "Sponsored",
             ["button_text"] = "Open",
             ["impressions_limit"] = 10L
