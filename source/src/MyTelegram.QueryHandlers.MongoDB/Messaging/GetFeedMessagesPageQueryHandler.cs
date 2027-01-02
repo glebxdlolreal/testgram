@@ -32,7 +32,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
             // The lower bound is fixed to the bucket for determinism across nodes and pages; the upper bound is
             // the bucket end so fresh posts make their channel active. Future posts are absent from the database,
             // so bucketEnd is safe.
-            var bucketStart = query.ReferenceDate != 0 ? query.ReferenceDate : now - now % bucket;
+            var bucketStart = query.AnchorOverrideSeconds != 0 ? query.AnchorOverrideSeconds : now - now % bucket;
             var bucketEnd = bucketStart + bucket;
             var settingsKey = query.SettingsKey ?? string.Empty;
             var settingsHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settingsKey)));

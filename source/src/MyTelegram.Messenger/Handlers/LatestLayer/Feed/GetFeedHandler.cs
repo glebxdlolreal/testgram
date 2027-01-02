@@ -37,7 +37,7 @@ internal sealed class GetFeedHandler(
         var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
         var page = (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
             Cursor(obj.MaxPosition), Cursor(obj.MinPosition), Cursor(offset), obj.AddOffset, limit,
-            input.UserId, obj.FilterId, 0, settingsKey))).ToList();
+            input.UserId, obj.FilterId, settingsKey))).ToList();
         var hash = ComputeFeedHash(page, settings, readPosition, obj);
         if (obj.Hash != 0 && obj.Hash == hash)
         {

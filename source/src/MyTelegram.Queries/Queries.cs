@@ -266,9 +266,10 @@ public record GetMessagesByUserIdQuery(
 
 public readonly record struct FeedCursor(int Date, long PeerId, int MessageId);
 
+/// <param name="AnchorOverrideSeconds">Only for tests. Production must pass 0 so the anchor is computed from the bucket; otherwise the channel set can drift between pages.</param>
 public record GetFeedMessagesPageQuery(IReadOnlyCollection<long> Channels, FeedCursor? Max,
     FeedCursor? Min, FeedCursor? Offset, int AddOffset, int Limit,
-    long UserId = 0, int FilterId = 0, int ReferenceDate = 0, string? SettingsKey = null)
+    long UserId = 0, int FilterId = 0, string? SettingsKey = null, int AnchorOverrideSeconds = 0)
     : IQuery<IReadOnlyCollection<IMessageReadModel>>;
 
 public record GetMessagesQuery(

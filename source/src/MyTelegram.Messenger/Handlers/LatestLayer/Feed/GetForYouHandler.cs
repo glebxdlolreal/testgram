@@ -130,7 +130,7 @@ internal sealed class GetForYouHandler(
         {
             var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
             return (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
-                null, null, null, 0, candidateLimit, userId, 0, 0, settingsKey))).ToList();
+                null, null, null, 0, candidateLimit, userId, 0, settingsKey))).ToList();
         }
 
         var messagesQuery = new GetMessagesQuery(
