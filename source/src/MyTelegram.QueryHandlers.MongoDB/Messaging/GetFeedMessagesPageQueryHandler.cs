@@ -18,7 +18,8 @@ public sealed class GetFeedMessagesPageQueryHandler(
     public async Task<IReadOnlyCollection<IMessageReadModel>> ExecuteQueryAsync(
         GetFeedMessagesPageQuery query, CancellationToken cancellationToken)
     {
-        if (Math.Abs((long)query.AddOffset) > options.Value.MaxOffsetScan)
+        var maxOffsetScan = Math.Clamp(options.Value.MaxOffsetScan, 1, 100_000);
+        if (Math.Abs((long)query.AddOffset) > maxOffsetScan)
             RpcErrors.RpcErrors400.OffsetInvalid.ThrowRpcError();
 
         var result = new List<IMessageReadModel>(query.Limit);
@@ -85,7 +86,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
             query = query with { Channels = channels };
         }
 
-        var maxScan = Math.Clamp(options.Value.MaxOffsetScan, 1, 100_000);
+        var maxScan = maxOffsetScan;
         if (query.Offset != null && query.AddOffset < 0)
         {
             // add_offset is applied to the inclusive offset position, so -1 starts at the

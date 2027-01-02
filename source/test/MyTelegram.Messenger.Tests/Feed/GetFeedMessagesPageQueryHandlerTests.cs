@@ -83,6 +83,26 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
+    public async Task Zero_max_offset_scan_still_allows_small_offsets()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var store = new MessageStore([Post(10, 1, now), Post(10, 2, now - 1)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MaxOffsetScan = 0,
+                MaxActiveChannelAgeSeconds = int.MaxValue,
+                MinActiveChannels = 0
+            }), NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery(
+            [10], null, null, null, 1, 1), CancellationToken.None);
+
+        page.Select(post => post.MessageId).ShouldBe([2]);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task Two_thousand_channels_are_limited_to_the_most_recent_active_channels()
     {
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
