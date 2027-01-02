@@ -203,6 +203,8 @@ public record GetJoinedChannelIdListQuery(
 
 public record GetAllJoinedChannelIdListQuery(long SelfUserId, bool ActiveOnly = false) : IQuery<IReadOnlyCollection<long>>;
 
+public record GetInNewsChannelIdListQuery(long UserId, string CollectionName) : IQuery<IReadOnlyCollection<long>>;
+
 public record GetKickedChannelMembersQuery(
     long ChannelId,
     int Offset,

@@ -31,7 +31,8 @@ internal sealed class FeedSources(IQueryProcessor queries, IFeedSettingsStore st
             });
 
         var joined = await queries.ProcessAsync(new GetAllJoinedChannelIdListQuery(userId, ActiveOnly: true));
-        var ids = joined.Where(id => id > 0).ToHashSet();
+        var joinedIds = joined.Where(id => id > 0).ToHashSet();
+        var ids = joinedIds.ToHashSet();
         if (excludeHidden)
             ids.ExceptWith(await hidden.GetHiddenIdsAsync(userId));
         async Task<IEnumerable<long>> Folder(int id)
@@ -50,6 +51,12 @@ internal sealed class FeedSources(IQueryProcessor queries, IFeedSettingsStore st
             ids.IntersectWith(selected);
         }
         if (settings.ExcludeArchive) ids.ExceptWith(await Folder(1));
+        if (joinedIds.Count > 0)
+        {
+            var inNews = await queries.ProcessAsync(new GetInNewsChannelIdListQuery(
+                userId, MyTelegram.Messenger.Handlers.LatestLayer.Channels.EditChannelNewsHandler.CollectionName));
+            ids.UnionWith(inNews.Where(joinedIds.Contains));
+        }
         return (settings, ids);
     }
 }
