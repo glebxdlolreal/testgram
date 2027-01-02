@@ -360,9 +360,11 @@ public sealed class FeedSponsoredMessagesTests
             index["key"].AsBsonDocument.GetValue("updated_at", 0).ToInt32() == 1);
         var inNewsIndexes = await (await mongo.Database.GetCollection<BsonDocument>("user_channel_news").Indexes.ListAsync())
             .ToListAsync();
-        Assert.Contains(inNewsIndexes, index => index["name"] == "idx_user_channel_news_user_in_news" &&
-            index["key"].AsBsonDocument.GetValue("user_id", 0).ToInt32() == 1 &&
-            index["key"].AsBsonDocument.GetValue("in_news", 0).ToInt32() == 1);
+        Assert.DoesNotContain(inNewsIndexes, index => index["name"] == "idx_user_channel_news_user_in_news");
+        var userEnabledIndex = Assert.Single(inNewsIndexes.Where(index =>
+            index["name"] == "idx_user_channel_news_user_enabled"));
+        Assert.Equal(new[] { "user_id", "in_news", "channel_id" },
+            userEnabledIndex["key"].AsBsonDocument.Names.ToArray());
     }
 
     [RequiresMongoDbFact]
