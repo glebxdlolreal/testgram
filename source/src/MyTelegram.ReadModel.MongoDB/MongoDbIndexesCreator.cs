@@ -195,9 +195,18 @@ public class MongoDbIndexesCreator(
         await database.GetCollection<BsonDocument>("feed_recommendations").Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(new BsonDocument("expires_at", 1),
                 new CreateIndexOptions { Name = "ttl_feed_recommendations", ExpireAfter = TimeSpan.Zero }));
-        await database.GetCollection<BsonDocument>("feed_for_you_served").Indexes.CreateOneAsync(
-            new CreateIndexModel<BsonDocument>(new BsonDocument("updated_at", 1),
-                new CreateIndexOptions { Name = "ttl_feed_for_you_served", ExpireAfter = TimeSpan.FromDays(7) }));
+        var servedCollection = database.GetCollection<BsonDocument>("feed_for_you_served");
+        var servedTtlIndex = new CreateIndexModel<BsonDocument>(new BsonDocument("updated_at", 1),
+            new CreateIndexOptions { Name = "ttl_feed_for_you_served", ExpireAfter = TimeSpan.FromDays(30) });
+        try
+        {
+            await servedCollection.Indexes.CreateOneAsync(servedTtlIndex);
+        }
+        catch (MongoCommandException ex) when (ex.Code is 85 or 86)
+        {
+            await servedCollection.Indexes.DropOneAsync("ttl_feed_for_you_served");
+            await servedCollection.Indexes.CreateOneAsync(servedTtlIndex);
+        }
         await database.GetCollection<BsonDocument>("widget_data_change_windows").Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(new BsonDocument("expires_at", 1),
                 new CreateIndexOptions { Name = "ttl_widget_data_change_windows", ExpireAfter = TimeSpan.Zero }));

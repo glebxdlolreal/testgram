@@ -101,6 +101,7 @@ internal sealed class GetForYouHandler(
 
             if (!searchMode && messageLimit > 0 && messages.Count == 0 && served.Count > 0)
             {
+                logger.LogDebug("For You served cycle reset: posts={ServedCount}", served.Count);
                 await recommendations.ClearServedAsync(input.UserId, servedScope, onNextRequest: !obj.Refresh);
                 if (obj.Refresh)
                     messages = candidateMessages.Where(message => PassesHardFilters(message)).ToList();

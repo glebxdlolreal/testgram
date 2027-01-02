@@ -326,6 +326,9 @@ public sealed class FeedSponsoredMessagesTests
     public async Task Ttl_index_exists()
     {
         using var mongo = EmbeddedMongoServer.Start();
+        await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument("updated_at", 1),
+                new CreateIndexOptions { Name = "ttl_feed_for_you_served", ExpireAfter = TimeSpan.FromDays(7) }));
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<IMongoDbContext>(new TestMongoDbContext(mongo.Database));
@@ -353,7 +356,7 @@ public sealed class FeedSponsoredMessagesTests
         var servedIndexes = await (await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served").Indexes.ListAsync())
             .ToListAsync();
         Assert.Contains(servedIndexes, index => index["name"] == "ttl_feed_for_you_served" &&
-            index.GetValue("expireAfterSeconds", 0).ToInt32() == 7 * 24 * 60 * 60 &&
+            index.GetValue("expireAfterSeconds", 0).ToInt32() == 30 * 24 * 60 * 60 &&
             index["key"].AsBsonDocument.GetValue("updated_at", 0).ToInt32() == 1);
         var inNewsIndexes = await (await mongo.Database.GetCollection<BsonDocument>("user_channel_news").Indexes.ListAsync())
             .ToListAsync();

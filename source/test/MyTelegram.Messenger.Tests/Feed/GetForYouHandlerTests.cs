@@ -33,13 +33,14 @@ public sealed class GetForYouHandlerTests
         Assert.Empty(MessageIds(first).Intersect(MessageIds(second)));
         var scope = FeedRecommendations.ServedScope(null);
         var served = await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served")
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", $"42:{scope}")).SingleAsync();
-        Assert.Equal(2, served["served"].AsBsonArray.Count);
-        Assert.All(served["served"].AsBsonArray, item =>
+            .Find(Builders<BsonDocument>.Filter.Eq("user_id", 42L) &
+                  Builders<BsonDocument>.Filter.Eq("scope", scope)).ToListAsync();
+        var servedItems = served.SelectMany(row => row["served"].AsBsonArray).ToArray();
+        Assert.Equal(2, servedItems.Length);
+        Assert.All(servedItems, item =>
         {
             Assert.True(item.AsBsonDocument.Contains("peer_id"));
             Assert.True(item.AsBsonDocument.Contains("msg_id"));
-            Assert.True(item.AsBsonDocument.Contains("date"));
         });
     }
 
@@ -96,7 +97,7 @@ public sealed class GetForYouHandlerTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Served_history_is_capped_to_the_5000_newest_posts()
+    public async Task Served_history_keeps_posts_across_storage_batches()
     {
         using var mongo = EmbeddedMongoServer.Start();
         var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
@@ -107,9 +108,11 @@ public sealed class GetForYouHandlerTests
         await recommendations.MarkServedAsync(42, "bounded", posts);
         var served = await recommendations.GetServedAsync(42, "bounded");
 
-        Assert.Equal(5_000, served.Count);
-        Assert.DoesNotContain((10L, 1), served);
+        Assert.Equal(6_000, served.Count);
+        Assert.Contains((10L, 1), served);
         Assert.Contains((10L, 6_000), served);
+        Assert.Equal(2, await mongo.Database.GetCollection<BsonDocument>("feed_for_you_served")
+            .CountDocumentsAsync(Builders<BsonDocument>.Filter.Eq("user_id", 42L)));
     }
 
     [RequiresMongoDbFact]
@@ -170,7 +173,7 @@ public sealed class GetForYouHandlerTests
 
         Assert.Empty((await GetFeedAsync(handler)).Items);
         Assert.Equal([500, 50], limits);
-        Assert.Contains("posts=550, pages=2", Assert.Single(logger.Messages));
+        Assert.Contains(logger.Messages, message => message.Contains("posts=550, pages=2", StringComparison.Ordinal));
         Assert.Equal(700, Assert.Single(MessageIds(await GetFeedAsync(handler))));
     }
 

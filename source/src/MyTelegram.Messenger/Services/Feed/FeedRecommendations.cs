@@ -83,23 +83,30 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
 
     public async Task<HashSet<(long PeerId, int MessageId)>> GetServedAsync(long userId, string scope)
     {
-        var row = await ServedRows.Find(Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)))
-            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id").Include("reset_pending"))
-            .FirstOrDefaultAsync();
-        if (row == null || !row.TryGetValue("served", out var value) || !value.IsBsonArray)
-            return [];
-
-        if (row.GetValue("reset_pending", false) == true)
+        var baseId = ServedId(userId, scope);
+        var baseFilter = Builders<BsonDocument>.Filter.Eq("_id", baseId);
+        var control = await ServedRows.Find(baseFilter).FirstOrDefaultAsync();
+        if (control?.GetValue("reset_pending", false) == true)
         {
-            await ClearServedAsync(userId, scope);
+            await ServedRows.DeleteManyAsync(Builders<BsonDocument>.Filter.Eq("user_id", userId) &
+                                             Builders<BsonDocument>.Filter.Eq("scope", scope));
+            await ServedRows.UpdateOneAsync(baseFilter, Builders<BsonDocument>.Update.Set("served", new BsonArray())
+                .Unset("reset_pending").Set("updated_at", DateTime.UtcNow));
             return [];
         }
 
+        var rows = await ServedRows.Find(Builders<BsonDocument>.Filter.Or(
+                baseFilter,
+                Builders<BsonDocument>.Filter.Eq("user_id", userId) &
+                Builders<BsonDocument>.Filter.Eq("scope", scope)))
+            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id"))
+            .ToListAsync();
         var served = new HashSet<(long PeerId, int MessageId)>();
-        foreach (var item in value.AsBsonArray)
+        foreach (var value in rows.Where(row => row.TryGetValue("served", out var array) && array.IsBsonArray)
+                     .SelectMany(row => row["served"].AsBsonArray))
         {
-            if (!item.IsBsonDocument) continue;
-            var document = item.AsBsonDocument;
+            if (!value.IsBsonDocument) continue;
+            var document = value.AsBsonDocument;
             if (document.TryGetValue("peer_id", out var peerId) && FeedBsonValues.TryGetInt64(peerId, out var peer) &&
                 document.TryGetValue("msg_id", out var messageId) && FeedBsonValues.TryGetInt32(messageId, out var message))
                 served.Add((peer, message));
@@ -108,49 +115,42 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
         return served;
     }
 
-    public Task ClearServedAsync(long userId, string scope, bool onNextRequest = false)
+    public async Task ClearServedAsync(long userId, string scope, bool onNextRequest = false)
     {
-        var update = Builders<BsonDocument>.Update.Set("reset_pending", onNextRequest);
-        if (!onNextRequest) update = update.Set("served", new BsonArray());
-        return ServedRows.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)), update);
+        var filter = Builders<BsonDocument>.Filter.Eq("user_id", userId) &
+                     Builders<BsonDocument>.Filter.Eq("scope", scope);
+        if (!onNextRequest)
+            await ServedRows.DeleteManyAsync(filter);
+        await ServedRows.UpdateOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
+            Builders<BsonDocument>.Update.Set("served", new BsonArray()).Set("reset_pending", onNextRequest)
+                .Set("updated_at", DateTime.UtcNow),
+            new UpdateOptions { IsUpsert = true });
     }
 
     public async Task MarkServedAsync(long userId, string scope, IReadOnlyCollection<IMessageReadModel> posts)
     {
-        if (posts.Count == 0)
-            return;
-
-        var served = posts.DistinctBy(post => (post.OwnerPeerId, post.MessageId))
-            .Select(post => (BsonValue)new BsonDocument
+        var uniquePosts = posts.DistinctBy(post => (post.OwnerPeerId, post.MessageId))
+            .OrderBy(post => post.OwnerPeerId).ThenBy(post => post.MessageId).ToArray();
+        foreach (var batch in uniquePosts.Chunk(MaximumServedPosts))
+        {
+            var batchKey = string.Join(',', batch.Select(post => $"{post.OwnerPeerId}:{post.MessageId}"));
+            var batchId = $"{ServedId(userId, scope)}:batch:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(batchKey)))}";
+            var row = new BsonDocument
             {
-                ["peer_id"] = post.OwnerPeerId,
-                ["msg_id"] = post.MessageId,
-                ["date"] = post.Date
-            })
-            .ToArray();
-        var combined = new BsonDocument("$setUnion", new BsonArray
-        {
-            new BsonDocument("$ifNull", new BsonArray { "$served", new BsonArray() }),
-            new BsonArray(served)
-        });
-        var sorted = new BsonDocument("$sortArray", new BsonDocument
-        {
-            ["input"] = combined,
-            ["sortBy"] = new BsonDocument("date", -1)
-        });
-        var pipeline = new[]
-        {
-            new BsonDocument("$set", new BsonDocument
-            {
-                ["served"] = new BsonDocument("$slice", new BsonArray { sorted, MaximumServedPosts }),
-                ["updated_at"] = DateTime.UtcNow
-            })
-        };
-        await ServedRows.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
-            new PipelineUpdateDefinition<BsonDocument>(pipeline),
-            new UpdateOptions { IsUpsert = true });
+                ["_id"] = batchId,
+                ["user_id"] = userId,
+                ["scope"] = scope,
+                ["updated_at"] = DateTime.UtcNow,
+                ["served"] = new BsonArray(batch.Select(post => (BsonValue)new BsonDocument
+                {
+                    ["peer_id"] = post.OwnerPeerId,
+                    ["msg_id"] = post.MessageId
+                }))
+            };
+            await ServedRows.ReplaceOneAsync(Builders<BsonDocument>.Filter.Eq("_id", batchId), row,
+                new ReplaceOptions { IsUpsert = true });
+        }
     }
 
     private static string ServedId(long userId, string scope) => $"{userId}:{scope}";
