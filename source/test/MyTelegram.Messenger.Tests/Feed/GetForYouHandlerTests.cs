@@ -151,7 +151,7 @@ public sealed class GetForYouHandlerTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Refresh_advances_until_pool_is_exhausted_then_starts_again()
+    public async Task Refresh_restarts_when_everything_served()
     {
         using var mongo = EmbeddedMongoServer.Start();
         var posts = new[] { PostModel(1, 100), PostModel(2, 100), PostModel(3, 100) };
@@ -171,32 +171,33 @@ public sealed class GetForYouHandlerTests
     }
 
     [RequiresMongoDbFact]
-    public async Task Refresh_advances_beyond_the_candidate_refill_window()
+    public async Task Refresh_returns_fresh_unserved_posts()
     {
         using var mongo = EmbeddedMongoServer.Start();
-        var posts = Enumerable.Range(1, 1_600).Select(id => PostModel(id, 100)).ToArray();
-        var handler = CreateHandler(mongo.Database, () => posts, maxPostsPerChannel: 100);
-        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
-        var servedScope = FeedRecommendations.ServedScope(null);
-        await recommendations.MarkServedAsync(42, servedScope,
-            posts.OrderByDescending(post => post.MessageId).Take(1_500).ToArray());
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var posts = new List<IMessageReadModel> { PostModel(1, 100, now - 20_000), PostModel(2, 100, now - 10_000) };
+        var handler = CreateHandler(mongo.Database, () => posts);
 
-        var feed = await GetFeedAsync(handler, refresh: true);
+        Assert.Equal(2, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+        posts.Add(PostModel(3, 100, now - 60));
 
-        Assert.Equal([100], MessageIds(feed));
+        Assert.Equal(3, Assert.Single(MessageIds(await GetFeedAsync(handler, refresh: true))));
+        Assert.Equal(1, Assert.Single(MessageIds(await GetFeedAsync(handler, refresh: true))));
     }
 
     [RequiresMongoDbFact]
-    public async Task Served_refresh_cursor_keeps_the_oldest_shown_post()
+    public async Task Refresh_after_subscription_still_returns_new_posts()
     {
         using var mongo = EmbeddedMongoServer.Start();
-        var recommendations = new FeedRecommendations(mongo.Database, Mock.Of<IIdGenerator>(), Mock.Of<IQueryProcessor>());
-        await recommendations.MarkServedAsync(42, "cursor", [PostModel(30, 10, date: 300), PostModel(20, 10, date: 200)]);
-        await recommendations.MarkServedAsync(42, "cursor", [PostModel(40, 10, date: 400)]);
+        var channels = new List<long> { 10 };
+        var posts = new List<IMessageReadModel> { PostModel(1, 100) };
+        var handler = CreateHandler(mongo.Database, () => posts, channels: channels);
 
-        var state = await recommendations.GetServedStateAsync(42, "cursor");
+        Assert.Equal(1, Assert.Single(MessageIds(await GetFeedAsync(handler))));
+        channels.Add(20);
+        posts.Add(PostModel(2, 100, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 30, peerId: 20));
 
-        Assert.Equal(new FeedCursor(200, 10, 20), state.RefreshCursor);
+        Assert.Equal(2, Assert.Single(MessageIds(await GetFeedAsync(handler, refresh: true, limit: 3))));
     }
 
     [RequiresMongoDbFact]

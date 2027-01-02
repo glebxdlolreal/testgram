@@ -42,10 +42,9 @@ internal sealed class GetForYouHandler(
         var (settings, channelIds) = await sources.ResolveAsync(input.UserId, 0, null, excludeHidden: true);
         var scope = FeedRecommendations.Scope(obj.Query, limit, channelIds, selectedInterests);
         var searchMode = !string.IsNullOrWhiteSpace(obj.Query);
-        var servedState = !searchMode
-            ? await recommendations.GetServedStateAsync(input.UserId, servedScope)
-            : (Posts: new HashSet<(long PeerId, int MessageId)>(), RefreshCursor: (FeedCursor?)null);
-        var served = servedState.Posts;
+        var served = searchMode
+            ? []
+            : await recommendations.GetServedAsync(input.UserId, servedScope);
 
         var recent = searchMode && !obj.Refresh
             ? await recommendations.RecentAsync(input.UserId, scope)
@@ -66,8 +65,7 @@ internal sealed class GetForYouHandler(
         else
         {
             var candidateLimit = CandidateLimit(channelIds.Count);
-            candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings,
-                offset: obj.Refresh && !searchMode ? servedState.RefreshCursor : null);
+            candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
             var candidatePoolExhausted = candidateMessages.Count < candidateLimit;
             var messageLimit = limit - items.Count;
             if (!searchMode && messageLimit > 0)
@@ -104,8 +102,9 @@ internal sealed class GetForYouHandler(
             var channelReadModels = await LoadChannelsAsync(channelIds);
             var mediaHashes = await LoadMediaHashesAsync(
                 mongoDatabase.GetCollection<DocumentReadModel>("eventflow-documentreadmodel"), messages);
+            var includeFresh = obj.Refresh && !searchMode;
             var eligible = messages
-                .Where(message => PassesHardFilters(message, allowFreshPosts: false))
+                .Where(message => PassesHardFilters(message, allowFreshPosts: includeFresh))
                 .Select(message => new ScoredMessage(message, Score(message, selectedInterests, categoriesById, events, channelReadModels)))
                 .ToList();
             List<IMessageReadModel> SelectPage()
@@ -119,7 +118,7 @@ internal sealed class GetForYouHandler(
             }
 
             selectedMessages = SelectPage();
-            if (selectedMessages.Count < messageLimit)
+            if (!includeFresh && selectedMessages.Count < messageLimit)
             {
                 eligible.AddRange(messages
                     .Where(message => IsFreshFallback(message) && PassesHardFilters(message, allowFreshPosts: true))
@@ -135,20 +134,11 @@ internal sealed class GetForYouHandler(
                 candidateMessages = await LoadMessagesAsync(input.UserId, channelIds, obj.Query, settings);
                 messages = candidateMessages;
                 eligible = messages
-                    .Where(message => PassesHardFilters(message, allowFreshPosts: false))
+                    .Where(message => PassesHardFilters(message, allowFreshPosts: includeFresh))
                     .Select(message => new ScoredMessage(message,
                         Score(message, selectedInterests, categoriesById, events, channelReadModels)))
                     .ToList();
                 selectedMessages = SelectPage();
-                if (selectedMessages.Count < messageLimit)
-                {
-                    eligible.AddRange(messages
-                        .Where(message => IsFreshFallback(message) && PassesHardFilters(message, allowFreshPosts: true))
-                        .Select(message => new ScoredMessage(message,
-                            Score(message, selectedInterests, categoriesById, events, channelReadModels,
-                                freshFallback: true))));
-                    selectedMessages = SelectPage();
-                }
             }
         }
 

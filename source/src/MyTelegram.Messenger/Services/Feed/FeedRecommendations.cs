@@ -81,15 +81,13 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
         return id;
     }
 
-    public async Task<(HashSet<(long PeerId, int MessageId)> Posts, FeedCursor? RefreshCursor)> GetServedStateAsync(
-        long userId, string scope)
+    public async Task<HashSet<(long PeerId, int MessageId)>> GetServedAsync(long userId, string scope)
     {
         var row = await ServedRows.Find(Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)))
-            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id")
-                .Include("refresh_cursor"))
+            .Project(Builders<BsonDocument>.Projection.Include("served.peer_id").Include("served.msg_id"))
             .FirstOrDefaultAsync();
         if (row == null || !row.TryGetValue("served", out var value) || !value.IsBsonArray)
-            return ([], ReadRefreshCursor(row));
+            return [];
 
         var served = new HashSet<(long PeerId, int MessageId)>();
         foreach (var item in value.AsBsonArray)
@@ -101,15 +99,12 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
                 served.Add((peer, message));
         }
 
-        return (served, ReadRefreshCursor(row));
+        return served;
     }
-
-    public async Task<HashSet<(long PeerId, int MessageId)>> GetServedAsync(long userId, string scope) =>
-        (await GetServedStateAsync(userId, scope)).Posts;
 
     public Task ClearServedAsync(long userId, string scope) => ServedRows.UpdateOneAsync(
         Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
-        Builders<BsonDocument>.Update.Set("served", new BsonArray()).Unset("refresh_cursor")
+        Builders<BsonDocument>.Update.Set("served", new BsonArray())
             .Set("updated_at", DateTime.UtcNow),
         new UpdateOptions { IsUpsert = true });
 
@@ -136,21 +131,11 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
             ["input"] = combined,
             ["sortBy"] = new BsonDocument("date", -1)
         });
-        var oldestPost = posts.OrderBy(post => post.Date).ThenBy(post => post.OwnerPeerId)
-            .ThenBy(post => post.MessageId).First();
-        var cursor = new BsonDocument
-        {
-            ["date"] = oldestPost.Date,
-            ["peer_id"] = oldestPost.OwnerPeerId,
-            ["msg_id"] = oldestPost.MessageId
-        };
-        var previousCursor = new BsonDocument("$ifNull", new BsonArray { "$refresh_cursor", cursor });
         var pipeline = new[]
         {
             new BsonDocument("$set", new BsonDocument
             {
                 ["served"] = new BsonDocument("$slice", new BsonArray { sorted, MaximumServedPosts }),
-                ["refresh_cursor"] = new BsonDocument("$min", new BsonArray { previousCursor, cursor }),
                 ["updated_at"] = DateTime.UtcNow
             })
         };
@@ -158,18 +143,6 @@ internal sealed class FeedRecommendations(IMongoDatabase database, IIdGenerator 
             Builders<BsonDocument>.Filter.Eq("_id", ServedId(userId, scope)),
             new PipelineUpdateDefinition<BsonDocument>(pipeline),
             new UpdateOptions { IsUpsert = true });
-    }
-
-    private static FeedCursor? ReadRefreshCursor(BsonDocument? row)
-    {
-        if (row == null || !row.TryGetValue("refresh_cursor", out var value) || !value.IsBsonDocument)
-            return null;
-        var cursor = value.AsBsonDocument;
-        if (!cursor.TryGetValue("date", out var date) || !FeedBsonValues.TryGetInt32(date, out var dateValue) ||
-            !cursor.TryGetValue("peer_id", out var peerId) || !FeedBsonValues.TryGetInt64(peerId, out var peerValue) ||
-            !cursor.TryGetValue("msg_id", out var messageId) || !FeedBsonValues.TryGetInt32(messageId, out var messageValue))
-            return null;
-        return new FeedCursor(dateValue, peerValue, messageValue);
     }
 
     private static string ServedId(long userId, string scope) => $"{userId}:{scope}";
