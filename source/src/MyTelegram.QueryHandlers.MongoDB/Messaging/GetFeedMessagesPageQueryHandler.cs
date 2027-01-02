@@ -29,19 +29,20 @@ public sealed class GetFeedMessagesPageQueryHandler(
         {
             var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var bucket = Math.Clamp(options.Value.AnchorBucketSeconds, 60, 86_400);
-            // The bucket is identical across nodes and independent of the client's cursor, so pages in one pass
-            // see the same channel set. The tradeoff is the remainder at each bucket boundary (every 10 minutes
-            // by default), controlled by AnchorBucketSeconds.
-            var referenceDate = query.ReferenceDate != 0 ? query.ReferenceDate : now - now % bucket;
+            // The lower bound is fixed to the bucket for determinism across nodes and pages; the upper bound is
+            // the bucket end so fresh posts make their channel active. Future posts are absent from the database,
+            // so bucketEnd is safe.
+            var bucketStart = query.ReferenceDate != 0 ? query.ReferenceDate : now - now % bucket;
+            var bucketEnd = bucketStart + bucket;
             var settingsKey = query.SettingsKey ?? string.Empty;
             var settingsHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settingsKey)));
-            var cacheKey = $"feed-channel-snapshot:{query.UserId}:{query.FilterId}:{referenceDate}:{settingsHash}";
+            var cacheKey = $"feed-channel-snapshot:{query.UserId}:{query.FilterId}:{bucketStart}:{settingsHash}";
             if (!cache.TryGetValue(cacheKey, out FeedChannelSnapshot? snapshot))
             {
                 var subscribedChannelCount = channels.Count;
-                var minDate = referenceDate - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
+                var minDate = bucketStart - Math.Clamp(options.Value.MaxActiveChannelAgeSeconds, 1, int.MaxValue);
                 Expression<Func<MessageReadModel, bool>> activeFilter = x => channels.Contains(x.OwnerPeerId) && x.Post &&
-                    x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date >= minDate && x.Date <= referenceDate;
+                    x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date >= minDate && x.Date <= bucketEnd;
                 mongoQueries++;
                 var activity = await store.GroupByAsync<long, FeedChannelActivity>(activeFilter,
                     message => message.OwnerPeerId,
@@ -56,7 +57,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
                 if (combined.Count < minimumActiveChannels)
                 {
                     Expression<Func<MessageReadModel, bool>> fallbackFilter = x => query.Channels.Contains(x.OwnerPeerId) && x.Post &&
-                        x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date <= referenceDate;
+                        x.ToPeerType == PeerType.Channel && !x.IsQuickReplyMessage && x.Date <= bucketStart;
                     mongoQueries++;
                     var fallbackActivity = await store.GroupByAsync<long, FeedChannelActivity>(fallbackFilter,
                         message => message.OwnerPeerId,

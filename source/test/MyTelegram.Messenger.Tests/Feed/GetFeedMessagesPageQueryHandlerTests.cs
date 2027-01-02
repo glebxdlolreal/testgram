@@ -242,13 +242,14 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     {
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var anchor = now - now % 600;
-        var store = new MessageStore([Post(10, 1, anchor), Post(20, 1, anchor + 1)]);
+        var store = new MessageStore([Post(10, 1, anchor - 1), Post(20, 1, anchor - 600 - 1)]);
         var handler = new GetFeedMessagesPageQueryHandler(store,
             Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
             {
                 MinActiveChannels = 0,
                 MaxActiveChannels = 10,
-                AnchorBucketSeconds = 600
+                AnchorBucketSeconds = 600,
+                MaxActiveChannelAgeSeconds = 600
             }), NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
 
         var first = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([10, 20], null, null, null,
@@ -258,6 +259,34 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
 
         first.Select(post => post.OwnerPeerId).ShouldBe([10L]);
         second.Select(post => post.OwnerPeerId).ShouldBe([10L]);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Fresh_post_inside_current_bucket_keeps_channel_active()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var bucket = 600;
+        var bucketStart = now - now % bucket;
+        var store = new MessageStore([
+            Post(1, 1, bucketStart + 1),
+            Post(2, 1, bucketStart - 3_600),
+            Post(3, 1, bucketStart - 3_600),
+            Post(4, 1, bucketStart - 3_600),
+            Post(5, 1, bucketStart - 3_600)
+        ]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MinActiveChannels = 1,
+                MaxActiveChannelAgeSeconds = 300,
+                AnchorBucketSeconds = bucket
+            }), NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([1, 2, 3, 4, 5], null, null, null,
+            0, 10, UserId: 59, ReferenceDate: bucketStart), CancellationToken.None);
+
+        page.Select(post => post.OwnerPeerId).ShouldBe([1L]);
         store.GroupByCalls.ShouldBe(1);
     }
 
