@@ -33,7 +33,7 @@ internal sealed class GetFeedHandler(
             await notifier.NotifyAsync(input.UserId, settings, input.PermAuthKeyId);
         var readPosition = await ReadPositionAsync(input.UserId, obj.FilterId);
         var offset = obj.OffsetToMaxRead ? readPosition : obj.OffsetPosition;
-        var limit = obj.Limit is > 0 and <= MaxLimit ? obj.Limit : DefaultLimit;
+        var limit = obj.Limit <= 0 ? DefaultLimit : Math.Min(obj.Limit, MaxLimit);
         var settingsKey = $"{settings.ExcludeArchive}:{string.Join(',', settings.FilterIds.Order())}";
         var page = (await queryProcessor.ProcessAsync(new GetFeedMessagesPageQuery(channelIds,
             Cursor(obj.MaxPosition), Cursor(obj.MinPosition), Cursor(offset), obj.AddOffset, limit,
