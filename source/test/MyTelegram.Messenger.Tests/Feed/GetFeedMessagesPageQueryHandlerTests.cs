@@ -125,7 +125,8 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     public async Task Fallback_not_executed_when_active_channels_enough()
     {
         var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var posts = Enumerable.Range(1, 30).Select(id => Post(id, 1, now - id)).ToArray();
+        var anchor = now - now % 600;
+        var posts = Enumerable.Range(1, 30).Select(id => Post(id, 1, anchor - id)).ToArray();
         var store = new MessageStore(posts);
         var handler = new GetFeedMessagesPageQueryHandler(store,
             Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 20 }),
@@ -162,7 +163,106 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
     }
 
     [Fact]
-    public async Task Active_set_is_cached_per_reference()
+    public async Task Two_pages_share_the_same_channel_set()
+    {
+        var reference = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var store = new MessageStore([
+            Post(10, 1, reference - 86_400),
+            Post(10, 2, reference - 3 * 86_400),
+            Post(20, 1, reference - 2 * 86_400)
+        ]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MaxActiveChannels = 1,
+                MinActiveChannels = 0
+            }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+        var firstQuery = new GetFeedMessagesPageQuery([10, 20], null, null, null, 0, 1,
+            UserId: 55, ReferenceDate: 0, SettingsKey: "false:");
+        var first = await handler.ExecuteQueryAsync(firstQuery, CancellationToken.None);
+        var second = await handler.ExecuteQueryAsync(firstQuery with
+        {
+            Max = new FeedCursor(reference - 2 * 86_400, 10, 1)
+        }, CancellationToken.None);
+
+        Assert.Equal([10L], first.Select(post => post.OwnerPeerId));
+        Assert.Equal([10L], second.Select(post => post.OwnerPeerId));
+        store.GroupByCalls.ShouldBe(1);
+        second.Select(post => post.MessageId).ShouldBe([2]);
+    }
+
+    [Fact]
+    public async Task Boundary_channel_posts_are_not_lost()
+    {
+        var reference = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var store = new MessageStore([
+            Post(10, 1, reference - 86_400),
+            Post(10, 2, reference - 2 * 86_400),
+            Post(10, 3, reference - 3 * 86_400),
+            Post(20, 1, reference - 2 * 86_400)
+        ]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MaxActiveChannels = 1,
+                MinActiveChannels = 0
+            }), NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+        var first = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([10, 20], null, null, null,
+            0, 1, UserId: 56, ReferenceDate: reference, SettingsKey: "boundary"), CancellationToken.None);
+        var second = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([10, 20], null, null,
+            new FeedCursor(reference - 2 * 86_400, 10, 2), 0, 10,
+            UserId: 56, ReferenceDate: reference, SettingsKey: "boundary"), CancellationToken.None);
+
+        first.Select(post => post.MessageId).ShouldBe([1]);
+        second.Select(post => post.MessageId).ShouldBe([3]);
+        second.Select(post => post.OwnerPeerId).ShouldBe([10L]);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Anchor_is_bucketed()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var anchor = now - now % 600;
+        var store = new MessageStore([Post(10, 1, anchor), Post(20, 1, anchor + 1)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                MinActiveChannels = 0,
+                MaxActiveChannels = 10,
+                AnchorBucketSeconds = 600
+            }), NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+
+        var first = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([10, 20], null, null, null,
+            0, 10, UserId: 57, ReferenceDate: 0), CancellationToken.None);
+        var second = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([10, 20], null, null, null,
+            0, 10, UserId: 57, ReferenceDate: 0), CancellationToken.None);
+
+        first.Select(post => post.OwnerPeerId).ShouldBe([10L]);
+        second.Select(post => post.OwnerPeerId).ShouldBe([10L]);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Explicit_reference_date_overrides_bucket()
+    {
+        var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var reference = now - 30 * 86_400;
+        var store = new MessageStore([Post(10, 1, reference)]);
+        var handler = new GetFeedMessagesPageQueryHandler(store,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 0 }),
+            NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
+
+        var page = await handler.ExecuteQueryAsync(new GetFeedMessagesPageQuery([10], null, null, null,
+            0, 1, UserId: 58, ReferenceDate: reference), CancellationToken.None);
+
+        page.Select(post => post.MessageId).ShouldBe([1]);
+        store.GroupByCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Active_set_is_cached_across_pages()
     {
         var reference = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var store = new MessageStore([Post(10, 1, reference - 10)]);
@@ -170,14 +270,12 @@ public sealed class GetFeedMessagesPageQueryHandlerTests
             Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions { MinActiveChannels = 0 }),
             NullLogger<GetFeedMessagesPageQueryHandler>.Instance, NewCache());
         var query = new GetFeedMessagesPageQuery([10], null, null, null, 0, 1,
-            UserId: 55, ReferenceDate: reference, SettingsKey: "false:");
+            UserId: 55, ReferenceDate: 0, SettingsKey: "false:");
 
         await handler.ExecuteQueryAsync(query, CancellationToken.None);
-        await handler.ExecuteQueryAsync(query, CancellationToken.None);
-        Assert.Equal(1, store.GroupByCalls);
-
-        await handler.ExecuteQueryAsync(query with { ReferenceDate = reference + 1 }, CancellationToken.None);
-        Assert.Equal(2, store.GroupByCalls);
+        await handler.ExecuteQueryAsync(query with { Max = new FeedCursor(reference - 86_400, 10, 1) },
+            CancellationToken.None);
+        store.GroupByCalls.ShouldBe(1);
     }
 
     [Fact]

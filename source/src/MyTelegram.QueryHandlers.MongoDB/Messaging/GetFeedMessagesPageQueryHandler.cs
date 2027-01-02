@@ -27,8 +27,12 @@ public sealed class GetFeedMessagesPageQueryHandler(
         var mongoQueries = 0;
         if (channels.Count > 0)
         {
-            var referenceDate = query.ReferenceDate != 0 ? query.ReferenceDate :
-                query.Max?.Date ?? query.Offset?.Date ?? (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var now = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var bucket = Math.Clamp(options.Value.AnchorBucketSeconds, 60, 86_400);
+            // The bucket is identical across nodes and independent of the client's cursor, so pages in one pass
+            // see the same channel set. The tradeoff is the remainder at each bucket boundary (every 10 minutes
+            // by default), controlled by AnchorBucketSeconds.
+            var referenceDate = query.ReferenceDate != 0 ? query.ReferenceDate : now - now % bucket;
             var settingsKey = query.SettingsKey ?? string.Empty;
             var settingsHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settingsKey)));
             var cacheKey = $"feed-channel-snapshot:{query.UserId}:{query.FilterId}:{referenceDate}:{settingsHash}";
@@ -74,7 +78,7 @@ public sealed class GetFeedMessagesPageQueryHandler(
                 logger.LogDebug("Feed channel activity: subscriptions={SubscriptionCount}, active={ActiveChannelCount}, fallback={FallbackChannelCount}",
                     subscribedChannelCount, activeChannelCount, fallbackChannelCount);
                 snapshot = new FeedChannelSnapshot(selectedChannels);
-                cache.Set(cacheKey, snapshot, TimeSpan.FromSeconds(60));
+                cache.Set(cacheKey, snapshot, TimeSpan.FromSeconds(bucket));
             }
             channels = snapshot!.Channels;
             query = query with { Channels = channels };
