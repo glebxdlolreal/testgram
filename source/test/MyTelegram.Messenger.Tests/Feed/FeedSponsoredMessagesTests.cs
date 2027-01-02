@@ -128,6 +128,58 @@ public sealed class FeedSponsoredMessagesTests
         Assert.IsType<TSponsoredMessages>( ((TRpcResult)response).Result);
     }
 
+    [RequiresMongoDbFact]
+    public async Task Premium_sees_only_targeted_campaigns()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var campaigns = mongo.Database.GetCollection<BsonDocument>("feed_sponsored");
+        await InsertCampaignAsync(mongo.Database, "premium-target", premiumOnly: true);
+        await campaigns.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "regular-campaign",
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["url"] = "https://example.org/regular",
+            ["title"] = "Regular campaign",
+            ["text"] = "Sponsored",
+            ["button_text"] = "Open",
+            ["impressions_limit"] = 10L
+        });
+        var store = new FeedSponsoredStore(mongo.Database,
+            Microsoft.Extensions.Options.Options.Create(new FeedQueryOptions
+            {
+                SponsoredServeToPremium = true
+            }));
+
+        var result = await store.GetAsync(42, false, true, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 5);
+
+        Assert.Equal(["Campaign"], result.Select(message => Assert.IsType<TSponsoredMessage>(message).Title));
+    }
+
+    [RequiresMongoDbFact]
+    public async Task Regular_user_does_not_see_targeted_campaigns()
+    {
+        using var mongo = EmbeddedMongoServer.Start();
+        var campaigns = mongo.Database.GetCollection<BsonDocument>("feed_sponsored");
+        await InsertCampaignAsync(mongo.Database, "premium-target", premiumOnly: true);
+        await campaigns.InsertOneAsync(new BsonDocument
+        {
+            ["_id"] = "regular-campaign",
+            ["enabled"] = true,
+            ["for_you"] = false,
+            ["url"] = "https://example.org/regular",
+            ["title"] = "Regular campaign",
+            ["text"] = "Sponsored",
+            ["button_text"] = "Open",
+            ["impressions_limit"] = 10L
+        });
+        var store = new FeedSponsoredStore(mongo.Database, FeedOptions());
+
+        var result = await store.GetAsync(42, false, false, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 5);
+
+        Assert.Equal(["Regular campaign"], result.Select(message => Assert.IsType<TSponsoredMessage>(message).Title));
+    }
+
     [Fact]
     public async Task Premium_does_not_get_ads_when_disabled()
     {
